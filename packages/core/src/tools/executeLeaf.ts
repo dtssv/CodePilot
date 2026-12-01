@@ -7,7 +7,7 @@ import type { AgentMode, PermissionDecision, PermissionRequest, PermissionResolu
 import { filterToolsByMode } from "./modes.js";
 import { PermissionEngine } from "../permissions/permissions.js";
 import type { HookEngine } from "../hooks/hooks.js";
-import type { ToolContext, ToolDef, ToolRegistry, ToolResult } from "./types.js";
+import { validateToolOutput, type ToolContext, type ToolDef, type ToolRegistry, type ToolResult } from "./types.js";
 
 export interface LeafExecuteDeps {
   tools: ToolRegistry;
@@ -217,7 +217,10 @@ export async function executeLeafTool(
   };
 
   try {
-    let result = await (tool as ToolDef).execute(safe.data as never, nestedCtx);
+    let result = validateToolOutput(
+      tool,
+      await (tool as ToolDef).execute(safe.data as never, nestedCtx),
+    );
     if (deps.hooks?.hasHooks("PostToolUse")) {
       const post = await deps.hooks
         .runPostToolUse(name, effectiveInput, result.content, result.isError === true)

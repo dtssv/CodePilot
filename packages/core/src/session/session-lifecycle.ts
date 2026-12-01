@@ -404,6 +404,16 @@ async function sessionLoadInbox(host: LifecycleHost): Promise<void> {
 
 export async function sessionDispose(host: LifecycleHost): Promise<void> {
   host.disposed = true;
+  // SessionEnd hooks run before any teardown so prompt/agent handlers still
+  // have a live provider, and a hook failure can never interrupt disposal.
+  try {
+    const end = await host.hooks.runSessionEnd({ sessionId: host.id });
+    for (const w of end.warnings) {
+      process.stderr.write(`[hooks] ${w}\n`);
+    }
+  } catch {
+    /* a hook engine failure must never interrupt disposal */
+  }
   // Leave the inbox sidecar on disk — pending steers/follow-ups must survive
   // process restart / session reopen. Only session delete clears it.
   host.followUpQueue = [];

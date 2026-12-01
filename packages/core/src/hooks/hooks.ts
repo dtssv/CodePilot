@@ -45,6 +45,7 @@ export type HookEvent =
   | "PreCompact"
   | "PostCompact"
   | "SessionStart"
+  | "SessionEnd"
   | "Setup"
   | "SubagentStart"
   | "SubagentStop"
@@ -57,6 +58,7 @@ export type HookEvent =
 /** All events the engine knows about, in a stable order for iteration. */
 export const ALL_HOOK_EVENTS: HookEvent[] = [
   "SessionStart",
+  "SessionEnd",
   "Setup",
   "UserPromptSubmit",
   "PreToolUse",
@@ -161,6 +163,7 @@ export class HookEngine {
   ) {
     this.hooks = {
       SessionStart: config?.SessionStart ?? [],
+      SessionEnd: config?.SessionEnd ?? [],
       Setup: config?.Setup ?? [],
       UserPromptSubmit: config?.UserPromptSubmit ?? [],
       PreToolUse: config?.PreToolUse ?? [],
@@ -597,6 +600,26 @@ export class HookEngine {
         );
       }
       if (r.timedOut) warnings.push(`PostCompact hook "${h.command}" timed out`);
+    }
+    return { warnings };
+  }
+
+ /** Run SessionEnd hooks (matcher: "*"). Observational — a block decision
+  * cannot stop disposal, so only warnings are collected. Fire-and-forget. */
+  async runSessionEnd(payload: { sessionId?: string } = {}): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("SessionEnd", "*", payload)) {
+      const r = await this.runHook(h, {
+        event: "SessionEnd",
+        session_id: payload.sessionId,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `SessionEnd hook "${h.command ?? h.prompt ?? h.agent ?? h.http ?? "handler"}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) warnings.push(`SessionEnd hook timed out`);
     }
     return { warnings };
   }

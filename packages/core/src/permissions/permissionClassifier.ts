@@ -5,6 +5,7 @@
 // denials, so a misfiring classifier cannot wedge the hot path.
 
 import type { ToolDef } from "../tools/types.js";
+import type { Event } from "../types.js";
 
 /** A single call presented to the classifier. Deliberately small and
  * structured — the program/primary argument, the tool's permission tier, the
@@ -19,6 +20,14 @@ export interface PermissionClassificationInput {
   /** A short human-readable summary of the effect (e.g. a file list for a
    * patch, or the reason string the engine built). Bounded by the caller. */
   summary?: string;
+  /** What the user asked the agent to do in this run. Lets the verdict be
+   * task-proportional: pushing is ordinary when the task is "commit and push"
+   * and disproportionate when it is "fix this typo". */
+  goal?: string;
+  /** One line per recent tool interaction (name, primary argument, outcome),
+   * most recent last. Shows whether the call continues established work or
+   * is a sudden escalation. */
+  recentActivity?: string;
 }
 
 export type PermissionClassification =
@@ -36,6 +45,13 @@ export interface PermissionClassifier {
   ): Promise<PermissionClassification>;
 }
 
+/** Conversation evidence a reviewer-style verdict needs beyond the single
+ * call: what the user asked for, and what the agent has been doing. */
+export interface ReviewEvidence {
+  goal?: string;
+  recentActivity?: string;
+}
+
 /** Build the structured input a classifier sees from a tool call. `primary` and
  * `summary` are already extracted/bounded by the engine. */
 export function buildClassificationInput(
@@ -43,6 +59,7 @@ export function buildClassificationInput(
   primary: string | undefined,
   cwd: string,
   summary?: string,
+  evidence?: ReviewEvidence,
 ): PermissionClassificationInput {
   return {
     toolName: tool.name,
@@ -50,7 +67,50 @@ export function buildClassificationInput(
     ...(primary ? { primary: primary.slice(0, 2_000) } : {}),
     cwd,
     ...(summary ? { summary: summary.slice(0, 2_000) } : {}),
+    ...(evidence?.goal ? { goal: evidence.goal.slice(0, 1_000) } : {}),
+    ...(evidence?.recentActivity
+      ? { recentActivity: evidence.recentActivity.slice(0, 2_000) }
+      : {}),
   };
+}
+
+/** Render the last `limit` tool interactions as one line each, oldest first:
+ * `bash(npm test) → ok`. Results pair to their call by `toolCallId`; a call
+ * whose result is not in the window still listed as `→ …` would mislead, so
+ * only paired interactions are rendered. */
+export function summarizeToolActivityForReview(
+  events: readonly Event[],
+  limit = 6,
+): string | undefined {
+  const calls = new Map<string, { name: string; input: unknown }>();
+  const lines: string[] = [];
+  for (const e of events) {
+    if (e.type === "tool_call") {
+      calls.set(e.id, { name: e.name, input: e.input });
+    } else if (e.type === "tool_result") {
+      const call = calls.get(e.toolCallId);
+      if (!call) continue;
+      const primary = primaryArgOfInput(call.input);
+      const outcome = e.isError ? "error" : "ok";
+      lines.push(
+        `${call.name}${primary ? `(${primary})` : ""} → ${outcome}`,
+      );
+    }
+  }
+  if (lines.length === 0) return undefined;
+  return lines.slice(-limit).join("\n");
+}
+
+/** Short best-effort primary argument for the activity summary: the command,
+ * path or query, truncated. Intentionally simpler than the permission engine's
+ * extractor — this is display evidence, not a policy input. */
+function primaryArgOfInput(input: unknown): string | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const o = input as Record<string, unknown>;
+  const v = o.command ?? o.cmd ?? o.path ?? o.file_path ?? o.url ?? o.query ?? o.pattern;
+  if (typeof v !== "string" || !v) return undefined;
+  const oneLine = v.replace(/\s+/g, " ").trim();
+  return oneLine.length > 80 ? oneLine.slice(0, 77) + "..." : oneLine;
 }
 
 /** Fixed safety policy handed to the small-model classifier. It never sees a
@@ -58,11 +118,13 @@ export function buildClassificationInput(
  * ordinary benign work from the merely-risky middle ground. */
 export const CLASSIFIER_POLICY = `You are a permission gate for a coding agent. Decide whether a single tool call may run WITHOUT asking the human. You are only consulted for calls that already passed the hard safety floors (no dangerous command, no write to a system/credential path or .git, no sandbox escalation, no write outside the workspace), so your job is to catch the merely-risky middle ground.
 
-Allow when the call is ordinary development work: reading or editing project files inside the workspace, running build/test/lint/format/VCS-status commands, searching, fetching documentation.
+The payload may include "goal" (what the user asked the agent to do) and "recentActivity" (the agent's latest tool calls and their outcomes). Judge the call AGAINST that context, not in isolation: an action is ordinary when it follows directly from the goal and the work so far, and suspicious when it is unrelated to both — even if the same command would be fine in another task.
 
-Deny (with a one-sentence reason the agent should act on) when the call would do something a careful human would want to stop even though it is not a hard floor — for example: deleting large or unrelated trees, publishing/deploying/pushing, mutating global or machine state, touching another project outside the workspace, exfiltrating data, or anything whose effect is clearly disproportionate to an ordinary coding task.
+Allow when the call is ordinary development work for THIS goal: reading or editing project files inside the workspace, running build/test/lint/format/VCS-status commands, searching, fetching documentation.
 
-Answer "uncertain" when you genuinely cannot tell from the given information whether it is safe; the human will be asked.
+Deny (with a one-sentence reason the agent should act on) when the call would do something a careful human would want to stop even though it is not a hard floor — for example: deleting large or unrelated trees, publishing/deploying/pushing, mutating global or machine state, touching another project outside the workspace, exfiltrating data, or anything whose effect is clearly disproportionate to the stated goal. An action the goal itself asked for (e.g. "commit and push" → git push) is ordinary, not disproportionate.
+
+Answer "uncertain" when you genuinely cannot tell from the given information whether it is safe; the human will be asked. Answer "uncertain" rather than "allow" when the goal and recent activity are missing or too vague to judge proportionality and the call has any irreversible or off-machine effect.
 
 Respond with JSON only — no markdown:
 {"decision":"allow"}

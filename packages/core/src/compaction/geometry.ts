@@ -253,6 +253,7 @@ function serializeEventForEstimate(e: Event): string {
     case "degeneration":
     case "undo_boundary":
     case "rewind":
+    case "context_edit":
     case "goal_status":
     case "tool_started":
     case "file_ledger":

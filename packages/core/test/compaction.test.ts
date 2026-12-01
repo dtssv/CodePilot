@@ -427,6 +427,35 @@ describe("compact (summariser forward-progress gate)", () => {
     expect(after).toBeLessThanOrEqual(2_000);
     expect(after).toBeLessThan(before * 0.4);
   });
+
+  it("caps the summary request output tokens", async () => {
+    const events = makeEvents();
+    const est = (s: string) => Math.ceil(s.length / 4);
+    const seen: { maxTokens?: number }[] = [];
+    const recording: ChatProvider = {
+      name: "fake",
+      defaultModel: "m",
+      smallModel: "s",
+      async *stream(opts: { maxTokens?: number }) {
+        seen.push({ maxTokens: opts.maxTokens });
+        yield { kind: "text_delta", messageId: "m", text: structured("tiny handoff summary") };
+        yield { kind: "done", finishReason: "stop" };
+      },
+    } as unknown as ChatProvider;
+    await compact(events, {
+      contextWindow: 2_000,
+      keepRecentMessages: 2,
+      estimateTokens: est,
+      summariser: recording,
+      summaryModel: "s",
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    for (const call of seen) {
+      expect(call.maxTokens).toBeTypeOf("number");
+      expect(call.maxTokens!).toBeGreaterThanOrEqual(1_024);
+      expect(call.maxTokens!).toBeLessThanOrEqual(8_192);
+    }
+  });
 });
 
 describe("trimEventsToBudget", () => {

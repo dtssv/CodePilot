@@ -68,6 +68,28 @@ const MAX_FILE_ENTRIES = 100;
 const MAX_WORKSPACE_FILES = 50;
 const MAX_WORKSPACE_ENTRIES = 200;
 
+const diagnosticSchema = z.object({
+  line: z.number(),
+  column: z.number().optional(),
+  endLine: z.number().optional(),
+  endColumn: z.number().optional(),
+  severity: z.enum(["error", "warning", "info", "hint"]),
+  message: z.string(),
+  source: z.string().optional(),
+  code: z.union([z.string(), z.number()]).optional(),
+});
+
+const outputSchema = z.object({
+  /** Present for a single-file query. */
+  path: z.string().optional(),
+  /** Present for a single-file query (severity-filtered, uncapped). */
+  diagnostics: z.array(diagnosticSchema).optional(),
+  /** Present for a workspace query: per-file groups after severity filtering. */
+  files: z
+    .array(z.object({ path: z.string(), diagnostics: z.array(diagnosticSchema) }))
+    .optional(),
+});
+
 const schema = z.object({
   path: z
     .string()
@@ -94,6 +116,7 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
     "cheaper than a full build. `severity` defaults to error. If no LSP is " +
     "connected, fall back to the project's checker via `bash`.",
   inputSchema: schema,
+  outputSchema,
   permission: "read",
   async execute(input, ctx) {
     if (!diagnosticsTool.provider && !ctx.diagnosticsProvider) {
@@ -125,7 +148,10 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
           omitted > 0
             ? `\n…and ${omitted} more (capped at ${MAX_FILE_ENTRIES}; raise the severity filter to narrow).`
             : "";
-        return { content: shown.join("\n") + footer };
+        return {
+          content: shown.join("\n") + footer,
+          structuredContent: { path: filePath, diagnostics: filtered },
+        };
       }
       const groups = await provider.forWorkspace();
       if (groups === null) return { content: UNAVAILABLE, isError: false };
@@ -163,7 +189,18 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
           `diagnostics across up to ${MAX_WORKSPACE_FILES} files). Fetch a specific ` +
           `file with \`path\`, or raise the severity filter.`;
       }
-      return { content: `${total} ${minSeverity}+ diagnostic(s):\n${lines.join("\n")}${footer}` };
+      const structuredFiles = groups
+        .map((g) => ({
+          path: g.path,
+          diagnostics: g.diagnostics.filter(
+            (d) => order[d.severity] <= order[minSeverity],
+          ),
+        }))
+        .filter((g) => g.diagnostics.length > 0);
+      return {
+        content: `${total} ${minSeverity}+ diagnostic(s):\n${lines.join("\n")}${footer}`,
+        structuredContent: { files: structuredFiles },
+      };
     } catch (err) {
       return {
         content: `failed to fetch diagnostics: ${(err as Error).message}`,

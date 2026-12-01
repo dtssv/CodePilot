@@ -129,3 +129,46 @@ describe("HookEngine expanded events", () => {
     expect(r.reason).toMatch(/invalid JSON/);
   });
 });
+describe("HookEngine SessionEnd", () => {
+  let dir: string;
+
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fires with the session id and never throws on hook failure", async () => {
+    dir = mkdtempSync(join(tmpdir(), "sess-end-"));
+    const log = join(dir, "end.log");
+    const script = join(dir, "end.sh");
+    writeFileSync(script, `#!/bin/sh\ncat > "${log}"\nexit 0\n`, "utf8");
+    chmodSync(script, 0o755);
+    const failing = join(dir, "fail.sh");
+    writeFileSync(failing, "#!/bin/sh\nexit 1\n", "utf8");
+    chmodSync(failing, 0o755);
+
+    const h = new HookEngine(
+      { SessionEnd: [{ matcher: "*", command: script }, { matcher: "*", command: failing }] },
+      dir,
+    );
+    h.setTrustFile(join(dir, "trust.json"));
+    await h.approveHook(script);
+    await h.approveHook(failing);
+    await h.loadTrustedHashes();
+
+    const r = await h.runSessionEnd({ sessionId: "sess_42" });
+    const payload = JSON.parse(
+      await import("node:fs/promises").then((fs) => fs.readFile(log, "utf8")),
+    ) as { event: string; session_id: string };
+    expect(payload.event).toBe("SessionEnd");
+    expect(payload.session_id).toBe("sess_42");
+    // The failing hook surfaces as a warning, not a throw.
+    expect(r.warnings.length).toBeGreaterThan(0);
+  });
+
+  it("is a no-op with no configured hooks", async () => {
+    dir = mkdtempSync(join(tmpdir(), "sess-end-"));
+    const h = new HookEngine({}, dir);
+    const r = await h.runSessionEnd({});
+    expect(r.warnings).toEqual([]);
+  });
+});

@@ -329,12 +329,56 @@ export const NOT_STARTED_RESULT =
  * Normalises the duplicated tool_call/tool_use records into one `tool_use`
  * per id, each answered by one `tool_result`, with strictly alternating roles.
  */
+/**
+ * Apply `context_edit` events to a transcript copy for model-facing rendering.
+ * Last edit per target wins. Message events: a string replacement rewrites the
+ * content into a single text block; `null` hides the message. Tool results
+ * cannot vanish (every tool_use needs a paired result), so `null` redacts the
+ * content into a placeholder and a string substitutes it. Edit events
+ * themselves never render. The input array is not mutated.
+ */
+export function projectContextEdits(transcript: Event[]): Event[] {
+  const edits = new Map<string, string | null>();
+  let hasEdits = false;
+  for (const e of transcript) {
+    if (e.type === "context_edit") {
+      edits.set(e.target, e.replacement);
+      hasEdits = true;
+    }
+  }
+  if (!hasEdits) return transcript;
+  const out: Event[] = [];
+  for (const e of transcript) {
+    if (e.type === "message" && edits.has(e.id)) {
+      const replacement = edits.get(e.id)!;
+      if (replacement === null) continue;
+      out.push({
+        ...e,
+        content: [{ type: "text", text: replacement }],
+        images: undefined,
+      });
+      continue;
+    }
+    if (e.type === "tool_result" && edits.has(e.toolCallId)) {
+      const replacement = edits.get(e.toolCallId)!;
+      out.push({
+        ...e,
+        content: replacement ?? "[content redacted from model context]",
+      });
+      continue;
+    }
+    out.push(e);
+  }
+  return out;
+}
+
 export function compactTranscriptToProviderMessages(
   transcript: Event[],
   fallbackUserText: string,
   images?: ImageAttachment[],
   imagesForMessageId?: string,
 ): ProviderMessage[] {
+  transcript = projectContextEdits(transcript);
   const callsInMessages = new Set<string>();
   const resultEvents = new Set<string>();
   // Calls that reached execution (a `tool_started` marker was persisted). An

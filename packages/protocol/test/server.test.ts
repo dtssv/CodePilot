@@ -1208,6 +1208,23 @@ describe("server / protocol handlers", () => {
     await expect(client.request("session/rewindTargets", { sessionId: "nope" })).rejects.toBeInstanceOf(RpcError);
   });
 
+  it("session/editContext rejects an unknown session and an unknown target", async () => {
+    registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: process.cwd(),
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    await expect(
+      client.request("session/editContext", { sessionId: "nope", target: "m1", replacement: null }),
+    ).rejects.toBeInstanceOf(RpcError);
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    await expect(
+      client.request("session/editContext", { sessionId, target: "m1", replacement: null }),
+    ).rejects.toBeInstanceOf(RpcError);
+  });
+
   it("session/compact rejects an unknown session", async () => {
     registerServer(server, { defaultCwd: process.cwd(), defaultPermissionMode: "ask" });
     await client.request("initialize", {

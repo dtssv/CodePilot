@@ -19,6 +19,7 @@ import type {
   ToolUseBlock,
 } from "../../types.js";
 import { redactSecrets } from "../../permissions/redact.js";
+import { summarizeToolActivityForReview } from "../../permissions/permissionClassifier.js";
 import {
   DoomLoopDetector,
   type DedupCache,
@@ -34,6 +35,7 @@ import {
   buildProviderToolDefs,
   decideLazyMcp,
   rememberAdvertisedToolNames,
+  selectToolsForTurn,
   streamOnce,
 } from "../agent-messages.js";
 import { resolveDeferredWire } from "../../tools/wirePolicy.js";
@@ -46,14 +48,12 @@ import {
   estimateEventTokens,
   extractPlan,
   midRunCompactPressure,
-  resolveCompactionPolicy,
-  asSendHardBudget,
   measureToolInputChars,
   truncateToolCallInput,
   TOOL_INPUT_SPILL_CHARS,
 } from "../../compaction/compaction.js";
 import { classifyProviderFailure, isTransientError } from "../transientError.js";
-import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "../../compaction/tokens.js";
+import { estimateTokens } from "../../compaction/tokens.js";
 import { DEFAULT_FETCH_MAX_RETRIES } from "../../providers/retry.js";
 import {
   JOB_DISPLAY_TOOLS,
@@ -68,15 +68,6 @@ import {
 } from "../toolScheduler.js";
 import { enforceToolResultBudget } from "../agent-toolBudget.js";
 import {
-  DEFAULT_CONVERGENCE_CAP,
-  CONVERGENCE_HARD_SLACK,
-  DEFAULT_REMAINING_NUDGE_AT,
-  NO_PROGRESS_SOFT_TURNS,
-  NO_PROGRESS_STRONG_TURNS,
-  NO_PROGRESS_LOCK_TURNS,
-  NO_EXPLORATION_SOFT_TURNS,
-  NO_EXPLORATION_STRONG_TURNS,
-  NO_EXPLORATION_LOCK_TURNS,
   shouldEmitConsecutiveFailureNotice,
   evaluateStallLadder,
   DURABLE_PROGRESS_TOOLS,
@@ -115,6 +106,12 @@ import {
   isWaitingForUser,
 } from "../agent-plan.js";
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "../agent-types.js";
+import { resolveRunConfig } from "./runConfig.js";
+import {
+  executeTurnTools,
+  type TurnProgressState,
+} from "./executeTurnTools.js";
+import { SealLadder } from "./sealLadder.js";
 
 /** Maximum time a user stop waits for tools that were already running. */
 const STOP_TOOL_DRAIN_MS = 1_000;
@@ -143,38 +140,31 @@ export async function runAgent(
  // `history` and `produced`, so the model would see the user's prompt again
  // after each tool result and re-run it (e.g. asking the same question twice).
   let input: AgentRunInput = { ...rawInput, history: rawInput.history.slice() };
-  // Unset / 0 → unlimited. Abnormal loops are handled by DoomLoopDetector +
-  // cancel, not by a small turn ceiling.
-  const configuredMax = deps.maxTurns ?? deps.config.maxTurns;
-  const maxTurns =
-    configuredMax === undefined || configuredMax === 0 ? Number.POSITIVE_INFINITY : configuredMax;
-  // Soft convergence ceiling (opt-in). Default DEFAULT_CONVERGENCE_CAP is 0
-  // (off) — peers leave the loop unbounded. Set convergence.cap to wind down
-  // and disable tools on the final turn. Precedence: deps → convergence.cap →
-  // convergenceCap → DEFAULT_CONVERGENCE_CAP.
-  const cv = deps.config.convergence;
-  // Resolve unset → DEFAULT (0 = off). Explicit 0 and DEFAULT both mean
-  // unlimited — never leave a numeric 0 in `windDownAt` (that would lock
-  // tools on turn 0).
-  const resolvedConvergenceCap =
-    deps.convergenceCap ?? cv?.cap ?? deps.config.convergenceCap ?? DEFAULT_CONVERGENCE_CAP;
-  const convergenceCap =
-    resolvedConvergenceCap === 0 ? Number.POSITIVE_INFINITY : resolvedConvergenceCap;
-  // The turn at which wind-down (honest handoff + toolChoice:"none") begins.
-  // Whichever ceiling is lower governs; both can be unlimited.
-  const windDownAt = Math.min(maxTurns, convergenceCap);
-  // Resolved convergence / no-progress thresholds (config overlaid on the
-  // built-in constants).
-  const hardSlack = cv?.hardSlack ?? CONVERGENCE_HARD_SLACK;
-  const noProgressSoft = cv?.noProgressSoft ?? NO_PROGRESS_SOFT_TURNS;
-  const noProgressStrong = cv?.noProgressStrong ?? NO_PROGRESS_STRONG_TURNS;
-  // 0 = off (peer default): soft/strong nudges only until explicitly enabled.
-  const noProgressLock = cv?.noProgressLock ?? NO_PROGRESS_LOCK_TURNS;
-  const noExplorationSoft = cv?.noExplorationSoft ?? NO_EXPLORATION_SOFT_TURNS;
-  const noExplorationStrong = cv?.noExplorationStrong ?? NO_EXPLORATION_STRONG_TURNS;
-  const noExplorationLock = cv?.noExplorationLock ?? NO_EXPLORATION_LOCK_TURNS;
-  const remainingNudgeAt = cv?.remainingNudgeAt ?? DEFAULT_REMAINING_NUDGE_AT;
-  const agentMode: AgentMode = deps.agentMode ?? "agent";
+  const {
+    maxTurns,
+    configuredMax,
+    convergenceCap,
+    contextWindow,
+    windDownAt,
+    hardSlack,
+    noProgressSoft,
+    noProgressStrong,
+    noProgressLock,
+    noExplorationSoft,
+    noExplorationStrong,
+    noExplorationLock,
+    remainingNudgeAt,
+    agentMode,
+    turnRetries,
+    hardBudget,
+    autoTrigger,
+    policy,
+    contextBudget,
+    maxUnfoldedToolResults,
+    stableSizeFold,
+    foldStubMemo,
+    planStallTurns: PLAN_STALL_TURNS,
+  } = resolveRunConfig(deps);
   const produced: Event[] = [];
   const doomLoop = new DoomLoopDetector(deps.dedupCache, deps.config.doomLoop);
  // Plan-progress tracking: if the model keeps calling tools but the plan
@@ -182,42 +172,23 @@ export async function runAgent(
  // After PLAN_STALL_TURNS turns of no progress we surface a stall notice via
  // the live runtime_context (NOT as a fake user message — that pollutes the
  // persisted transcript and misleads anyone replaying the session).
-  let planProgressSig = "";
-  let turnsSincePlanProgress = 0;
- // Progress-gated stall counter: turns in a row with no DURABLE progress
- // (write/edit, a task conclusion, memory_write, or a plan advance). Unlike
- // turnsSincePlanProgress this works with no plan and in any mode — it is the
- // backstop for a model that keeps reading / re-running variant bash without
- // changing state. Reset on durable progress; drives the NO_PROGRESS_* ladder.
-  let turnsSinceNoProgress = 0;
- // Exploration-progress stall counter: the read-only analogue of
- // turnsSinceNoProgress. A pure investigation makes no durable writes, so
- // exploringForward holds off the write-ladder nudges; this wider track still
- // climbs (synthesis soft/strong) and may lock only when noExplorationLock > 0.
- let turnsSinceNoExploration = 0;
- // Consecutive-failure counter: turns whose executed (non-aborted) tool calls
- // ALL errored, with none succeeding. Orthogonal to the progress ladders — a
- // run can be "failing" (every attempt errors) in ways those do not single
- // out — so it drives its own notice telling the model to change approach or
- // report a blocker rather than retry the same failing operation. A turn with
- // any successful tool call resets it; a turn with no tool calls is neutral.
- let consecutiveFailureTurns = 0;
- // Signatures of non-dedupable read commands (bash/lsp_navigate) already run —
- // a repeat with the same args is not new evidence even if its output differs
- // slightly. Dedupable reads (read_file/grep/glob/ls) are judged instead by the
- // dedup-cache replay prefix the tool layer already stamps on a repeat.
-  const seenReadCommandSigs = new Set<string>();
- // The previous turn's assistant "intent" text, for the reworded-spin guard:
- // reading a new file but restating the same next-step plan verbatim is not
- // real progress, so a high-similarity intent vetoes an exploration reset.
- let priorIntentText = "";
- // Plan mode exists to produce a plan, not to execute — so nudge it toward
- // synthesis sooner (3 stalled turns) than a full agent run (4). Chat mode
- // has no plan to stall on.
-  const PLAN_STALL_TURNS = agentMode === "plan" ? 3 : 4;
- // Whether this turn's live context should carry the stall notice. Set when
- // the stall threshold is crossed; cleared once the plan advances again.
-  let planStalled = false;
+  const progress: TurnProgressState = {
+    planProgressSig: "",
+    turnsSincePlanProgress: 0,
+    planStalled: false,
+    turnsSinceNoProgress: 0,
+    turnsSinceNoExploration: 0,
+    consecutiveFailureTurns: 0,
+    seenReadCommandSigs: new Set<string>(),
+    priorIntentText: "",
+    madeDurableProgress: false,
+    madeExplorationProgress: false,
+    turnToolSuccesses: 0,
+    turnToolFailures: 0,
+  };
+ // Fingerprint of the last tool-availability notice sent in the live context,
+ // so the notice appears when the set changes instead of repeating every turn.
+  let toolAvailabilityNoticeSig = "";
   const emit = async (e: Event): Promise<void> => {
  // Stamp a wall-clock timestamp on content-bearing events (if not already
  // set) so UIs can show the real time of each message / tool call / result
@@ -236,42 +207,34 @@ export async function runAgent(
   const emitAux = async (e: Event): Promise<void> => {
     if (deps.onEvent) await deps.onEvent(e);
   };
-  const turnRetries = deps.config.turnRetries ?? 2;
-  const modelWindow = lookupContextWindow(deps.config.model, undefined, capabilitiesForModel(deps.config, deps.config.model));
-  const contextWindow = deps.config.contextWindow ?? modelWindow.contextWindow;
-  const systemReserve = estimateTokens(deps.systemPrompt?.staticPrefix ?? "") +
-    estimateTokens(deps.systemPrompt?.stableContext ?? deps.systemPrompt?.dynamicSuffix ?? "") +
-    estimateTokens(deps.systemPrompt?.volatileSuffix ?? "");
-  const outputReserve = Math.max(
-    1_024,
-    deps.config.maxTokens ?? modelWindow.maxOutputTokens ?? 8_192,
-  );
-  // Hard send ceiling: configured window minus system prompt + output headroom.
-  // Bounds a SINGLE request's prompt only — never use this as the history
-  // compaction trigger (provider usage already includes the system prompt).
-  const hardBudget = asSendHardBudget(
-    Math.max(4_000, contextWindow - systemReserve - outputReserve - 1_024),
-  );
-  // Same policy as session `maybeCompact`. `hardTrigger` is branded separately
-  // from `hardBudget` so a send ceiling cannot be min()'d into the compact gate.
-  const policy = resolveCompactionPolicy({
-    window: contextWindow,
-    thresholdFraction: deps.config.compactionThreshold,
-    maxTokens: deps.config.maxTokens,
-    maxOutputTokens: modelWindow.maxOutputTokens,
-  });
-  const autoTrigger = policy.hardTrigger;
-  // Soft escalate (`maxContextTokens`) and count-fold
-  // (`maxToolResultsInContext`) are opt-in: both rewrite mid-history and bust
-  // the prompt-cache prefix. Default rewrites nothing but a hard trim / summary.
-  const softConfigured = deps.config.maxContextTokens;
-  const contextBudget =
-    softConfigured !== undefined && softConfigured > 0
-      ? Math.max(8_000, Math.min(hardBudget, softConfigured))
-      : undefined;
-  const maxUnfoldedToolResults = deps.config.maxToolResultsInContext;
-  const stableSizeFold = false;
-  const foldStubMemo = deps.foldedToolResultStubs;
+ // Evidence for the auto-permission reviewer: the objective plus a rolling
+ // summary of what the run has actually done. Computed lazily — most tool
+ // calls never reach the classifier.
+  const reviewEvidence = (): {
+    goal?: string;
+    recentActivity?: string;
+  } => {
+    let goal = input.userText?.trim();
+    if (!goal) {
+      for (let i = input.history.length - 1; i >= 0; i--) {
+        const e = input.history[i]!;
+        if (e.type !== "message" || e.role !== "user") continue;
+        const text = e.content
+          .flatMap((b) => (b.type === "text" ? [b.text] : []))
+          .join("\n")
+          .trim();
+        if (text) {
+          goal = text;
+          break;
+        }
+      }
+    }
+    const recentActivity = summarizeToolActivityForReview([...input.history, ...produced]);
+    return {
+      ...(goal ? { goal } : {}),
+      ...(recentActivity ? { recentActivity } : {}),
+    };
+  };
   /** Last provider-reported input size, used for next-turn pressure checks. */
   let lastInputTokens = Math.max(0, deps.lastProviderInputTokens ?? 0);
 
@@ -327,28 +290,11 @@ export async function runAgent(
    * budget hit becomes "finish writing your conclusion" instead of an error. */
   let subagentSynthesisBonus = false;
   let reachedTurnBudget = false;
-  // Backoff owed by a transient failure that retryGate sealed (a tool had
-  // already started, so the attempt loop could not sleep-and-regenerate). The
-  // next request waits until this deadline; draining the started tools counts
-  // toward it. `consecutiveSeals` bounds back-to-back seals so a gateway that
-  // keeps dropping right after a tool starts cannot loop until maxTurns.
-  let sealBackoffUntil = 0;
-  let consecutiveSeals = 0;
-  // A seal triggered by a size rejection (payload too large / context
-  // overflow) owes the NEXT request a smaller send view: the sealed tool
-  // results only grow the transcript, so re-sending at the size that was just
-  // rejected would fail again. The ladder step the failed attempt earned is
-  // carried here and spent when the follow-up request's send view is built.
-  // Progression is run-scoped so repeated size rejections keep shrinking
-  // instead of restarting the ladder every turn.
-  let sealShrinkStep: { kind: "payload" | "overflow"; step: number } | null = null;
-  let sealShrinkCount = 0;
+  // Backoff and size-shrink state for failed attempts sealed after a tool started.
+  const sealLadder = new SealLadder();
   for (let turn = 0; ; turn++) {
-    if (sealBackoffUntil > 0) {
-      const waitMs = sealBackoffUntil - Date.now();
-      sealBackoffUntil = 0;
-      if (waitMs > 0) await sleepUnlessAborted(waitMs, deps.signal);
-    }
+    const sealBackoffWaitMs = sealLadder.takeBackoffWaitMs();
+    if (sealBackoffWaitMs > 0) await sleepUnlessAborted(sealBackoffWaitMs, deps.signal);
     if (deps.signal?.aborted) {
       break;
     }
@@ -374,20 +320,20 @@ export async function runAgent(
 
  // Snapshot the plan-progress signature at the start of the turn so we
  // can tell whether this turn's tool calls advanced the plan.
-    const planSigBefore = planProgressSig;
+    const planSigBefore = progress.planProgressSig;
  // Whether this turn changed durable state (a successful write/edit/task/
  // memory_write, or a plan advance). Set while processing tool results below;
  // drives the progress-gated stall counter at the end of the turn.
-    let madeDurableProgress = false;
+    progress.madeDurableProgress = false;
  // Whether this turn surfaced NEW read-only evidence (a first read / fresh
  // grep / not-before-run command). Resets the exploration-stall track so a
  // debug session that never writes is not throttled while it is still learning.
-    let madeExplorationProgress = false;
+    progress.madeExplorationProgress = false;
  // Per-turn tool outcome tally for the consecutive-failure track. A permission
  // abort (deny & stop) is the user's call, not a model-fixable failure, so it
  // counts as neither success nor failure here.
-    let turnToolSuccesses = 0;
-    let turnToolFailures = 0;
+    progress.turnToolSuccesses = 0;
+    progress.turnToolFailures = 0;
 
  // Drain queued steering. Genuine user input enters the transcript as a
  // user message (so the model acts on it immediately and it persists on
@@ -415,9 +361,9 @@ export async function runAgent(
  // Plan-stall notice: flag in <runtime_context> when several tool turns pass
  // without a plan step advancing, then reset the counter. Never persisted as a
  // message so it can't be mistaken for user input.
-    if (planProgressSig !== "" && turnsSincePlanProgress >= PLAN_STALL_TURNS) {
-      turnsSincePlanProgress = 0;
-      planStalled = true;
+    if (progress.planProgressSig !== "" && progress.turnsSincePlanProgress >= PLAN_STALL_TURNS) {
+      progress.turnsSincePlanProgress = 0;
+      progress.planStalled = true;
     }
 
     // Turn-budget wind-down: as the run approaches `windDownAt` (lower of
@@ -459,7 +405,7 @@ export async function runAgent(
     // model stops; DoomLoop still catches exact-signature spins. Durable
     // progress resets the streak. Notice text is tier-stable (no stall count)
     // so same-tier turns share a cacheable tail.
-    const progressTier = evaluateStallLadder(turnsSinceNoProgress, {
+    const progressTier = evaluateStallLadder(progress.turnsSinceNoProgress, {
       soft: noProgressSoft,
       strong: noProgressStrong,
       lock: noProgressLock,
@@ -492,7 +438,7 @@ export async function runAgent(
     // synthesis; lock is opt-in (`noExplorationLock > 0`) so a long debug
     // session is not force-stopped. Only fires when the write ladder has not
     // already locked.
-    const explorationTier = evaluateStallLadder(turnsSinceNoExploration, {
+    const explorationTier = evaluateStallLadder(progress.turnsSinceNoExploration, {
       soft: noExplorationSoft,
       strong: noExplorationStrong,
       lock: noExplorationLock,
@@ -528,7 +474,7 @@ export async function runAgent(
     // anyway, to avoid piling a second directive on the same turn.
     if (
       !lockToolsThisTurn &&
-      shouldEmitConsecutiveFailureNotice(consecutiveFailureTurns)
+      shouldEmitConsecutiveFailureNotice(progress.consecutiveFailureTurns)
     ) {
       systemSteerNotices.push(
         deps.isSubagent
@@ -552,7 +498,7 @@ export async function runAgent(
       turn,
       windDownAt: Number.isFinite(windDownAt) ? windDownAt : null,
       maxTurns: Number.isFinite(maxTurns) ? maxTurns : null,
-      stalledTurns: turnsSinceNoProgress,
+      stalledTurns: progress.turnsSinceNoProgress,
       ...(budgetWarning ? { warning: true } : {}),
     });
 
@@ -735,13 +681,55 @@ export async function runAgent(
       previouslyAdvertised: deps.advertisedToolNames,
       deferredWire: resolveDeferredWire(deps.config),
     });
+    // The wire set is session-monotonic for cache continuity, so a schema can
+    // stay visible after a mode switch made it uncallable. Tell the model
+    // which visible tools are not callable right now (and which just became
+    // callable) through the volatile live context — once per change, not on
+    // every turn, and never in the persisted transcript.
+    const callableNow = new Set(
+      selectToolsForTurn(deps.tools, agentMode, {
+        lazyMcp,
+        lazyPlugin,
+        model: deps.config.model,
+        toolExposure: deps.config.toolExposure,
+        editTool: deps.config.editTool,
+        deferredWire: resolveDeferredWire(deps.config),
+      }).map((t) => t.name),
+    );
+    const wireNames = providerTools.map((t) => t.name);
+    const visibleButUncallable = wireNames.filter((n) => !callableNow.has(n)).sort();
+    const newlyCallable = [...callableNow]
+      .filter((n) => !deps.advertisedToolNames?.has(n))
+      .sort();
+    const toolNotices: string[] = [];
+    if (visibleButUncallable.length > 0) {
+      toolNotices.push(
+        `These tools have a visible schema but are NOT callable in the current ` +
+        `${agentMode} mode — a call is refused without effect: ${visibleButUncallable.join(", ")}.`,
+      );
+    }
+    // "Newly available" is event-like: show it once, on the turn the set grew.
+    // The uncallable list above is state-like and rides every turn it holds.
+    const newlySig = newlyCallable.join(",");
+    if (
+      newlyCallable.length > 0 &&
+      deps.advertisedToolNames &&
+      deps.advertisedToolNames.size > 0 &&
+      newlySig !== toolAvailabilityNoticeSig
+    ) {
+      toolNotices.push(
+        `Newly available since the previous turn: ${newlyCallable.join(", ")}.`,
+      );
+    }
+    toolAvailabilityNoticeSig = newlySig;
+    const freshNotices = toolNotices;
     if (deps.advertisedToolNames) {
       rememberAdvertisedToolNames(
         deps.advertisedToolNames,
-        providerTools.map((t) => t.name),
+        wireNames,
       );
     }
-    const liveContext = buildLiveContext([...input.history, ...produced], produced, { planStalled, systemNotices: systemSteerNotices, relevantMemories: deps.relevantMemories });
+    const liveContext = buildLiveContext([...input.history, ...produced], produced, { planStalled: progress.planStalled, systemNotices: [...systemSteerNotices, ...freshNotices], relevantMemories: deps.relevantMemories });
 
  // Consistency assertion: verify the non-folded provider message tail matches
  // the persisted event log. Triggers: `consistencyCheck` config (warn/throw)
@@ -829,7 +817,7 @@ export async function runAgent(
         mayEarlyStart: (tc) => !hasUnparsedInput(tc),
         isNonExecutable: (tc) => hasUnparsedInput(tc),
         maxConcurrency: deps.config.maxToolConcurrency,
-        run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop, attemptScheduler.signal),
+        run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop, attemptScheduler.signal, reviewEvidence),
         onSettled: (tc) => {
           settledIds.add(tc.id);
           // Notify UI of remaining in-flight tools while keeping batch-level
@@ -1721,279 +1709,21 @@ export async function runAgent(
     resumedText = "";
     sawToolCalls = true;
 
-    // Drain the stream-overlapping scheduler. Early-started reads (and a first
-    // exclusive when args were complete) are awaited; remaining exclusives and
-    // incomplete-arg calls run now under the barrier / truncation stubs.
-    await deps.onClaimProgress?.({ phase: "tools" });
-    await emitAux({ type: "activity", phase: "tools", since: Date.now(), tools: toolCalls.map((tc) => tc.name) });
-    const stubForUnparsed = (tc: ToolUseBlock): ToolExecResult => ({
-      content: truncated ? TRUNCATED_CALL : MALFORMED_CALL,
-      isError: true,
+    const { abortedByPermission } = await executeTurnTools({
+      deps,
+      emit,
+      emitAux,
+      doomLoop,
+      reviewEvidence,
+      agentMode,
+      toolScheduler,
+      toolCalls,
+      truncated,
+      assistantText,
+      planSigBefore,
+      progress,
     });
-    const scheduler =
-      toolScheduler ??
-      new ToolScheduler({
-        isParallelSafe: parallelSafeFromTools((name) => deps.tools.get(name)),
-        mayEarlyStart: (tc) => !hasUnparsedInput(tc),
-        isNonExecutable: (tc) => hasUnparsedInput(tc),
-        maxConcurrency: deps.config.maxToolConcurrency,
-        run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop),
-      });
-    const runCall = (tc: ToolUseBlock): Promise<ToolExecResult> =>
-      hasUnparsedInput(tc)
-        ? Promise.resolve(stubForUnparsed(tc))
-        : runOneTool(tc, deps, emit, agentMode, doomLoop, scheduler.signal);
-    // Per-call lifecycle at the moment the batch is sealed (before discard()).
-    const atSeal = scheduler.snapshot();
-    if (truncated) {
-      // Output hit the token ceiling: nothing further starts. Pending calls get
-      // TRUNCATED_CALL; running ones are aborted and reported as outcome
-      // UNKNOWN; settled ones keep their REAL result (sealTruncatedResult) —
-      // early-started calls may already have had side effects.
-      scheduler.discard(TRUNCATED_CALL);
-    } else {
-      // Never execute calls whose JSON arguments failed to parse (they never
-      // early-start, so they are still pending here).
-      scheduler.stubMatching(hasUnparsedInput, {
-        content: MALFORMED_CALL,
-        isError: true,
-      });
-    }
-    const steerAtBoundary = deps.config.steerLandsAtToolBoundary === true;
-    const drained = await scheduler.awaitAll({
-      run: runCall,
-      ...(steerAtBoundary
-        ? {
-            shouldPause: () =>
-              deps.peekSteering?.() === true && scheduler.pending === 0,
-          }
-        : {}),
-    });
-    const toolResults = truncated
-      ? drained.map((res, i) => sealTruncatedResult(res, atSeal[i]))
-      : drained;
-    const planOnlyTurn = toolCalls.every((tc) => {
-      if (tc.name !== "plan") return false;
-      const action = (tc.input as { action?: string } | undefined)?.action;
-      return action === "update" || action === undefined;
-    });
-    // "Deny & stop": a permission handler aborted the turn. The denied results
-    // are still recorded below so the transcript shows what was refused, then
-    // the loop ends cleanly (no further model turns, no fake user message).
-    const abortedByPermission = toolResults.some((r) => r.aborted);
 
-    // Phase 1: redact + fold-safety artifact, collect inline bodies.
-    const prepared: {
-      tc: ToolUseBlock;
-      r: ToolExecResult;
-      content: string;
-      artifactRef?: string;
-    }[] = [];
-    for (let i = 0; i < toolCalls.length; i++) {
-      const tc = toolCalls[i]!;
-      const r = toolResults[i]!;
-      if (!r.isError) {
-        const perm = deps.tools.get(tc.name)?.permission;
-        if (perm === "write" || DURABLE_PROGRESS_TOOLS.has(tc.name)) {
-          madeDurableProgress = true;
-        }
-      }
-      if (isNewReadEvidence(tc.name, r, seenReadCommandSigs, tc.input)) {
-        madeExplorationProgress = true;
-      }
-      if (!r.aborted) {
-        if (r.isError) turnToolFailures++;
-        else turnToolSuccesses++;
-      }
-      let safeContent = redactSecrets(r.content, deps.redactPatterns);
-      if (planOnlyTurn && !r.isError) safeContent += PLAN_ONLY_TURN;
-      let artifactRef = r.artifactRef;
-      if (
-        !artifactRef &&
-        !r.isError &&
-        safeContent.length > 400 &&
-        !safeContent.startsWith("[dedup:")
-      ) {
-        try {
-          artifactRef = await deps.artifacts.write(safeContent, `tool_result:${tc.name}`);
-        } catch {
-          /* best-effort */
-        }
-      }
-      prepared.push({ tc, r, content: safeContent, artifactRef });
-    }
-
-    // Phase 2: cap the sum of inline tool_results for this turn.
-    const budgeted = await enforceToolResultBudget(
-      prepared.map((p) => ({
-        content: p.content,
-        artifactRef: p.artifactRef,
-        name: p.tc.name,
-      })),
-      (text, hint) => deps.artifacts.write(text, hint),
-    );
-
-    // Phase 3: emit in call order.
-    for (let i = 0; i < prepared.length; i++) {
-      const p = prepared[i]!;
-      const b = budgeted[i]!;
-      await emit({
-        type: "tool_result",
-        toolCallId: p.tc.id,
-        name: p.tc.name,
-        content: b.content,
-        isError: p.r.isError,
-        artifactRef: b.artifactRef,
-        images: p.r.images,
-      });
-    }
-
- // Plan updates are picked up here: if any tool returned a plan block
- // (`plan` action=update), surface it as a `plan` event. The
- // exit_plan_mode signal (`plan` action=done) becomes a
- // `mode_request` event that the session turns into a mode switch.
-    for (let i = 0; i < toolCalls.length; i++) {
-      const r = toolResults[i]!;
-      if (r.blocks) {
-        for (const b of r.blocks) {
-          if (b.type === "text") {
-            try {
-              const parsed = JSON.parse(b.text) as {
-                type: string;
-                steps?: unknown;
-                approved?: boolean;
-                mode?: AgentMode;
-                reason?: string;
-                rememberAuto?: boolean;
-                objective?: string;
-                maxRounds?: number;
-                status?: string;
-              };
-              if (parsed.type === "plan" && Array.isArray(parsed.steps)) {
-                const steps = parsed.steps as { id: string; status?: string }[];
-                await emit({
-                  type: "plan",
-                  steps: parsed.steps as never,
-                });
- // Update progress tracking. The signature counts completed
- // and in_progress steps; if it changed, the plan advanced.
-                const done = steps.filter((s) => s.status === "completed" || s.status === "in_progress").length;
-                const sig = `${steps.length}:${done}`;
-                if (sig !== planProgressSig) {
-                  planProgressSig = sig;
-                  turnsSincePlanProgress = 0;
- // The plan moved — clear any pending stall notice so the
- // next turn's context doesn't keep nagging.
-                  planStalled = false;
- // A plan advance is durable progress for the no-progress ladder.
-                  madeDurableProgress = true;
-                }
-              } else if (parsed.type === "exit_plan_mode" && parsed.approved === true) {
-                // Only leave plan mode when we are actually in it. Models often
-                // misuse `plan` action=done as "task finished" while already in
-                // agent mode — that must not emit a spurious mode switch.
-                if (agentMode === "plan") {
-                  await emit({
-                    type: "mode_request",
-                    mode: "agent",
-                    reason: "plan approved via plan tool",
-                  });
-                }
-              } else if (
-                parsed.type === "mode_request" &&
-                (parsed.mode === "chat" || parsed.mode === "plan" || parsed.mode === "agent")
-              ) {
-                // suggest_mode accepted → switch via mode_request. Skip no-ops
-                // so the UI does not flash "asked for agent" while already there.
-                if (parsed.mode !== agentMode) {
-                  await emit({
-                    type: "mode_request",
-                    mode: parsed.mode,
-                    reason: parsed.reason ?? "suggested by the model",
-                    ...(parsed.rememberAuto ? { rememberAuto: true } : {}),
-                  });
-                }
-              } else if (
-                parsed.type === "goal_request" &&
-                typeof parsed.objective === "string" &&
-                parsed.objective.length > 0
-              ) {
-                // goal action=start: escalate to a long-horizon loop.
-                await emit({
-                  type: "goal_request",
-                  objective: parsed.objective,
-                  ...(typeof parsed.maxRounds === "number" ? { maxRounds: parsed.maxRounds } : {}),
-                  ...(parsed.reason ? { reason: parsed.reason } : {}),
-                });
-              } else if (
-                parsed.type === "goal_status" &&
-                (parsed.status === "completed" || parsed.status === "blocked")
-              ) {
-                // goal action=status: terminal state via the structured tool.
-                // Surface as a goal_status event ahead of text markers.
-                await emit({
-                  type: "goal_status",
-                  status: parsed.status,
-                  ...(parsed.reason ? { reason: parsed.reason } : {}),
-                });
-              }
-            } catch {
- /* not JSON; ignore */
-            }
-          }
-        }
-      }
-    }
-
- // Plan-stall accounting: if this turn ran tools but the plan signature
- // didn't change, the work didn't move the plan forward.
-    if (toolCalls.length > 0 && planProgressSig === planSigBefore && planProgressSig !== "") {
-      turnsSincePlanProgress++;
-    }
- // Reworded-spin guard shared by both ladders: reading a fresh file while
- // restating the previous turn's plan near-verbatim ("next I'll check X") is
- // not real progress, so a high-similarity intent cancels the exploration
- // reset. Computed once per turn.
-    const turnIntent = assistantText.join("").trim();
-    const rewordedSpin =
-      turnIntent !== "" &&
-      priorIntentText !== "" &&
-      questionSimilarity(turnIntent, priorIntentText) >= QUESTION_SIMILARITY_THRESHOLD;
- // Genuine exploration progress = new read-only evidence that is not reworded
- // spinning. Holds off the write-ladder soft/strong nudges while a debug
- // session keeps turning up facts. Exploration soft/strong still escalate
- // (synthesis urge); lock tiers stay opt-in.
-    const exploringForward = madeExplorationProgress && !rewordedSpin;
- // Progress-gated stall accounting: a turn that made durable progress (or is
- // exploring forward) resets the streak; a turn that ran tools without either
- // extends it. A turn with no tool calls at all is not counted (the model is
- // answering).
-    if (madeDurableProgress || exploringForward) {
-      turnsSinceNoProgress = 0;
-    } else if (toolCalls.length > 0) {
-      turnsSinceNoProgress++;
-    }
- // Exploration-stall accounting: only a durable write fully resets this wider
- // track. Exploring forward does NOT reset it — it only avoids the write
- // ladder nudges — so a long read-only session still gets synthesis nudges
- // (and an opt-in lock if configured).
-    if (madeDurableProgress) {
-      turnsSinceNoExploration = 0;
-    } else if (toolCalls.length > 0) {
-      turnsSinceNoExploration++;
-    }
-    if (turnIntent !== "") priorIntentText = turnIntent;
- // Consecutive-failure accounting. A turn that ran tools and had at least one
- // succeed resets the streak; a turn whose every executed (non-aborted) call
- // errored extends it. A turn that ran no tools is neutral (the model is
- // thinking/answering, not failing). This is independent of the progress
- // ladders: those ask "did state change / did we learn something"; this asks
- // "are the attempts even landing".
-    if (turnToolSuccesses > 0) {
-      consecutiveFailureTurns = 0;
-    } else if (turnToolFailures > 0) {
-      consecutiveFailureTurns++;
-    }
     // "Deny & stop" ends the prompt cleanly after this turn's results are
     // recorded — like a user Stop, but the session is not cleared.
     if (abortedByPermission) break;

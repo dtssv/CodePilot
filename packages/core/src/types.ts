@@ -190,6 +190,15 @@ type EventBody =
   * this event is hidden from both the model view and the displayed history
   * (liveTranscript / visibleHistory). Append-only — nothing is deleted. */
   | { type: "rewind"; toMessageId: string }
+ /**
+  * Projection-time edit of an earlier event: `target` names a message id or
+  * toolCallId. `replacement` substitutes the rendered text; `null` hides the
+  * event from the model view. Append-only — the original event stays in the
+  * log, edits apply only when building model-facing messages (never the UI
+  * transcript or persistence). Because this rewrites mid-history content it
+  * busts the cached prompt prefix, same as rewind/prune — user-initiated.
+  */
+  | { type: "context_edit"; target: string; replacement: string | null; reason?: string }
   | {
       type: "message_delta";
       messageId: string;
@@ -813,6 +822,10 @@ export interface HookEntryConfig {
 export interface HooksConfig {
  /** Fires when a session begins or resumes. Matcher: source (startup|resume|clear|compact|fork). */
   SessionStart?: HookEntryConfig[];
+ /** Fires once when the session is disposed, before built-ins are torn down.
+  * Observational (cannot block); a hook failure never interrupts disposal.
+  * Matcher: "*". */
+  SessionEnd?: HookEntryConfig[];
   /**
    * Fires once after session built-ins are wired, before SessionStart.
    * Matcher: "*".

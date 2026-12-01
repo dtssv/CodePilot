@@ -215,6 +215,7 @@ import {
   type HistoryHost,
   openWorkspaceTracker,
   persistUndoBoundary,
+  editContext as editContextImpl,
   rewindConversation as rewindConversationImpl,
   rewindTargets as rewindTargetsImpl,
   sessionListSnapshots,
@@ -886,6 +887,14 @@ export class Session {
 
   rewindTargets(): Array<{ messageId: string; text: string; ts?: number }> {
     return rewindTargetsImpl(this as unknown as HistoryHost);
+  }
+
+  async editContext(
+    target: string,
+    replacement: string | null,
+    opts: { reason?: string } = {},
+  ): Promise<{ target: string; kind: "message" | "tool_result" }> {
+    return editContextImpl(this as unknown as HistoryHost, target, replacement, opts);
   }
 
   async rewindConversation(

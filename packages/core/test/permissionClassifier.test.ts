@@ -126,3 +126,94 @@ describe("PermissionEngine classifier denial tracking", () => {
     expect(e.classifierShouldDefer()).toBe(true);
   });
 });
+
+describe("buildClassificationInput evidence", () => {
+  it("carries goal and recentActivity, bounded", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const c = createPromptPermissionClassifier(async (_policy, payload) => {
+      seen.push(payload);
+      return '{"decision":"allow"}';
+    });
+    const input = buildClassificationInput(
+      makeTool("bash", "execute"),
+      "npm test",
+      "/repo",
+      undefined,
+      { goal: "fix the flaky test", recentActivity: "read_file(src/a.ts) → ok" },
+    );
+    await c.classify(input);
+    expect(seen[0]).toMatchObject({
+      goal: "fix the flaky test",
+      recentActivity: "read_file(src/a.ts) → ok",
+    });
+  });
+
+  it("omits evidence fields when absent", () => {
+    const input = buildClassificationInput(makeTool("bash", "execute"), "ls", "/repo");
+    expect(input).not.toHaveProperty("goal");
+    expect(input).not.toHaveProperty("recentActivity");
+  });
+
+  it("bounds oversized evidence", () => {
+    const input = buildClassificationInput(
+      makeTool("bash", "execute"),
+      "ls",
+      "/repo",
+      undefined,
+      { goal: "x".repeat(5_000), recentActivity: "y".repeat(5_000) },
+    );
+    expect(input.goal!.length).toBeLessThanOrEqual(1_000);
+    expect(input.recentActivity!.length).toBeLessThanOrEqual(2_000);
+  });
+});
+
+describe("summarizeToolActivityForReview", () => {
+  it("renders paired interactions oldest-first, newest last", async () => {
+    const { summarizeToolActivityForReview } = await import(
+      "../src/permissions/permissionClassifier.js"
+    );
+    const events = [
+      { type: "tool_call", id: "t1", name: "read_file", input: { path: "src/a.ts" } },
+      { type: "tool_result", toolCallId: "t1", name: "read_file", content: "…" },
+      { type: "tool_call", id: "t2", name: "bash", input: { command: "npm test" } },
+      { type: "tool_result", toolCallId: "t2", name: "bash", content: "fail", isError: true },
+    ] as never[];
+    const summary = summarizeToolActivityForReview(events);
+    expect(summary).toBe("read_file(src/a.ts) → ok\nbash(npm test) → error");
+  });
+
+  it("skips results whose call is outside the window and caps the count", async () => {
+    const { summarizeToolActivityForReview } = await import(
+      "../src/permissions/permissionClassifier.js"
+    );
+    const events = [
+      { type: "tool_result", toolCallId: "ghost", name: "bash", content: "x" },
+    ] as never[];
+    expect(summarizeToolActivityForReview(events)).toBeUndefined();
+
+    const many = [] as never[];
+    for (let i = 0; i < 10; i++) {
+      many.push(
+        { type: "tool_call", id: `t${i}`, name: "bash", input: { command: `c${i}` } } as never,
+        { type: "tool_result", toolCallId: `t${i}`, name: "bash", content: "" } as never,
+      );
+    }
+    const summary = summarizeToolActivityForReview(many, 6)!;
+    expect(summary.split("\n")).toHaveLength(6);
+    expect(summary.split("\n")[5]).toBe("bash(c9) → ok");
+  });
+
+  it("collapses whitespace and truncates long primaries", async () => {
+    const { summarizeToolActivityForReview } = await import(
+      "../src/permissions/permissionClassifier.js"
+    );
+    const long = "x".repeat(200);
+    const events = [
+      { type: "tool_call", id: "t1", name: "bash", input: { command: `a\n\n${long}` } },
+      { type: "tool_result", toolCallId: "t1", name: "bash", content: "" },
+    ] as never[];
+    const line = summarizeToolActivityForReview(events)!;
+    expect(line).not.toContain("\n\n");
+    expect(line.length).toBeLessThan(120);
+  });
+});

@@ -134,6 +134,11 @@ export interface ToolResult {
  /** Required plain-text content (sent back to the model as a tool_result). */
   content: string;
   isError?: boolean;
+ /** Caller-facing structured payload for programmatic consumers (SDK,
+  * nested `tools.call`, team merging). Never serialized into the model
+  * transcript — the model only ever sees `content`. When the tool declares
+  * `outputSchema`, this is validated against it at the execution boundary. */
+  structuredContent?: unknown;
  /** Optional reference to a file on disk holding larger content. */
   artifactRef?: string;
  /** Optional structured blocks for richer UI use; not required. */
@@ -166,6 +171,26 @@ export function effectiveReplayPolicy(
   return tool.replay ?? defaultReplayPolicy(tool.permission);
 }
 
+/** Validate `result.structuredContent` against the tool's `outputSchema`.
+ * Returns the result unchanged when no schema is declared or nothing
+ * structured is carried; a schema violation becomes a tool error. */
+export function validateToolOutput(
+  tool: Pick<ToolDef, "name" | "outputSchema">,
+  result: ToolResult,
+): ToolResult {
+  if (!tool.outputSchema || result.structuredContent === undefined) return result;
+  const check = tool.outputSchema.safeParse(result.structuredContent);
+  if (check.success) return result;
+  const issues = check.error.issues
+    .slice(0, 5)
+    .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
+    .join("\n");
+  return {
+    content: `tool ${tool.name} returned structuredContent violating its outputSchema:\n${issues}`,
+    isError: true,
+  };
+}
+
 export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
   description: string;
@@ -178,6 +203,13 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
    * original problem.
    */
   prepareArguments?(raw: unknown): unknown;
+  /**
+   * Optional schema for `ToolResult.structuredContent`. Opting in is a
+   * contract: a result whose structured payload fails validation is
+   * surfaced as a tool error, so a malformed channel is caught in tests
+   * instead of silently reaching programmatic callers.
+   */
+  outputSchema?: z.ZodTypeAny;
   execute(input: z.infer<S>, ctx: ToolContext): Promise<ToolResult>;
   /**
    * When set, overrides the permission-level parallel rule for this call.

@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { ToolContext } from "../tools/types.js";
+import { validateToolOutput, type ToolContext } from "../tools/types.js";
 import type {
   AgentDeps,
   AgentRunInput,
@@ -121,6 +121,7 @@ export async function runOneTool(
   mode: AgentMode = "agent",
   doomLoop?: DoomLoopDetector,
   toolSignal?: AbortSignal,
+  reviewEvidence?: () => import("../permissions/permissionClassifier.js").ReviewEvidence,
 ): Promise<ToolExecResult> {
   const effectiveSignal = mergeAbortSignals(deps.signal, toolSignal);
  // Telemetry: one child span per tool call (no-op when disabled).
@@ -286,6 +287,7 @@ export async function runOneTool(
             primaryArgOf(tc.name, effectiveInput),
             deps.cwd,
             req.reason,
+            reviewEvidence?.(),
           ),
           deps.signal,
         )
@@ -637,7 +639,7 @@ export async function runOneTool(
   await emit({ type: "tool_started", toolCallId: tc.id, name: tc.name });
 
   try {
-    const result = await tool.execute(parsed as never, ctx);
+    const result = validateToolOutput(tool, await tool.execute(parsed as never, ctx));
     let content = result.content;
  // Doom-loop warning (post-execution). Do NOT call doomLoop.check again —
     // the pre-execution check already recorded this call. Peek the current

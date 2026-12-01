@@ -1,5 +1,6 @@
 // Summarisation, transcript views, and hard-trim compaction pipeline.
 
+import { projectContextEdits } from "../agent/agent-messages.js";
 import {
   normalizePlanStepStatus,
   type Event,
@@ -853,6 +854,11 @@ export async function compact(
   events: Event[],
   opts: CompactionOptions
 ): Promise<CompactionResult> {
+  // Everything compaction produces is model-facing (summary, handoff, retained
+  // tail), so context edits apply here too — redacted content must not flow
+  // back into context through a summary. The on-disk archive keeps the raw
+  // transcript: edits are a projection, not scrubbing.
+  events = projectContextEdits(events);
   const decision = shouldCompact(events, opts);
   if (!opts.force && !decision.shouldCompact) {
     return { events, summary: "", foldedCount: 0 };
@@ -967,6 +973,13 @@ export async function compact(
   };
 }
 
+/** Output ceiling for one summary request. A structured handoff is a small
+ * fraction of the transcript it replaces, so the cap scales with the input
+ * budget; the floor keeps small compactions writable. */
+function summaryOutputCap(budgetTokens: number): number {
+  return Math.max(1_024, Math.min(8_192, Math.floor(budgetTokens / 4)));
+}
+
 async function callSummariser(
   provider: ChatProvider,
   events: Event[],
@@ -1004,6 +1017,7 @@ async function callSummariser(
         tools: cacheFriendlyPrefix.tools,
         toolChoice: "none",
         promptCacheKey: cacheFriendlyPrefix.promptCacheKey,
+        maxTokens: summaryOutputCap(budgetTokens),
       });
       for await (const ev of stream) {
         if (ev.kind === "text_delta") collected.push(ev.text);
@@ -1022,6 +1036,7 @@ async function callSummariser(
     model: targetModel,
     messages: [{ role: "user", content: [{ type: "text", text: userContent }] }],
     systemPrompt,
+    maxTokens: summaryOutputCap(budgetTokens),
   });
   for await (const ev of stream) {
     if (ev.kind === "text_delta") collected.push(ev.text);

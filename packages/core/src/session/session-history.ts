@@ -248,6 +248,39 @@ export async function rewindConversation(
   };
 }
 
+/**
+ * Persist a `context_edit` control event: projection-time replacement (`text`)
+ * or redaction (`null`) of an earlier message or tool result in the model
+ * view. Append-only — the original event stays in the log; nothing is deleted.
+ * The edit applies from the next turn; it rewrites mid-history content and so
+ * busts the cached prompt prefix, same as rewind.
+ */
+export async function editContext(
+  host: HistoryHost,
+  target: string,
+  replacement: string | null,
+  opts: { reason?: string } = {},
+): Promise<{ target: string; kind: "message" | "tool_result" }> {
+  if (host.isBusy()) throw new Error("Cannot edit context while a turn is running.");
+  let kind: "message" | "tool_result" | undefined;
+  for (const e of host.persisted) {
+    if (e.type === "message" && e.id === target) kind = "message";
+    else if (e.type === "tool_result" && e.toolCallId === target) kind ??= "tool_result";
+  }
+  if (!kind) {
+    throw new Error(`No message or tool result '${target}' in this session.`);
+  }
+  const ev: Event = {
+    type: "context_edit",
+    target,
+    replacement,
+    reason: opts.reason,
+  };
+  await host.persistEvent(ev);
+  host.notify(ev);
+  return { target, kind };
+}
+
 /** Re-apply the last undone turn's file edits (`/redo`). */
 export async function sessionRedo(
   host: HistoryHost,

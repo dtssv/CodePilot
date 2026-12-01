@@ -112,3 +112,30 @@ describe("diagnostics tool", () => {
     expect(r.content).toMatch(/LSP down/);
   });
 });
+
+describe("validateToolOutput outputSchema contract", () => {
+  it("passes a conforming structured payload through unchanged", async () => {
+    const { validateToolOutput } = await import("../src/tools/types.js");
+    const result = {
+      content: "x",
+      structuredContent: { path: "a.ts", diagnostics: [] },
+    };
+    expect(validateToolOutput(diagnosticsTool, result)).toBe(result);
+  });
+
+  it("turns a schema violation into a tool error", async () => {
+    const { validateToolOutput } = await import("../src/tools/types.js");
+    const bad = validateToolOutput(diagnosticsTool, {
+      content: "x",
+      structuredContent: { path: "a.ts", diagnostics: [{ line: "NaN" }] },
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.content).toContain("outputSchema");
+  });
+
+  it("ignores tools without a declared schema", async () => {
+    const { validateToolOutput } = await import("../src/tools/types.js");
+    const result = { content: "x", structuredContent: { anything: 1 } };
+    expect(validateToolOutput({ name: "plain" }, result)).toBe(result);
+  });
+});
