@@ -2,7 +2,12 @@
 // refresh or new tab reconnects without the connect form. A restarted `serve`
 // issues a new token; the old one fails auth until the new link overwrites it.
 
-import type { AgentMode, PermissionMode, ReasoningEffort } from "@codepilot/core";
+import type {
+  AgentMode,
+  PermissionMode,
+  ReasoningEffort,
+  ReasoningEffortChoice,
+} from "@codepilot/core";
 
 const URL_KEY = "codepilot.url";
 const CWD_KEY = "codepilot.cwd";
@@ -13,6 +18,7 @@ const LAST_ENDPOINT_KEY = "codepilot.lastEndpoint";
 const PERMISSION_MODE_KEY = "codepilot.permissionMode";
 const AGENT_MODE_KEY = "codepilot.defaultAgentMode";
 const REASONING_EFFORT_KEY = "codepilot.reasoningEffortByModel";
+const DEFAULT_EFFORT_KEY = "codepilot.defaultReasoningEffort";
 
 export interface Prefs {
   url: string;
@@ -273,36 +279,79 @@ function reasoningEffortMapKey(model: string, providerId?: string): string {
   return `${providerId?.trim() || "_"}::${model.trim()}`;
 }
 
-/** Per-model reasoning effort preference (`undefined` = off / unset). */
-export function loadReasoningEffort(
+/** Every tier a provider may accept — a stored value outside this set is stale. */
+function isReasoningEffortValue(v: unknown): v is ReasoningEffort {
+  return (
+    v === "minimal" ||
+    v === "low" ||
+    v === "medium" ||
+    v === "high" ||
+    v === "xhigh" ||
+    v === "max"
+  );
+}
+
+/**
+ * Intensity used by every model that has no saved choice of its own. Kept
+ * separate from the per-model map so one control sets the habit and individual
+ * models can still be pinned to something else.
+ */
+export function loadDefaultReasoningEffort(): ReasoningEffort | undefined {
+  const v = read(localStorage, DEFAULT_EFFORT_KEY);
+  return isReasoningEffortValue(v) ? v : undefined;
+}
+
+export function saveDefaultReasoningEffort(effort: ReasoningEffort | undefined): void {
+  write(localStorage, DEFAULT_EFFORT_KEY, effort ?? "");
+}
+
+/**
+ * A model's own override: `"off"`, an explicit tier, or `undefined` when the
+ * model carries no opinion and should follow the global default.
+ */
+export function loadReasoningEffortChoice(
   model: string,
   providerId?: string,
-): ReasoningEffort | undefined {
+): ReasoningEffortChoice | undefined {
   if (!model.trim()) return undefined;
   try {
     const raw = localStorage.getItem(REASONING_EFFORT_KEY);
     if (!raw) return undefined;
     const map = JSON.parse(raw) as Record<string, unknown>;
     const v = map[reasoningEffortMapKey(model, providerId)];
-    if (v === "low" || v === "medium" || v === "high") return v;
-    return undefined;
+    if (v === "off") return "off";
+    return isReasoningEffortValue(v) ? v : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** Intensity in force for a model: its own override, else the global default. */
+export function loadReasoningEffort(
+  model: string,
+  providerId?: string,
+): ReasoningEffort | undefined {
+  const choice = loadReasoningEffortChoice(model, providerId);
+  if (choice === undefined) return loadDefaultReasoningEffort();
+  return choice === "off" ? undefined : choice;
+}
+
+/**
+ * Persist a model's override. `undefined` drops it so the model tracks the
+ * global default again; `"off"` pins it off without touching other models.
+ */
 export function saveReasoningEffort(
   model: string,
   providerId: string | undefined,
-  effort: ReasoningEffort | undefined,
+  choice: ReasoningEffortChoice | undefined,
 ): void {
   if (!model.trim()) return;
   try {
     const raw = localStorage.getItem(REASONING_EFFORT_KEY);
     const map = (raw ? JSON.parse(raw) : {}) as Record<string, string>;
     const key = reasoningEffortMapKey(model, providerId);
-    if (!effort) delete map[key];
-    else map[key] = effort;
+    if (choice === undefined) delete map[key];
+    else map[key] = choice;
     localStorage.setItem(REASONING_EFFORT_KEY, JSON.stringify(map));
   } catch {
     /* non-fatal */

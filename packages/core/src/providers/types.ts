@@ -7,6 +7,8 @@ import type {
   ToolUseBlock,
   UsageInfo,
 } from "../types.js";
+import type { ReasoningWire } from "../config/modelReasoning.js";
+import type { ReasoningEffort } from "../config/reasoningEffort.js";
 
 /** Description of a single tool exposed to a provider. */
 export interface ProviderToolDef {
@@ -24,8 +26,20 @@ export interface ProviderMessage {
 export type ProviderMessageContent =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
-  | { type: "tool_result"; toolCallId: string; content: string; isError?: boolean }
-  | { type: "image"; mediaType: string; base64: string };
+  | {
+      type: "tool_result";
+      toolCallId: string;
+      content: string;
+      isError?: boolean;
+      /** Tool (function) name — mirrors `ToolResultBlock.name`, which providers
+       * keying responses by function name (Gemini) require. */
+      name?: string;
+    }
+  | { type: "image"; mediaType: string; base64: string }
+  // Signed extended-thinking block. Only blocks carrying a provider-issued
+  // signature are replayed (Anthropic requires them back once tool results
+  // follow); unsigned reasoning from other providers stays transcript-only.
+  | { type: "reasoning"; text: string; signature?: string; id?: string };
 
 /** Internal accumulator the agent loop consumes while a model is streaming. */
 export interface AssistantAccumulator {
@@ -51,8 +65,6 @@ export interface StreamChatOptions {
    * staticPrefix and stableContext are available.
    */
   systemPromptBlocks?: string[];
- /** Cache-control breakpoint hint (Anthropic). */
-  cacheControl?: boolean;
  /** Stable cache-affinity key (OpenAI `prompt_cache_key`). Routes requests
  * from the same session to the same cached prefix. Providers without an
  * explicit knob ignore it. */
@@ -61,13 +73,18 @@ export interface StreamChatOptions {
   maxTokens?: number;
  /** Model reasoning effort. Providers that support it
  * (OpenAI o-series, DeepSeek) pass this through; others ignore it. */
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
  /** Extended-thinking token budget (Anthropic). When > 0 the Anthropic
   * provider enables a `thinking` block with this budget and streams the
   * model's reasoning as `thinking_delta` events. Other providers ignore it.
   * Callers that only set `reasoningEffort` get a sensible budget derived
   * from it (see `anthropic.ts`); setting this explicitly takes precedence. */
   thinkingBudget?: number;
+ /** How this model accepts the effort level, per the remote catalog
+  * (`model-reasoning.json`). Lets a provider send `reasoning_effort`, a token
+  * budget, or a plain toggle without hardcoding vendor rules. Omitted → the
+  * provider's built-in default behaviour. */
+  reasoningWire?: ReasoningWire;
  /**
   * Provider-enforced structured output. OpenAI dialect emits
   * `response_format: { type: "json_schema", ... }`; others ignore it.
@@ -82,7 +99,7 @@ export interface StreamChatOptions {
     strict?: boolean;
   };
  /** Called before each transport-level retry (429 / 5xx / network). */
-  onRetry?: (info: { attempt: number; delayMs: number; reason: string }) => void;
+  onRetry?: (info: { attempt: number; maxAttempts?: number; delayMs: number; reason: string }) => void;
  /** Called with a rate-limit snapshot when a provider response carried
   * rate-limit headers. Best-effort and observational (the session surfaces the
   * latest snapshot into the status-line payload). */
@@ -98,6 +115,10 @@ export interface StreamChatOptions {
 export type StreamEvent =
   | { kind: "text_delta"; messageId: string; text: string }
   | { kind: "thinking_delta"; messageId: string; text: string }
+  /** Seals the thinking block accumulated so far (text arrived via
+   * `thinking_delta`) with its provider-issued signature, so the persisted
+   * reasoning block can be replayed verbatim on later turns. */
+  | { kind: "thinking_block"; messageId: string; signature?: string; id?: string }
   | {
       kind: "tool_input_delta";
       messageId: string;
@@ -111,7 +132,7 @@ export type StreamEvent =
     }
   | { kind: "usage"; usage: UsageInfo }
   | { kind: "done"; finishReason: string }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; retryAfterMs?: number }
   /** Emitted by the fallback chain the moment it gives up on one provider and
    * re-issues the request against the next — purely observational, so a host
    * can surface which provider served the turn and why it switched. Carries the
@@ -127,10 +148,9 @@ export type StreamEvent =
 
 export interface ChatProvider {
   readonly name: string;
- /** Default large model used when the caller doesn't override. */
   readonly defaultModel: string;
- /** Cheap model used for background work (compaction, titles). */
   readonly smallModel: string;
+  readonly maxRetries?: number;
   stream(opts: StreamChatOptions): AsyncIterable<StreamEvent>;
  /**
   * OPTIONAL native fill-in-the-middle completion. Returns middle text for a

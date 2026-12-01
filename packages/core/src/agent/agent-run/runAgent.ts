@@ -27,7 +27,7 @@ import {
 } from "../doomLoop.js";
 import { consistencyAssertEnabled, assertConsistency } from "../consistency.js";
 import { applyContextTransform } from "../../compaction/contextTransform.js";
-import { detectRunawayRepetition } from "../../compaction/textDegeneration.js";
+import { detectOutputIssue } from "../../compaction/textDegeneration.js";
 import { getTracer, type Span } from "../../telemetry/telemetry.js";
 import {
   buildProviderMessages,
@@ -46,25 +46,26 @@ import {
   estimateEventTokens,
   extractPlan,
   midRunCompactPressure,
-  HARD_TRIM_RATIO,
-  PROVIDER_INPUT_COMPACTION_RATIO,
-  compactionGeometry,
+  resolveCompactionPolicy,
+  asSendHardBudget,
   measureToolInputChars,
   truncateToolCallInput,
   TOOL_INPUT_SPILL_CHARS,
 } from "../../compaction/compaction.js";
 import { classifyProviderFailure, isTransientError } from "../transientError.js";
-import { estimateTokens, lookupContextWindow } from "../../compaction/tokens.js";
+import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "../../compaction/tokens.js";
+import { DEFAULT_FETCH_MAX_RETRIES } from "../../providers/retry.js";
 import {
   JOB_DISPLAY_TOOLS,
   attachJobCommandForDisplay,
 } from "../../tools/bashJobs.js";
+import { isAbortError, isAbortMessage } from "../agent-barrier.js";
 import {
-  isAbortError,
-  isAbortMessage,
-  isParallelSafeTool,
-  runToolsWithBarrier,
-} from "../agent-barrier.js";
+  ToolScheduler,
+  parallelSafeFromTools,
+  retryGate,
+  type ToolCallSnapshot,
+} from "../toolScheduler.js";
 import { enforceToolResultBudget } from "../agent-toolBudget.js";
 import {
   DEFAULT_CONVERGENCE_CAP,
@@ -76,7 +77,8 @@ import {
   NO_EXPLORATION_SOFT_TURNS,
   NO_EXPLORATION_STRONG_TURNS,
   NO_EXPLORATION_LOCK_TURNS,
-  CONSECUTIVE_FAILURE_NOTICE_TURNS,
+  shouldEmitConsecutiveFailureNotice,
+  evaluateStallLadder,
   DURABLE_PROGRESS_TOOLS,
   subagentConclusionShape,
   isNewReadEvidence,
@@ -88,14 +90,20 @@ import {
   MAX_EMPTY_STOP_RESUMES,
   MAX_PLAN_SOFT_RESUMES,
   MAX_PSEUDO_TOOL_RESUMES,
-  OVERFLOW_SHRINK_STEPS,
-  PAYLOAD_SHRINK_STEPS,
+  shrinkStepsFor,
   TRUNCATION_RESUME,
   INTERRUPT_RESUME,
   EMPTY_STOP_RESUME,
   PLAN_SOFT_RESUME,
+  BUDGET_HANDOFF_RESUME,
   PSEUDO_TOOL_CALL_RESUME,
   TRUNCATED_CALL,
+  STREAM_INTERRUPTED_CALL,
+  sealTruncatedResult,
+  USER_INTERRUPTED_CALL,
+  USER_INTERRUPTED_WHILE_RUNNING,
+  STEERED_BEFORE_START_CALL,
+  sealUserInterruptedResult,
   PLAN_ONLY_TURN,
   MALFORMED_CALL,
   hasUnparsedInput,
@@ -105,34 +113,25 @@ import {
 import {
   hasUnfinishedPlan,
   isWaitingForUser,
-  looksLikeIncompleteTurn,
 } from "../agent-plan.js";
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "../agent-types.js";
 
-/**
- * On a normal conversational close with visible final text: mark every
- * unfinished plan step completed. Looks at history + this run (the plan event
- * often lives only in history). Soft mid-run nudges still leave pending work
- * alone until the model actually finishes.
- */
-async function closeFinishedPlan(
-  history: Event[],
-  produced: Event[],
-  emit: (e: Event) => Promise<void>,
-  opts: { finalText: string },
-): Promise<void> {
-  if (!opts.finalText.trim()) return;
-  const plan = [...history, ...produced]
-    .reverse()
-    .find((e): e is Extract<Event, { type: "plan" }> => e.type === "plan");
-  if (!plan) return;
-  if (!plan.steps.some((s) => s.status !== "completed")) return;
-  await emit({
-    type: "plan",
-    steps: plan.steps.map((s) =>
-      s.status === "completed" ? s : { ...s, status: "completed" as const },
-    ),
-  });
+/** Maximum time a user stop waits for tools that were already running. */
+const STOP_TOOL_DRAIN_MS = 1_000;
+
+/** Resolve `null` when `work` does not settle within `ms`. */
+async function settleWithin<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export async function runAgent(
@@ -149,20 +148,19 @@ export async function runAgent(
   const configuredMax = deps.maxTurns ?? deps.config.maxTurns;
   const maxTurns =
     configuredMax === undefined || configuredMax === 0 ? Number.POSITIVE_INFINITY : configuredMax;
-  // Soft convergence ceiling applied even when maxTurns is unlimited: winds
-  // down and disables tools on the final turn after this many turns without
-  // user intervention (catches a model re-verifying with slightly different
-  // commands). 0 disables; unset falls back to DEFAULT_CONVERGENCE_CAP.
-  // Precedence: deps override, then convergence.cap, then convergenceCap.
+  // Soft convergence ceiling (opt-in). Default DEFAULT_CONVERGENCE_CAP is 0
+  // (off) — peers leave the loop unbounded. Set convergence.cap to wind down
+  // and disable tools on the final turn. Precedence: deps → convergence.cap →
+  // convergenceCap → DEFAULT_CONVERGENCE_CAP.
   const cv = deps.config.convergence;
-  const rawConvergenceCap = deps.convergenceCap ?? cv?.cap ?? deps.config.convergenceCap;
+  // Resolve unset → DEFAULT (0 = off). Explicit 0 and DEFAULT both mean
+  // unlimited — never leave a numeric 0 in `windDownAt` (that would lock
+  // tools on turn 0).
+  const resolvedConvergenceCap =
+    deps.convergenceCap ?? cv?.cap ?? deps.config.convergenceCap ?? DEFAULT_CONVERGENCE_CAP;
   const convergenceCap =
-    rawConvergenceCap === 0
-      ? Number.POSITIVE_INFINITY
-      : rawConvergenceCap === undefined
-        ? DEFAULT_CONVERGENCE_CAP
-        : rawConvergenceCap;
-  // The turn at which wind-down (synthesis urge + toolChoice:"none") begins.
+    resolvedConvergenceCap === 0 ? Number.POSITIVE_INFINITY : resolvedConvergenceCap;
+  // The turn at which wind-down (honest handoff + toolChoice:"none") begins.
   // Whichever ceiling is lower governs; both can be unlimited.
   const windDownAt = Math.min(maxTurns, convergenceCap);
   // Resolved convergence / no-progress thresholds (config overlaid on the
@@ -170,7 +168,11 @@ export async function runAgent(
   const hardSlack = cv?.hardSlack ?? CONVERGENCE_HARD_SLACK;
   const noProgressSoft = cv?.noProgressSoft ?? NO_PROGRESS_SOFT_TURNS;
   const noProgressStrong = cv?.noProgressStrong ?? NO_PROGRESS_STRONG_TURNS;
+  // 0 = off (peer default): soft/strong nudges only until explicitly enabled.
   const noProgressLock = cv?.noProgressLock ?? NO_PROGRESS_LOCK_TURNS;
+  const noExplorationSoft = cv?.noExplorationSoft ?? NO_EXPLORATION_SOFT_TURNS;
+  const noExplorationStrong = cv?.noExplorationStrong ?? NO_EXPLORATION_STRONG_TURNS;
+  const noExplorationLock = cv?.noExplorationLock ?? NO_EXPLORATION_LOCK_TURNS;
   const remainingNudgeAt = cv?.remainingNudgeAt ?? DEFAULT_REMAINING_NUDGE_AT;
   const agentMode: AgentMode = deps.agentMode ?? "agent";
   const produced: Event[] = [];
@@ -189,14 +191,9 @@ export async function runAgent(
  // changing state. Reset on durable progress; drives the NO_PROGRESS_* ladder.
   let turnsSinceNoProgress = 0;
  // Exploration-progress stall counter: the read-only analogue of
- // turnsSinceNoProgress. A pure investigation (debugging, code reading) makes
- // no durable writes, so the write-centric ladder above would wind it down
- // even while it is genuinely closing in on a root cause. This track resets
- // when a turn surfaces NEW evidence (a first read of a file/window, a grep/
- // glob hitting a path not seen before, or a non-empty read command not run
- // before this turn) and extends when a read-only turn only re-reads the same
- // ground. It is deliberately more lenient than the write ladder (debugging
- // runs long) but still lands on the same lock backstop so a true spin stops.
+ // turnsSinceNoProgress. A pure investigation makes no durable writes, so
+ // exploringForward holds off the write-ladder nudges; this wider track still
+ // climbs (synthesis soft/strong) and may lock only when noExplorationLock > 0.
  let turnsSinceNoExploration = 0;
  // Consecutive-failure counter: turns whose executed (non-aborted) tool calls
  // ALL errored, with none succeeding. Orthogonal to the progress ladders — a
@@ -209,7 +206,7 @@ export async function runAgent(
  // a repeat with the same args is not new evidence even if its output differs
  // slightly. Dedupable reads (read_file/grep/glob/ls) are judged instead by the
  // dedup-cache replay prefix the tool layer already stamps on a repeat.
- const seenReadCommandSigs = new Set<string>();
+  const seenReadCommandSigs = new Set<string>();
  // The previous turn's assistant "intent" text, for the reworded-spin guard:
  // reading a new file but restating the same next-step plan verbatim is not
  // real progress, so a high-similarity intent vetoes an exploration reset.
@@ -240,7 +237,7 @@ export async function runAgent(
     if (deps.onEvent) await deps.onEvent(e);
   };
   const turnRetries = deps.config.turnRetries ?? 2;
-  const modelWindow = lookupContextWindow(deps.config.model);
+  const modelWindow = lookupContextWindow(deps.config.model, undefined, capabilitiesForModel(deps.config, deps.config.model));
   const contextWindow = deps.config.contextWindow ?? modelWindow.contextWindow;
   const systemReserve = estimateTokens(deps.systemPrompt?.staticPrefix ?? "") +
     estimateTokens(deps.systemPrompt?.stableContext ?? deps.systemPrompt?.dynamicSuffix ?? "") +
@@ -252,18 +249,18 @@ export async function runAgent(
   // Hard send ceiling: configured window minus system prompt + output headroom.
   // Bounds a SINGLE request's prompt only — never use this as the history
   // compaction trigger (provider usage already includes the system prompt).
-  const hardBudget = Math.max(
-    4_000,
-    contextWindow - systemReserve - outputReserve - 1_024,
+  const hardBudget = asSendHardBudget(
+    Math.max(4_000, contextWindow - systemReserve - outputReserve - 1_024),
   );
-  // Same geometry as session `maybeCompact`. Never min() with hardBudget:
-  // that double-counts system/output reserves and fires far too early.
-  const autoTrigger = compactionGeometry({
+  // Same policy as session `maybeCompact`. `hardTrigger` is branded separately
+  // from `hardBudget` so a send ceiling cannot be min()'d into the compact gate.
+  const policy = resolveCompactionPolicy({
     window: contextWindow,
     thresholdFraction: deps.config.compactionThreshold,
     maxTokens: deps.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
-  }).hardTrigger;
+  });
+  const autoTrigger = policy.hardTrigger;
   // Soft escalate (`maxContextTokens`) and count-fold
   // (`maxToolResultsInContext`) are opt-in: both rewrite mid-history and bust
   // the prompt-cache prefix. Default rewrites nothing but a hard trim / summary.
@@ -318,8 +315,8 @@ export async function runAgent(
  /** Bounded auto-continues for empty successful stops after tool use
   * (soft-stop mitigation). */
   let emptyStopResumes = 0;
- /** At most one soft continue when the plan is still open and the model
-  * yielded with incomplete-intent prose (not a question to the user). */
+ /** Soft continues when the plan is still open and the model yielded text
+  * without asking the user (bounded; see MAX_PLAN_SOFT_RESUMES). */
   let planSoftResumes = 0;
  /** Bounded nudges when the model wrote a tool call as text markup instead of
   * a real structured call (nothing executed). */
@@ -330,7 +327,28 @@ export async function runAgent(
    * budget hit becomes "finish writing your conclusion" instead of an error. */
   let subagentSynthesisBonus = false;
   let reachedTurnBudget = false;
+  // Backoff owed by a transient failure that retryGate sealed (a tool had
+  // already started, so the attempt loop could not sleep-and-regenerate). The
+  // next request waits until this deadline; draining the started tools counts
+  // toward it. `consecutiveSeals` bounds back-to-back seals so a gateway that
+  // keeps dropping right after a tool starts cannot loop until maxTurns.
+  let sealBackoffUntil = 0;
+  let consecutiveSeals = 0;
+  // A seal triggered by a size rejection (payload too large / context
+  // overflow) owes the NEXT request a smaller send view: the sealed tool
+  // results only grow the transcript, so re-sending at the size that was just
+  // rejected would fail again. The ladder step the failed attempt earned is
+  // carried here and spent when the follow-up request's send view is built.
+  // Progression is run-scoped so repeated size rejections keep shrinking
+  // instead of restarting the ladder every turn.
+  let sealShrinkStep: { kind: "payload" | "overflow"; step: number } | null = null;
+  let sealShrinkCount = 0;
   for (let turn = 0; ; turn++) {
+    if (sealBackoffUntil > 0) {
+      const waitMs = sealBackoffUntil - Date.now();
+      sealBackoffUntil = 0;
+      if (waitMs > 0) await sleepUnlessAborted(waitMs, deps.signal);
+    }
     if (deps.signal?.aborted) {
       break;
     }
@@ -425,76 +443,79 @@ export async function runAgent(
               `conclusion NOW (${subagentConclusionShape(deps.subagentProfile)}). ` +
               "Partial-but-synthesized beats stopping mid-exploration. Note " +
               "anything left unverified."
-          : "You have reached the turn budget for this task. Do NOT call any more tools. " +
-              "Using only what you already have, write your final answer now. If some detail " +
-              "is still unverified, say so explicitly rather than looping to verify it.";
+          : BUDGET_HANDOFF_RESUME;
       } else if (remaining <= remainingNudgeAt) {
         budgetWarning = true;
         systemSteerNotices.push(
-          "A few turns left in your budget. Wrap up tool use soon and prepare to synthesize " +
-            "your final answer from what you already have.",
+          "A few turns left in the configured budget. Prefer finishing the current plan " +
+            "step's deliverable; if you cannot, prepare an honest handoff of remaining work " +
+            "rather than a done summary.",
         );
       }
     }
 
-    // Progress-gated stall ladder: nudges at NO_PROGRESS_SOFT/STRONG then reuses
-    // the wind-down lock at NO_PROGRESS_LOCK when a run keeps calling tools
-    // without changing durable state. Durable progress resets the streak, so a
-    // genuine long task is never throttled. Notice text is tier-stable (no
-    // embedding the exact stall count) so same-tier turns share a cacheable tail.
-    if (!lockToolsThisTurn && turnsSinceNoProgress >= noProgressLock) {
+    // Progress-gated stall ladder via {@link evaluateStallLadder}. Tool lock is
+    // opt-in (`noProgressLock > 0`) — peers leave the loop unbounded until the
+    // model stops; DoomLoop still catches exact-signature spins. Durable
+    // progress resets the streak. Notice text is tier-stable (no stall count)
+    // so same-tier turns share a cacheable tail.
+    const progressTier = evaluateStallLadder(turnsSinceNoProgress, {
+      soft: noProgressSoft,
+      strong: noProgressStrong,
+      lock: noProgressLock,
+    });
+    if (!lockToolsThisTurn && progressTier === "lock") {
       lockToolsThisTurn = true;
       wrapUpTrailingUser = deps.isSubagent
         ? "You have gone many turns without changing any durable state (no writes, edits, " +
             "or sub-agent conclusions) — you are re-checking in circles. Do NOT call any more " +
             `tools. Write your structured conclusion NOW (${subagentConclusionShape(deps.subagentProfile)}) ` +
             "from what you already have. Note anything left unverified instead of looping to verify it."
-        : "You have gone many turns without changing any durable state (no writes or edits) " +
-            "— you are verifying in circles. Do NOT call any more tools. Using only what you " +
-            "already have, write your final answer now: what you found, what is still " +
-            "unverified or unfinished, and the recommended next step. Mark unverified " +
-            "details as such rather than looping to confirm them.";
-    } else if (!lockToolsThisTurn && turnsSinceNoProgress >= noProgressStrong) {
+        : BUDGET_HANDOFF_RESUME;
+    } else if (!lockToolsThisTurn && progressTier === "strong") {
       systemSteerNotices.push(
         "You have made no durable progress (no writes, edits, or conclusions) for many turns. " +
-          "Stop re-checking and move to synthesis: decide whether you already have enough to " +
-          "answer, and if so answer now instead of running more tools.",
+          "Pick ONE unfinished plan step (or the user's first open issue), make a concrete edit/write " +
+          "or ask if blocked — stop re-checking the same ground and stop fanning tools across every " +
+          "open issue in the same turn.",
       );
-    } else if (!lockToolsThisTurn && turnsSinceNoProgress >= noProgressSoft) {
+    } else if (!lockToolsThisTurn && progressTier === "soft") {
       systemSteerNotices.push(
         "You have made no durable progress (no writes or edits) for several turns. If you keep " +
           "reading/re-running commands without acting, you are likely spinning — take a concrete " +
-          "action (edit, write, or answer) rather than gathering more evidence.",
+          "action on the current in_progress step (edit, write, or ask) rather than gathering more " +
+          "evidence or restating every open issue.",
       );
     }
 
-    // Exploration-stall ladder: the read-only path for investigations that keep
-    // surfacing new evidence (so the write ladder above is held off) but have
-    // gone very long. The nudges are about SYNTHESIS, not "go write something"
-    // — a read-only debug task may have nothing to write — escalating to the
-    // same tool lock. Only fires when the write ladder has not already locked.
-    if (!lockToolsThisTurn && turnsSinceNoExploration >= NO_EXPLORATION_LOCK_TURNS) {
+    // Exploration-stall ladder: read-only investigations. Soft/strong urge
+    // synthesis; lock is opt-in (`noExplorationLock > 0`) so a long debug
+    // session is not force-stopped. Only fires when the write ladder has not
+    // already locked.
+    const explorationTier = evaluateStallLadder(turnsSinceNoExploration, {
+      soft: noExplorationSoft,
+      strong: noExplorationStrong,
+      lock: noExplorationLock,
+    });
+    if (!lockToolsThisTurn && explorationTier === "lock") {
       lockToolsThisTurn = true;
       wrapUpTrailingUser = deps.isSubagent
         ? "You have read and searched for many turns. Even if each turn turned up something, " +
             "you are past the point of diminishing returns. Do NOT call any more tools. Write " +
             `your structured conclusion NOW (${subagentConclusionShape(deps.subagentProfile)}) ` +
             "from what you already have, and note what is still unverified."
-        : "You have read and searched for many turns without reaching a conclusion. Do NOT call " +
-            "any more tools. Using only what you already have, state your findings now: the most " +
-            "likely explanation, the evidence for it, and what remains unverified or blocked — " +
-            "rather than continuing to gather more.";
-    } else if (!lockToolsThisTurn && turnsSinceNoExploration >= NO_EXPLORATION_STRONG_TURNS) {
+        : BUDGET_HANDOFF_RESUME;
+    } else if (!lockToolsThisTurn && explorationTier === "strong") {
       systemSteerNotices.push(
-        "You have spent many turns reading and searching. Step back and synthesize: state your " +
-          "current best explanation and the evidence for it, and decide whether you already have " +
-          "enough to answer or act, instead of gathering more.",
+        "You have spent many turns reading and searching. Act on ONE unfinished plan step or " +
+          "answer from evidence you already have — do not keep gathering, and do not reopen every " +
+          "pending issue in this turn without a concrete next deliverable.",
       );
-    } else if (!lockToolsThisTurn && turnsSinceNoExploration >= NO_EXPLORATION_SOFT_TURNS) {
+    } else if (!lockToolsThisTurn && explorationTier === "soft") {
       systemSteerNotices.push(
-        "You have been exploring for several turns. Make sure each read is still narrowing things " +
-          "down; if you are circling, summarize what you have found and form a hypothesis rather " +
-          "than reading more.",
+        "You have been exploring for several turns. Make sure each read is still narrowing the " +
+          "current in_progress step; if you are circling across multiple issues, pick one hypothesis " +
+          "and edit or ask rather than reading more.",
       );
     }
 
@@ -505,7 +526,10 @@ export async function runAgent(
     // may well succeed) and is tier-stable (no count embedded) so same-tier
     // turns share a cacheable tail. Suppressed once the tools are being locked
     // anyway, to avoid piling a second directive on the same turn.
-    if (!lockToolsThisTurn && consecutiveFailureTurns >= CONSECUTIVE_FAILURE_NOTICE_TURNS) {
+    if (
+      !lockToolsThisTurn &&
+      shouldEmitConsecutiveFailureNotice(consecutiveFailureTurns)
+    ) {
       systemSteerNotices.push(
         deps.isSubagent
           ? "Several turns in a row produced only tool errors. Retrying the same way is unlikely " +
@@ -581,22 +605,22 @@ export async function runAgent(
  // Re-estimate AFTER any compaction above so the trim calibration reflects the
  // (possibly compacted) history, not the pre-compaction size.
     const estLive = estimateEventTokens([...input.history, ...produced], estimateTokens);
-    let sendHardBudget = hardBudget;
+    let sendHardBudget: number = hardBudget;
     if (lastInputTokens > 0 && estLive > 0) {
       const ratio = lastInputTokens / estLive;
-      if (ratio > 1.05) {
+      if (ratio > policy.calibrationRatio) {
         sendHardBudget = Math.max(4_000, Math.floor(hardBudget / ratio));
       }
     } else {
       // No calibration yet — keep headroom; heuristic under-counts CJK/tools.
-      sendHardBudget = Math.max(4_000, Math.floor(hardBudget * HARD_TRIM_RATIO));
+      sendHardBudget = Math.max(4_000, Math.floor(hardBudget * policy.hardTrimRatio));
     }
     // Under the auto-compact band, raise the trim ceiling so the send view
     // stays stable and summary compaction shrinks instead of a hard-trim
     // rewriting the cached prefix.
     const nearWindow =
       lastInputTokens <= 0 ||
-      lastInputTokens >= Math.floor(contextWindow * PROVIDER_INPUT_COMPACTION_RATIO);
+      lastInputTokens >= Math.floor(contextWindow * policy.providerInputRatio);
     const trimBudget = nearWindow
       ? sendHardBudget
       : Math.max(sendHardBudget, estLive + 1_024);
@@ -619,6 +643,32 @@ export async function runAgent(
         },
       });
     let providerMessages = buildSendView(trimBudget);
+    // Spend a shrink owed by a sealed size rejection (see sealShrinkStep): the
+    // follow-up request must be smaller than the one the provider just refused.
+    if (sealShrinkStep) {
+      const { kind, step } = sealShrinkStep;
+      sealShrinkStep = null;
+      const hardBudgetStep = Math.max(3_000, Math.floor(sendHardBudget * step));
+      providerMessages =
+        kind === "payload"
+          ? buildProviderMessages(input.history, produced, input.userText, userImages, {
+              contextBudget,
+              hardBudget: hardBudgetStep,
+              // Same body-shrink shape as the payload ladder: fold every tool
+              // result and drop inline images from the send view.
+              maxUnfoldedToolResults: 0,
+              dropImages: true,
+              stableSizeFold: false,
+              ...(foldStubMemo ? { stubMemo: foldStubMemo } : {}),
+            })
+          : buildProviderMessages(input.history, produced, input.userText, userImages, {
+              contextBudget,
+              hardBudget: hardBudgetStep,
+              maxUnfoldedToolResults,
+              stableSizeFold,
+              ...(foldStubMemo ? { stubMemo: foldStubMemo } : {}),
+            });
+    }
     if (
       nearWindow &&
       !foldAttemptedCompact &&
@@ -681,6 +731,7 @@ export async function runAgent(
       lazyPlugin,
       model: deps.config.model,
       toolExposure: deps.config.toolExposure,
+      editTool: deps.config.editTool,
       previouslyAdvertised: deps.advertisedToolNames,
       deferredWire: resolveDeferredWire(deps.config),
     });
@@ -716,8 +767,12 @@ export async function runAgent(
     let messageId = `msg_${randomUUID()}`;
     let assistantText: string[] = [];
     let assistantReasoning: string[] = [];
+    // Thinking blocks sealed by the provider with a signature (Anthropic),
+    // persisted as individual reasoning blocks so they can be replayed.
+    let sealedReasoning: Array<{ text: string; signature?: string; id?: string }> = [];
     let toolCalls: ToolUseBlock[] = [];
     let sawError: string | null = null;
+    let retryAfterMs: number | undefined;
     let finishReason = "stop";
     // Set when a mid-stream interrupt was salvaged by continuation (partial
     // text kept): tells the post-stream logic to re-enter the outer turn loop
@@ -737,22 +792,135 @@ export async function runAgent(
     // (fold every tool result, drop inline images, tighten the send budget)
     // rather than the token-overflow compaction ladder. Bounded separately.
     let payloadAttempt = 0;
+    // Set when a failed attempt was sealed by retryGate on a non-retryable
+    // error: record the started tools' results, then end the run with it.
+    let sealedFatalError: string | null = null;
+    // Set when the user stopped the turn mid-stream: each admitted call's
+    // lifecycle at that moment, so the batch is sealed (not dropped) below.
+    let abortedAtSeal: ToolCallSnapshot[] | null = null;
+    // Stream-overlapping tool scheduler: read/network start on admit; writes
+    // wait until awaitAll after the assistant message is sealed.
+    let toolScheduler: ToolScheduler | null = null;
+    const discardScheduler = async (waitForInFlight = false): Promise<void> => {
+      const prev = toolScheduler;
+      toolScheduler = null;
+      if (!prev) return;
+      prev.discard();
+      if (waitForInFlight && prev.pending > 0) {
+        await prev.awaitAll().catch(() => undefined);
+      }
+    };
 
     for (let attempt = 0; ; attempt++) {
       messageId = `msg_${randomUUID()}`;
       assistantText = [];
       assistantReasoning = [];
+      sealedReasoning = [];
       toolCalls = [];
       sawError = null;
       finishReason = "stop";
       steeredMidStream = false;
+      const baseParallelSafe = parallelSafeFromTools((name) => deps.tools.get(name));
+      const settledIds = new Set<string>();
+      const attemptScheduler: ToolScheduler = new ToolScheduler({
+        isParallelSafe: baseParallelSafe,
+        // Incomplete JSON args must wait for the sealed finish reason so
+        // awaitAll can emit TRUNCATED_CALL vs MALFORMED_CALL — never execute.
+        mayEarlyStart: (tc) => !hasUnparsedInput(tc),
+        isNonExecutable: (tc) => hasUnparsedInput(tc),
+        maxConcurrency: deps.config.maxToolConcurrency,
+        run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop, attemptScheduler.signal),
+        onSettled: (tc) => {
+          settledIds.add(tc.id);
+          // Notify UI of remaining in-flight tools while keeping batch-level
+          // redaction and result budget intact until awaitAll completes.
+          const remaining = toolCalls
+            .filter((c) => !settledIds.has(c.id))
+            .map((c) => c.name);
+          if (remaining.length > 0) {
+            void emitAux({
+              type: "activity",
+              phase: "tools",
+              since: Date.now(),
+              tools: remaining,
+            });
+          }
+        },
+      });
+      toolScheduler = attemptScheduler;
       const streamed = await streamTurn(messageId);
       sawError = streamed.error;
+      retryAfterMs = streamed.retryAfterMs;
       steeredMidStream = streamed.steeredMidStream;
-      if (!sawError || deps.signal?.aborted) break;
+      if (deps.signal?.aborted) {
+        // User stop: same rule as retryGate. Nothing further starts; running
+        // calls get the abort, pending ones a not-started stub, settled ones
+        // keep their REAL result. The batch is written after the assistant
+        // message (abort branch below) instead of being thrown away.
+        abortedAtSeal = attemptScheduler.snapshot();
+        attemptScheduler.discard(USER_INTERRUPTED_CALL);
+        break;
+      }
+      if (!sawError) {
+        consecutiveSeals = 0;
+        break;
+      }
       const failureKind = classifyProviderFailure(sawError);
-      // Helper: drop THIS turn's discarded partial output before rebuilding the
-      // send view smaller (shared by both recovery ladders).
+      // retryGate (single gate for the payload / overflow / transient paths):
+      // a failed attempt may only be regenerated transparently while none of
+      // its tools has started. Once one has — above all an exclusive
+      // write/execute that early-started during the stream — regenerating
+      // would erase the evidence of its side effect and invite the model to
+      // run it again. Seal instead: unstarted calls get a not-started stub,
+      // started ones are awaited by the drain below and their REAL results are
+      // written, then the loop continues from the sealed message.
+      const gate = retryGate(attemptScheduler);
+      if (gate.kind === "seal") {
+        attemptScheduler.stubMatching(() => true, {
+          content: STREAM_INTERRUPTED_CALL,
+          isError: true,
+        });
+        consecutiveSeals += 1;
+        let retryable =
+          failureKind !== "fatal" && attempt < turnRetries && consecutiveSeals <= turnRetries;
+        // A size rejection can't just be re-sent after a seal: the sealed
+        // results only make the next request bigger. Carry the next
+        // body/budget shrink step so the follow-up request is built smaller;
+        // with the ladder exhausted, re-sending at the rejected size would
+        // just fail again, so stop instead.
+        if (retryable && (failureKind === "payload_too_large" || failureKind === "context_overflow")) {
+          const kind = failureKind === "payload_too_large" ? ("payload" as const) : ("overflow" as const);
+          const steps = shrinkStepsFor(kind);
+          if (sealShrinkCount < steps.length) {
+            sealShrinkStep = { kind, step: steps[sealShrinkCount]! };
+            sealShrinkCount += 1;
+          } else {
+            retryable = false;
+          }
+        }
+        if (!retryable) sealedFatalError = sawError;
+        // A transient failure (dropped stream, 429, overloaded) backs off before
+        // the follow-up request, on the regenerate path's schedule. The clock
+        // starts now, so draining the started tools overlaps the wait.
+        const delayMs =
+          retryable && failureKind === "transient"
+            ? Math.min(8000, 1500 * 2 ** (consecutiveSeals - 1))
+            : 0;
+        if (delayMs > 0) sealBackoffUntil = Date.now() + delayMs;
+        await emitAux({
+          type: "retry",
+          attempt: attempt + 1,
+          maxAttempts: turnRetries,
+          delayMs,
+          reason:
+            `${sawError} — ${gate.exclusiveStarted ? "a write/execute tool" : "a tool"} had already ` +
+            `started, so its result is kept${retryable ? " and the turn continues" : ""}`,
+        });
+        sawError = null;
+        break;
+      }
+      // Helper: drop THIS attempt's discarded partial output (only reached when
+      // retryGate allowed regeneration, i.e. no tool of the attempt started).
       const dropDiscardedPartial = (): void => {
         for (let i = produced.length - 1; i >= 0; i--) {
           const e = produced[i]!;
@@ -767,13 +935,15 @@ export async function runAgent(
       // the transcript's token count. Fold every tool result, drop inline
       // images, and tighten the send budget hard — compaction would not help a
       // size rejection. Kept on its own bounded ladder so it cannot loop.
+      const payloadSteps = shrinkStepsFor("payload");
       if (
         failureKind === "payload_too_large" &&
-        payloadAttempt < PAYLOAD_SHRINK_STEPS.length
+        payloadAttempt < payloadSteps.length
       ) {
-        const step = PAYLOAD_SHRINK_STEPS[payloadAttempt]!;
+        const step = payloadSteps[payloadAttempt]!;
         payloadAttempt += 1;
         try {
+          await discardScheduler(true);
           dropDiscardedPartial();
           providerMessages = buildProviderMessages(
             input.history,
@@ -809,14 +979,15 @@ export async function runAgent(
  // Context-overflow is recoverable by shrinking, not by regenerating.
  // On the first overflow force a compaction; on each subsequent overflow
  // shrink the send budget by the next proportional step.
- // `OVERFLOW_SHRINK_STEPS` bounds how far we go so a model that overflows
+ // `shrinkStepsFor("overflow")` bounds how far we go so a model that overflows
  // no matter what can't loop forever.
+      const overflowSteps = shrinkStepsFor("overflow");
       if (
         failureKind === "context_overflow" &&
         deps.config.autoCompact !== false &&
-        overflowAttempt < OVERFLOW_SHRINK_STEPS.length
+        overflowAttempt < overflowSteps.length
       ) {
-        const step = OVERFLOW_SHRINK_STEPS[overflowAttempt]!;
+        const step = overflowSteps[overflowAttempt]!;
         overflowAttempt += 1;
         try {
           // First overflow: compact the history once. Later overflows just
@@ -826,7 +997,8 @@ export async function runAgent(
             const next = await deps.compactNow();
             if (next) input = { ...input, history: next };
           }
-          // Drop this turn's discarded partial output, then rebuild smaller.
+          // Abort any early-started tools, drop discarded partial output, then rebuild smaller.
+          await discardScheduler(true);
           dropDiscardedPartial();
           providerMessages = buildProviderMessages(input.history, produced, input.userText, userImages, {
             contextBudget,
@@ -848,8 +1020,13 @@ export async function runAgent(
         }
       }
  // A transient failure (dropped connection, overloaded gateway).
-      if (attempt >= turnRetries || failureKind !== "transient") break;
-      const delayMs = Math.min(8000, 1500 * 2 ** attempt);
+      if (attempt >= turnRetries || failureKind !== "transient") {
+        await discardScheduler(true);
+        break;
+      }
+      const exponentialMs = Math.min(8_000, 1_500 * 2 ** attempt);
+      const jitteredMs = exponentialMs * (0.9 + Math.random() * 0.2);
+      const delayMs = Math.min(60_000, Math.max(jitteredMs, retryAfterMs ?? 0));
 
       // Continuation path: the stream dropped after visible text was produced
       // with no tool_call started. Keep the partial text and ask the model to
@@ -882,8 +1059,9 @@ export async function runAgent(
       }
 
       // Regeneration path (no salvageable text, a tool_call was mid-stream, or
-      // the interrupt budget is spent): discard the partial output and
-      // regenerate the turn — nothing was executed, so this is safe.
+      // the interrupt budget is spent): abort and settle any early-started
+      // tools from this attempt before discarding partial output and retrying.
+      await discardScheduler(true);
       await emitAux({
         type: "retry",
         attempt: attempt + 1,
@@ -891,23 +1069,26 @@ export async function runAgent(
         delayMs,
         reason: sawError,
         discardMessageId: messageId,
-        ...(streamed.callIds.size > 0 ? { discardToolCallIds: [...streamed.callIds] } : {}),
+        // retryGate guarantees none of these started (see RetryGateDecision).
+        ...(gate.discardToolCallIds.length > 0
+          ? { discardToolCallIds: gate.discardToolCallIds }
+          : {}),
       });
- // Drop the discarded attempt's streamed events so the transcript
- // only keeps the turn that succeeded.
-      for (let i = produced.length - 1; i >= 0; i--) {
-        const e = produced[i]!;
-        if ((e.type === "message_delta" && e.messageId === messageId) ||
-            (e.type === "tool_call" && streamed.callIds.has(e.id))) {
-          produced.splice(i, 1);
-        }
-      }
+      // Drop the discarded attempt's streamed events so the transcript
+      // only keeps the turn that succeeded.
+      dropDiscardedPartial();
       if (!(await sleepUnlessAborted(delayMs, deps.signal))) break;
     }
 
-    async function streamTurn(id: string): Promise<{ error: string | null; callIds: Set<string>; steeredMidStream: boolean }> {
+    async function streamTurn(id: string): Promise<{
+      error: string | null;
+      retryAfterMs?: number;
+      callIds: Set<string>;
+      steeredMidStream: boolean;
+    }> {
       const callIds = new Set<string>();
       let error: string | null = null;
+      let retryAfterMs: number | undefined;
       let steeredMidStream = false;
       // Snapshot the steer signal for THIS request. The host may rotate the
       // underlying controller after a steer is consumed, so each request reads
@@ -945,8 +1126,14 @@ export async function runAgent(
           })
         : undefined;
       const llmUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-      const onRetry = (info: { attempt: number; delayMs: number; reason: string }): void => {
-        void emitAux({ type: "retry", attempt: info.attempt, maxAttempts: 8, delayMs: info.delayMs, reason: info.reason });
+      const onRetry = (info: { attempt: number; maxAttempts?: number; delayMs: number; reason: string }): void => {
+        void emitAux({
+          type: "retry",
+          attempt: info.attempt,
+          maxAttempts: info.maxAttempts ?? deps.provider.maxRetries ?? DEFAULT_FETCH_MAX_RETRIES,
+          delayMs: info.delayMs,
+          reason: info.reason,
+        });
       };
 
       await emitAux({ type: "activity", phase: "model", since: startedAt });
@@ -992,13 +1179,13 @@ export async function runAgent(
               const soFarLen = assistantText.reduce((n, s) => n + s.length, 0);
               if (degenEnabled && soFarLen - repetitionCheckedAt >= REPETITION_CHECK_EVERY) {
                 repetitionCheckedAt = soFarLen;
-                const rep = detectRunawayRepetition(assistantText.join(""), {
+                const rep = detectOutputIssue(assistantText.join(""), "phrase", {
                   windowChars: degenCfg?.windowChars,
                   maxPeriod: degenCfg?.maxPeriod,
                   minRepeats: degenCfg?.minRepeats,
                   threshold: degenCfg?.threshold ?? LIVE_DEGEN_THRESHOLD,
                 });
-                if (rep) {
+                if (rep && rep.mode === "phrase") {
                   // Say "stopped", not "aborted": this is a deliberate
                   // non-transient stop, and the transient-error classifier keys
                   // off words like "aborted" to decide whether to retry.
@@ -1031,6 +1218,19 @@ export async function runAgent(
                 delta: { type: "reasoning", text: ev.text },
               });
               break;
+            case "thinking_block":
+              // The provider sealed the thinking block streamed so far. Keep
+              // it as its own reasoning block (with signature) instead of
+              // merging it into the unsigned tail.
+              if (assistantReasoning.length > 0 || ev.signature) {
+                sealedReasoning.push({
+                  text: assistantReasoning.join(""),
+                  ...(ev.signature ? { signature: ev.signature } : {}),
+                  ...(ev.id ? { id: ev.id } : {}),
+                });
+                assistantReasoning = [];
+              }
+              break;
             case "tool_input_delta":
               markFirstToken();
               await emit({
@@ -1056,12 +1256,19 @@ export async function runAgent(
                   ev.toolCall.input,
                 ).catch(() => ev.toolCall.input);
               }
+              // Emit before admit so the host can register pendingWritePaths /
+              // turn pre-images before ToolScheduler early-starts an exclusive
+              // write. admit-then-emit races: yolo write_file can reach
+              // tool_started with an empty pending map → no undo boundary.
               await emit({
                 type: "tool_call",
                 id: ev.toolCall.id,
                 name: ev.toolCall.name,
                 input: displayInput,
               });
+              // Overlap execution with the rest of the stream (parallel-safe
+              // immediately; first exclusive may early-start too).
+              toolScheduler?.admit(ev.toolCall);
               break;
             }
             case "usage": {
@@ -1107,6 +1314,10 @@ export async function runAgent(
             }
             case "error":
               error = ev.message;
+              retryAfterMs = ev.retryAfterMs;
+              // No further early starts once the stream has failed; calls
+              // already running finish and are handled by retryGate.
+              toolScheduler?.freeze();
               break;
             case "provider_failover":
               // The fallback chain switched to a backup before any content was
@@ -1150,6 +1361,8 @@ export async function runAgent(
         steeredMidStream = true;
         error = null;
       }
+      // Thrown stream errors and the degeneration stop: freeze too.
+      if (error) toolScheduler?.freeze();
 
       if (llmSpan) {
         if (error) tracer.recordError(llmSpan, new Error(error));
@@ -1175,10 +1388,18 @@ export async function runAgent(
         outputTokens: llmUsage.output || undefined,
         ok: !error && !deps.signal?.aborted,
       });
-      return { error, callIds, steeredMidStream };
+      return { error, retryAfterMs, callIds, steeredMidStream };
     }
 
     const assistantContent: ContentBlock[] = [];
+    for (const r of sealedReasoning) {
+      assistantContent.push({
+        type: "reasoning",
+        text: r.text,
+        ...(r.signature ? { signature: r.signature } : {}),
+        ...(r.id ? { id: r.id } : {}),
+      });
+    }
     if (assistantReasoning.length > 0) {
       assistantContent.push({ type: "reasoning", text: assistantReasoning.join("") });
     }
@@ -1267,6 +1488,18 @@ export async function runAgent(
     }
 
     if (sawError && !deps.signal?.aborted && !isAbortMessage(sawError)) {
+      // Only reachable through retryGate's regenerate branch, so none of these
+      // calls started: close each persisted tool_use with a not-started stub so
+      // the transcript and the UI rows stay paired.
+      for (const tc of toolCalls) {
+        await emit({
+          type: "tool_result",
+          toolCallId: tc.id,
+          name: tc.name,
+          content: STREAM_INTERRUPTED_CALL,
+          isError: true,
+        });
+      }
       await emit({ type: "error", message: sawError, recoverable: true });
  // The stream failed mid-turn: any tool calls we did receive may have
  // been parsed from truncated input. Do NOT execute them — end the run
@@ -1282,6 +1515,53 @@ export async function runAgent(
       }
     }
     if (deps.signal?.aborted || (sawError && isAbortMessage(sawError))) {
+      // User stop: write a result for every admitted call so the persisted
+      // tool_use blocks stay paired and no started call loses its evidence —
+      // the real result if it finished, outcome UNKNOWN if it was still running
+      // (it got the abort), a not-started stub otherwise.
+      const stopped = toolScheduler;
+      toolScheduler = null;
+      if (stopped && stopped.length > 0) {
+        const atStop = abortedAtSeal ?? stopped.snapshot();
+        if (!abortedAtSeal) stopped.discard(USER_INTERRUPTED_CALL);
+        const calls = stopped.getToolCalls();
+        const drained = await settleWithin(stopped.awaitAll(), STOP_TOOL_DRAIN_MS)
+          .catch((): ToolExecResult[] | null => null);
+        const sealed = calls.map((tc, i) => {
+          const d = drained?.[i];
+          // A total drain failure must not relabel every call "not started":
+          // fall back per slot, so a call that had started is reported as
+          // outcome-unknown instead of losing the evidence it ran.
+          const r =
+            d !== undefined
+              ? sealUserInterruptedResult(d, atStop[i])
+              : atStop[i]?.ran
+                ? { content: USER_INTERRUPTED_WHILE_RUNNING, isError: true }
+                : { content: USER_INTERRUPTED_CALL, isError: true };
+          return { tc, r };
+        });
+        const items = sealed.map(({ tc, r }) => ({
+          content: redactSecrets(r.content, deps.redactPatterns),
+          artifactRef: r.artifactRef,
+          name: tc.name,
+        }));
+        const budgeted = await enforceToolResultBudget(items, (text, hint) =>
+          deps.artifacts.write(text, hint),
+        ).catch(() => items);
+        for (let i = 0; i < sealed.length; i++) {
+          const { tc, r } = sealed[i]!;
+          const b = budgeted[i] ?? items[i]!;
+          await emit({
+            type: "tool_result",
+            toolCallId: tc.id,
+            name: tc.name,
+            content: b.content,
+            isError: r.isError,
+            artifactRef: b.artifactRef,
+            images: r.images,
+          });
+        }
+      }
       await emit({ type: "status", status: "idle" });
       return {
         events: produced,
@@ -1311,10 +1591,20 @@ export async function runAgent(
     // Mid-stream steer: the partial text is persisted as its own assistant
     // message; re-enter the turn loop so the turn loop's drain step turns the
     // queued steer into a user message and the model samples a fresh response.
-    // Nothing was executed (peek guard), and the partial is NOT folded into
-    // resumedText.
+    // The partial is NOT folded into resumedText.
+    // Tool calls streamed before the cut follow retryGate's seal rule: nothing
+    // gates early starts on a pending steer, so a call may already have run.
+    // Unstarted calls get a steer stub and never run; started ones finish and
+    // the drain below writes their REAL result. The steer lands next turn.
     if (steeredMidStream) {
-      continue;
+      if (toolCalls.length === 0 || !toolScheduler) {
+        await discardScheduler(true);
+        continue;
+      }
+      toolScheduler.stubMatching(() => true, {
+        content: STEERED_BEFORE_START_CALL,
+        isError: true,
+      });
     }
 
     const truncated = !sawError && (finishReason === "length" || finishReason === "max_tokens");
@@ -1357,14 +1647,16 @@ export async function runAgent(
         continue;
       }
 
-      // Unfinished plan + incomplete-intent prose (not asking the user): one nudge.
+      // Unfinished plan + text-only (not asking the user, tools still allowed):
+      // soft-continue — do not end the turn while steps remain.
+      // Skip when tools are locked (budget handoff): model cannot resume work.
       if (
         sawToolCalls &&
         !sawError &&
+        !lockToolsThisTurn &&
         planSoftResumes < MAX_PLAN_SOFT_RESUMES &&
         hasUnfinishedPlan(allEvents) &&
-        !isWaitingForUser(trimmed) &&
-        looksLikeIncompleteTurn(trimmed)
+        !isWaitingForUser(trimmed)
       ) {
         planSoftResumes++;
         pendingProviderResume = PLAN_SOFT_RESUME;
@@ -1378,10 +1670,9 @@ export async function runAgent(
         continue;
       }
 
-      // Normal conversational end: yield the turn to the user.
-      if (!sawError && !isWaitingForUser(finalText)) {
-        await closeFinishedPlan(input.history, produced, emit, { finalText });
-      }
+      // Normal conversational end. Deliberately do NOT auto-complete unfinished
+      // plan steps (peers leave incomplete work visible; the model or user
+      // advances them).
       // Offer this turn's exact request as a prompt-cache warm candidate. The
       // session decides (cost-gated) whether to keep the cached prefix alive
       // during the idle gap by replaying it with a 1-token output cap. We
@@ -1430,32 +1721,57 @@ export async function runAgent(
     resumedText = "";
     sawToolCalls = true;
 
- // Run tools with a read/write concurrency barrier: read-only and network
- // tools run concurrently; mutating tools are serialized (the mtime/size CAS
- // only covers staleness across turns, not two in-flight writes in one turn).
- // Results are collected in the model's original call order.
+    // Drain the stream-overlapping scheduler. Early-started reads (and a first
+    // exclusive when args were complete) are awaited; remaining exclusives and
+    // incomplete-arg calls run now under the barrier / truncation stubs.
+    await deps.onClaimProgress?.({ phase: "tools" });
     await emitAux({ type: "activity", phase: "tools", since: Date.now(), tools: toolCalls.map((tc) => tc.name) });
+    const stubForUnparsed = (tc: ToolUseBlock): ToolExecResult => ({
+      content: truncated ? TRUNCATED_CALL : MALFORMED_CALL,
+      isError: true,
+    });
+    const scheduler =
+      toolScheduler ??
+      new ToolScheduler({
+        isParallelSafe: parallelSafeFromTools((name) => deps.tools.get(name)),
+        mayEarlyStart: (tc) => !hasUnparsedInput(tc),
+        isNonExecutable: (tc) => hasUnparsedInput(tc),
+        maxConcurrency: deps.config.maxToolConcurrency,
+        run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop),
+      });
     const runCall = (tc: ToolUseBlock): Promise<ToolExecResult> =>
       hasUnparsedInput(tc)
-        ? Promise.resolve<ToolExecResult>({ content: truncated ? TRUNCATED_CALL : MALFORMED_CALL, isError: true })
-        : runOneTool(tc, deps, emit, agentMode, doomLoop);
-    // Always finish the planned tool batch. Steers queued mid-tools wait for
-    // the next turn-top drain rather than skipping remaining calls as errors.
-    const toolResults = await runToolsWithBarrier(
-      toolCalls,
-      (tc) => {
-        const def = deps.tools.get(tc.name);
-        if (def?.concurrencySafe) {
-          try {
-            return def.concurrencySafe(tc.input as never) === true;
-          } catch {
-            return false;
+        ? Promise.resolve(stubForUnparsed(tc))
+        : runOneTool(tc, deps, emit, agentMode, doomLoop, scheduler.signal);
+    // Per-call lifecycle at the moment the batch is sealed (before discard()).
+    const atSeal = scheduler.snapshot();
+    if (truncated) {
+      // Output hit the token ceiling: nothing further starts. Pending calls get
+      // TRUNCATED_CALL; running ones are aborted and reported as outcome
+      // UNKNOWN; settled ones keep their REAL result (sealTruncatedResult) —
+      // early-started calls may already have had side effects.
+      scheduler.discard(TRUNCATED_CALL);
+    } else {
+      // Never execute calls whose JSON arguments failed to parse (they never
+      // early-start, so they are still pending here).
+      scheduler.stubMatching(hasUnparsedInput, {
+        content: MALFORMED_CALL,
+        isError: true,
+      });
+    }
+    const steerAtBoundary = deps.config.steerLandsAtToolBoundary === true;
+    const drained = await scheduler.awaitAll({
+      run: runCall,
+      ...(steerAtBoundary
+        ? {
+            shouldPause: () =>
+              deps.peekSteering?.() === true && scheduler.pending === 0,
           }
-        }
-        return isParallelSafeTool(def?.permission);
-      },
-      runCall,
-    );
+        : {}),
+    });
+    const toolResults = truncated
+      ? drained.map((res, i) => sealTruncatedResult(res, atSeal[i]))
+      : drained;
     const planOnlyTurn = toolCalls.every((tc) => {
       if (tc.name !== "plan") return false;
       const action = (tc.input as { action?: string } | undefined)?.action;
@@ -1573,23 +1889,30 @@ export async function runAgent(
                   madeDurableProgress = true;
                 }
               } else if (parsed.type === "exit_plan_mode" && parsed.approved === true) {
-                await emit({
-                  type: "mode_request",
-                  mode: "agent",
-                  reason: "plan approved via plan tool",
-                });
+                // Only leave plan mode when we are actually in it. Models often
+                // misuse `plan` action=done as "task finished" while already in
+                // agent mode — that must not emit a spurious mode switch.
+                if (agentMode === "plan") {
+                  await emit({
+                    type: "mode_request",
+                    mode: "agent",
+                    reason: "plan approved via plan tool",
+                  });
+                }
               } else if (
                 parsed.type === "mode_request" &&
                 (parsed.mode === "chat" || parsed.mode === "plan" || parsed.mode === "agent")
               ) {
-                // suggest_mode accepted (by the user or auto-accept) → switch,
-                // via the same mode_request channel plan action=done uses.
-                await emit({
-                  type: "mode_request",
-                  mode: parsed.mode,
-                  reason: parsed.reason ?? "suggested by the model",
-                  ...(parsed.rememberAuto ? { rememberAuto: true } : {}),
-                });
+                // suggest_mode accepted → switch via mode_request. Skip no-ops
+                // so the UI does not flash "asked for agent" while already there.
+                if (parsed.mode !== agentMode) {
+                  await emit({
+                    type: "mode_request",
+                    mode: parsed.mode,
+                    reason: parsed.reason ?? "suggested by the model",
+                    ...(parsed.rememberAuto ? { rememberAuto: true } : {}),
+                  });
+                }
               } else if (
                 parsed.type === "goal_request" &&
                 typeof parsed.objective === "string" &&
@@ -1637,10 +1960,9 @@ export async function runAgent(
       priorIntentText !== "" &&
       questionSimilarity(turnIntent, priorIntentText) >= QUESTION_SIMILARITY_THRESHOLD;
  // Genuine exploration progress = new read-only evidence that is not reworded
- // spinning. Treated as progress by BOTH ladders: a pure investigation makes
- // no writes, so without this the write ladder (8/12/16) would wind down a
- // debug session that is still turning up facts. The wider exploration ladder
- // (12/18/24) is the real backstop that still stops a read-only run eventually.
+ // spinning. Holds off the write-ladder soft/strong nudges while a debug
+ // session keeps turning up facts. Exploration soft/strong still escalate
+ // (synthesis urge); lock tiers stay opt-in.
     const exploringForward = madeExplorationProgress && !rewordedSpin;
  // Progress-gated stall accounting: a turn that made durable progress (or is
  // exploring forward) resets the streak; a turn that ran tools without either
@@ -1653,8 +1975,8 @@ export async function runAgent(
     }
  // Exploration-stall accounting: only a durable write fully resets this wider
  // track. Exploring forward does NOT reset it — it only avoids the write
- // ladder above — so a session that keeps finding "new" reads forever still
- // climbs to the exploration lock and is made to synthesize.
+ // ladder nudges — so a long read-only session still gets synthesis nudges
+ // (and an opt-in lock if configured).
     if (madeDurableProgress) {
       turnsSinceNoExploration = 0;
     } else if (toolCalls.length > 0) {
@@ -1675,6 +1997,12 @@ export async function runAgent(
     // "Deny & stop" ends the prompt cleanly after this turn's results are
     // recorded — like a user Stop, but the session is not cleared.
     if (abortedByPermission) break;
+    // A non-retryable provider error sealed by retryGate: the started tools'
+    // results are now recorded; surface the error and stop.
+    if (sealedFatalError) {
+      await emit({ type: "error", message: sealedFatalError, recoverable: true });
+      break;
+    }
   }
 
   // Turn-cap stops: main-session runs surface a recoverable error so the UI

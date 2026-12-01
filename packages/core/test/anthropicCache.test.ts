@@ -253,6 +253,31 @@ describe("AnthropicProvider budgeted breakpoint placement", () => {
     expect(usage.cacheBreakpoints).toBe(countBreakpoints(body));
   });
 
+  it("reserves a history slot when several system blocks would fill the cap", async () => {
+    const { body, usage } = await run(
+      {},
+      {
+        model: "claude-sonnet-4-5",
+        systemPromptBlocks: ["# policy", "<environment>cwd: /x</environment>", "<memory>m</memory>"],
+        messages: [
+          { role: "user", content: [{ type: "text", text: "first" }] },
+          { role: "assistant", content: [{ type: "text", text: "answer" }] },
+          { role: "user", content: [{ type: "text", text: "hi" }] },
+        ],
+        tools: TOOLS,
+      },
+    );
+    const sys = body.system as Array<{ cache_control?: unknown }>;
+    expect(sys).toHaveLength(3);
+    // Keep the earliest stable block and the full-system boundary; the middle
+    // block yields its slot so the conversation tail stays cached.
+    expect(sys[0]!.cache_control).toBeDefined();
+    expect(sys[1]!.cache_control).toBeUndefined();
+    expect(sys[2]!.cache_control).toBeDefined();
+    expect(countBreakpoints(body)).toBe(4);
+    expect(usage.cacheBreakpoints).toBe(4);
+  });
+
   it("spends all 4 slots on history when there is no system/tools", async () => {
     const { body, usage } = await run(
       {},

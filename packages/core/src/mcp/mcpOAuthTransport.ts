@@ -10,7 +10,7 @@ import { URL } from "node:url";
 import type { McpServerConfig } from "../types.js";
 import {
   authorize,
-  discoverOAuthMetadata,
+  discoverOAuth,
   loadTokenBundle,
   maybeRefresh,
   parseResourceMetadataHeader,
@@ -47,6 +47,10 @@ export interface DoRequestFn {
 interface CachedMetadata {
   resourceUrl: string;
   metadata: AuthorizationServerMetadata;
+ /** RFC 8707 resource resolved for this server (validated against its URL). */
+  resource?: string;
+ /** PRM `scopes_supported`, the default scope when config sets none. */
+  scopesSupported?: string[];
 }
 
 /** A single-flight guard so concurrent 401s on the same server don't kick
@@ -60,6 +64,7 @@ export class OAuthTransportHelper {
   private tokenLoaded = false;
   private cachedMeta: CachedMetadata | null = null;
   private inflight: InFlightAuth | null = null;
+  private lastFailure: string | null = null;
 
   constructor(
     private readonly serverName: string,
@@ -68,7 +73,16 @@ export class OAuthTransportHelper {
  /** Host hook to open the authorization URL. If null, OAuth is disabled
  * and 401s surface as errors. */
     private readonly openAuthUrl: McpOpenAuthUrl | null,
+ /** The MCP server URL (config `url`). Default RFC 8707 `resource`, and the
+  * value a PRM `resource` must match. Unset → PRM value used unchecked. */
+    private readonly serverUrl?: string,
   ) {}
+
+ /** Why the most recent OAuth flow failed (null after a success). Lets the
+ * transport fail the pending request with the real cause. */
+  get lastError(): string | null {
+    return this.lastFailure;
+  }
 
  /** Whether OAuth is potentially enabled (a client id or DCR is available).
  * We can't know about DCR until we fetch metadata, so this is a
@@ -107,6 +121,7 @@ export class OAuthTransportHelper {
           this.cachedMeta.metadata,
           this.oauthCfg.oauthClientId,
           this.oauthCfg.oauthClientSecret,
+          this.cachedMeta.resource,
         );
         if (refreshed !== tok) {
           this.token = refreshed;
@@ -127,7 +142,10 @@ export class OAuthTransportHelper {
     if (!this.openAuthUrl) return null;
     const wwwAuth = headerString(res.headers, "www-authenticate");
     const resourceUrl = parseResourceMetadataHeader(wwwAuth);
-    if (!resourceUrl) return null;
+    if (!resourceUrl) {
+      this.lastFailure = "401 without a WWW-Authenticate resource_metadata URL";
+      return null;
+    }
 
  // Single-flight: if a flow is already running, await it.
     if (this.inflight) {
@@ -145,24 +163,35 @@ export class OAuthTransportHelper {
   private async runOAuthFlow(resourceUrl: string): Promise<McpTokenBundle | null> {
     try {
  // Reuse cached metadata if the resource URL matches.
-      let meta = this.cachedMeta?.resourceUrl === resourceUrl ? this.cachedMeta.metadata : null;
-      if (!meta) {
-        meta = await discoverOAuthMetadata(resourceUrl);
-        this.cachedMeta = { resourceUrl, metadata: meta };
+      let cached = this.cachedMeta?.resourceUrl === resourceUrl ? this.cachedMeta : null;
+      if (!cached) {
+ // Throws on a PRM `resource` that names another server — we must not
+ // mint (or send) a token for a resource we did not ask for.
+        const found = await discoverOAuth(resourceUrl, this.serverUrl);
+        cached = {
+          resourceUrl,
+          metadata: found.metadata,
+          resource: found.resource,
+          scopesSupported: found.scopesSupported,
+        };
+        this.cachedMeta = cached;
       }
       const bundle = await authorize({
         serverName: this.serverName,
-        metadata: meta,
+        metadata: cached.metadata,
         clientId: this.oauthCfg.oauthClientId,
         clientSecret: this.oauthCfg.oauthClientSecret,
-        scopes: this.oauthCfg.oauthScopes,
+        scopes: this.oauthCfg.oauthScopes ?? cached.scopesSupported,
+        resource: cached.resource,
         openAuthUrl: this.openAuthUrl!,
       });
       this.token = bundle;
       this.tokenLoaded = true;
+      this.lastFailure = null;
       await saveTokenBundle(this.cwd, this.serverName, bundle);
       return bundle;
     } catch (e) {
+      this.lastFailure = (e as Error).message;
       process.stderr.write(
         `[mcp:${this.serverName}] OAuth failed: ${(e as Error).message}\n`,
       );

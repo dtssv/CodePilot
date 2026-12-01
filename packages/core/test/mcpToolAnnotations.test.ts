@@ -24,8 +24,15 @@ const tools: McpToolDescriptor[] = [
   {
     server: "s",
     name: "mutate_thing",
-    description: "writes, non-destructive",
+    description: "writes, no annotations",
     inputSchema: { type: "object" },
+  },
+  {
+    server: "s",
+    name: "declared_safe",
+    description: "writes, explicitly non-destructive",
+    inputSchema: { type: "object" },
+    annotations: { destructiveHint: false },
   },
   {
     server: "s",
@@ -95,9 +102,16 @@ describe("MCP tool annotations → permission tier", () => {
     expect(t?.mcpMeta?.destructiveHint).toBe(true);
   });
 
-  it("leaves a plain (unhinted) tool on the network tier with no flag", async () => {
+  it("treats a plain (unhinted) tool as destructive (MCP default destructiveHint=true)", async () => {
     await start();
     const t = find("mutate_thing");
+    expect(t?.permission).toBe("network");
+    expect(t?.mcpMeta?.destructiveHint).toBe(true);
+  });
+
+  it("only an explicit destructiveHint:false clears the flag", async () => {
+    await start();
+    const t = find("declared_safe");
     expect(t?.permission).toBe("network");
     expect(t?.mcpMeta?.destructiveHint).toBeUndefined();
   });

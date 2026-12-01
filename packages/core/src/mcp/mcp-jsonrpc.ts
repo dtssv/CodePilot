@@ -46,8 +46,11 @@ type Pending = {
 /** Normalize a server's self-reported tool annotations to only the hints that
  * are explicitly boolean `true`. Any other shape (absent, null, non-boolean) is
  * dropped, so a hint can never silently change behaviour unless the server
- * clearly asserted it. Returns `undefined` when no usable hint is present (keeps
- * the descriptor clean and the "unknown" case explicit). */
+ * clearly asserted it. The one exception is an explicit `destructiveHint:
+ * false`: the MCP default for that hint is `true` (an un-annotated write tool
+ * asks), so a literal `false` is kept — it is the only way to opt out.
+ * Returns `undefined` when no usable hint is present (keeps the descriptor
+ * clean and the "unknown" case explicit). */
 function pickBoolHints(a: {
   readOnlyHint?: unknown;
   destructiveHint?: unknown;
@@ -57,7 +60,9 @@ function pickBoolHints(a: {
   if (!a || typeof a !== "object") return undefined;
   const out: import("./mcp-types.js").McpToolAnnotations = {};
   if (a.readOnlyHint === true) out.readOnlyHint = true;
-  if (a.destructiveHint === true) out.destructiveHint = true;
+  if (a.destructiveHint === true || a.destructiveHint === false) {
+    out.destructiveHint = a.destructiveHint;
+  }
   if (a.idempotentHint === true) out.idempotentHint = true;
   if (a.openWorldHint === true) out.openWorldHint = true;
   return Object.keys(out).length > 0 ? out : undefined;
@@ -75,6 +80,36 @@ function pickBoolHints(a: {
 export const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 60_000;
 /** Default wall-clock ceiling for initialize + list discovery. */
 export const DEFAULT_MCP_STARTUP_TIMEOUT_MS = 120_000;
+/** MCP protocol revisions this client speaks, newest first. `initialize`
+ * offers the first; the server answers with the revision it will use. */
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS: readonly string[] = [
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+];
+export const MCP_LATEST_PROTOCOL_VERSION = MCP_SUPPORTED_PROTOCOL_VERSIONS[0]!;
+
+/** Validate the revision a server answered `initialize` with. Missing →
+ * `null` (pre-negotiation server; HTTP then sends no version header, which
+ * servers read as 2025-03-26). A date-stamped revision NEWER than the newest
+ * we implement clamps down to it — the protocol is additive, so we speak the
+ * revision we offered rather than refuse a server that is simply from the
+ * future. Anything else (unknown older revision, malformed value) throws:
+ * better to disconnect than to guess at a dialect. */
+export function negotiateProtocolVersion(serverVersion: unknown): string | null {
+  if (serverVersion === undefined || serverVersion === null || serverVersion === "") return null;
+  if (typeof serverVersion === "string") {
+    if (MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(serverVersion)) return serverVersion;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(serverVersion) && serverVersion > MCP_LATEST_PROTOCOL_VERSION) {
+      return MCP_LATEST_PROTOCOL_VERSION;
+    }
+  }
+  throw new Error(
+    `unsupported MCP protocol version ${JSON.stringify(serverVersion)} ` +
+      `(client supports ${MCP_SUPPORTED_PROTOCOL_VERSIONS.join(", ")})`,
+  );
+}
+
 /** Max pages when following `nextCursor` on tools/resources/prompts list. */
 const MCP_LIST_MAX_PAGES = 50;
 /** Soft cap on total listed items across pages (safety against runaway servers). */
@@ -85,6 +120,9 @@ export abstract class BaseJsonRpcClient implements McpClient {
   protected nextId = 1;
   protected readonly pending = new Map<number | string, Pending>();
   protected serverInfo: { name: string; version?: string } | null = null;
+  /** Revision agreed in `initialize` (null before it, or for a server that
+   * did not report one). HTTP transports echo it as `MCP-Protocol-Version`. */
+  protected protocolVersion: string | null = null;
   /** Server-provided usage instructions from `initialize` (sanitized). */
   protected instructions: string | null = null;
   protected tools: McpToolDescriptor[] = [];
@@ -374,19 +412,23 @@ export abstract class BaseJsonRpcClient implements McpClient {
       caps.elicitation = {};
       caps.sampling = {};
     }
+    // Re-negotiate on every (re)connect: initialize itself carries no header.
+    this.protocolVersion = null;
     const init = (await this.request(
       "initialize",
       {
-        protocolVersion: "2024-11-05",
+        protocolVersion: MCP_LATEST_PROTOCOL_VERSION,
         capabilities: caps,
         clientInfo: { name: "codepilot", version: "2.0.0" },
       },
       startup,
     )) as {
+      protocolVersion?: unknown;
       serverInfo?: { name: string; version?: string };
       capabilities?: { resources?: unknown; prompts?: unknown };
       instructions?: unknown;
     };
+    this.protocolVersion = negotiateProtocolVersion(init.protocolVersion);
     if (init.serverInfo) this.serverInfo = init.serverInfo;
     this.supportsResources = Boolean(init.capabilities?.resources);
     this.supportsPrompts = Boolean(init.capabilities?.prompts);

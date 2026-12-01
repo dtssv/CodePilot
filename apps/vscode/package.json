@@ -140,13 +140,13 @@
           "id": "codepilot.chatView",
           "name": "%codepilot.views.chat.name%",
           "contextualTitle": "CodePilot",
-          "when": "codepilot.panelPosition == 'left'"
+          "when": "codepilot.panelPosition == 'left' || !codepilot.panelPosition"
         },
         {
           "id": "codepilot.dock",
           "name": "%codepilot.views.dock.name%",
           "contextualTitle": "CodePilot",
-          "when": "codepilot.panelPosition != 'left'"
+          "when": "codepilot.panelPosition && codepilot.panelPosition != 'left'"
         }
       ],
       "codepilot-right": [

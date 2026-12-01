@@ -62,6 +62,9 @@ declare global {
       /** Toggle LAN access; the host restarts the shared daemon so the change
        * takes effect immediately. Resolves to the new value. */
       setLanAccess?(enabled: boolean): Promise<boolean>;
+      /** Live daemon endpoint, re-read when an automatic redial fails because
+       * the daemon restarted with a fresh token. */
+      getDaemonEndpoint?(): Promise<{ url: string; token?: string } | null>;
       onMenu?(handler: (cmd: "settings" | "check-updates") => void): () => void;
     };
  /** Registered by the desktop in-app browser panel to open http(s) links. */
@@ -407,6 +410,10 @@ export function App(): React.ReactElement {
     [cp.state.cwd],
   );
 
+  const openDiff = useCallback((toolCallId: string) => {
+    bridgeRef.current?.post({ type: "openDiff", toolCallId });
+  }, []);
+
   // Insert a code snippet at the IDE editor's caret (embedded only; host writes
   // the active editor, never disk). Returns false when no host is present so the
   // caller can fall back to copy.
@@ -436,7 +443,13 @@ export function App(): React.ReactElement {
   return (
     <>
       {layout === "embedded" ? (
-        <EmbeddedLayout {...common} bridge={bridgeRef.current} onOpenFile={openFile} onInsertCode={insertIntoEditor} />
+        <EmbeddedLayout
+          {...common}
+          bridge={bridgeRef.current}
+          onOpenFile={openFile}
+          onOpenDiff={openDiff}
+          onInsertCode={insertIntoEditor}
+        />
       ) : layout === "agent" ? (
         <AgentLayout {...common} surface={surface} onSwitch={() => switchLayout("web")} />
       ) : (

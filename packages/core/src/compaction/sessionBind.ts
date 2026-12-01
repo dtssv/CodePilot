@@ -10,7 +10,7 @@ import {
 } from "../agent/agent-messages.js";
 import { resolveDeferredWire } from "../tools/wirePolicy.js";
 import {
-  compactionGeometry,
+  resolveCompactionPolicy,
   DEFAULT_COMPACTION_FRACTION,
   estimateEventTokens,
   FORCED_SHRINK_RATIO,
@@ -20,10 +20,11 @@ import {
   planToolResultPrune,
   applyToolResultPruneOverlays,
   microFoldEventFromPlan,
+  defaultKeepRecentTokens,
 } from "./compaction.js";
-import { estimateTokens, lookupContextWindow } from "./tokens.js";
+import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "./tokens.js";
 import type { CompactionResult } from "./compaction.js";
-import { filterToolsByModeFromRegistry, filterToolsByModel } from "../tools/index.js";
+import { filterToolsByModeFromRegistry, applyModelToolPolicy } from "../tools/index.js";
 import { zodToJsonSchema, type ToolRegistry } from "../tools/types.js";
 import type { ChatProvider } from "../providers/types.js";
 import type { AgentMode, CodepilotConfig, Event } from "../types.js";
@@ -129,18 +130,18 @@ export function contextReport(host: CompactHost): {
   topFileReads: { path: string; reads: number; tokens: number }[];
   duplicateReads: { path: string; reads: number }[];
 } {
-  const modelWindow = lookupContextWindow(host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   // Use the SAME geometry as the real compaction path (`maybeCompact`), which
   // reserves output tokens — so the displayed trigger line matches where
   // compaction actually fires, not a plain `window × fraction`.
-  const geometry = compactionGeometry({
+  const policy = resolveCompactionPolicy({
     window,
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
   });
-  const trigger = geometry.hardTrigger;
+  const trigger = policy.hardTrigger;
   const fraction = host.config.compactionThreshold ?? DEFAULT_COMPACTION_FRACTION;
   const byType = new Map<string, { tokens: number; count: number }>();
   let total = 0;
@@ -220,6 +221,7 @@ export function contextReport(host: CompactHost): {
     lazyPlugin,
     model: host.model,
     toolExposure: host.config.toolExposure,
+    editTool: host.config.editTool,
     previouslyAdvertised: host.advertisedToolNames,
     deferredWire,
   });
@@ -236,10 +238,11 @@ export function contextReport(host: CompactHost): {
   }
   // Deferred: mode-visible MCP/plugin schemas that lazy discovery hid and
   // stabilize has not stuck on the wire yet (still reachable via meta-tools).
-  let modeVisible = filterToolsByModeFromRegistry(host.toolRegistry, host.mode);
-  if (host.config.toolExposure && host.config.toolExposure.length > 0) {
-    modeVisible = filterToolsByModel(modeVisible, host.model, host.config.toolExposure);
-  }
+  const modeVisible = applyModelToolPolicy(
+    filterToolsByModeFromRegistry(host.toolRegistry, host.mode),
+    host.model,
+    { toolExposure: host.config.toolExposure, editTool: host.config.editTool },
+  );
   for (const t of modeVisible) {
     if (wireNames.has(t.name)) continue;
     const def = {
@@ -352,6 +355,7 @@ export async function preciseContextCount(
       lazyMcp,
       model: host.model,
       toolExposure: host.config.toolExposure,
+      editTool: host.config.editTool,
       previouslyAdvertised: host.advertisedToolNames,
       deferredWire: resolveDeferredWire(host.config),
     });
@@ -379,9 +383,9 @@ export async function sessionMaybePruneToolResults(host: CompactHost): Promise<b
   // prompt-cache prefix. Opt in with `toolResultPrune: true`.
   if (host.config.toolResultPrune !== true) return false;
 
-  const modelWindow = lookupContextWindow(host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
-  const trigger = compactionGeometry({
+  const trigger = resolveCompactionPolicy({
     window,
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
@@ -394,6 +398,8 @@ export async function sessionMaybePruneToolResults(host: CompactHost): Promise<b
   if (aboutToAutoCompact) return false;
 
   const plan = planToolResultPrune(host.events, {
+    // Same verbatim tail as summary compaction: 15% of the window, ≥ 8k.
+    keepRecentTokens: defaultKeepRecentTokens(window),
     ...(host.config.toolResultPruneMinChars !== undefined
       ? { minChars: host.config.toolResultPruneMinChars }
       : {}),
@@ -428,14 +434,14 @@ export async function sessionMaybeCompact(
   // we don't burn API calls in a compact→still-full→compact loop. A manual
   // `/compact` (force) always runs and can clear the breaker.
   if (host.autoCompactDisabled && !force) return;
-  const modelWindow = lookupContextWindow(host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
  // Effective trigger point via the shared geometry (single source of truth
  // for every compaction coefficient). The compaction engine's `contextWindow`
  // option IS the trigger threshold (it compacts when tokens >= that value).
  // `hardTrigger` already reserves output tokens so we never wait until the
  // provider rejects the request.
-  const trigger = compactionGeometry({
+  const trigger = resolveCompactionPolicy({
     window,
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
@@ -651,7 +657,7 @@ export async function clearWorkingContext(
   );
   if (!hasWork) return false;
 
-  const modelWindow = lookupContextWindow(host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   const trigger = Math.max(4_000, Math.floor(window * FORCED_SHRINK_RATIO));
   const result = await host.runCompaction(trigger, true).catch(() => null);

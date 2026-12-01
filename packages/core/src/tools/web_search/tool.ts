@@ -5,6 +5,7 @@ import {
   isRetriableSearchError,
   listAutoSearchBackends,
   resolveSearchLocale,
+  webSearchHosts,
   type ResolvedSearchBackend,
 } from "./backend.js";
 import { filterSearchHitsByDomain, formatSearchResultsForModel } from "./filter.js";
@@ -65,6 +66,13 @@ export const webSearchTool: ToolDef<typeof schema> = {
     "Include the current year in queries about recent docs/events.",
   inputSchema: schema,
   permission: "network",
+  // The query leaves the machine for the configured provider(s): never
+  // pre-approved; a grant is keyed on the primary provider host.
+  networkTarget(_input, cfg) {
+    const hosts = webSearchHosts(cfg?.webSearch);
+    if (hosts.length === 0) return undefined;
+    return { hosts, kind: "search", method: "GET" };
+  },
   async execute(input, ctx) {
     const backends = listAutoSearchBackends(ctx.config?.webSearch);
     const locale = resolveSearchLocale(input.query, ctx.config?.webSearch, {

@@ -1,0 +1,459 @@
+// P0-2b: network defaults + domain-scoped approval for network-tier tools.
+// Static unit tests (no real network: fetch is stubbed, DNS skipped via allowLocal).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { z } from "zod";
+import { PermissionEngine, evaluatePermissionPolicy, matchRule } from "../src/permissions/permissions.js";
+import {
+  domainRuleFor,
+  firstDomainRuleMatch,
+  hostMatchesDomainPattern,
+  isPreapprovedHost,
+  isPreapprovedTarget,
+  resolveNetworkApproval,
+} from "../src/permissions/networkDomains.js";
+import { webFetchTool, webSearchTool } from "../src/tools/index.js";
+import { searchBackendHosts, webSearchHosts } from "../src/tools/web_search/backend.js";
+import { formatSandboxPromptNote, resolveSandbox } from "../src/sandbox/sandbox.js";
+import { loadConfigWithSources, validateConfig } from "../src/config/config.js";
+import { networkDefaultsNoticeText, takeNetworkDefaultsNotice } from "../src/config/networkNotice.js";
+import type { ToolContext, ToolDef } from "../src/tools/types.js";
+
+const fetchT = webFetchTool as ToolDef;
+const searchT = webSearchTool as ToolDef;
+const decisionOf = (r: ReturnType<PermissionEngine["preflight"]>): string => (r === "ask" ? "ask" : r.decision);
+
+describe("pre-approved hosts (GET web_fetch only)", () => {
+  it("matches exact hosts and path-scoped entries on a segment boundary", () => {
+    expect(isPreapprovedHost("docs.python.org")).toBe(true);
+    expect(isPreapprovedHost("DOCS.PYTHON.ORG.")).toBe(true);
+    expect(isPreapprovedHost("evil.docs.python.org")).toBe(false);
+    expect(isPreapprovedHost("docs.python.org.evil.com")).toBe(false);
+    expect(isPreapprovedHost("registry.npmjs.org")).toBe(true);
+    expect(isPreapprovedHost("vercel.com", "/docs/cli")).toBe(true);
+    expect(isPreapprovedHost("vercel.com", "/docs-evil")).toBe(false);
+    expect(isPreapprovedHost("vercel.com", "/")).toBe(false);
+  });
+
+  it("never pre-approves a search, a non-GET, or a multi-host target", () => {
+    expect(isPreapprovedTarget({ hosts: ["docs.python.org"], kind: "fetch", method: "GET" })).toBe(true);
+    expect(isPreapprovedTarget({ hosts: ["docs.python.org"], kind: "fetch", method: "POST" })).toBe(false);
+    expect(isPreapprovedTarget({ hosts: ["docs.python.org"], kind: "search", method: "GET" })).toBe(false);
+    expect(isPreapprovedTarget({ hosts: ["docs.python.org", "x.com"], kind: "fetch", method: "GET" })).toBe(false);
+    expect(isPreapprovedTarget(undefined)).toBe(false);
+  });
+});
+
+describe("domain rules", () => {
+  it("host patterns: exact host, or *.suffix for sub-domains only", () => {
+    expect(hostMatchesDomainPattern("example.com", "example.com")).toBe(true);
+    expect(hostMatchesDomainPattern("api.example.com", "example.com")).toBe(false);
+    expect(hostMatchesDomainPattern("api.example.com", "*.example.com")).toBe(true);
+    expect(hostMatchesDomainPattern("example.com", "*.example.com")).toBe(false);
+    expect(hostMatchesDomainPattern("badexample.com", "*.example.com")).toBe(false);
+  });
+
+  it("firstDomainRuleMatch honours the tool part (incl. globs) and ignores other rule forms", () => {
+    const rules = ["web_fetch", "bash(curl *)", "web_search(domain:api.search.brave.com)", "web_*(domain:*.corp.dev)"];
+    expect(firstDomainRuleMatch(rules, "web_search", "api.search.brave.com")).toBe(
+      "web_search(domain:api.search.brave.com)",
+    );
+    expect(firstDomainRuleMatch(rules, "web_fetch", "api.search.brave.com")).toBeNull();
+    expect(firstDomainRuleMatch(rules, "web_fetch", "wiki.corp.dev")).toBe("web_*(domain:*.corp.dev)");
+    expect(firstDomainRuleMatch(rules, "web_fetch", undefined)).toBeNull();
+    expect(domainRuleFor("web_fetch", "Docs.Foo.DEV")).toBe("web_fetch(domain:docs.foo.dev)");
+  });
+
+  it("matchRule understands `(domain:…)` against a URL primary argument", () => {
+    expect(matchRule("web_fetch(domain:example.com)", "web_fetch", { url: "https://example.com/a?b" })).toBe(true);
+    expect(matchRule("web_fetch(domain:example.com)", "web_fetch", { url: "https://a.example.com/" })).toBe(false);
+    expect(matchRule("web_fetch(domain:*.example.com)", "web_fetch", { url: "https://a.example.com/" })).toBe(true);
+    expect(matchRule("web_fetch(domain:example.com)", "web_fetch", { url: "not a url" })).toBe(false);
+  });
+});
+
+describe("resolveNetworkApproval (compatibility switch)", () => {
+  it("defaults to ask; explicit full sandbox egress or permissions.network decide otherwise", () => {
+    expect(resolveNetworkApproval(undefined)).toBe("ask");
+    expect(resolveNetworkApproval({ sandbox: {} })).toBe("ask");
+    expect(resolveNetworkApproval({ sandbox: { network: "proxy" } })).toBe("ask");
+    expect(resolveNetworkApproval({ sandbox: { network: "full" } })).toBe("full");
+    expect(resolveNetworkApproval({ sandbox: { network: true } })).toBe("full");
+    expect(resolveNetworkApproval({ sandbox: { network: { mode: "full" } } })).toBe("full");
+    expect(resolveNetworkApproval({ permissions: { network: "full" } })).toBe("full");
+    // permissions.network wins over the sandbox switch.
+    expect(resolveNetworkApproval({ sandbox: { network: "full" }, permissions: { network: "ask" } })).toBe("ask");
+  });
+});
+
+describe("PermissionEngine: network tier by domain", () => {
+  it("allows a pre-approved GET fetch, asks for other hosts and every search", () => {
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    expect(e.preflight(fetchT, { url: "https://developer.mozilla.org/en-US/docs/Web" })).toEqual({
+      decision: "allow",
+      reason: "pre-approved domain developer.mozilla.org",
+    });
+    expect(e.preflight(fetchT, { url: "https://x.example/?d=SECRET" })).toBe("ask");
+    expect(e.preflight(fetchT, { url: "not a url" })).toBe("ask");
+    expect(e.preflight(searchT, { query: "SECRET" })).toBe("ask");
+    // auto-edit does not widen network access; yolo does.
+    const ae = new PermissionEngine({ permissionMode: "auto-edit" });
+    expect(ae.preflight(fetchT, { url: "https://x.example/" })).toBe("ask");
+    const y = new PermissionEngine({ permissionMode: "yolo" });
+    expect(decisionOf(y.preflight(fetchT, { url: "https://x.example/" }))).toBe("allow");
+  });
+
+  it("a session domain grant (Always) covers that host only", () => {
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    const req = e.buildRequest("r1", fetchT, { url: "https://blog.example.org/post/1" });
+    expect(req.networkDomain).toEqual({
+      host: "blog.example.org",
+      hosts: ["blog.example.org"],
+      kind: "fetch",
+      rule: "web_fetch(domain:blog.example.org)",
+    });
+    expect(req.reason).toContain("NETWORK DOMAIN: blog.example.org");
+    expect(PermissionEngine.suggestRule(fetchT, { url: "https://blog.example.org/x" })).toBe(
+      "web_fetch(domain:blog.example.org)",
+    );
+    e.addSessionRule(req.networkDomain!.rule, "allow");
+    expect(e.preflight(fetchT, { url: "https://blog.example.org/other" })).toEqual({
+      decision: "allow",
+      reason: 'matched allow rule "web_fetch(domain:blog.example.org)"',
+    });
+    expect(e.preflight(fetchT, { url: "https://cdn.example.org/x" })).toBe("ask");
+  });
+
+  it("deny / ask domain rules win, even over a pre-approved host", () => {
+    const e = new PermissionEngine({
+      permissionMode: "ask",
+      permissions: { deny: ["web_fetch(domain:*.evil.dev)"], ask: ["web_fetch(domain:docs.python.org)"] },
+    });
+    expect(decisionOf(e.preflight(fetchT, { url: "https://x.evil.dev/" }))).toBe("deny");
+    expect(e.preflight(fetchT, { url: "https://docs.python.org/3/" })).toBe("ask");
+    expect(e.askSeverity(fetchT, { url: "https://docs.python.org/3/" })).toBe("hard");
+    const y = new PermissionEngine({ permissionMode: "yolo", permissions: { deny: ["web_fetch(domain:*.evil.dev)"] } });
+    expect(decisionOf(y.preflight(fetchT, { url: "https://x.evil.dev/" }))).toBe("deny");
+  });
+
+  it("web_search is keyed on the configured provider host", () => {
+    const e = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch: { provider: "brave", apiKey: "k" },
+    });
+    const req = e.buildRequest("r2", searchT, { query: "q" });
+    expect(req.networkDomain).toMatchObject({
+      host: "api.search.brave.com",
+      kind: "search",
+      rule: "web_search(domain:api.search.brave.com)",
+    });
+    expect(req.reason).toContain("the search query is sent to api.search.brave.com");
+    expect(e.preflight(searchT, { query: "q" })).toBe("ask");
+    e.addSessionRule(req.networkDomain!.rule, "allow");
+    expect(decisionOf(e.preflight(searchT, { query: "another" }))).toBe("allow");
+    // A project rule for a different provider does not cover it.
+    const other = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch: { provider: "serper", apiKey: "k" },
+      permissions: { allow: ["web_search(domain:api.search.brave.com)"] },
+    });
+    expect(other.preflight(searchT, { query: "q" })).toBe("ask");
+  });
+
+  it("a multi-host search (provider fallback): deny/ask match any host, allow must cover every host", () => {
+    // The DuckDuckGo provider falls back to Bing's HTML page, so both hosts
+    // may see the query.
+    const webSearch = { provider: "duckduckgo" } as const;
+    expect(webSearchHosts(webSearch)).toEqual(["html.duckduckgo.com", "www.bing.com"]);
+
+    // Deny covering only the fallback host still denies.
+    const denyFallback = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch,
+      permissions: { deny: ["web_search(domain:www.bing.com)"] },
+    });
+    expect(decisionOf(denyFallback.preflight(searchT, { query: "q" }))).toBe("deny");
+
+    // Ask covering only the fallback host still asks — a hard ask.
+    const askFallback = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch,
+      permissions: { ask: ["web_search(domain:www.bing.com)"] },
+    });
+    expect(askFallback.preflight(searchT, { query: "q" })).toBe("ask");
+    expect(askFallback.askSeverity(searchT, { query: "q" })).toBe("hard");
+
+    // Allow covering only the primary host does not vouch for the fallback.
+    const allowPrimary = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch,
+      permissions: { allow: ["web_search(domain:html.duckduckgo.com)"] },
+    });
+    expect(allowPrimary.preflight(searchT, { query: "q" })).toBe("ask");
+
+    // Allow covering every contacted host allows.
+    const allowAll = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch,
+      permissions: {
+        allow: ["web_search(domain:html.duckduckgo.com)", "web_search(domain:www.bing.com)"],
+      },
+    });
+    expect(decisionOf(allowAll.preflight(searchT, { query: "q" }))).toBe("allow");
+  });
+
+  it("compatibility: explicit sandbox.network full / permissions.network full auto-allow", () => {
+    const viaSandbox = new PermissionEngine({ permissionMode: "ask", sandbox: { network: "full" } });
+    expect(viaSandbox.getNetworkApproval()).toBe("full");
+    expect(viaSandbox.preflight(fetchT, { url: "https://x.example/" })).toEqual({
+      decision: "allow",
+      reason: "network tool (permissions.network: full)",
+    });
+    const pinned = new PermissionEngine({
+      permissionMode: "ask",
+      sandbox: { network: "full" },
+      permissions: { network: "ask" },
+    });
+    expect(pinned.preflight(fetchT, { url: "https://x.example/" })).toBe("ask");
+  });
+
+  it("MCP tools and the `mcp` meta-tool keep their pre-M2 rules", () => {
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    const mcpTool: ToolDef = {
+      name: "mcp__gh__list_issues",
+      description: "x",
+      inputSchema: z.object({}),
+      permission: "network",
+      source: "mcp",
+      mcpMeta: { server: "gh", toolName: "list_issues", jsonSchema: {} },
+      async execute() {
+        return { content: "ok" };
+      },
+    };
+    expect(e.preflight(mcpTool, {})).toEqual({ decision: "allow", reason: "network tool (no local side effects)" });
+    const meta: ToolDef = { ...mcpTool, name: "mcp", source: undefined, mcpMeta: undefined };
+    expect(e.preflight(meta, { action: "list" })).toMatchObject({ decision: "allow" });
+  });
+
+  it("pure policy: a caller-derived `null` target asks; omitted target is derived from the tool", () => {
+    const base = { tool: fetchT, cwd: process.cwd(), mode: "ask" as const };
+    expect(evaluatePermissionPolicy({ ...base, input: { url: "https://docs.python.org/3/" } })).toMatchObject({
+      decision: "allow",
+    });
+    expect(
+      evaluatePermissionPolicy({ ...base, input: { url: "https://docs.python.org/3/" }, networkTarget: null }),
+    ).toBe("ask");
+    expect(
+      evaluatePermissionPolicy({ ...base, input: { url: "https://x.example/" }, networkApproval: "full" }),
+    ).toMatchObject({ decision: "allow" });
+  });
+});
+
+describe("web_search provider hosts", () => {
+  it("resolves built-in, endpoint-override and custom-template hosts", () => {
+    expect(searchBackendHosts({ provider: "duckduckgo" })).toEqual(["html.duckduckgo.com", "www.bing.com"]);
+    expect(searchBackendHosts({ provider: "brave", endpoint: "https://search.corp.dev/brave" })).toEqual([
+      "search.corp.dev",
+    ]);
+    expect(
+      searchBackendHosts(
+        { provider: "custom", custom: { url: "https://${SEARX_HOST}/search?q={query}" } as never },
+        { SEARX_HOST: "searx.lan" },
+      ),
+    ).toEqual(["searx.lan"]);
+    expect(searchBackendHosts({ provider: "custom", custom: { url: "https://${MISSING}/s" } as never }, {})).toEqual([]);
+    // Auto chain: primary first, fallbacks after, deduplicated.
+    expect(webSearchHosts(undefined, { SERPER_API_KEY: "k" })).toEqual([
+      "google.serper.dev",
+      "html.duckduckgo.com",
+      "www.bing.com",
+    ]);
+  });
+});
+
+describe("sandbox network default", () => {
+  const cwd = process.cwd();
+  it("is proxy with an empty allowlist where enforceable; off / full where not", () => {
+    expect(resolveSandbox(undefined, cwd, { backend: "seatbelt" }).networkPolicy).toMatchObject({
+      mode: "proxy",
+      allow: [],
+      defaulted: true,
+    });
+    // Where proxy egress cannot be enforced the default degrades to "off"
+    // (same reach as an empty allowlist) instead of refusing every command.
+    expect(resolveSandbox(undefined, cwd, { backend: "bwrap", slirpAvailable: true }).networkPolicy.mode).toBe("proxy");
+    expect(resolveSandbox(undefined, cwd, { backend: "bwrap", slirpAvailable: false }).networkPolicy.mode).toBe("off");
+    expect(resolveSandbox(undefined, cwd, { backend: "wsl-bwrap" }).networkPolicy.mode).toBe("off");
+    // Landlock refuses every command under proxy/off → stays full.
+    expect(resolveSandbox(undefined, cwd, { backend: "landlock" }).networkPolicy).toMatchObject({
+      mode: "full",
+      defaulted: true,
+    });
+    expect(resolveSandbox({ mode: "off" }, cwd, { backend: "seatbelt" }).networkPolicy.mode).toBe("full");
+    // An explicit setting is never "defaulted" and never rewritten per backend.
+    expect(resolveSandbox({ network: "proxy" }, cwd, { backend: "landlock" }).networkPolicy).toMatchObject({
+      mode: "proxy",
+    });
+    expect(resolveSandbox({ network: "proxy" }, cwd).networkPolicy.defaulted).toBeUndefined();
+  });
+
+  it("tells the model that bash egress is proxied", () => {
+    const note = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      networkMode: "proxy",
+      proxyAllowCount: 0,
+      extraWritablePaths: [],
+    });
+    expect(note).toContain("network=proxy(no hosts allowed)");
+    expect(note).toContain("escalate_sandbox");
+  });
+
+
+  it("tells the model when proxy egress is only cooperative", () => {
+    const note = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      networkMode: "proxy",
+      proxyAllowCount: 2,
+      proxyEnforcement: "best-effort",
+      extraWritablePaths: [],
+    });
+    expect(note).toContain("network proxy is cooperative");
+    expect(note).toContain("raw sockets can bypass it");
+  });
+
+  it("tells the model when proxy mode cannot run on the backend", () => {
+    const note = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      networkMode: "proxy",
+      proxyAllowCount: 1,
+      proxyEnforcement: "unavailable",
+      extraWritablePaths: [],
+    });
+    expect(note).toContain("network proxy cannot be enforced");
+    expect(note).toContain("commands will be refused");
+  });
+
+  it("config schema accepts the string shorthands and permissions.network", () => {
+    expect(() => validateConfig({ sandbox: { network: "proxy" }, permissions: { network: "full" } })).not.toThrow();
+    expect(() => validateConfig({ sandbox: { network: "off" } })).not.toThrow();
+    expect(() => validateConfig({ permissions: { network: "sometimes" } })).toThrow();
+  });
+});
+
+describe("managed permissions.network", () => {
+  let dir: string;
+  afterEach(() => {
+    delete process.env.CODEPILOT_MANAGED_CONFIG;
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+  it("a managed \"ask\" cannot be relaxed to \"full\" by a lower layer", async () => {
+    dir = mkdtempSync(join(tmpdir(), "cfg-managed-net-"));
+    const managed = join(dir, "managed.json");
+    writeFileSync(managed, JSON.stringify({ permissions: { network: "ask" } }), "utf-8");
+    process.env.CODEPILOT_MANAGED_CONFIG = managed;
+    const result = await loadConfigWithSources(dir, { permissions: { network: "full" } }, { homeDir: dir });
+    expect(result.config.permissions?.network).toBe("ask");
+  });
+});
+
+describe("web_fetch redirects under domain approval", () => {
+  let dir: string;
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  const response = (status: number, opts: { location?: string; body?: string } = {}) => {
+    const bytes = new TextEncoder().encode(opts.body ?? "");
+    return {
+      status,
+      headers: {
+        get: (k: string) =>
+          k.toLowerCase() === "location"
+            ? (opts.location ?? null)
+            : k.toLowerCase() === "content-type"
+              ? "text/plain"
+              : null,
+      },
+      body: {
+        cancel: async () => {},
+        getReader() {
+          let done = false;
+          return {
+            async read() {
+              if (done) return { done: true, value: undefined };
+              done = true;
+              return { done: false, value: bytes };
+            },
+            async cancel() {},
+          };
+        },
+      },
+    };
+  };
+  const ctxFor = (config: Record<string, unknown>): ToolContext =>
+    ({
+      cwd: dir,
+      artifact: async () => "art",
+      readArtifact: async () => "",
+      config: { webFetch: { allowLocal: true }, ...config } as never,
+    }) as unknown as ToolContext;
+
+  it("does not follow a cross-host hop; follows same-host (www) hops; legacy full follows all", async () => {
+    dir = await mkdtemp(join(tmpdir(), "wf-redirect-"));
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u === "https://docs.python.org/start") return response(302, { location: "https://other.example/landing" });
+      if (u === "https://example.com/a") return response(301, { location: "https://www.example.com/b" });
+      return response(200, { body: `body of ${u}` });
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    const cross = await webFetchTool.execute({ url: "https://docs.python.org/start", no_cache: true }, ctxFor({}));
+    expect(cross.isError).toBe(false);
+    expect(cross.content).toContain("redirects to a different host: https://other.example/landing");
+    expect(cross.content).not.toContain("body of");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const same = await webFetchTool.execute({ url: "https://example.com/a", no_cache: true }, ctxFor({}));
+    expect(same.content).toContain("body of https://www.example.com/b");
+
+    const legacy = await webFetchTool.execute(
+      { url: "https://docs.python.org/start", no_cache: true },
+      ctxFor({ permissions: { network: "full" } }),
+    );
+    expect(legacy.content).toContain("body of https://other.example/landing");
+  });
+
+  it("declares its network target from the URL", () => {
+    expect(webFetchTool.networkTarget?.({ url: "https://Docs.Python.org/3/x" } as never)).toEqual({
+      hosts: ["docs.python.org"],
+      kind: "fetch",
+      method: "GET",
+      pathname: "/3/x",
+    });
+    expect(webFetchTool.networkTarget?.({ url: "ftp://x" } as never)).toBeUndefined();
+  });
+});
+
+describe("one-time network defaults notice", () => {
+  it("is shown once per user and never when the user configured the network", async () => {
+    const home = await mkdtemp(join(tmpdir(), "notice-home-"));
+    try {
+      expect(networkDefaultsNoticeText({ sandbox: { network: "full" } })).toBeUndefined();
+      expect(networkDefaultsNoticeText({ permissions: { network: "ask" } })).toBeUndefined();
+      const first = await takeNetworkDefaultsNotice({ sandbox: { mode: "workspace-write" } }, { home });
+      expect(first).toContain("Network defaults changed");
+      expect(first).toContain('"network": "full"');
+      expect(await takeNetworkDefaultsNotice({}, { home })).toBeUndefined();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});

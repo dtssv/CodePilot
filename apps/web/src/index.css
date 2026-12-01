@@ -260,6 +260,17 @@ kbd {
   background: var(--color-accent-dim);
 }
 
+/* In-view find matches (⌘F). Painted through the CSS Custom Highlight API —
+   see src/components/useDomFind.ts, which registers these two names. */
+::highlight(cp-find) {
+  background-color: var(--color-warn-dim);
+  color: inherit;
+}
+::highlight(cp-find-active) {
+  background-color: var(--color-accent);
+  color: var(--color-accent-fg);
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

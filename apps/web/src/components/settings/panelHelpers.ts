@@ -88,6 +88,7 @@ export function mergeCustomTemplates(fromSnap: ProviderTemplateInfo[]): Provider
       ...prev,
       ...t,
       apiStyle: t.apiStyle ?? prev?.apiStyle,
+      bedrockApi: t.bedrockApi ?? prev?.bedrockApi,
     });
   }
   const ordered: ProviderTemplateInfo[] = [];
@@ -144,6 +145,21 @@ export function defaultCaps(_modelId: string, remote?: RemoteModelInfo): ModelCa
     contextWindow: max ?? DEFAULT_CONTEXT,
     modalities: remote?.modalities?.length ? remote.modalities : ["text"],
     maxOutputTokens: remote?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT,
+  };
+}
+
+export function reconcileRemoteSelection(
+  enabled: string[],
+  defaultModel: string,
+  smallModel: string,
+  remote: RemoteModelInfo[],
+): { enabled: string[]; defaultModel: string; smallModel: string } {
+  const available = new Set(remote.map((m) => m.id));
+  const nextEnabled = enabled.filter((id) => available.has(id));
+  return {
+    enabled: nextEnabled,
+    defaultModel: nextEnabled.includes(defaultModel) ? defaultModel : (nextEnabled[0] ?? ""),
+    smallModel: nextEnabled.includes(smallModel) ? smallModel : "",
   };
 }
 

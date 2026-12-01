@@ -31,12 +31,13 @@ export type SteerHost = {
  * running or idle; messages queued while idle are prepended to the next
  * prompt's transcript.
  */
-export function steer(host: SteerHost, text: string): void {
-  if (text.trim().length === 0) return;
+export function steer(host: SteerHost, text: string): "steered" | "rejected" {
+  if (text.trim().length === 0) return "rejected";
   host.steeringQueue.push({ source: "user", text, delivery: "steer" });
   host.persistInbox();
   // Do not abort the in-flight provider stream: waiting for the current step
   // keeps tool batches intact and avoids "interrupted before this tool started".
+  return "steered";
 }
 
 /** Snapshot of prompts waiting to run after the current busy turn. */
@@ -79,11 +80,15 @@ export function removeFollowUp(host: SteerHost, id: string): boolean {
   return true;
 }
 
-/** Replace the text of a queued follow-up. Returns true if it was present. */
+/** Replace the text of a queued follow-up. Returns true if it was present
+ * and the new text is non-empty after trim. */
 export function updateFollowUp(host: SteerHost, id: string, text: string): boolean {
+  const next = text.trim();
+  if (next === "") return false;
   const item = host.followUpQueue.find((x) => x.id === id);
   if (!item) return false;
-  item.text = text;
+  if (item.text === next) return true;
+  item.text = next;
   host.persistInbox();
   emitFollowUp(host, "updated");
   return true;

@@ -1,51 +1,82 @@
 // JSONL load/persist and system-prompt rebuild. Extracted from Session (move-only split).
 
-import { appendFile, mkdir, readFile, truncate, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, stat, truncate, writeFile } from "node:fs/promises";
 import {
   decideLazyMcp,
   listAdvertisedToolNames,
   rememberAdvertisedToolNames,
 } from "../agent/agent-messages.js";
-import { resolveDeferredWire } from "../tools/wirePolicy.js";
-import { loadAutoMemoryPromptStub, type AutoMemoryConfig } from "../memory/autoMemory.js";
+import {
+  applyToolResultPruneOverlays,
+  extractPlan,
+  liveTranscript,
+  visibleHistory,
+} from "../compaction/compaction.js";
+import { applyProviderAndModel } from "../config/providerCatalog.js";
+import type { McpManager } from "../mcp/mcp.js";
+import { type AutoMemoryConfig, loadAutoMemoryPromptStub } from "../memory/autoMemory.js";
 import { readMemory, readProjectInstructions, summariseMemory } from "../memory/memory.js";
+import { PermissionEngine } from "../permissions/permissions.js";
 import {
   buildSandboxUnavailable,
+  detectSandboxEnforcement,
   formatSandboxPromptNote,
   type ResolvedSandbox,
 } from "../sandbox/sandbox.js";
+import { type CustomAgent, renderCustomAgentsBlock } from "../skills/customAgents.js";
+import type { Skill } from "../skills/skills.js";
 import {
   buildSystemPrompt,
-  refreshVolatileSystemPrompt,
   type OutputStyle,
+  refreshVolatileSystemPrompt,
 } from "../systemPrompt/index.js";
-import { renderCustomAgentsBlock, type CustomAgent } from "../skills/customAgents.js";
-import type { Skill } from "../skills/skills.js";
-import type { McpManager } from "../mcp/mcp.js";
-import { extractPlan, liveTranscript } from "../compaction/compaction.js";
-import type { AgentMode, CodepilotConfig, Event, ImageAttachment } from "../types.js";
-import { applyProviderAndModel } from "../config/providerCatalog.js";
-import { PermissionEngine } from "../permissions/permissions.js";
-import { ArtifactStore } from "../tools/artifacts.js";
-import type { ToolRegistry } from "../tools/types.js";
-import { projectStatePath, scratchDir } from "../workspace/projectState.js";
 import { CORE_VERSION, linkIdForEvent, readGitBranch, stampEventMeta } from "../telemetry/eventMeta.js";
-import { thawSession, readColdSessionText } from "./sessionCompression.js";
+import { ArtifactStore } from "../tools/artifacts.js";
+import { effectiveReplayPolicy, type ToolRegistry } from "../tools/types.js";
+import { resolveDeferredWire } from "../tools/wirePolicy.js";
+import type {
+  AgentMode,
+  CodepilotConfig,
+  Event,
+  ForkOrigin,
+  ImageAttachment,
+  InterruptedRunInfo,
+} from "../types.js";
+import { projectStatePath, scratchDir } from "../workspace/projectState.js";
 import {
-  SESSIONS_DIR,
+  interruptedClaimResumeNote,
+  summarizeInterruptedToolCheckpoint,
+} from "./session-claims.js";
+import {
+  formatSessionHeaderLine,
+  parseSessionForkOrigin,
+  parseSessionFormatHeader,
+} from "./session-format.js";
+import { eventHasOffloadedImages } from "./session-helpers.js";
+import {
+  migrateSessionEvents,
+  SESSION_FORMAT_VERSION,
+} from "./session-migrate.js";
+import { buildBranchPath, buildBranchTree } from "./session-tree-path.js";
+import {
   deriveTitleFromText,
   firstTitleWorthyUserText,
   isWeakTitleSource,
   loadTitleFromDisk,
+  SESSIONS_DIR,
   sessionPath,
   titleSidecarPath,
 } from "./session-utils.js";
-import { eventHasOffloadedImages } from "./session-helpers.js";
-import type { BoundedSinkQueue } from "./sessionSink.js";
+import { readColdSessionText, thawSession } from "./sessionCompression.js";
+import { leafSidecarPath } from "./sessionPaths.js";
+
+export { parseSessionForkOrigin, parseSessionFormatHeader } from "./session-format.js";
+
 import {
   readCheckpoint,
   summariseCheckpointForPrompt,
 } from "./checkpoints.js";
+import type { BoundedSinkQueue } from "./sessionSink.js";
 
 type SystemPromptCache = {
   staticPrefix: string;
@@ -68,8 +99,20 @@ export type PersistHost = {
   mode: AgentMode;
   events: Event[];
   persisted: Event[];
+ /** Every event in the file, including other branches. `persisted` is the
+  * path to the current leaf. */
+  allPersisted?: Event[];
+  /** Current branch leaf node id; new events become its children. */
+  treeLeafNodeId?: string;
+  /** Monotonic node-id suffix for newly persisted events. */
+  nodeSeq?: number;
   lastPersistedLinkId: string | undefined;
+  /** Fork provenance written into the format header; history is read from the
+   * parent at load time rather than copied into this file. */
+  forkedFrom?: ForkOrigin;
   gitBranchCache: string | undefined;
+  /** Serializes JSONL appends for this session (see sessionPersistEvent). */
+  _persistQueue?: Promise<void>;
   turnCounter: number;
   title: string | null;
   tornTailRepairs: number;
@@ -86,6 +129,8 @@ export type PersistHost = {
   hostSurface: "cli" | "tui" | "vscode" | "idea";
   outputStyle: OutputStyle;
   resumedFromInterrupt: boolean;
+  /** Present after crash seal; used to enrich the volatile resume note. */
+  interruptedRecovery?: InterruptedRunInfo;
   _sandboxUnavailable: boolean;
   /** Live MCP manager (null when none / still starting). */
   mcp: McpManager | null;
@@ -175,7 +220,11 @@ async function offloadEventImages(
         const ref = await host.artifacts.write(img.base64, `image/${img.mediaType}`);
         changed = true;
         offloads.push({ ref, bytes });
-        return { mediaType: img.mediaType, ref } as unknown as ImageAttachment;
+        return {
+          mediaType: img.mediaType,
+          ref,
+          ...(img.displayOnly ? { displayOnly: true } : {}),
+        } as unknown as ImageAttachment;
       } catch {
         return img; // best-effort: keep inline if the store write fails
       }
@@ -189,19 +238,20 @@ async function offloadEventImages(
  * loading from disk, so the in-memory transcript is complete. Best-effort:
  * a missing artifact leaves a placeholder note rather than crashing resume. */
 async function rehydrateEventImages(host: PersistHost, e: Event): Promise<Event> {
-  const imgs = (e as { images?: Array<{ mediaType: string; base64?: string; ref?: string }> }).images;
+  const imgs = (e as { images?: Array<{ mediaType: string; base64?: string; ref?: string; displayOnly?: boolean }> }).images;
   if (!Array.isArray(imgs) || imgs.length === 0) return e;
   let changed = false;
   const mapped = await Promise.all(
     imgs.map(async (img) => {
       if (img.base64 || !img.ref) return img;
+      const keep = img.displayOnly ? { displayOnly: true } : {};
       try {
         const base64 = await host.artifacts.read(img.ref);
         changed = true;
-        return { mediaType: img.mediaType, base64 };
+        return { mediaType: img.mediaType, base64, ...keep };
       } catch {
         changed = true;
-        return { mediaType: img.mediaType, base64: "" }; // artifact gone
+        return { mediaType: img.mediaType, base64: "", ...keep }; // artifact gone
       }
     }),
   );
@@ -254,6 +304,54 @@ async function recordContentReplacements(
   }
 }
 
+export { SESSION_FORMAT_VERSION };
+
+/** Write the format header for a session that has no events yet (a fresh fork
+ * must carry its parent reference before the first appended event). */
+export async function ensureSessionFormatHeader(host: PersistHost): Promise<void> {
+  const path = sessionPath(host.id);
+  const existingSize = await stat(path)
+    .then((s) => s.size)
+    .catch(() => 0);
+  if (existingSize > 0) return;
+  await mkdir(SESSIONS_DIR, { recursive: true });
+  await writeFile(path, formatSessionHeaderLine(host.forkedFrom) + "\n", { mode: 0o600 });
+}
+
+/** Read a parent session (recursively resolving its own fork origin) and
+ * return the inherited prefix. Keeps only the requested view (live transcript
+ * by default, full log with `fullHistory`) up to the exclusive cutoff. */
+async function loadForkedPrefix(
+  origin: ForkOrigin,
+  seen: Set<string>,
+): Promise<Event[]> {
+  if (seen.has(origin.sessionId) || seen.size > 32) return [];
+  seen.add(origin.sessionId);
+  const plain = await readFile(sessionPath(origin.sessionId), "utf-8").catch(() => null);
+  const text = plain ?? (await readColdSessionText(origin.sessionId));
+  if (text == null) return [];
+  let fork: ForkOrigin | undefined;
+  const events: Event[] = [];
+  for (const line of text.split("\n")) {
+    if (line.trim().length === 0) continue;
+    try {
+      const parsed = JSON.parse(line) as Event;
+      if (parseSessionFormatHeader(parsed) !== null) {
+        fork = parseSessionForkOrigin(parsed);
+        continue;
+      }
+      events.push(parsed);
+    } catch {
+      /* skip malformed */
+    }
+  }
+  const base = fork ? [...(await loadForkedPrefix(fork, seen)), ...events] : events;
+  const leafRaw = await readFile(leafSidecarPath(origin.sessionId), "utf-8").catch(() => "");
+  const selected = buildBranchPath(base, leafRaw.trim() || undefined);
+  const source = origin.fullHistory ? selected : liveTranscript(selected);
+  return origin.atEventIndex === undefined ? source : source.slice(0, origin.atEventIndex);
+}
+
 export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
   try {
     const path = sessionPath(host.id);
@@ -288,21 +386,62 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     // events that actually carry offloaded images. Awaiting every event (most
     // have none) forced one microtask round-trip per line — on multi-hundred-
     // line sessions that dominated resume latency for no work.
+    let formatVersion = 0;
+    let inheritedCount = 0;
+    const allEvents: Event[] = [];
     for (const line of lines) {
       try {
         const parsed = JSON.parse(line) as Event;
+        const headerVersion = parseSessionFormatHeader(parsed);
+        if (headerVersion !== null) {
+          formatVersion = headerVersion;
+          const forkOrigin = parseSessionForkOrigin(parsed);
+          if (forkOrigin) {
+            host.forkedFrom = forkOrigin;
+            const prefix = await loadForkedPrefix(forkOrigin, new Set([host.id]));
+            for (const e of prefix) {
+              allEvents.push(
+                eventHasOffloadedImages(e) ? await rehydrateEventImages(host, e) : e,
+              );
+            }
+            inheritedCount = allEvents.length;
+          }
+          continue;
+        }
         if (eventHasOffloadedImages(parsed)) {
-          // Rehydrate offloaded images (base64 stored as an artifact ref) so
-          // the in-memory transcript is complete.
-          host.persisted.push(await rehydrateEventImages(host, parsed));
+          allEvents.push(await rehydrateEventImages(host, parsed));
         } else {
-          host.persisted.push(parsed);
+          allEvents.push(parsed);
         }
       } catch {
  /* skip malformed */
       }
     }
-    host.events = liveTranscript(host.persisted);
+    const migrated = migrateSessionEvents(
+      allEvents,
+      formatVersion,
+      SESSION_FORMAT_VERSION,
+    ).events;
+    const leafRaw = await readFile(leafSidecarPath(host.id), "utf-8").catch(() => "");
+    const leaf = leafRaw.trim() || undefined;
+    const tree = buildBranchTree(migrated);
+    const selectedLeaf = leaf && tree.nodes.has(leaf) ? leaf : tree.lastId;
+    host.allPersisted = migrated;
+    host.treeLeafNodeId = selectedLeaf;
+    host.nodeSeq = migrated.length;
+    host.persisted = buildBranchPath(migrated, selectedLeaf);
+    // A full-history fork inherits the parent's raw log, including turns the
+    // parent had already compacted away. Keep them materialized until this
+    // child compacts on its own; afterwards the normal live view applies.
+    const ownCompaction =
+      host.forkedFrom?.fullHistory === true &&
+      host.persisted
+        .slice(inheritedCount)
+        .some((e) => e.type === "compaction" && e.kind !== "micro-fold");
+    host.events =
+      host.forkedFrom?.fullHistory === true && !ownCompaction
+        ? applyToolResultPruneOverlays(visibleHistory(host.persisted))
+        : liveTranscript(host.persisted);
     // Reapply compaction anchors: the latest `pin` per message id wins
     // (append-only safe — the original message line is never rewritten).
     applyPersistedPins(host.events);
@@ -350,6 +489,19 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
   }
 }
 
+/** Re-read this session's JSONL into memory from scratch. A fresh fork uses
+ * this after writing its format header so the inherited parent prefix is
+ * visible immediately, without waiting for a process restart. */
+export async function sessionReloadFromDisk(host: PersistHost): Promise<void> {
+  host.persisted = [];
+  host.allPersisted = [];
+  host.events = [];
+  host.lastPersistedLinkId = undefined;
+  host.treeLeafNodeId = undefined;
+  host.nodeSeq = 0;
+  await sessionLoadFromDisk(host);
+}
+
 /** Apply the latest `{ type: "model" }` event onto the in-memory session. */
 export function rehydrateModelFromPersisted(host: PersistHost): void {
   let last: Extract<Event, { type: "model" }> | undefined;
@@ -381,21 +533,27 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
   // maintained by callers (they push to this.events); only the durable write
   // is suppressed, since this process does not hold the write lease.
   if (host.readOnly) return;
-  // Refresh branch occasionally (cheap spawn); keep last known value on miss.
-  if (host.persisted.length % 25 === 0) {
-    host.gitBranchCache = readGitBranch(host.cwd) ?? host.gitBranchCache;
+  // Probe git branch once per session instead of spawning git on the append hot path.
+  if (host.gitBranchCache === undefined) {
+    host.gitBranchCache = readGitBranch(host.cwd);
   }
+  host.nodeSeq = (host.nodeSeq ?? 0) + 1;
+  const nodeId = `n_${host.id}_${host.nodeSeq}`;
+  const treeParent = host.treeLeafNodeId;
   const stamped = stampEventMeta(e, {
     cwd: host.cwd,
     gitBranch: host.gitBranchCache,
     parentId: host.lastPersistedLinkId,
+    nodeId,
+    treeParent,
     version: CORE_VERSION,
   });
+  const prevLinkId = host.lastPersistedLinkId;
   const link = linkIdForEvent(stamped);
   if (link) host.lastPersistedLinkId = link;
   host.persisted.push(stamped);
   const path = sessionPath(host.id);
-  await mkdir(SESSIONS_DIR, { recursive: true });
+  const needHeaderCheck = host.persisted.length === 1;
   // Offload large inline image base64 to the content-addressed artifact store
   // before writing the JSONL line. Identical images dedup by hash, and a
   // 5 MB screenshot no longer bloats the session log (or gets re-read on every
@@ -403,7 +561,50 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
   // only the on-disk line is slimmed. Rehydrated in `loadFromDisk`.
   const { event: forDisk, offloads } = await offloadEventImages(host, stamped);
   const line = JSON.stringify(forDisk);
-  await appendFile(path, line + "\n", "utf-8");
+  // Serialize the append per session: fire-and-forget persistEvent calls run
+  // concurrently, and without a queue they could land out of push order,
+  // leaving the on-disk parentId chain inconsistent with line order. fsync
+  // before resolving so an acked event survives a power loss. Mode 0600:
+  // the JSONL can hold pasted secrets.
+  const write = (host._persistQueue ?? Promise.resolve()).then(async () => {
+    await mkdir(SESSIONS_DIR, { recursive: true });
+    // Write a format-version header as the first line of brand-new session files.
+    let prefix = "";
+    if (needHeaderCheck) {
+      const existingSize = await stat(path)
+        .then((s) => s.size)
+        .catch(() => 0);
+      if (existingSize === 0) {
+        prefix = formatSessionHeaderLine(host.forkedFrom) + "\n";
+      }
+    }
+    const fh = await open(path, "a", 0o600);
+    try {
+      if (needHeaderCheck) {
+        // Upgrade the mode of files created before the 0600 hardening;
+        // `open("a", mode)` only applies the mode at creation time.
+        await fh.chmod(0o600).catch(() => undefined);
+      }
+      await fh.appendFile(prefix + line + "\n", "utf-8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  });
+  host._persistQueue = write.catch(() => undefined);
+  try {
+    await write;
+    host.treeLeafNodeId = nodeId;
+    host.allPersisted?.push(stamped);
+  } catch (err) {
+    // Roll back the in-memory markers so memory and disk don't fork. Splice
+    // by identity (not pop): a later event may already sit behind this one,
+    // and the link head must only rewind when nothing newer claimed it.
+    const idx = host.persisted.lastIndexOf(stamped);
+    if (idx >= 0) host.persisted.splice(idx, 1);
+    if (link && host.lastPersistedLinkId === link) host.lastPersistedLinkId = prevLinkId;
+    throw err;
+  }
   // Additive mirror: hand the exact JSONL line to an optional external sink
   // AFTER the canonical append resolves. Enqueue is synchronous, bounded, and
   // fail-soft — it never blocks or fails this write (JSONL is the source of
@@ -484,7 +685,7 @@ export async function sessionRebuildSystemPrompt(
   const plan = extractPlan(host.events);
  // The system prompt advertises exactly the tool set the provider request
  // will carry this turn — the same filter chain (mode → lazy MCP → lazy plugin
- // → toolExposure) as buildProviderToolDefs — so the model never expects a tool
+ // → toolExposure + editTool) as buildProviderToolDefs — so the model never expects a tool
  // the request omits, and under lazy discovery it sees the `mcp` / `tool_catalog`
  // meta-tool rather than the individual schemas.
   const mcpCount = host.toolRegistry.all().filter((t) => t.source === "mcp").length;
@@ -504,6 +705,7 @@ export async function sessionRebuildSystemPrompt(
     lazyPlugin,
     model: host.model,
     toolExposure: host.config.toolExposure,
+    editTool: host.config.editTool,
     previouslyAdvertised: host.advertisedToolNames,
     deferredWire: resolveDeferredWire(host.config),
   });
@@ -537,13 +739,20 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
   // Permission + delivery_roots ride `<runtime>` so mid-session grants / mode
   // flips only rewrite the volatile tail, not the cached stableContext.
   const sb = host.sandbox;
+  const probed = detectSandboxEnforcement();
   const sandboxNote =
     sb.mode === "off"
       ? `Sandbox: mode=off (no OS confinement).`
       : formatSandboxPromptNote({
           mode: sb.mode,
           network: sb.network,
+          networkMode: sb.networkPolicy.mode,
+          proxyAllowCount: sb.networkPolicy.allow.length,
+          proxyEnforcement: sb.proxyEnforcement,
           extraWritablePaths: sb.writablePaths,
+          backend: probed.backend,
+          enforcement: host._sandboxUnavailable ? "unavailable" : probed.enforcement,
+          missing: host._sandboxUnavailable ? ["os-sandbox"] : probed.missing,
           unavailableHint: host._sandboxUnavailable
             ? buildSandboxUnavailable().hint
             : undefined,
@@ -556,17 +765,10 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
   // One-shot recovery only for a true crash/restart (stale running status).
   // A normal text-only turn end is not an interrupt — do not inject this.
   if (host.resumedFromInterrupt) {
-    resumeNote +=
-      `\n\n<interrupted_run>\n` +
-      `The previous run in this session was cut off by a crash or server restart ` +
-      `(not a normal end-of-turn, and not a user cancel). Treat the user's next ` +
-      `message as continuing the same conversation:\n` +
-      `- Read the plan and the checkpoint above to see which steps are already ` +
-      `done — do NOT repeat completed work.\n` +
-      `- Resume at the first unfinished step and stay inside the original task.\n` +
-      `- If the prior state is unclear, briefly say what you think is done and ` +
-      `ask before redoing it.\n` +
-      `</interrupted_run>`;
+    const cp = summarizeInterruptedToolCheckpoint(host.events, (name) =>
+      effectiveReplayPolicy(host.toolRegistry.get(name)),
+    );
+    resumeNote += `\n\n${interruptedClaimResumeNote(host.interruptedRecovery?.claim, cp)}`;
   }
   // Project bootstrap stays in cached `extra`. Sandbox / resume / custom
   // agents are session-variant → `sessionNotes` (volatile).

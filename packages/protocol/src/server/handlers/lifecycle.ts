@@ -1,5 +1,10 @@
 import { currentInstalledVersion, PROVIDER_NAMES } from "@codepilot/core";
-import { ErrorCode, PROTOCOL_VERSION, RpcError } from "../../rpc.js";
+import {
+  ErrorCode,
+  PROTOCOL_VERSION,
+  negotiateProtocolVersion,
+  RpcError,
+} from "../../rpc.js";
 import { assertCwdInGrantScope, type ServerContext } from "../context.js";
 import { stopWatcher } from "./workspace.js";
 import { releaseSession } from "../liveSessions.js";
@@ -39,11 +44,12 @@ export async function handleInitialize(
   if (!params || typeof params !== "object") {
     throw new RpcError(ErrorCode.InvalidParams, "initialize params required");
   }
-  if (params.protocolVersion !== PROTOCOL_VERSION) {
+  const negotiated = negotiateProtocolVersion(params.protocolVersion);
+  if (!negotiated.ok) {
     throw new RpcError(
       ErrorCode.ProtocolVersionMismatch,
-      `Unsupported protocol version: ${params.protocolVersion}`,
-      { supported: [PROTOCOL_VERSION] },
+      negotiated.reason,
+      { supported: negotiated.supported },
     );
   }
   if (params.cwd && typeof params.cwd === "string") {
@@ -58,7 +64,7 @@ export async function handleInitialize(
   }
   ctx.initialized = true;
   return {
-    protocolVersion: PROTOCOL_VERSION,
+    protocolVersion: negotiated.version,
     capabilities: ctx.capabilities,
     serverInfo: {
       name: "codepilot",

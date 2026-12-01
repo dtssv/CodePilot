@@ -60,3 +60,36 @@ describe("bash foreground timeout → background adopt", () => {
     void completions;
   }, 15_000);
 });
+
+describe("bash high-volume output", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "cp-bash-cap-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  function ctx(): ToolContext {
+    return {
+      cwd: dir,
+      artifact: async () => "art_x",
+      readArtifact: async () => "",
+      sandbox: resolveSandbox({ mode: "off" }, dir),
+    };
+  }
+
+  it("keeps draining large output without stopping the command", async () => {
+    const script =
+      'process.stdout.write("BEFORE_CAP\\n"+"x".repeat(5*1024*1024)+"\\nAFTER_CAP\\n")';
+    const res = await bashTool.execute(
+      { command: `${JSON.stringify(process.execPath)} -e '${script}'`, timeout: 10_000 },
+      ctx(),
+    );
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toContain("exit_code: 0");
+    expect(res.content).toContain("AFTER_CAP");
+    expect(res.content).not.toContain("continued as background job");
+    expect(res.content).not.toContain("output exceeded");
+  }, 20_000);
+});

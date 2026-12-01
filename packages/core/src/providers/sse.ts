@@ -9,6 +9,26 @@ export interface SseFrame {
 
 const decoder = new TextDecoder("utf-8");
 
+/** A read error from the underlying stream (TCP reset, proxy disconnect).
+ * Distinct from a clean EOF: adapters can classify it as transient and resume. */
+export class StreamReadError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message);
+    this.name = "StreamReadError";
+    if (options && "cause" in options) {
+      (this as { cause?: unknown }).cause = options.cause;
+    }
+  }
+}
+
+/** The stream ended cleanly but without the protocol's terminal marker. */
+export class StreamTruncatedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StreamTruncatedError";
+  }
+}
+
 export async function* parseSse(
   stream: ReadableStream<Uint8Array>,
   signal?: AbortSignal
@@ -58,9 +78,23 @@ export async function* parseSse(
         const r = await Promise.race([reader.read(), abortPromise]);
         value = r.value;
         done = r.done;
-      } catch {
- // Abort fired while blocked on read — stop cleanly.
-        return;
+      } catch (err) {
+        // Abort fired while blocked on read — stop cleanly. A real read error
+        // (TCP reset, proxy disconnect) must surface so the provider adapter
+        // can classify it as transient; swallowing it made a truncated stream
+        // look like a normal completion.
+        if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+          return;
+        }
+        try {
+          await reader.cancel();
+        } catch {
+          /* ignore */
+        }
+        throw new StreamReadError(
+          `stream read failed: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        );
       }
       if (done) break;
       buffer += decoder.decode(value, { stream: true });

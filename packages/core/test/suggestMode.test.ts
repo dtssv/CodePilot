@@ -1,7 +1,10 @@
-// suggest_mode: model-proposed mode switch with user confirmation + auto-accept.
+// suggest_mode: model-proposed mode switch; approval is the PermissionCard
+// path (tested via PermissionEngine). Execute only emits mode_request after
+// permission was already granted.
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { suggestModeTool } from "../src/tools/suggest_mode.js";
+import { PermissionEngine } from "../src/permissions/permissions.js";
 import type { ToolContext } from "../src/tools/types.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
@@ -27,72 +30,62 @@ describe("suggest_mode", () => {
     expect(r.blocks).toBeUndefined();
   });
 
-  it("headless (no ask channel) auto-accepts and emits a mode_request", async () => {
+  it("emits a mode_request once permission is granted (execute path)", async () => {
     const tool = { ...suggestModeTool, currentMode: () => "agent" as const };
     const r = await tool.execute({ mode: "plan", reason: "big task" }, ctx());
     const mr = modeRequest(r.blocks);
     expect(mr?.type).toBe("mode_request");
     expect(mr?.mode).toBe("plan");
   });
+});
 
-  it("auto-accept preference switches without asking", async () => {
-    const ask = vi.fn();
-    const tool = {
-      ...suggestModeTool,
-      currentMode: () => "agent" as const,
-      autoAccept: () => true,
-    };
-    const r = await tool.execute({ mode: "plan", reason: "r" }, ctx({ askUser: ask }));
-    expect(ask).not.toHaveBeenCalled();
-    expect(modeRequest(r.blocks)?.mode).toBe("plan");
+describe("suggest_mode permission preflight", () => {
+  const tool = suggestModeTool;
+
+  it("asks by default (PermissionCard path)", () => {
+    const eng = new PermissionEngine({ permissionMode: "ask" });
+    expect(eng.preflight(tool, { mode: "plan", reason: "r" })).toBe("ask");
   });
 
-  it("user 'Switch' → mode_request; 'Stay' → no switch", async () => {
-    const base = { ...suggestModeTool, currentMode: () => "agent" as const };
-    const switched = await base.execute(
-      { mode: "plan", reason: "r" },
-      ctx({ askUser: async () => ({ switch: "Switch" }) }),
+  it("auto-allows when autoAcceptModeSuggestions is on", () => {
+    const eng = new PermissionEngine({ permissionMode: "ask" });
+    eng.setAutoAcceptModeSuggestions(true);
+    const r = eng.preflight(tool, { mode: "plan", reason: "r" });
+    expect(r).toEqual(
+      expect.objectContaining({ decision: "allow", reason: expect.stringMatching(/auto-accept/i) }),
     );
-    expect(modeRequest(switched.blocks)?.mode).toBe("plan");
-
-    const stayed = await base.execute(
-      { mode: "plan", reason: "r" },
-      ctx({ askUser: async () => ({ switch: "Stay" }) }),
-    );
-    expect(stayed.blocks).toBeUndefined();
-    expect(stayed.content).toMatch(/declined|staying/i);
   });
 
-  it("'Always switch' carries rememberAuto", async () => {
-    const tool = { ...suggestModeTool, currentMode: () => "agent" as const };
-    const r = await tool.execute(
-      { mode: "plan", reason: "r" },
-      ctx({ askUser: async () => ({ switch: "Always switch" }) }),
-    );
-    const mr = modeRequest(r.blocks);
-    expect(mr?.mode).toBe("plan");
-    expect(mr?.rememberAuto).toBe(true);
+  it("auto-allows after an Always session grant", () => {
+    const eng = new PermissionEngine({ permissionMode: "ask" });
+    eng.addSessionRule(PermissionEngine.suggestRule(tool, { mode: "plan", reason: "r" }), "allow");
+    const r = eng.preflight(tool, { mode: "agent", reason: "other" });
+    expect(r).toEqual(expect.objectContaining({ decision: "allow" }));
   });
 
-  it("decline with free-text rides the correction into the tool result", async () => {
-    const tool = { ...suggestModeTool, currentMode: () => "agent" as const };
-    const r = await tool.execute(
-      { mode: "plan", reason: "r" },
-      ctx({ askUser: async () => ({ switch: "Finish the current edit first." }) }),
+  it("auto-allows under yolo", () => {
+    const eng = new PermissionEngine({ permissionMode: "yolo" });
+    expect(eng.preflight(tool, { mode: "plan", reason: "r" })).toEqual(
+      expect.objectContaining({ decision: "allow" }),
     );
-    // No switch, but the user's instruction is surfaced to the model.
-    expect(r.blocks).toBeUndefined();
-    expect(r.content).toMatch(/staying in agent mode/);
-    expect(r.content).toMatch(/The user said: Finish the current edit first\./);
   });
 
-  it("a bare 'Stay' declines without a correction note", async () => {
-    const tool = { ...suggestModeTool, currentMode: () => "agent" as const };
-    const r = await tool.execute(
-      { mode: "plan", reason: "r" },
-      ctx({ askUser: async () => ({ switch: "Stay" }) }),
+  it("buildRequest explains the mode switch", () => {
+    const eng = new PermissionEngine({ permissionMode: "ask" });
+    const req = eng.buildRequest("p1", tool, { mode: "plan", reason: "need a design first" });
+    expect(req.reason).toMatch(/Switch collaboration mode to plan/);
+    expect(req.reason).toMatch(/Always allow/);
+    expect(req.reason).toMatch(/need a design first/);
+  });
+});
+
+describe("plan action=done permission preflight", () => {
+  it("asks for plan done; update stays read-auto-allow", async () => {
+    const { planTool } = await import("../src/tools/plan.js");
+    const eng = new PermissionEngine({ permissionMode: "ask" });
+    expect(eng.preflight(planTool, { action: "done", summary: "ship" })).toBe("ask");
+    expect(eng.preflight(planTool, { action: "update", steps: [{ title: "a", status: "pending" }] })).toEqual(
+      expect.objectContaining({ decision: "allow" }),
     );
-    expect(r.content).toMatch(/Continue the task as-is/);
-    expect(r.content).not.toMatch(/The user said/);
   });
 });

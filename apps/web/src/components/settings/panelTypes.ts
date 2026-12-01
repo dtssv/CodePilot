@@ -1,3 +1,4 @@
+import type { ProviderName } from "@codepilot/core";
 import type { ConfigProviderRedacted } from "../../protocol/client.js";
 import type { SettingsExtraSection } from "./types.js";
 
@@ -10,7 +11,7 @@ export type EngineUpdateRow = {
   canAutoApply: boolean;
 };
 
-export type ProviderKind = "anthropic" | "openai" | "copilot" | "gemini" | "azure";
+export type ProviderKind = ProviderName;
 
 /** UI wire-protocol selector (maps onto provider + apiStyle). */
 export type WireProtocol =

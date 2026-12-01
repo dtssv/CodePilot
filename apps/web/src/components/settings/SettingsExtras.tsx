@@ -7,6 +7,7 @@ import type { Layout, ThemeName, ThemePreference } from "../../surface.js";
 import { CustomMcpPanel } from "../CustomMcpModal.js";
 import { PluginsPanel } from "../PluginsPanel.js";
 import { ConnectorsSection } from "./ConnectorsSection.js";
+import { GatewaySection } from "./GatewaySection.js";
 import { GeneralSection, type PanelPosition } from "./GeneralSection.js";
 import { RemoteSection } from "./RemoteSection.js";
 import { ScheduleSection } from "./ScheduleSection.js";
@@ -61,6 +62,8 @@ export function SettingsExtras({
       {section === "custom-mcp" && <CustomMcpPanel cp={cp} />}
 
       {section === "plugins" && <PluginsPanel cp={cp} />}
+
+      {section === "gateway" && <GatewaySection cp={cp} />}
 
       {section === "connectors" && (
         <ConnectorsSection
@@ -145,6 +148,7 @@ export function SettingsExtras({
           lanBusy={extras.lanBusy}
           toggleLanAccess={extras.toggleLanAccess}
           sandboxMode={extras.sandboxMode}
+          sandboxStatus={extras.sandboxStatus}
           sandboxBusy={extras.sandboxBusy}
           changeSandboxMode={extras.changeSandboxMode}
           updateInfo={extras.updateInfo}

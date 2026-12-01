@@ -44,7 +44,7 @@ Usage:
 Options:
   --cwd <dir>                Project directory (default: $PWD)
   --model <name>             Override model (e.g. claude-sonnet-4-5)
-  --provider <p>             One of anthropic|openai|copilot
+  --provider <p>             One of anthropic|openai|copilot|gemini|azure|bedrock
   --yolo                     Start in yolo permission mode (auto-approve all)
   --mode <chat|plan|agent>   Start in a Collaboration mode
                                chat  — read-only Q&A (no edits, no shell)
@@ -276,6 +276,20 @@ function resolveDaemonLaunch(cwd: string): {
 
 async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
+  // Execute the staged code_mode runner script inside this binary when spawned as a subprocess.
+  if (rawArgv[0] === "__code-mode-runner") {
+    const [, runnerPath, codePath, hasTools] = rawArgv;
+    if (!runnerPath || !codePath) process.exit(2);
+    const { readFileSync } = await import("node:fs");
+    const { createRequire } = await import("node:module");
+    const req = createRequire(import.meta.url);
+    process.argv = [process.execPath, runnerPath, codePath, hasTools ?? "0"];
+    const source = readFileSync(runnerPath, "utf-8");
+    const mod = { exports: {} };
+    const fn = new Function("require", "module", "exports", source);
+    fn(req, mod, mod.exports);
+    return;
+  }
   // Route protocol CLI commands (web / serve / run / …) to the protocol CLI so
   // a single binary serves both the interactive TUI and the command surface.
   if (rawArgv.length > 0 && CLI_COMMANDS.has(rawArgv[0]!)) {
@@ -455,6 +469,10 @@ async function main(): Promise<void> {
     permissionMode = config.permissionMode ?? "ask";
     agentMode = config.agentMode ?? "agent";
     model = config.model;
+
+    // Refresh the remote reasoning + cost catalogs once for in-process hosts.
+    void core.syncModelReasoningCatalog().catch(() => undefined);
+    void core.syncModelCostCatalog().catch(() => undefined);
 
     session = await core.createSession({
       cwd: args.cwd,

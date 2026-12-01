@@ -3,6 +3,7 @@ import { acceptSave, changedExternally, canSave, type EditorFile } from "../stat
 import { GitDiffController, type GitDiffState } from "../state/gitDiff.js";
 import type { CodepilotClient } from "../protocol/client.js";
 import type { Row } from "../state/rows.js";
+import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { t } from "../i18n.js";
 import {
   FileIcon,
@@ -398,7 +399,13 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {bashRuns.map((run) => (
+                  {bashRuns.map((run) => {
+                    const display = formatToolResultForDisplay(run.result, {
+                      status: run.status,
+                      translate: t,
+                    });
+                    const interrupted = display.kind === "interrupted";
+                    return (
                     <div key={run.id} className="rounded border border-[var(--color-edge-subtle)]/60 p-1.5">
                       {run.command && (
                         <div className="whitespace-pre-wrap text-[var(--color-accent)]">
@@ -408,21 +415,24 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
                       {run.status === "running" && (
                         <div className="text-[var(--color-ink-faint)]">{t("… running")}</div>
                       )}
-                      {run.result ? (
+                      {run.result !== undefined ? (
                         <div
                           className={`mt-0.5 whitespace-pre-wrap ${
-                            run.status === "error"
-                              ? "text-[var(--color-remove)]"
-                              : "text-[var(--color-add)]"
+                            interrupted
+                              ? "text-[var(--color-ink-dim)]"
+                              : run.status === "error"
+                                ? "text-[var(--color-remove)]"
+                                : "text-[var(--color-add)]"
                           }`}
                         >
-                          {run.result}
+                          {display.text}
                         </div>
                       ) : run.status !== "running" ? (
                         <div className="text-[var(--color-ink-faint)]">{t("(no output)")}</div>
                       ) : null}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

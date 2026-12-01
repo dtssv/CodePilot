@@ -2,7 +2,6 @@
 // protocol calls. Every layout (web, agent, embedded) renders from the same
 // `state` and calls the same actions, so behaviour cannot drift between them.
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import type {
   AgentMode,
@@ -12,32 +11,37 @@ import type {
   QuestionAnswers,
   ReasoningEffort,
 } from "@codepilot/core";
-
-import {
-  CodepilotClient,
-  describeError,
-  parseServeUrl,
-  sessionLockedOwner,
-  type PendingPermission,
-  type PendingQuestion,
-} from "../protocol/client.js";
-import { bridgeOpener, type HostBridge } from "../protocol/bridge.js";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { t } from "../i18n.js";
 import {
   addWorkspace,
   loadDefaultAgentMode,
+  loadDefaultReasoningEffort,
   loadPermissionMode,
   loadPrefs,
   loadReasoningEffort,
+  loadReasoningEffortChoice,
+  matchPreferredEndpoint,
   removeWorkspace,
   replaceWorkspaces,
-  matchPreferredEndpoint,
   saveDefaultAgentMode,
+  saveDefaultReasoningEffort,
   saveEndpointPref,
   savePrefs,
   saveReasoningEffort,
 } from "../prefs.js";
-import { t } from "../i18n.js";
-import { initialState, reducer, type AppState } from "./reducer.js";
+import { bridgeOpener, type HostBridge } from "../protocol/bridge.js";
+import {
+  CodepilotClient,
+  describeError,
+  type PendingPermission,
+  type PendingQuestion,
+  parseServeUrl,
+  sessionLockedOwner,
+} from "../protocol/client.js";
+import { type ReasoningEffortChoice, reasoningEffortFromChoice } from "../reasoningEffort.js";
+import { sandboxStatusWarning } from "../sandboxStatus.js";
+import { type AppState, initialState, reducer } from "./reducer.js";
 import { endsInError, lastUserPrompt } from "./selectors.js";
 
 export interface WsTarget {
@@ -45,6 +49,15 @@ export interface WsTarget {
   token: string;
  /** Optional; omit/empty to leave the server on its process cwd until a folder is opened. */
   cwd?: string;
+}
+
+export interface BranchNodeInfo {
+  id: string;
+  parentId?: string;
+  index: number;
+  type: string;
+  label: string;
+  current: boolean;
 }
 
 export interface Codepilot {
@@ -71,6 +84,10 @@ export interface Codepilot {
   newSession(mode?: AgentMode): Promise<string | undefined>;
   resumeSession(id: string): Promise<void>;
   forkSession(): Promise<void>;
+  /** In-file branch graph for the active session. */
+  getBranchTree(): Promise<BranchNodeInfo[]>;
+  /** Move the in-file leaf and reload the projected transcript. */
+  branchTo(nodeId: string): Promise<void>;
   refreshSessions(): Promise<void>;
   pinSession(id: string, pinned: boolean): Promise<void>;
   archiveSession(id: string, archived: boolean): Promise<void>;
@@ -81,6 +98,8 @@ export interface Codepilot {
     delivery?: "auto" | "queue" | "steer",
   ): Promise<void>;
   removeFollowUp(id: string): Promise<void>;
+  /** In-place edit of a queued follow-up (stays in the queue). */
+  updateFollowUp(id: string, text: string): Promise<void>;
   sendFollowUpNow(id: string): Promise<void>; // rejects if the RPC fails
  /** Fresh session in `mode`, then send — the agent app's "new task". */
   startTask(text: string, mode?: AgentMode, images?: ImageAttachment[], files?: PromptFile[]): Promise<void>;
@@ -94,6 +113,11 @@ export interface Codepilot {
     providerId?: string,
     reasoningEffort?: ReasoningEffort | null,
   ): Promise<void>;
+ /** Change this model's intensity only — never re-sends or switches the model.
+  * `undefined` drops the override so the model follows the global default. */
+  setModelReasoningEffort(choice: ReasoningEffortChoice | undefined): Promise<void>;
+ /** Set the intensity every model without its own override follows. */
+  setDefaultReasoningEffort(effort: ReasoningEffort | undefined): Promise<void>;
   decidePermission(resolution: PermissionResolution): Promise<void>;
   answerQuestion(answers: QuestionAnswers): Promise<void>;
   notify(text?: string): void;
@@ -209,6 +233,12 @@ export function useCodepilot(): Codepilot {
           token: effectiveToken || undefined,
           cwd: effectiveCwd || undefined,
           permissionMode: loadPermissionMode(),
+          // Desktop can read the live daemon record, so a restart that minted a
+          // fresh token recovers on its own. A plain browser has no such host
+          // API and keeps the current endpoint.
+          rediscover: window.codepilotDesktop?.getDaemonEndpoint
+            ? () => window.codepilotDesktop!.getDaemonEndpoint!()
+            : undefined,
         });
         lastWs.current = { url: parsed.url, token: effectiveToken, cwd: effectiveCwd };
         dispatch({ type: "connected", cwd: effectiveCwd, modes: init.capabilities.modes });
@@ -238,6 +268,24 @@ export function useCodepilot(): Codepilot {
       return url.replace(/\/$/, "");
     }
   }
+
+  const sandboxNoticeAttempts = useRef(new Set<string>());
+  const warnSandboxStatus = useCallback(
+    async (sessionId: string, preserveNotice?: string) => {
+      if (sandboxNoticeAttempts.current.has(sessionId)) return;
+      sandboxNoticeAttempts.current.add(sessionId);
+      try {
+        const res = await client.getSandboxStatus(sessionId);
+        const warning = sandboxStatusWarning(res.sandbox);
+        if (warning && live.current.sessionId === sessionId) {
+          dispatch({ type: "notice", text: [preserveNotice, warning].filter(Boolean).join("\n") });
+        }
+      } catch {
+        /* sandbox status is informational */
+      }
+    },
+    [client],
+  );
 
   /** Apply a resume result, then backfill older history in the background. */
   function applyResumeResult(
@@ -270,6 +318,7 @@ export function useCodepilot(): Codepilot {
       ...(res.readOnly ? { readOnly: true } : {}),
     });
     if (notice) dispatch({ type: "notice", text: notice });
+    void warnSandboxStatus(res.sessionId, notice);
     if (historyBefore !== undefined) {
       void backfillHistory(res.sessionId, historyBefore);
     }
@@ -577,6 +626,7 @@ export function useCodepilot(): Codepilot {
         });
         live.current = { ...live.current, sessionId, agentMode };
         dispatch({ type: "session-opened", sessionId, agentMode });
+        void warnSandboxStatus(sessionId);
         if (pin && model && providerId) {
           try {
             const effort = loadReasoningEffort(model, providerId);
@@ -606,7 +656,7 @@ export function useCodepilot(): Codepilot {
         return undefined;
       }
     },
-    [client, refreshSessions, syncEndpoint, applyPreferredModel],
+    [client, refreshSessions, syncEndpoint, applyPreferredModel, warnSandboxStatus],
   );
 
   const resumeSession = useCallback(
@@ -636,6 +686,29 @@ export function useCodepilot(): Codepilot {
       dispatch({ type: "notice", text: describeError(err) });
     }
   }, [client, refreshSessions]);
+
+  const getBranchTree = useCallback(async (): Promise<BranchNodeInfo[]> => {
+    const id = live.current.sessionId;
+    if (!id) return [];
+    const { nodes } = await client.branchTree(id);
+    return nodes;
+  }, [client]);
+
+  const branchTo = useCallback(
+    async (nodeId: string) => {
+      const id = live.current.sessionId;
+      if (!id) return;
+      try {
+        await client.branch(id, nodeId);
+        const res = await client.resumeSession(id);
+        applyResumeResult(res, t("Branch switched"));
+        await refreshSessions();
+      } catch (err) {
+        dispatch({ type: "notice", text: describeError(err) });
+      }
+    },
+    [client, refreshSessions],
+  );
 
   const sendTo = useCallback(
     async (
@@ -692,6 +765,17 @@ export function useCodepilot(): Codepilot {
       const id = live.current.sessionId;
       if (!id) return;
       await client.removeFollowUp(id, followUpId).catch(() => {});
+    },
+    [client],
+  );
+
+  const updateFollowUp = useCallback(
+    async (followUpId: string, text: string) => {
+      const id = live.current.sessionId;
+      if (!id) return;
+      await client.updateFollowUp(id, followUpId, text).catch((err) => {
+        dispatch({ type: "notice", text: describeError(err) });
+      });
     },
     [client],
   );
@@ -787,10 +871,10 @@ export function useCodepilot(): Codepilot {
           : loadReasoningEffort(model, pref.providerId);
       // Remember for this cwd (and as last-used). newSession pins whatever is
       // in live.current.model so the picker display and the new chat match.
+      // Intensity is resolved here (override → global default) but never
+      // persisted: the intensity chip owns that choice, so switching models
+      // must not silently pin an effort level.
       saveEndpointPref(live.current.cwd || undefined, pref);
-      if (reasoningEffort !== undefined) {
-        saveReasoningEffort(model, pref.providerId, effort ?? undefined);
-      }
       dispatch({ type: "endpoint", model, providerId: pref.providerId });
       live.current = { ...live.current, model, providerId: pref.providerId };
 
@@ -819,6 +903,50 @@ export function useCodepilot(): Codepilot {
             providerId: result.providerId ?? pref.providerId,
           });
         }
+      } catch (err) {
+        dispatch({ type: "notice", text: describeError(err) });
+        throw err;
+      }
+    },
+    [client],
+  );
+
+  // Intensity-only change: the model stays exactly as it is.
+  const setModelReasoningEffort = useCallback(
+    async (choice: ReasoningEffortChoice | undefined) => {
+      const model = live.current.model;
+      if (!model) return;
+      const providerId = live.current.providerId;
+      saveReasoningEffort(model, providerId, choice);
+
+      const id = live.current.sessionId;
+      if (!id) return; // applied on the next send / newSession
+      // Dropping the override means "follow the default", so push the default
+      // itself rather than clearing the session back to the provider default.
+      const pending =
+        choice === undefined ? loadDefaultReasoningEffort() : reasoningEffortFromChoice(choice);
+      try {
+        await client.setReasoningEffort(id, pending ?? null);
+      } catch (err) {
+        dispatch({ type: "notice", text: describeError(err) });
+        throw err;
+      }
+    },
+    [client],
+  );
+
+  // Global default: every model without its own override follows it, including
+  // the one on screen right now.
+  const setDefaultReasoningEffort = useCallback(
+    async (effort: ReasoningEffort | undefined) => {
+      saveDefaultReasoningEffort(effort);
+
+      const model = live.current.model;
+      const id = live.current.sessionId;
+      if (!model || !id) return;
+      if (loadReasoningEffortChoice(model, live.current.providerId) !== undefined) return;
+      try {
+        await client.setReasoningEffort(id, effort ?? null);
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
         throw err;
@@ -908,17 +1036,22 @@ export function useCodepilot(): Codepilot {
     newSession,
     resumeSession,
     forkSession,
+    getBranchTree,
+    branchTo,
     refreshSessions,
     pinSession,
     archiveSession,
     send,
     removeFollowUp,
+    updateFollowUp,
     sendFollowUpNow,
     startTask,
     retryLast,
     cancel,
     setMode,
     setModel,
+    setModelReasoningEffort,
+    setDefaultReasoningEffort,
     decidePermission,
     answerQuestion,
     notify,

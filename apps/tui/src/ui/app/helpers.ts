@@ -1,4 +1,4 @@
-import { CATEGORY_ACTIVE, glyph } from "../theme.js";
+import { glyph, toolActiveVerb } from "../theme.js";
 import { wrappedHeight } from "../textWidth.js";
 import { planProgress, runningTool } from "../transcript.js";
 import type { Row, TuiState } from "../state.js";
@@ -95,7 +95,7 @@ export function activityLabel(state: TuiState): string {
   }
   const tool = runningTool(state.rows);
   if (tool) {
-    const verb = tool.category === "other" ? `Calling ${tool.name}` : CATEGORY_ACTIVE[tool.category];
+    const verb = toolActiveVerb(tool.name, tool.input);
     return tool.target ? `${verb} ${tool.target}` : `${verb}…`;
   }
   if (state.activity?.phase === "model") return "Waiting for model response";

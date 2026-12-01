@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
-import type { AgentMode, Event } from "../types.js";
+import { dirname } from "node:path";
 import { stripThinking } from "../compaction/stripThinking.js";
 import type { ChatProvider } from "../providers/types.js";
-import { loadCwdFromDisk, readSessionJsonlText } from "./sessionIo.js";
-import { sessionPath, titleSidecarPath } from "./sessionPaths.js";
+import type { AgentMode, Event } from "../types.js";
+import { loadSessionEventsSync } from "./session-fork-chain.js";
+import { loadCwdFromDisk } from "./sessionIo.js";
+import { titleSidecarPath } from "./sessionPaths.js";
 
 /** Strip any XML/HTML-ish tags (and stray half-tags). Small models fed a
  * prompt that contains tool-call markup sometimes echo fragments like
@@ -138,34 +140,25 @@ export async function extractTitleAndMeta(
   messageCount: number;
 }> {
   try {
-    // Read live or cold transcript (the `path` arg is the live path; a cold
-    // session is read transparently from its `.jsonl.br` by id).
-    const text = (await readFile(path, "utf-8").catch(() => undefined)) ??
-      (await readSessionJsonlText(id));
-    const lines = text.split("\n").filter((l) => l.trim().length > 0);
+    // Live or cold transcript, with a forked child's inherited prefix merged.
     let title = "(untitled)";
     let firstUserText = "";
     let mode: AgentMode | undefined;
     let model: string | undefined;
     let messageCount = 0;
-    for (const line of lines) {
-      try {
-        const e = JSON.parse(line) as Event;
-        if (e.type === "message") {
-          if (e.role === "user" || e.role === "assistant") messageCount++;
-          if (e.role === "user" && !firstUserText) {
-            const first = e.content.find((b) => b.type === "text");
-            if (first && first.type === "text") firstUserText = first.text;
-          }
-          if (e.role === "assistant" && e.model) model = e.model;
-        } else if (e.type === "model" && e.model) {
-          // Explicit model-change events win over assistant message.model.
-          model = e.model;
-        } else if (e.type === "mode") {
-          mode = e.mode;
+    for (const e of loadSessionEventsSync(dirname(path), id)) {
+      if (e.type === "message") {
+        if (e.role === "user" || e.role === "assistant") messageCount++;
+        if (e.role === "user" && !firstUserText) {
+          const first = e.content.find((b) => b.type === "text");
+          if (first && first.type === "text") firstUserText = first.text;
         }
-      } catch {
- /* skip */
+        if (e.role === "assistant" && e.model) model = e.model;
+      } else if (e.type === "model" && e.model) {
+        // Explicit model-change events win over assistant message.model.
+        model = e.model;
+      } else if (e.type === "mode") {
+        mode = e.mode;
       }
     }
  // Prefer sidecar title.

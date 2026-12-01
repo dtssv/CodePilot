@@ -18,6 +18,10 @@
       "types": "./dist/rpc.d.ts",
       "import": "./dist/rpc.js"
     },
+    "./tool-meta": {
+      "types": "./dist/toolMeta.d.ts",
+      "import": "./dist/toolMeta.js"
+    },
     "./paths": {
       "types": "./dist/paths.d.ts",
       "import": "./dist/paths.js"
@@ -57,13 +61,17 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "gen:schema": "tsc -b && node scripts/gen-wire-json-schema.mjs",
+    "check:schema": "tsc -b && node scripts/gen-wire-json-schema.mjs --check",
     "postinstall": "node -e \"const f='./scripts/fix-node-pty-spawn-helper.mjs';require('fs').existsSync(f)&&import(f).catch(()=>{})\""
   },
   "dependencies": {
     "@codepilot/core": "workspace:*",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
-    "ws": "^8.21.3"
+    "ws": "^8.21.3",
+    "zod": "^3.23.8",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -1,18 +1,17 @@
 // Tests for the @codepilot/sdk public surface: Agent, run, StreamEvent.
 // All model interaction goes through ReplayProvider so no API key is needed.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { Agent, run } from "../src/index.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   AgentCreateOptions,
   AgentResult,
   RunOptions,
   StreamEvent,
 } from "../src/index.js";
+import { Agent, run } from "../src/index.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -57,6 +56,9 @@ function baseOpts(extra: Partial<AgentCreateOptions> = {}): AgentCreateOptions {
     cwd: workDir,
     noConfigFiles: true,
     replay: transcriptPath,
+    // These tests exercise the SDK surface, not approvals; auto-approve
+    // explicitly so no test depends on the old implicit-yolo default.
+    permissionMode: "yolo",
     config: { sandbox: { mode: "off" } },
     ...extra,
   };
@@ -81,6 +83,24 @@ describe("Agent.create()", () => {
     const agent = await Agent.create(baseOpts({ sessionId: "my-fixed-id" }));
     expect(agent.id).toBe("my-fixed-id");
     await agent.dispose();
+  });
+
+  it("requires an approval handler unless the caller opts into yolo", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    await expect(
+      Agent.create(baseOpts({ permissionMode: undefined })),
+    ).rejects.toThrow(/onPermissionRequest/);
+    const explicit = await Agent.create(baseOpts({ permissionMode: "yolo" }));
+    expect(explicit).toBeInstanceOf(Agent);
+    await explicit.dispose();
+    const withHandler = await Agent.create(
+      baseOpts({
+        permissionMode: undefined,
+        onPermissionRequest: async () => "allow",
+      }),
+    );
+    expect(withHandler).toBeInstanceOf(Agent);
+    await withHandler.dispose();
   });
 
   it("generates distinct ids for different agents", async () => {
@@ -287,6 +307,7 @@ describe("run()", () => {
       cwd: workDir,
       noConfigFiles: true,
       replay: transcriptPath,
+      permissionMode: "yolo",
       prompt: "question?",
     });
 
@@ -304,6 +325,7 @@ describe("run()", () => {
       cwd: workDir,
       noConfigFiles: true,
       replay: transcriptPath,
+      permissionMode: "yolo",
       prompt: "go",
     });
  // If dispose were skipped, this would leak — no direct way to observe,

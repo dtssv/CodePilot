@@ -6,6 +6,7 @@ import {
   Tracer,
   getTracer,
   setTracer,
+  TELEMETRY_SPAN_HARD_CAP,
   type Span,
   type TelemetryConfig,
 } from "../src/telemetry/telemetry.js";
@@ -61,6 +62,33 @@ describe("loadTelemetryConfig", () => {
     const cfg = loadTelemetryConfig({} as NodeJS.ProcessEnv);
     expect(cfg.endpoint).toBeUndefined();
     expect(cfg.enabled).toBe(false);
+  });
+
+  it("uses the config-file endpoint when the env has none", () => {
+    const cfg = loadTelemetryConfig({} as NodeJS.ProcessEnv, {
+      enabled: true,
+      endpoint: "http://config:4318",
+    });
+    expect(cfg.endpoint).toBe("http://config:4318");
+    expect(cfg.enabled).toBe(true);
+  });
+
+  it("config enabled:false vetoes the config-file endpoint", () => {
+    const cfg = loadTelemetryConfig({} as NodeJS.ProcessEnv, {
+      enabled: false,
+      endpoint: "http://config:4318",
+    });
+    expect(cfg.endpoint).toBeUndefined();
+    expect(cfg.enabled).toBe(false);
+  });
+
+  it("an env endpoint wins over (and is not vetoed by) the config file", () => {
+    const cfg = loadTelemetryConfig(
+      { OTEL_EXPORTER_OTLP_ENDPOINT: "http://env:4318" } as NodeJS.ProcessEnv,
+      { enabled: false, endpoint: "http://config:4318" },
+    );
+    expect(cfg.endpoint).toBe("http://env:4318");
+    expect(cfg.enabled).toBe(true);
   });
 
   it("is disabled when OTEL_TRACES_EXPORTER=none even with an endpoint", () => {
@@ -210,10 +238,9 @@ describe("span hierarchy", () => {
   it("child spans share the parent's traceId via parentSpanId", () => {
     const tracer = new Tracer(enabledConfig("http://127.0.0.1:1"));
     const parent = tracer.startSpan("parent");
- // traceId inheritance resolves through the buffered spans list,
- // so the parent must be ended (queued) before the child starts.
-    tracer.end(parent);
+    // Parent lookup is O(1) via byId — works before the parent is ended.
     const child = tracer.startSpan("child", { parentSpanId: parent.spanId });
+    tracer.end(parent);
     tracer.end(child);
     const grandchild = tracer.startSpan("grandchild", { parentSpanId: child.spanId });
 
@@ -236,6 +263,15 @@ describe("span hierarchy", () => {
     const span = tracer.startSpan("orphan", { parentSpanId: "0".repeat(16) });
     expect(span.traceId).toMatch(/^[0-9a-f]{32}$/);
     expect(span.parentSpanId).toBe("0".repeat(16));
+  });
+
+  it("ring-evicts retained spans at the hard cap under 10k pressure", () => {
+    // Disable export so pending grows; startSpan alone still fills byId.
+    const tracer = new Tracer(disabledConfig());
+    for (let i = 0; i < 10_000; i++) {
+      tracer.startSpan(`span-${i}`);
+    }
+    expect(tracer.retainedCount()).toBe(TELEMETRY_SPAN_HARD_CAP);
   });
 });
 

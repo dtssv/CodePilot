@@ -95,6 +95,36 @@ export function entryAtScreenY(
   return -1;
 }
 
+/**
+ * Merge freshly measured heights into the previous map.
+ *
+ * Measurements are kept for rows that have scrolled out of the window. Dropping
+ * them sends the row back to its estimate, which changes the layout, which
+ * scrolls it in again, which measures it again — a loop React reports as
+ * "Maximum update depth exceeded". Only rows that left the transcript entirely
+ * (no longer in `liveKeys`) are pruned, so a long session does not accumulate.
+ */
+export function mergeMeasurements(
+  prev: ReadonlyMap<string, number>,
+  next: ReadonlyMap<string, number>,
+  liveKeys: ReadonlySet<string>,
+): ReadonlyMap<string, number> {
+  let changed = false;
+  const merged = new Map<string, number>();
+  for (const [key, h] of prev) {
+    if (liveKeys.has(key)) merged.set(key, h);
+    else changed = true;
+  }
+  for (const [key, h] of next) {
+    if (!liveKeys.has(key)) continue;
+    if (merged.get(key) !== h) {
+      merged.set(key, h);
+      changed = true;
+    }
+  }
+  return changed ? merged : prev;
+}
+
 export function TranscriptViewport({
   entries,
   heights,

@@ -3,16 +3,20 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { PermissionEngine, matchRule } from "../src/permissions/permissions.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry, effectiveReplayPolicy } from "../src/tools/types.js";
 import { z } from "zod";
 import type { ToolDef } from "../src/tools/types.js";
 import {
   readFileTool,
   bashTool,
+  codeModeTool,
   writeFileTool,
   bashKillTool,
   editFileTool,
   applyPatchTool,
+  webFetchTool,
+  webSearchTool,
+  memoryWriteTool,
 } from "../src/tools/index.js";
 import { resolveSandbox } from "../src/sandbox/sandbox.js";
 
@@ -33,6 +37,49 @@ describe("PermissionEngine", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const tool = makeTool("r", "read");
     expect(e.preflight(tool, {})).toEqual({ decision: "allow", reason: "read-only tool" });
+  });
+
+  it("auto-allows a container tool: no prompt for the wrapper, nested calls are gated per call", () => {
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    const codeMode = makeTool("code_mode", "execute");
+    codeMode.container = true;
+    expect(e.preflight(codeMode, { code: "return 1;" })).toEqual({
+      decision: "allow",
+      reason: "container tool: nested calls are gated individually",
+    });
+    // askSeverity stays soft: an auto-mode classifier may still adjudicate it,
+    // and no safety floor was tripped by the wrapper itself.
+    expect(e.askSeverity(codeMode, { code: "return 1;" })).toBe("soft");
+  });
+
+  it("an explicit deny/ask rule still stops a container tool", () => {
+    const codeMode = makeTool("code_mode", "execute");
+    codeMode.container = true;
+    const deny = new PermissionEngine({
+      permissionMode: "ask",
+      permissions: { deny: ["code_mode"] },
+    });
+    expect(deny.preflight(codeMode, { code: "return 1;" })).toMatchObject({ decision: "deny" });
+    const ask = new PermissionEngine({
+      permissionMode: "ask",
+      permissions: { ask: ["code_mode"] },
+    });
+    expect(ask.preflight(codeMode, { code: "return 1;" })).toBe("ask");
+    expect(ask.askSeverity(codeMode, { code: "return 1;" })).toBe("hard");
+    // yolo is unaffected either way.
+    const yolo = new PermissionEngine({ permissionMode: "yolo" });
+    expect(yolo.preflight(codeMode, { code: "return 1;" })).toMatchObject({ decision: "allow" });
+  });
+
+  it("a non-container execute tool (bash) still asks", () => {
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    expect(e.preflight(makeTool("bash", "execute"), { command: "make build" })).toBe("ask");
+  });
+
+  it("ships code_mode as a container tool", () => {
+    expect(codeModeTool.container).toBe(true);
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    expect(e.preflight(codeModeTool, { code: "return 1;" })).toMatchObject({ decision: "allow" });
   });
 
   it("yolo mode allows everything", () => {
@@ -123,6 +170,11 @@ describe("PermissionEngine", () => {
         /scope=project/,
       );
       expect(e.buildRequest("r3", mem, { title: "t", content: "c" }).reason).toMatch(/scope=project/);
+    });
+
+    it("keeps the read tier for plan-mode notes but never replays a write on resume", () => {
+      expect(memoryWriteTool.permission).toBe("read");
+      expect(effectiveReplayPolicy(memoryWriteTool)).toBe("never");
     });
   });
 
@@ -221,13 +273,13 @@ describe("PermissionEngine", () => {
     expect(typeof res === "object" && res.decision).toBe("deny");
   });
 
-  it("does NOT catch legitimate git subcommands (git config) via bash", () => {
-    // The git binary writing .git/config is a normal operation; only `rm` of
-    // .git is flagged (dangerous scan) and only file-TOOL writes to .git prompt.
+  it("forces ask for git config mutation via bash", () => {
+    // `.git/config` selects hooks and helper execution, so even the git binary
+    // needs confirmation before changing it in a no-approval mode.
     const e = new PermissionEngine({ permissionMode: "yolo" });
     const t = makeTool("bash", "execute");
-    expect(e.preflight(t, { command: "git config user.email a@b.c" })).not.toBe("ask");
-    // But deleting .git IS dangerous → ask even in yolo.
+    expect(e.preflight(t, { command: "git config user.email a@b.c" })).toBe("ask");
+    expect(e.preflight(t, { command: "git config --get user.email" })).not.toBe("ask");
     expect(e.preflight(t, { command: "rm -rf .git" })).toBe("ask");
   });
 
@@ -254,9 +306,9 @@ describe("PermissionEngine", () => {
     const rule = PermissionEngine.suggestRule(t, input);
     e.addSessionEscalationRule(rule);
     // Matching escalated call is allowed; a normal allow rule alone would not.
-    const ok = e.preflight(t, { command: "npm run dev --watch", escalate_sandbox: true });
+    const ok = e.preflight(t, { command: "npm run dev", escalate_sandbox: true });
     expect(typeof ok === "object" && ok.decision).toBe("allow");
-    // A different command pattern still asks.
+    expect(e.preflight(t, { command: "npm run dev --watch", escalate_sandbox: true })).toBe("ask");
     expect(e.preflight(t, { command: "curl https://example.com", escalate_sandbox: true })).toBe("ask");
     // Ordinary session allow still does not cover escalations.
     e.addSessionRule("bash(curl *)", "allow");
@@ -324,18 +376,27 @@ describe("PermissionEngine with real built-in tools", () => {
     });
   });
 
-  it("web_search and web_fetch auto-allow in ask mode (no local side effects)", () => {
+  it("web_fetch / web_search are approved by domain in ask mode (P0-2b)", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
-    const search = makeTool("web_search", "network");
-    const fetch = makeTool("web_fetch", "network");
-    expect(e.preflight(search, { query: "x" })).toEqual({
+    // A GET of a pre-approved documentation host runs without a prompt …
+    expect(e.preflight(webFetchTool as ToolDef, { url: "https://docs.python.org/3/library/" })).toEqual({
       decision: "allow",
-      reason: "network tool (no local side effects)",
+      reason: "pre-approved domain docs.python.org",
     });
-    expect(e.preflight(fetch, { url: "https://example.com" })).toEqual({
+    // … any other host and every search query ask.
+    expect(e.preflight(webFetchTool as ToolDef, { url: "https://example.com" })).toBe("ask");
+    expect(e.preflight(webSearchTool as ToolDef, { query: "x" })).toBe("ask");
+    // A network tool that declares no target cannot be matched to a domain → ask.
+    expect(e.preflight(makeTool("web_fetch", "network"), { url: "https://docs.python.org/3/" })).toBe("ask");
+  });
+
+  it("permissions.network: full restores the legacy web-tool auto-allow", () => {
+    const e = new PermissionEngine({ permissionMode: "ask", permissions: { network: "full" } });
+    expect(e.preflight(webFetchTool as ToolDef, { url: "https://example.com" })).toEqual({
       decision: "allow",
-      reason: "network tool (no local side effects)",
+      reason: "network tool (permissions.network: full)",
     });
+    expect(e.preflight(webSearchTool as ToolDef, { query: "x" })).toMatchObject({ decision: "allow" });
   });
 
   it("auto-allows a normal (non-destructive) MCP network tool", () => {
@@ -600,6 +661,43 @@ describe("persisted-rule file CRUD", () => {
       expect(await removePersistedRule(dir, "bash(npm test *)", "allow", "repo")).toBe(true);
       expect(await removePersistedRule(dir, "bash(npm test *)", "allow", "repo")).toBe(false);
       expect((await listPersistedRules(dir, "repo")).allow).not.toContain("bash(npm test *)");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("enrichForDisplay — sensitive-path floor", () => {
+  it("withholds the edit preview for dotenv secret files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "perm-sensitive-"));
+    try {
+      await writeFile(join(dir, ".env"), "API_KEY=supersecretvalue\n", "utf-8");
+      const e = new PermissionEngine({ permissionMode: "ask" });
+      const req = e.buildRequest("r1", editFileTool, {
+        path: ".env",
+        search: "supersecretvalue",
+        replace: "redacted",
+      });
+      await e.enrichForDisplay(req, dir);
+      expect(req.preview).toContain("withheld");
+      expect(req.preview).not.toContain("supersecretvalue");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("withholds the write_file overwrite preview for dotenv secret files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "perm-sensitive-w-"));
+    try {
+      await writeFile(join(dir, ".env"), "API_KEY=supersecretvalue\n", "utf-8");
+      const e = new PermissionEngine({ permissionMode: "ask" });
+      const req = e.buildRequest("r1", writeFileTool, {
+        path: ".env",
+        content: "API_KEY=redacted\n",
+      });
+      await e.enrichForDisplay(req, dir);
+      expect(req.preview).toContain("withheld");
+      expect(req.preview).not.toContain("supersecretvalue");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

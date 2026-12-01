@@ -15,7 +15,7 @@ import { Box, Text } from "ink";
 
 import type { SubagentRun } from "../state.js";
 import { color, formatDuration, glyph, oneLine, shortPath } from "../theme.js";
-import { toolLabel, toolSubject } from "../toolDisplay.js";
+import { conclusionLines, toolLabel, toolSubject } from "../toolDisplay.js";
 
 export interface AgentDialogProps {
   runs: readonly SubagentRun[];
@@ -53,8 +53,7 @@ function stateColor(state: SubagentRun["state"]): string {
 /** Last lines of the sub-agent's answer, flattened to plain text. */
 function conclusionOf(run: SubagentRun): string[] {
   if (!run.text) return [];
-  return run.text
-    .split("\n")
+  return conclusionLines(run.text, 40)
     .map((l) => l.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "").trim())
     .filter(Boolean)
     .slice(-2);

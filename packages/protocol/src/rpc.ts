@@ -8,8 +8,54 @@
  * The CodePilot headless-protocol version advertised in `initialize`. Defined
  * in this dependency-free module (not server.ts) so the Node server and browser
  * clients — which can only import `@codepilot/protocol/rpc` — share one value.
+ *
+ * Negotiation uses {@link PROTOCOL_VERSION_MIN}/{@link PROTOCOL_VERSION_MAX}:
+ * a client version inside the inclusive range is accepted; outside it is
+ * rejected (major mismatch for the current integer scheme).
  */
 export const PROTOCOL_VERSION = 1;
+/** Inclusive lower bound of versions this server will speak. */
+export const PROTOCOL_VERSION_MIN = 1;
+/** Inclusive upper bound of versions this server will speak. May exceed
+ * {@link PROTOCOL_VERSION} when the implementation keeps a compatibility
+ * window and still prefers the current version for new clients.
+ * Current state: MIN = MAX = 1 (no compatibility window yet). */
+export const PROTOCOL_VERSION_MAX = 1;
+
+export interface ProtocolVersionRange {
+  min: number;
+  max: number;
+}
+
+export type ProtocolNegotiateOk = { ok: true; version: number };
+export type ProtocolNegotiateErr = {
+  ok: false;
+  reason: string;
+  supported: ProtocolVersionRange;
+};
+
+/** Negotiate a client-advertised protocol version against this server's range. */
+export function negotiateProtocolVersion(
+  clientVersion: unknown,
+): ProtocolNegotiateOk | ProtocolNegotiateErr {
+  const supported = { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION_MAX };
+  if (typeof clientVersion !== "number" || !Number.isInteger(clientVersion) || clientVersion < 0) {
+    return {
+      ok: false,
+      reason: `Unsupported protocol version: ${String(clientVersion)}`,
+      supported,
+    };
+  }
+  // Integer scheme: each bump is a major. Accept only versions inside [min, max].
+  if (clientVersion < supported.min || clientVersion > supported.max) {
+    return {
+      ok: false,
+      reason: `Unsupported protocol version: ${clientVersion}`,
+      supported,
+    };
+  }
+  return { ok: true, version: clientVersion };
+}
 
 export type JsonRpcId = number | string;
 

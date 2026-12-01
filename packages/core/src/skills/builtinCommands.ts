@@ -49,6 +49,11 @@ export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
   { name: "gc-artifacts", description: "Reclaim unreferenced spilled artifacts for this project", scope: "shared", kind: "local" },
   { name: "theme", description: "Pick a colour palette", argumentHint: "[default|nord|solarized|high-contrast]", scope: "shared", kind: "local" },
   // Terminal-only — not advertised via RPC to web/IDE.
+  { name: "cost", description: "Show estimated session cost (USD)", scope: "tui-only", kind: "local" },
+  { name: "usage", description: "Show session token usage", scope: "tui-only", kind: "local" },
+  { name: "tree", description: "Pick a branch from the session fork tree", scope: "tui-only", kind: "local" },
+  { name: "branch", description: "Move the leaf within this session (in-file branch)", argumentHint: "[n]", scope: "tui-only", kind: "local" },
+  { name: "think", description: "Pick thinking intensity", argumentHint: "[off|minimal|low|medium|high|xhigh|max|follow|default <level>]", scope: "tui-only", kind: "local" },
   { name: "setup", description: "Run the first-run setup guide (provider · search · images)", scope: "tui-only", kind: "local" },
   { name: "connect", description: "Interactively add a model provider (API key)", scope: "tui-only", kind: "local" },
   { name: "vim", description: "Toggle vim key bindings in the input box", argumentHint: "[on|off]", scope: "tui-only", kind: "local" },

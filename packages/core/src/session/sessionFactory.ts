@@ -12,11 +12,12 @@ import type {
   SessionOptions,
   SessionSummary,
 } from "../types.js";
-import { loadConfig } from "../config/config.js";
+import { loadConfig, type TelemetryConfig } from "../config/config.js";
 import { tryLoadRealTokenizer } from "../compaction/tokens.js";
 import type { Session } from "./session.js";
 import { initPluginRuntimes, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
 import { createLogger } from "../telemetry/logger.js";
+import { initTelemetry } from "../telemetry/telemetry.js";
 import { resolveDefaultModel, resolveModelTarget, applyProviderAndModel } from "../config/providerCatalog.js";
 import { openSessionIndex } from "./sessionIndex.js";
 import {
@@ -145,6 +146,8 @@ async function resolveSessionModel(
 export async function createSession(opts: SessionOptions): Promise<Session> {
   await mkdir(SESSIONS_DIR, { recursive: true });
   const config = { ...(await loadConfig(opts.cwd)), ...(opts.config ?? {}) };
+  // Env OTEL vars win over config.telemetry; no endpoint anywhere = no-op.
+  initTelemetry((config as { telemetry?: TelemetryConfig }).telemetry);
   const id = opts.sessionId ?? generateSessionId();
  // BPE token counting (o200k_base) unless `preciseTokens: false`. Process-wide
  // and best-effort: a load failure leaves the heuristic active. Safe to call
@@ -256,7 +259,8 @@ function sessionIndexEnabled(): boolean {
   // (useful if a platform can't load the native addon).
   return process.env.CODEPILOT_SESSION_INDEX !== "off";
 }
-function getSessionIndex(): import("./sessionIndex.js").SessionIndex | null {
+/** Shared session index handle (null when unavailable / opted out). */
+export function getSessionIndex(): import("./sessionIndex.js").SessionIndex | null {
   if (cachedIndex !== undefined) return cachedIndex;
   if (!sessionIndexEnabled()) {
     cachedIndex = null;

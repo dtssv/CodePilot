@@ -27,6 +27,11 @@ export interface McpTokenBundle {
   refreshToken?: string;
  /** Scopes that were granted. */
   scope?: string;
+ /** Client the tokens were issued to (kept so a DCR client can refresh after
+  * a restart — the config usually has no `oauthClientId`). Not secret. */
+  clientId?: string;
+ /** RFC 8707 resource the tokens are bound to; sent again on refresh. */
+  resource?: string;
 }
 
 /** Handle from `McpOAuthFlow.authorize` for the host to drive the browser
@@ -71,6 +76,9 @@ export interface McpOAuthServerConfig {
  /** Scopes to request. Defaults to the server's advertised scopes or
  * "openid profile". */
   scopes?: string[];
+ /** RFC 8707 resource indicator (canonical MCP server URI). Sent as
+  * `resource` on the authorization request and both token requests. */
+  resource?: string;
  /** The redirect URI we advertise. Must match on both legs. We always use
  * a loopback URL. */
   redirectUri: string;
@@ -180,7 +188,56 @@ export function isTokenValid(bundle: McpTokenBundle | null): bundle is McpTokenB
 /** Protected Resource Metadata (RFC 9728), the subset we use. */
 interface ProtectedResourceMetadata {
   authorization_servers?: string[];
- // Other fields (resource, scopes_supported, etc.) are ignored.
+ /** The protected resource's identifier; must name the server we talk to. */
+  resource?: string;
+ /** Scopes the resource understands; preferred default for `scope`. */
+  scopes_supported?: string[];
+}
+
+/** Result of PRM → AS discovery for one MCP server. */
+export interface DiscoveredOAuth {
+  metadata: AuthorizationServerMetadata;
+ /** RFC 8707 `resource` to send (validated against the server URL when one
+  * was given). Undefined only when neither PRM nor caller supplied one. */
+  resource?: string;
+ /** PRM `scopes_supported`, if advertised. */
+  scopesSupported?: string[];
+}
+
+/** Canonical MCP resource URI (MCP 2025-06-18 "Resource Indicators", RFC 8707
+ * §2): absolute URL, lowercase scheme/host (WHATWG URL does that), no fragment,
+ * no trailing slash. Throws on a non-URL. */
+export function canonicalResourceUri(url: string): string {
+  const u = new URL(url);
+  u.hash = "";
+  const href = u.href;
+  return href.endsWith("/") ? href.slice(0, -1) : href;
+}
+
+/**
+ * The `resource` to request for `serverUrl`. A PRM `resource` must name this
+ * server — same origin, and its path equal to or a parent of the server path
+ * (the MCP SDK `checkResourceAllowed` rule) — otherwise throw instead of
+ * minting a token for some other resource. Without a PRM value the server
+ * URL itself is the resource.
+ */
+export function resolveOAuthResource(serverUrl: string, prmResource?: string): string {
+  const server = canonicalResourceUri(serverUrl);
+  if (prmResource === undefined || prmResource === "") return server;
+  let prm: string;
+  try {
+    prm = canonicalResourceUri(prmResource);
+  } catch {
+    throw new Error(`PRM resource ${JSON.stringify(prmResource)} is not a valid URL`);
+  }
+  const s = new URL(server);
+  const p = new URL(prm);
+  const prefix = p.pathname.endsWith("/") ? p.pathname : `${p.pathname}/`;
+  const pathOk = s.pathname === p.pathname || s.pathname.startsWith(prefix);
+  if (s.origin !== p.origin || !pathOk) {
+    throw new Error(`PRM resource mismatch: expected ${server}, got ${prmResource}`);
+  }
+  return prm;
 }
 
 /** Authorization Server Metadata (RFC 8414), the subset we use. */
@@ -256,15 +313,33 @@ export function parseResourceMetadataHeader(
 export async function discoverOAuthMetadata(
   resourceMetadataUrl: string,
 ): Promise<AuthorizationServerMetadata> {
+  return (await discoverOAuth(resourceMetadataUrl)).metadata;
+}
+
+/** Like {@link discoverOAuthMetadata}, plus the RFC 8707 `resource` and the
+ * PRM scopes. With `serverUrl`, a PRM `resource` naming a different server is
+ * an error ({@link resolveOAuthResource}); the resource defaults to the server
+ * URL when the PRM has none. */
+export async function discoverOAuth(
+  resourceMetadataUrl: string,
+  serverUrl?: string,
+): Promise<DiscoveredOAuth> {
  // 1. Fetch the protected-resource metadata.
   const rm = await fetchJson<ProtectedResourceMetadata>(resourceMetadataUrl);
+  const prmResource = typeof rm.resource === "string" ? rm.resource : undefined;
+  const resource = serverUrl ? resolveOAuthResource(serverUrl, prmResource) : prmResource;
+  const scopesSupported = Array.isArray(rm.scopes_supported) && rm.scopes_supported.length > 0
+    ? rm.scopes_supported
+    : undefined;
   const authServers = rm.authorization_servers ?? [];
   if (authServers.length === 0) {
  // Some servers embed the endpoints directly in the resource metadata
  // (non-standard but seen in the wild). Treat the resource metadata doc
  // itself as the AS metadata if it has an authorization_endpoint.
     const asIf = rm as unknown as AuthorizationServerMetadata;
-    if (asIf.authorization_endpoint && asIf.token_endpoint) return asIf;
+    if (asIf.authorization_endpoint && asIf.token_endpoint) {
+      return { metadata: asIf, resource, scopesSupported };
+    }
     throw new Error(
       `resource metadata at ${resourceMetadataUrl} lists no authorization_servers and has no endpoints`,
     );
@@ -276,7 +351,7 @@ export async function discoverOAuthMetadata(
       `authorization server ${authServers[0]} metadata is missing authorization_endpoint or token_endpoint`,
     );
   }
-  return as;
+  return { metadata: as, resource, scopesSupported };
 }
 
 // ---------------------------------------------------------------------------
@@ -434,6 +509,8 @@ export async function exchangeCodeForToken(
     clientId: string;
     clientSecret?: string;
     codeVerifier: string;
+    /** RFC 8707 resource; must equal the one on the authorization request. */
+    resource?: string;
   },
 ): Promise<McpTokenBundle> {
   const body = new URLSearchParams({
@@ -444,6 +521,7 @@ export async function exchangeCodeForToken(
     code_verifier: params.codeVerifier,
   });
   if (params.clientSecret) body.set("client_secret", params.clientSecret);
+  if (params.resource) body.set("resource", params.resource);
 
   return tokenRequest(tokenEndpoint, body);
 }
@@ -455,6 +533,10 @@ export async function refreshAccessToken(
     refreshToken: string;
     clientId: string;
     clientSecret?: string;
+    /** RFC 8707 resource the original grant was bound to, re-sent on refresh
+     * so the AS issues the new token for the same audience; omitted when
+     * unknown. */
+    resource?: string;
   },
 ): Promise<McpTokenBundle> {
   const body = new URLSearchParams({
@@ -463,6 +545,7 @@ export async function refreshAccessToken(
     client_id: params.clientId,
   });
   if (params.clientSecret) body.set("client_secret", params.clientSecret);
+  if (params.resource) body.set("resource", params.resource);
 
   return tokenRequest(tokenEndpoint, body);
 }
@@ -608,6 +691,8 @@ export function buildAuthorizationUrl(cfg: McpOAuthServerConfig, opts: {
   u.searchParams.set("code_challenge_method", "S256");
   u.searchParams.set("state", opts.state);
   u.searchParams.set("scope", scope);
+ // RFC 8707 / MCP 2025-06-18: bind the grant to this MCP server.
+  if (cfg.resource) u.searchParams.set("resource", cfg.resource);
   return u.toString();
 }
 
@@ -626,6 +711,9 @@ export interface AuthorizeOptions {
  /** Scopes to request; defaults to metadata.scopes_supported or
  * "openid profile". */
   scopes?: string[];
+ /** RFC 8707 resource (from `discoverOAuth`); sent on the authorization and
+  * token requests and stored on the returned bundle. */
+  resource?: string;
  /** Override the redirect port (for tests). */
   redirectPort?: number;
  /** Override the redirect-listener timeout (for tests). */
@@ -668,6 +756,7 @@ export async function authorize(opts: AuthorizeOptions): Promise<McpTokenBundle>
     clientId,
     clientSecret,
     scopes: opts.scopes ?? opts.metadata.scopes_supported,
+    resource: opts.resource,
     redirectUri,
     redirectPort: port,
   };
@@ -696,8 +785,13 @@ export async function authorize(opts: AuthorizeOptions): Promise<McpTokenBundle>
       clientId: cfg.clientId!,
       clientSecret: cfg.clientSecret,
       codeVerifier,
+      resource: cfg.resource,
     });
-    return bundle;
+    return {
+      ...bundle,
+      clientId: cfg.clientId,
+      ...(cfg.resource ? { resource: cfg.resource } : {}),
+    };
   } finally {
     try {
       server.close();
@@ -710,12 +804,16 @@ export async function authorize(opts: AuthorizeOptions): Promise<McpTokenBundle>
 /** Convenience: refresh if we have a refresh token and the access token is
  * expired (or about to expire). Returns the (possibly new) bundle, or the
  * original if no refresh was needed/possible. Never throws — on failure
- * returns the original bundle so the caller can let the 401 path run. */
+ * returns the original bundle so the caller can let the 401 path run.
+ * `clientId` / `resource` fall back to the ones stored on the bundle; the
+ * new bundle keeps them, and keeps the old refresh token when the server
+ * does not rotate it. */
 export async function maybeRefresh(
   bundle: McpTokenBundle,
   metadata: AuthorizationServerMetadata,
   clientId?: string,
   clientSecret?: string,
+  resource?: string,
 ): Promise<McpTokenBundle> {
  // Refresh only if the access token is expired (or about to expire).
   const stillValid =
@@ -724,13 +822,22 @@ export async function maybeRefresh(
       : bundle.expiresAt > Date.now() + 60_000;
   if (stillValid) return bundle;
   if (!bundle.refreshToken) return bundle;
-  if (!metadata.token_endpoint || !clientId) return bundle;
+  const client = clientId ?? bundle.clientId;
+  if (!metadata.token_endpoint || !client) return bundle;
+  const boundResource = resource ?? bundle.resource;
   try {
-    return await refreshAccessToken(metadata.token_endpoint, {
+    const next = await refreshAccessToken(metadata.token_endpoint, {
       refreshToken: bundle.refreshToken,
-      clientId,
+      clientId: client,
       clientSecret,
+      resource: boundResource,
     });
+    return {
+      ...next,
+      refreshToken: next.refreshToken ?? bundle.refreshToken,
+      clientId: client,
+      ...(boundResource ? { resource: boundResource } : {}),
+    };
   } catch {
     return bundle;
   }

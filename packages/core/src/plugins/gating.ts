@@ -6,9 +6,14 @@ export function untrustedPluginMessage(p: Plugin, trust: PluginTrustGate | undef
     : `plugin "${p.manifest.name}" has changed on disk since you approved it — its hooks, MCP servers and runtime are disabled until you re-confirm the plugin (its sensitive content no longer matches the approved fingerprint).`;
 }
 
-/** Whether a plugin may contribute the given gated capability. Only plugins
- * that opt into enforcement are gated; others keep the legacy behaviour. */
-export function allowsCapability(manifest: PluginManifest, cap: PluginPermission): boolean {
-  if (!Array.isArray(manifest.permissions)) return true; // legacy: no gating
+/** Whether a plugin may contribute the given gated capability.
+ * When `strict` is true, plugins that omit `manifest.permissions` are denied
+ * sensitive capabilities by default instead of falling back to legacy allow. */
+export function allowsCapability(
+  manifest: PluginManifest,
+  cap: PluginPermission,
+  strict = false,
+): boolean {
+  if (!Array.isArray(manifest.permissions)) return !strict;
   return manifest.permissions.includes(cap);
 }

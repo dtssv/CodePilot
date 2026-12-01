@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { droppedFilePaths, renderRestoredFiles } from "../src/compaction/compactionRestore.js";
+import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "../src/compaction/compactionRestore.js";
 import type { Event } from "../src/types.js";
 
 const call = (name: string, path: string, id = path): Event =>
@@ -48,5 +48,28 @@ describe("compactionRestore", () => {
     });
     expect(text).toBe("");
     expect(files).toEqual([]);
+  });
+
+  it("retains latest artifactRef per dropped file path", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cp-restore-ref-"));
+    const file = join(dir, "doc.md");
+    writeFileSync(file, "content\n");
+    const dropped: Event[] = [
+      { type: "tool_call", id: "c1", name: "read_file", input: { path: "doc.md" } },
+      { type: "tool_result", toolCallId: "c1", name: "read_file", content: "old", artifactRef: "art_old" },
+      { type: "tool_call", id: "c2", name: "read_file", input: { path: "doc.md" } },
+      { type: "tool_result", toolCallId: "c2", name: "read_file", content: "new", artifactRef: "art_new" },
+    ];
+    const refs = droppedFileArtifacts(dropped, dir);
+    expect(refs.get(file)).toBe("art_new");
+    const { text, files } = await renderRestoredFiles([file], {
+      cwd: dir,
+      maxFiles: 5,
+      canRead: () => true,
+      artifactRefs: refs,
+    });
+    expect(files[0]?.artifactRef).toBe("art_new");
+    expect(text).toContain(`- \`${file}\` (artifact: \`art_new\`)`);
+    expect(text).toMatch(/read_artifact/i);
   });
 });

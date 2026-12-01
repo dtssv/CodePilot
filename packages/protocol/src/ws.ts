@@ -11,7 +11,15 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 
-import { killAllJobs, redeemRemotePairing, resolveRemoteGrant, type RemoteGrant } from "@codepilot/core";
+import {
+  killAllJobs,
+  loadConfig,
+  redeemRemotePairing,
+  resolveRemoteGrant,
+  type CodepilotConfig,
+  type RemoteGrant,
+} from "@codepilot/core";
+import { createGatewayHandler } from "./gateway/server.js";
 import { Peer, type RpcTransport } from "./rpc.js";
 import { registerServer, type ServerHandle, type ServerOptions } from "./server.js";
 
@@ -182,6 +190,18 @@ export async function startWebSocketServer(
 
   const staticRoot = opts.staticRoot ? resolve(opts.staticRoot) : undefined;
 
+  // The model gateway rides on this listener: one port, one token story. Config
+  // is re-read per request inside the handler so provider edits apply live.
+  const gateway = createGatewayHandler({
+    getConfig: async (): Promise<CodepilotConfig | undefined> => {
+      try {
+        return await loadConfig(opts.defaultCwd ?? process.cwd());
+      } catch {
+        return undefined;
+      }
+    },
+  });
+
   const http = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (
@@ -191,14 +211,30 @@ export async function startWebSocketServer(
       void serveRemotePair(req, res, url, () => boundPort(http));
       return;
     }
-    if (staticRoot && (req.method === "GET" || req.method === "HEAD")) {
-      void serveStatic(staticRoot, req, res);
-      return;
-    }
- // This server speaks WebSocket only; a plain GET is a misconfigured
- // client (or someone poking the port) and gets told so.
-    res.writeHead(426, { "content-type": "text/plain; charset=utf-8" });
-    res.end("This endpoint requires a WebSocket upgrade (CodePilot protocol).\n");
+    // Before the static branch and the 426 fallback: a POST to the gateway path
+    // must never be answered with "requires a WebSocket upgrade". When the
+    // handler declines the path, fall through to the normal serving rules —
+    // which is why this branch cannot end the response on its own.
+    const fallThrough = (): void => {
+      if (staticRoot && (req.method === "GET" || req.method === "HEAD")) {
+        void serveStatic(staticRoot, req, res);
+        return;
+      }
+      // This server speaks WebSocket only; a plain GET is a misconfigured
+      // client (or someone poking the port) and gets told so.
+      res.writeHead(426, { "content-type": "text/plain; charset=utf-8" });
+      res.end("This endpoint requires a WebSocket upgrade (CodePilot protocol).\n");
+    };
+    void gateway(req, res).then((handled) => {
+      if (!handled) fallThrough();
+    }).catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+        res.end("gateway error\n");
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
   });
   const wss = new WebSocketServer({ noServer: true });
 

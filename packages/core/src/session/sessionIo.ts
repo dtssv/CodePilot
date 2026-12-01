@@ -6,16 +6,21 @@ import {
 } from "node:zlib";
 import type { Event } from "../types.js";
 import {
-  SESSIONS_DIR,
+  formatSessionHeaderLine,
+  parseSessionForkOrigin,
+  parseSessionFormatHeader,
+} from "./session-format.js";
+import { buildBranchPath } from "./session-tree-path.js";
+import {
   compressedSessionPath,
   cwdSidecarPath,
   historyArchivePath,
-  inboxSidecarPath,
+  inboxSidecarPath,leafSidecarPath,
   normalizeCwd,
+  SESSIONS_DIR,
   sessionPath,
   stateSidecarPath,
-  titleSidecarPath,
-} from "./sessionPaths.js";
+  titleSidecarPath,} from "./sessionPaths.js";
 
 /** Per-session UI state persisted in a `<id>.state` sidecar (JSON). Separate
  * from the JSONL event log so toggling pin/archive is a cheap single-file
@@ -64,20 +69,11 @@ export async function readSessionJsonlText(id: string): Promise<string> {
 
 export async function readSessionSearchCorpus(id: string): Promise<string> {
   try {
-    const text = await readSessionJsonlText(id);
-    const lines = text.split("\n").slice(0, 200);
     const out: string[] = [];
-    for (const line of lines) {
-      if (!line) continue;
-      try {
-        const e = JSON.parse(line) as Event;
-        if (e.type === "message") {
-          for (const b of e.content) {
-            if (b.type === "text") out.push(b.text);
-          }
-        }
-      } catch {
- /* skip */
+    for (const e of (await readSessionEventsWithFork(id)).slice(0, 200)) {
+      if (e.type !== "message") continue;
+      for (const b of e.content) {
+        if (b.type === "text") out.push(b.text);
       }
     }
     return out.join("\n");
@@ -237,6 +233,7 @@ export async function deleteSession(
     titleSidecarPath(id),
     cwdSidecarPath(id),
     stateSidecarPath(id),
+    leafSidecarPath(id),
     historyArchivePath(id),
     inboxSidecarPath(id),
     sessionLockPath(id),
@@ -265,22 +262,50 @@ export async function deleteSession(
  * Export a session transcript as markdown (human-readable) or JSONL
  * (one event per line, same shape as the persisted event log).
  */
+/** Events for a session, with a forked child's inherited prefix merged in. */
+export async function readSessionEventsWithFork(
+  id: string,
+  seen: Set<string> = new Set(),
+): Promise<Event[]> {
+  if (seen.has(id) || seen.size > 32) return [];
+  seen.add(id);
+  const events: Event[] = [];
+  let parentId: string | undefined;
+  for (const line of (await readSessionJsonlText(id)).split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Event;
+      if (parseSessionFormatHeader(parsed) !== null) {
+        parentId = parseSessionForkOrigin(parsed)?.sessionId;
+        continue;
+      }
+      events.push(parsed);
+    } catch {
+      /* skip malformed */
+    }
+  }
+  const base = parentId
+    ? [...(await readSessionEventsWithFork(parentId, seen)), ...events]
+    : events;
+  const leaf = await readFile(leafSidecarPath(id), "utf-8").catch(() => "");
+  return buildBranchPath(base, leaf.trim() || undefined);
+}
+
 export async function exportSession(
   id: string,
   format: SessionExportFormat
 ): Promise<string> {
-  let events: Event[] = [];
-  const text = await readSessionJsonlText(id);
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    try {
-      events.push(JSON.parse(line) as Event);
-    } catch {
- /* skip */
-    }
-  }
+  const events = await readSessionEventsWithFork(id);
   if (format === "jsonl") {
-    return events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+    // Self-contained archive: one plain header + the merged events (the fork
+    // origin is intentionally dropped, since the export may be moved away
+    // from its parent session).
+    return (
+      formatSessionHeaderLine() +
+      "\n" +
+      events.map((e) => JSON.stringify(e)).join("\n") +
+      "\n"
+    );
   }
   return renderMarkdownTranscript(events, id);
 }

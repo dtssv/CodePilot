@@ -1,0 +1,2307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CodePilot protocol wire types",
+  "definitions": {
+    "EventParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "event": {}
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "UsageParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "usage": {}
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "InitializeParams": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "auto-edit",
+            "yolo",
+            "auto",
+            "dont-ask"
+          ]
+        },
+        "clientInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "clientInfo"
+      ],
+      "additionalProperties": false
+    },
+    "InitializeResult": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "modes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "chat",
+                  "plan",
+                  "agent"
+                ]
+              }
+            },
+            "config": {
+              "type": "boolean"
+            },
+            "setModel": {
+              "type": "boolean"
+            },
+            "workspacePick": {
+              "type": "boolean"
+            },
+            "remoteControl": {
+              "type": "boolean"
+            },
+            "git": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "tools",
+            "providers",
+            "modes"
+          ],
+          "additionalProperties": false
+        },
+        "serverInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "string",
+              "enum": [
+                "engine"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "version",
+            "channel"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "SystemUpdateCheckResult": {
+      "type": "object",
+      "properties": {
+        "engine": {}
+      },
+      "additionalProperties": false
+    },
+    "SystemUpdateApplyResult": {
+      "type": "object",
+      "properties": {
+        "applied": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "applied",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSetModelParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "model": {
+          "type": "string"
+        },
+        "providerId": {
+          "type": "string"
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "nullable": true
+        }
+      },
+      "required": [
+        "sessionId",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSetReasoningEffortParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "enum": [
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "nullable": true
+        }
+      },
+      "required": [
+        "sessionId",
+        "reasoningEffort"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigUpsertProviderParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "preset": {},
+        "setActive": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigDeleteProviderParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "CopilotAuthSnapshot": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "pending",
+            "authorized",
+            "error"
+          ]
+        },
+        "userCode": {
+          "type": "string"
+        },
+        "verificationUri": {
+          "type": "string"
+        },
+        "expiresIn": {
+          "type": "number"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "CopilotAuthStartParams": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "providerId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConfigSetActiveParams": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "persist": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "providerId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionNewParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "systemPromptExtra": {
+          "type": "string"
+        },
+        "agentMode": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "plan",
+            "agent"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SessionResumeParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "historyLimit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionResumeResult": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "events": {
+          "type": "array",
+          "items": {}
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "historyTruncated": {
+          "type": "boolean"
+        },
+        "historyBefore": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "SessionHistoryParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "before": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId",
+        "before"
+      ],
+      "additionalProperties": false
+    },
+    "SessionHistoryResult": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {}
+        },
+        "historyTruncated": {
+          "type": "boolean"
+        },
+        "historyBefore": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "events",
+        "historyTruncated"
+      ],
+      "additionalProperties": false
+    },
+    "SessionListResult": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "required": [
+        "sessions"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceListParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkspaceEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "size": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceListResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "directory"
+                ]
+              },
+              "size": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "path",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspacePickFolderResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "nullable": true
+        },
+        "supported": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "supported"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceBrowseParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkspaceBrowseResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "directory"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "path",
+        "entries",
+        "roots"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceReadParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceReadResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "mediaType": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "directory"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "directory"
+                ]
+              },
+              "size": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "path",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "path",
+        "content",
+        "size",
+        "hash",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceSearchParams": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "maxResults": {
+          "type": "integer"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceSearchResult": {
+      "type": "object",
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "matches",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "CommandsListParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CommandInfoRpc": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "argumentHint": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "builtin",
+            "project",
+            "user",
+            "plugin",
+            "mcp"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "local",
+            "prompt"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "CommandsListResult": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "argumentHint": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "builtin",
+                  "project",
+                  "user",
+                  "plugin",
+                  "mcp"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "prompt"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "source",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "commands",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "CommandsExpandParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "args": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "CommandsExpandResult": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "allowedTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "builtin",
+            "project",
+            "user",
+            "plugin",
+            "mcp"
+          ]
+        }
+      },
+      "required": [
+        "prompt",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceCompleteParams": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "file",
+              "dir",
+              "mcp",
+              "git",
+              "skill"
+            ]
+          }
+        },
+        "maxResults": {
+          "type": "integer"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "CompletionCandidate": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file",
+            "dir",
+            "mcp",
+            "git",
+            "skill"
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceCompleteResult": {
+      "type": "object",
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "dir",
+                  "mcp",
+                  "git",
+                  "skill"
+                ]
+              },
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value",
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "candidates"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceResolveParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceResolveResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "absolute": {
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "absolute",
+        "exists"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceWriteParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "expectedSize": {
+          "type": "number"
+        },
+        "expectedHash": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceWriteResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        },
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "hash"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceGitStatusResult": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "index": {
+                "type": "string"
+              },
+              "worktree": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "index",
+              "worktree",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "branch",
+        "files"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceGitDiffParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkspaceGitDiffResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "diff": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "diff",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "GitBranchesResult": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "current": {
+                "type": "boolean"
+              },
+              "upstream": {
+                "type": "string"
+              },
+              "ahead": {
+                "type": "integer"
+              },
+              "behind": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "current"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "detached": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current",
+        "branches",
+        "tags",
+        "detached"
+      ],
+      "additionalProperties": false
+    },
+    "GitActionParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitCommitParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "all": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "GitPushPullParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "setUpstream": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GitCheckoutParams": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "create": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "branch"
+      ],
+      "additionalProperties": false
+    },
+    "GitGenericResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "output"
+      ],
+      "additionalProperties": false
+    },
+    "GitCommitMessageResult": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "InlineCompletionParams": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "suffix": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "maxTokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prefix",
+        "suffix",
+        "path",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "InlineCompletionResult": {
+      "type": "object",
+      "properties": {
+        "completion": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "disabledReason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "completion",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "CompletionCancelParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceStatParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceStatResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": "number"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "modifiedAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "path",
+        "exists",
+        "size",
+        "hash"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceWatchParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkspaceWatchResult": {
+      "type": "object",
+      "properties": {
+        "watching": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "watching",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "WorkspaceChangedParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "rename",
+              "change"
+            ]
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kinds"
+      ],
+      "additionalProperties": false
+    },
+    "PromptSendParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "text": {
+          "type": "string"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "mediaType": {
+                "type": "string"
+              },
+              "base64": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mediaType",
+              "base64"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "mediaType": {
+                "type": "string"
+              },
+              "base64": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "base64"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "queue",
+            "steer"
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "PromptSendResult": {
+      "type": "object",
+      "properties": {
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "started",
+            "queued",
+            "steered"
+          ]
+        }
+      },
+      "required": [
+        "delivery"
+      ],
+      "additionalProperties": false
+    },
+    "PromptResumeParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "PromptResumeResult": {
+      "type": "object",
+      "properties": {
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "started",
+            "queued",
+            "noop"
+          ]
+        }
+      },
+      "required": [
+        "delivery"
+      ],
+      "additionalProperties": false
+    },
+    "PromptFollowupRemoveParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "PromptFollowupUpdateParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "id",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "PromptFollowupSendNowParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCancelParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionRespondParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "allow",
+                "deny",
+                "always",
+                "always-project"
+              ]
+            },
+            {
+              "type": "string",
+              "enum": [
+                "abort"
+              ]
+            }
+          ]
+        },
+        "feedback": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "decision"
+      ],
+      "additionalProperties": false
+    },
+    "QuestionRespondParams": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "answers": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "answers"
+      ],
+      "additionalProperties": false
+    },
+    "SessionForkParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "atEventIndex": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSetModeParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "plan",
+            "agent"
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionsListParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "repo",
+            "user"
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionsListResult": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "repo",
+            "user"
+          ]
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ask": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "scope",
+        "allow",
+        "ask",
+        "deny"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionsEditParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "repo",
+            "user"
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "rule",
+        "effect"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionsAddResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionsRemoveResult": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "additionalProperties": false
+    },
+    "PermissionRequestParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        },
+        "input": {},
+        "reason": {
+          "type": "string"
+        },
+        "sandboxExpand": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "sandboxEscalation": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "preview": {
+          "type": "string"
+        },
+        "networkDomain": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "fetch",
+                "search"
+              ]
+            },
+            "rule": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "hosts",
+            "kind",
+            "rule"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "sessionId",
+        "requestId",
+        "toolName",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "QuestionRequestParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "questions": {}
+      },
+      "required": [
+        "sessionId",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "PromptResolvedParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsRequestParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsRequestResult": {
+      "type": "object",
+      "properties": {
+        "diagnostics": {
+          "type": "array",
+          "items": {}
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "diagnostics": {
+                "type": "array",
+                "items": {}
+              }
+            },
+            "required": [
+              "path",
+              "diagnostics"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "unavailable": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SandboxStatusWire": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "workspace-write",
+            "read-only"
+          ]
+        },
+        "unavailable": {
+          "type": "boolean"
+        },
+        "backend": {
+          "type": "string",
+          "enum": [
+            "seatbelt",
+            "bwrap",
+            "landlock",
+            "wsl-bwrap",
+            "none"
+          ]
+        },
+        "enforcement": {
+          "type": "string",
+          "enum": [
+            "full",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "network": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "full",
+                "proxy"
+              ]
+            },
+            "enforcement": {
+              "type": "string",
+              "enum": [
+                "enforced",
+                "best-effort",
+                "unavailable"
+              ]
+            },
+            "defaulted": {
+              "type": "boolean"
+            },
+            "allowCount": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "mode",
+            "allowCount"
+          ],
+          "additionalProperties": false
+        },
+        "reason": {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "type": "string",
+              "enum": [
+                "seatbelt",
+                "bwrap",
+                "landlock",
+                "wsl-bwrap",
+                "none"
+              ]
+            },
+            "platform": {
+              "type": "string"
+            },
+            "hint": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend",
+            "platform",
+            "hint"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mode",
+        "unavailable",
+        "backend",
+        "enforcement",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "SessionGetSandboxStatusParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionGetSandboxStatusResult": {
+      "type": "object",
+      "properties": {
+        "sandbox": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "workspace-write",
+                "read-only"
+              ]
+            },
+            "unavailable": {
+              "type": "boolean"
+            },
+            "backend": {
+              "type": "string",
+              "enum": [
+                "seatbelt",
+                "bwrap",
+                "landlock",
+                "wsl-bwrap",
+                "none"
+              ]
+            },
+            "enforcement": {
+              "type": "string",
+              "enum": [
+                "full",
+                "partial",
+                "unavailable"
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "network": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "full",
+                    "proxy"
+                  ]
+                },
+                "enforcement": {
+                  "type": "string",
+                  "enum": [
+                    "enforced",
+                    "best-effort",
+                    "unavailable"
+                  ]
+                },
+                "defaulted": {
+                  "type": "boolean"
+                },
+                "allowCount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "mode",
+                "allowCount"
+              ],
+              "additionalProperties": false
+            },
+            "reason": {
+              "type": "object",
+              "properties": {
+                "backend": {
+                  "type": "string",
+                  "enum": [
+                    "seatbelt",
+                    "bwrap",
+                    "landlock",
+                    "wsl-bwrap",
+                    "none"
+                  ]
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "hint": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "backend",
+                "platform",
+                "hint"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "mode",
+            "unavailable",
+            "backend",
+            "enforcement",
+            "missing"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "sandbox"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

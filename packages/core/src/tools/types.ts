@@ -113,11 +113,15 @@ export interface ToolContext {
     stat: { mtimeMs: number; size: number },
     contentHash?: string,
   ) => void;
+  /** True when the file's earlier read was dropped during context compaction and has not been re-read yet. */
+  isCompactedDroppedPath?: (absPath: string) => boolean;
   /** Run after a successful write: configured formatters, then new
    * language-server errors. Returns a note for the tool result ("" if none). */
   postWrite?: import("../workspace/postWrite.js").PostWrite;
-  /** Nested runner for `code_mode.tools.call`. Set by the agent loop → full
-   * permission + hooks path. Absent in tests → direct execute after mode check. */
+  /** Nested runner for `code_mode` helpers and `tools.call`. Set by the agent
+   * loop → full permission + hooks path (`executeLeafTool`). Absent in minimal
+   * tests → helpers fall back to direct execute (mutating helpers refuse when
+   * sandbox mode is off). */
   callDeferredTool?: (
     name: string,
     args: Record<string, unknown>,
@@ -141,11 +145,39 @@ export interface ToolResult {
   images?: { mediaType: string; base64: string }[];
 }
 
+/**
+ * Whether an interrupted in-flight call may be re-issued on resume.
+ * - `safe`: read/network — idempotent; resume may retry
+ * - `never`: write/execute — do not guess; verify state first
+ * Omit → derived from {@link PermissionLevel} (`read`/`network` → safe).
+ */
+export type ToolReplayPolicy = "safe" | "never";
+
+/** Default replay policy from the tool's permission tier. */
+export function defaultReplayPolicy(permission: PermissionLevel): ToolReplayPolicy {
+  return permission === "read" || permission === "network" ? "safe" : "never";
+}
+
+/** Effective replay policy for a tool def (explicit override or permission default). */
+export function effectiveReplayPolicy(
+  tool: Pick<ToolDef, "permission" | "replay"> | undefined,
+): ToolReplayPolicy {
+  if (!tool) return "never";
+  return tool.replay ?? defaultReplayPolicy(tool.permission);
+}
+
 export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
   description: string;
   inputSchema: S;
   permission: PermissionLevel;
+  /**
+   * Normalize model-produced argument shapes before validation, permission
+   * checks, and execution. Implementations must be conservative: unknown or
+   * malformed values are returned unchanged so schema validation reports the
+   * original problem.
+   */
+  prepareArguments?(raw: unknown): unknown;
   execute(input: z.infer<S>, ctx: ToolContext): Promise<ToolResult>;
   /**
    * When set, overrides the permission-level parallel rule for this call.
@@ -154,8 +186,28 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
    * Default (omit): `read` / `network` parallelize; `write` / `execute` do not.
    */
   concurrencySafe?(input: z.infer<S>): boolean;
+  /**
+   * Soft cap (chars) before this tool spills output to an artifact via
+   * {@link spillHeadTail}. Omit → shared {@link ARTIFACT_THRESHOLD}.
+   */
+  spillThreshold?: number;
+  /**
+   * Crash-resume replay policy. Default: `read`/`network` → `safe`, else
+   * `never`. Sealing and Continue use this to decide whether re-issue is OK.
+   */
+  replay?: ToolReplayPolicy;
   /** Origin of the tool. Builtins omit this (treated as builtin for cache sort). */
   source?: "builtin" | "mcp" | "plugin";
+  /**
+   * Container tool: its own call runs no side effect, it only issues other tool
+   * calls (`code_mode` → `ctx.callDeferredTool` → `executeLeafTool`, which
+   * re-runs mode + permission + hooks per nested call). The permission engine
+   * therefore does not prompt for the container itself — asking would stack an
+   * uninformative prompt on top of the per-call approvals. `deny` / `ask` rules
+   * and every safety floor still apply to the container name, and only set this
+   * when every nested call really does go through the permission path.
+   */
+  container?: boolean;
   /** For `source: "mcp"`: the server + original tool name + raw JSON schema,
    * used by the `mcp` meta-tool to describe/call it on demand. `destructiveHint`
    * is the server's SELF-REPORTED "this may perform destructive updates" flag;
@@ -167,6 +219,18 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
     jsonSchema: unknown;
     destructiveHint?: boolean;
   };
+  /**
+   * For `network`-tier tools: the hosts this call will contact, so the
+   * permission policy can approve by domain (a pre-approved GET host runs,
+   * anything else asks; `<tool>(domain:…)` rules and grants match `hosts[0]`).
+   * Return undefined when the target cannot be determined (→ ask). Must be
+   * pure and cheap — it runs on every preflight. `cfg` carries the session's
+   * search configuration (provider / endpoint decide the contacted host).
+   */
+  networkTarget?(
+    input: z.infer<S>,
+    cfg?: { webSearch?: import("../types.js").WebSearchConfig },
+  ): import("../permissions/networkDomains.js").NetworkTarget | undefined;
 }
 
 /**

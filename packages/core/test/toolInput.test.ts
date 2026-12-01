@@ -41,6 +41,7 @@ describe("truncateToolCallInput", () => {
     ) as { content: string };
     expect(out.content).toContain("artifact art_abc");
     expect(out.content).toContain("read_artifact");
+    expect(out.content).toContain("do not re-read the target file");
   });
 });
 

@@ -14,6 +14,7 @@ import type { PersistentShell } from "./persistentShell.js";
 import {
   resolveSandbox,
   detectSandboxBackend,
+  detectSandboxEnforcement,
   buildSandboxUnavailable,
   addWritableRoot,
   isWriteOutsideSandbox,
@@ -34,6 +35,18 @@ export interface SandboxStatus {
   mode: ResolvedSandbox["mode"];
   unavailable: boolean;
   backend: SandboxBackend;
+  /** How completely the backend can enforce policy (Landlock = partial). */
+  enforcement: "full" | "partial" | "unavailable";
+  /** Capabilities the backend cannot enforce (e.g. network-namespace). */
+  missing: string[];
+  /** Normalized egress posture. `enforcement` distinguishes an OS-enforced
+   * proxy from a cooperative environment-variable proxy. */
+  network: {
+    mode: ResolvedSandbox["networkPolicy"]["mode"];
+    enforcement?: "enforced" | "best-effort" | "unavailable";
+    defaulted?: boolean;
+    allowCount: number;
+  };
   reason?: SandboxUnavailable;
 }
 
@@ -77,32 +90,29 @@ export function getDeliveryRoots(host: SandboxHost): string[] {
 }
 
 /**
- * When the user explicitly names target directories in a prompt, open the OS
- * sandbox for them proactively. For each named dir the sandbox would block:
- *  - `yolo` / `auto-edit` → grant silently (these modes already allow writes);
- *  - otherwise → ask the host once (the same sandbox-expand prompt a blocked
- *    write would raise), and grant on allow/always (persist on "always"). On
- *    deny we leave it blocked — an explicit user decision.
- * The point: the SANDBOX requests the directory's permission, instead of
- * silently blocking the write or forcing the model to negotiate for it.
+ * When the user names target directories in a prompt, propose opening the OS
+ * sandbox for them. Prose mentions are *candidates* only:
+ *  - always ask the host (including under `yolo` / `auto-edit`) — yolo means
+ *    "don't ask about tool calls", not "guess directories from free text";
+ *  - on allow/always → expand the jail AND promote the dir to a delivery root;
+ *  - on deny → leave blocked.
+ * No permission handler → leave blocked (never silently widen from prose).
  */
 export async function grantSandboxForMentionedRoots(
   host: SandboxHost,
   dirs: string[],
 ): Promise<void> {
   if (host.sandbox.mode === "off" || host.sandbox.mode === "read-only") return;
-  const mode = host.permissions.getMode();
   for (const raw of dirs) {
     const dir = resolve(host.cwd, raw);
-    // Already writable in the jail → nothing to request.
-    if (!isWriteOutsideSandbox(dir, host.sandbox, host.cwd)) continue;
-    if (mode === "yolo" || mode === "auto-edit") {
-      await expandWritablePath(host, dir, { persist: false });
+    // Already writable in the jail → still promote as a delivery root so the
+    // model treats it as an in-boundary deliverable target.
+    if (!isWriteOutsideSandbox(dir, host.sandbox, host.cwd)) {
+      addDeliveryRoot(host, dir);
       continue;
     }
-    // ask-mode (and plan): let the sandbox request the directory's permission
-    // through the host. No handler → leave blocked (a blocked write will
-    // still raise the per-write prompt later), never silently widen the jail.
+    // Always ask. No handler → leave blocked; a later per-write prompt still
+    // guards. Never auto-expand from prose, even under yolo/auto-edit.
     if (!host.onPermissionRequest) continue;
     let resolution: PermissionResolution;
     try {
@@ -129,6 +139,7 @@ export async function grantSandboxForMentionedRoots(
       await expandWritablePath(host, dir, {
         persist: decision === "always" || decision === "always-project",
       });
+      addDeliveryRoot(host, dir);
     } else if (
       typeof resolution !== "string" &&
       resolution.decision === "deny" &&
@@ -200,14 +211,24 @@ export function setSandboxMode(
     ...host.config,
     sandbox: { ...host.config.sandbox, mode },
   };
+  const priorProxy =
+    host.sandbox.networkPolicy.mode === "proxy" && host.sandbox.proxyUrl
+      ? { url: host.sandbox.proxyUrl, enforcement: host.sandbox.proxyEnforcement }
+      : undefined;
   host.sandbox = resolveSandbox(host.config.sandbox, host.cwd);
+  if (priorProxy && host.sandbox.networkPolicy.mode === "proxy") {
+    host.sandbox.proxyUrl = priorProxy.url;
+    host.sandbox.proxyEnforcement = priorProxy.enforcement;
+  }
   host._sandboxUnavailable =
     host.sandbox.mode !== "off" &&
     detectSandboxBackend() === "none" &&
     host.sandbox.fallback === "deny";
   host.permissions.setSandbox(host.sandbox, host.cwd);
-  if (host.config.hookSandbox) {
+  if (host.config.hookSandbox !== false) {
     host.hooks.setCommandSandbox(host.sandbox);
+  } else {
+    host.hooks.setCommandSandbox(undefined);
   }
   // Restart the persistent shell so the next command is (un)jailed per the new
   // policy. A command already in flight keeps its old shell; the switch takes
@@ -232,11 +253,29 @@ export function setSandboxMode(
  * user (e.g. a warning banner) — `reason` carries structured, platform
  * specific install guidance when unavailable. */
 export function getSandboxStatus(host: SandboxHost): SandboxStatus {
-  const backend = detectSandboxBackend();
+  const probed = detectSandboxEnforcement();
+  const missing = host._sandboxUnavailable ? ["os-sandbox"] : [...probed.missing];
+  let enforcement = host._sandboxUnavailable ? "unavailable" : probed.enforcement;
+  if (
+    host.sandbox.networkPolicy.mode === "proxy" &&
+    (host.sandbox.proxyEnforcement === "best-effort" || host.sandbox.proxyEnforcement === "unavailable") &&
+    !missing.includes("network-proxy-os-enforcement")
+  ) {
+    missing.push("network-proxy-os-enforcement");
+    if (enforcement === "full") enforcement = "partial";
+  }
   return {
     mode: host.sandbox.mode,
     unavailable: host._sandboxUnavailable,
-    backend,
+    backend: probed.backend,
+    enforcement,
+    missing,
+    network: {
+      mode: host.sandbox.networkPolicy.mode,
+      enforcement: host.sandbox.proxyEnforcement,
+      defaulted: host.sandbox.networkPolicy.defaulted,
+      allowCount: host.sandbox.networkPolicy.allow.length,
+    },
     reason: host._sandboxUnavailable ? buildSandboxUnavailable() : undefined,
   };
 }

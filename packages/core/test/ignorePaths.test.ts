@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import {
   isIgnoredDirName,
   shouldSkipWalkDir,
+  DEFAULT_IGNORED_DIRS,
   DEFAULT_IGNORED_REL_PATHS,
+  rgDefaultDirExcludeArgs,
   rgVcsExcludeArgs,
   rgRuntimeExcludeArgs,
   VCS_DIR_NAMES,
@@ -57,6 +59,15 @@ describe("ignore path helpers", () => {
     const args = rgRuntimeExcludeArgs();
     expect(args.some((a) => a.includes(".codepilot/artifacts"))).toBe(true);
     expect(args.some((a) => a.includes(".codepilot/jobs"))).toBe(true);
+  });
+
+  it("rgDefaultDirExcludeArgs mirrors walker heavy basenames", () => {
+    const args = rgDefaultDirExcludeArgs();
+    for (const name of ["node_modules", "dist", "build", "coverage"]) {
+      expect(DEFAULT_IGNORED_DIRS.has(name)).toBe(true);
+      expect(args).toContain(`--glob=!**/${name}`);
+      expect(args).toContain(`--glob=!**/${name}/**`);
+    }
   });
 });
 

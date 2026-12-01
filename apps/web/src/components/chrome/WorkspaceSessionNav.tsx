@@ -1,14 +1,12 @@
-import { useCallback, useState } from "react";
-
 import type { SessionSummary } from "@codepilot/core";
-
-import { sameCwd } from "../../prefs.js";
+import { useCallback, useState } from "react";
 import { t } from "../../i18n.js";
+import { sameCwd } from "../../prefs.js";
+import { ContextMenu, type ContextMenuState, openContextMenu } from "../ContextMenu.js";
 import { ChevronIcon, FolderIcon, PlusIcon, SearchIcon, XIcon } from "../Icons.js";
-import { ContextMenu, openContextMenu, type ContextMenuState } from "../ContextMenu.js";
-import { DEFAULT_SESSION_PREVIEW, SESSION_PAGE_SIZE, SessionRow } from "./SessionList.js";
-import { SessionActions } from "./SessionActions.js";
 import { NewButton } from "./NewButton.js";
+import { SessionActions } from "./SessionActions.js";
+import { DEFAULT_SESSION_PREVIEW, SESSION_PAGE_SIZE, SessionRow } from "./SessionList.js";
 
 /**
  * Nested sidebar: each workspace owns its session list underneath.
@@ -35,7 +33,10 @@ export function WorkspaceSessionNav({
   onPinSession,
   onArchiveSession,
   canFork,
+  canBranch,
   onFork,
+  onBranchTree,
+  onBranchTo,
   onRefresh,
 }: {
   workspaces: string[];
@@ -59,7 +60,10 @@ export function WorkspaceSessionNav({
   onPinSession?(id: string, pinned: boolean): void;
   onArchiveSession?(id: string, archived: boolean): void;
   canFork: boolean;
+  canBranch: boolean;
   onFork(): void;
+  onBranchTree(): Promise<import("../../state/useCodepilot.js").BranchNodeInfo[]>;
+  onBranchTo(nodeId: string): Promise<void>;
   onRefresh(): void;
 }): React.ReactElement {
   const [query, setQuery] = useState("");
@@ -89,7 +93,15 @@ export function WorkspaceSessionNav({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 px-3 pb-2 pt-1">
         <div className="cp-eyebrow flex-1">{t("Workspaces")}</div>
-        <SessionActions canFork={canFork} canRefresh={connected} onFork={onFork} onRefresh={onRefresh} />
+        <SessionActions
+          canFork={canFork}
+          canBranch={canBranch}
+          canRefresh={connected}
+          onFork={onFork}
+          onBranchTree={onBranchTree}
+          onBranchTo={onBranchTo}
+          onRefresh={onRefresh}
+        />
       </div>
       <div className="px-2 pb-2">
         <NewButton

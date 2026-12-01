@@ -1,11 +1,11 @@
-// Structured audit log. Records tool calls, outcomes, permission denials and
-// errors as append-only JSONL under `~/.codepilot/audit/<YYYY-MM-DD>.jsonl`.
+// Structured audit log. Records tool calls, outcomes and errors as
+// append-only JSONL under `~/.codepilot/audit/<YYYY-MM-DD>.jsonl`.
 // Driven by the session event stream so it captures every call; inputs/outputs
 // are redacted through the secret floor.
 
 import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { Event } from "../types.js";
 import { redactSecrets, type RedactionPattern } from "../permissions/redact.js";
@@ -15,7 +15,7 @@ export interface AuditRecord {
  /** ISO-8601 timestamp. */
   ts: string;
   sessionId: string;
-  type: "tool_call" | "tool_result" | "error" | "permission" | "compaction";
+  type: "tool_call" | "tool_result" | "error" | "compaction";
  /** Tool name for tool_call / tool_result records. */
   tool?: string;
  /** Short, redaction-safe summary of the primary argument. */
@@ -26,7 +26,7 @@ export interface AuditRecord {
   isError?: boolean;
  /** Length of the (already-redacted) result text. */
   resultChars?: number;
- /** Free-form message for error / permission records. */
+ /** Free-form message for error records. */
   message?: string;
 }
 
@@ -116,7 +116,7 @@ export class AuditLogger {
 
   private async write(rec: AuditRecord): Promise<void> {
     try {
-      await mkdir(auditDir(), { recursive: true });
+      await mkdir(dirname(this.file), { recursive: true });
       await appendFile(this.file, `${JSON.stringify(rec)}\n`, "utf-8");
     } catch (err) {
       if (!this.warned) {

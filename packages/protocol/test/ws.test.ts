@@ -68,6 +68,7 @@ vi.mock("@codepilot/core", () => ({
   // The real core exports this runtime constant; defaultCapabilities() spreads
   // it for the advertised providers list, so the mock must provide it too.
   PROVIDER_NAMES: ["anthropic", "openai", "copilot", "gemini", "azure"],
+  SESSION_ID_PATTERN: /^[A-Za-z0-9._-]{1,128}$/,
   createSession: vi.fn(async (opts: { cwd: string; sessionId?: string }) => {
     const existing = opts.sessionId ? sessionsById.get(opts.sessionId) : undefined;
     if (existing) return existing;

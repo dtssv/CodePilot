@@ -28,6 +28,24 @@ describe("buildProvider fallback chain", () => {
     expect(p.name).toContain(">");
   });
 
+  it("accepts the stored apiKey as the GitHub token for copilot", () => {
+    const prev = process.env.GITHUB_TOKEN;
+    delete process.env.GITHUB_TOKEN;
+    try {
+      // Without the apiKey being forwarded, CopilotProvider throws
+      // "missing GitHub token" at construction — so this guards the wiring.
+      const p = buildProvider({
+        provider: "copilot",
+        model: "gpt-4o",
+        apiKey: "ghp_test",
+      } as CodepilotConfig);
+      expect(p.name).toBe("copilot");
+      expect(p.defaultModel).toBe("gpt-4o");
+    } finally {
+      if (prev !== undefined) process.env.GITHUB_TOKEN = prev;
+    }
+  });
+
   it("builds an azure provider via the OpenAI-compatible backend", () => {
     const p = buildProvider({
       provider: "azure",

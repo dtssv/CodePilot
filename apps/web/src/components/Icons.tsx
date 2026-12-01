@@ -51,6 +51,18 @@ export function RefreshIcon(p: IconProps): React.ReactElement {
   );
 }
 
+export function BranchIcon(p: IconProps): React.ReactElement {
+  return (
+    <Svg {...p}>
+      <circle cx="5" cy="3.5" r="1.4" />
+      <circle cx="5" cy="12.5" r="1.4" />
+      <circle cx="12" cy="7.5" r="1.4" />
+      <path d="M5 4.9v6.2" />
+      <path d="M5 8.5c0-2 1.8-2.4 5.6-2.4" />
+    </Svg>
+  );
+}
+
 export function ForkIcon(p: IconProps): React.ReactElement {
   return (
     <Svg {...p}>

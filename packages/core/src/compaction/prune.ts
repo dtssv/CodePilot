@@ -5,6 +5,7 @@
 import type { Event } from "../types.js";
 import {
   FOLD_DEFER_TOOLS,
+  MIN_KEEP_RECENT_MESSAGES,
   buildToolResultStub,
   findCutoff,
 } from "./fold.js";
@@ -33,7 +34,13 @@ export interface PrunePlan {
 }
 
 export interface PlanToolResultPruneOptions {
+  /** Message floor of the verbatim tail. Default
+   * {@link DEFAULT_PRUNE_KEEP_MESSAGES}, or `MIN_KEEP_RECENT_MESSAGES` once
+   * `keepRecentTokens` is set. */
   keepRecentMessages?: number;
+  /** Token budget of the verbatim tail (primary when set); see `findCutoff`. */
+  keepRecentTokens?: number;
+  estimateTokens?: (text: string) => number;
   minChars?: number;
   /** When set, only plan a prune if eligible chars ≥ this value. */
   triggerChars?: number;
@@ -63,7 +70,9 @@ export function planToolResultPrune(
   events: Event[],
   options: PlanToolResultPruneOptions = {},
 ): PrunePlan | null {
-  const keep = options.keepRecentMessages ?? DEFAULT_PRUNE_KEEP_MESSAGES;
+  const keep =
+    options.keepRecentMessages ??
+    (options.keepRecentTokens !== undefined ? MIN_KEEP_RECENT_MESSAGES : DEFAULT_PRUNE_KEEP_MESSAGES);
   const minChars = options.minChars ?? DEFAULT_PRUNE_MIN_CHARS;
   const triggerChars = options.triggerChars ?? DEFAULT_PRUNE_TRIGGER_CHARS;
   const defer = options.deferTools ?? FOLD_DEFER_TOOLS;
@@ -73,7 +82,16 @@ export function planToolResultPrune(
       ? Math.max(0, Math.min(options.beforeIndex, events.length))
       : events.length;
   const slice = end < events.length ? events.slice(0, end) : events;
-  const cutoff = findCutoff(slice, keep);
+  let cutoff = findCutoff(slice, keep, {
+    keepRecentTokens: options.keepRecentTokens,
+    estimateTokens: options.estimateTokens,
+  });
+  // Token mode returns 0 when the estimator says the whole transcript fits.
+  // Pruning has its own trigger (eligible chars), so an under-counting
+  // estimator must not disable it: fall back to the message-count cutoff.
+  if (cutoff <= 0 && options.keepRecentTokens !== undefined) {
+    cutoff = findCutoff(slice, keep);
+  }
   if (cutoff <= 0) return null;
 
   type Cand = { idx: number; e: Event & { type: "tool_result" } };

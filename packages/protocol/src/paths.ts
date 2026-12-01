@@ -14,12 +14,23 @@ export interface ParsedReference {
   line?: number;
   /** 1-based column parsed from the anchor, if present. */
   column?: number;
+  /** 1-based last line when the anchor is a list (`:4,19`) or range (`:4-19`). */
+  endLine?: number;
 }
 
-// A trailing `:<line>` or `:<line>:<col>` anchor. Anchored to end of string so
-// it never eats a colon that is part of the path itself (e.g. a Windows drive
-// letter `C:\…` or a `scheme:` prefix, both handled before we get here).
-const LINE_ANCHOR_RE = /:(\d{1,9})(?::(\d{1,9}))?$/;
+// A trailing anchor. Accepted forms:
+//   `:<line>`             single line
+//   `:<line>:<col>`       line + column
+//   `:<line>,<line>[,…]`  line list (`path.ts:4,19`)
+//   `:<line>-<line>`      line range (`path.ts:4-19`)
+// Anchored to end of string so it never eats a colon that is part of the path
+// itself (e.g. a Windows drive letter `C:\…` or a `scheme:` prefix).
+const LINE_ANCHOR_RE = /:(\d{1,9})(?::(\d{1,9})|([,-]\d{1,9}(?:[,-]\d{1,9})*))?$/;
+
+/** Multi-number anchors are only stripped from an extension-bearing head. */
+function hasExtension(s: string): boolean {
+  return /\.[a-z0-9]{1,16}$/i.test(s);
+}
 
 /**
  * Split a reference string into its path and optional line/column anchor.
@@ -37,11 +48,19 @@ export function parseReference(raw: string): ParsedReference {
   // Guard: only treat the suffix as a line anchor when the head is path-like.
   // Otherwise `8080` in `localhost:8080` or a lone `12:34` would be mis-split.
   if (!hasPathShape(candidate)) return { path: s };
+  // A list/range must also carry an extension, so a real name that merely ends
+  // in digits (`logs/report-2024`) is not read as `logs/report` + line 2024.
+  if (m[3] !== undefined && !hasExtension(candidate)) return { path: s };
   const line = Number(m[1]);
   const column = m[2] !== undefined ? Number(m[2]) : undefined;
   const out: ParsedReference = { path: candidate };
   if (Number.isFinite(line) && line > 0) out.line = line;
   if (column !== undefined && Number.isFinite(column) && column > 0) out.column = column;
+  if (m[3] !== undefined && out.line !== undefined) {
+    const tail = /(\d{1,9})$/.exec(m[3]);
+    const last = tail ? Number(tail[1]) : Number.NaN;
+    if (Number.isFinite(last) && last > out.line) out.endLine = last;
+  }
   return out;
 }
 

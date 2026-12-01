@@ -21,7 +21,12 @@ import type {
   ImageAttachment,
 } from "../types.js";
 import { formatUploadNote } from "../workspace/promptFiles.js";
-import { filterToolsByMode, filterToolsByModel, type ToolExposureRule } from "../tools/modes.js";
+import {
+  applyModelToolPolicy,
+  filterToolsByMode,
+  type EditToolPreference,
+  type ToolExposureRule,
+} from "../tools/modes.js";
 import { isDirectWireTool } from "../tools/wirePolicy.js";
 import {
   estimateEventTokens,
@@ -29,6 +34,7 @@ import {
   trimEventsToBudget,
 } from "../compaction/compaction.js";
 import { estimateTokens } from "../compaction/tokens.js";
+import { lookupModelReasoning, wireForEntry } from "../config/modelReasoning.js";
 
 // ---------------------------------------------------------------------------
 // Tool-table construction
@@ -71,6 +77,9 @@ export interface TurnToolFilterOptions {
   lazyPlugin?: boolean;
   model?: string;
   toolExposure?: ToolExposureRule[];
+  /** Edit-primitive policy (`CodepilotConfig.editTool`); default `auto` =
+   * one of `edit_file` / `apply_patch` by model family. Needs `model`. */
+  editTool?: EditToolPreference;
   /** Names already advertised this session; re-included so mode/lazy flips
    * never shrink the tools prefix. Under `deferredWire` only direct-allowlist
    * names may sticky. */
@@ -96,8 +105,8 @@ export function sortToolsForCache(tools: readonly ToolDef[]): ToolDef[] {
   });
 }
 
-/** Mode → lazy → exposure → deferred-wire allowlist → session-monotonic union
- * (direct-only when `deferredWire`) → stable sort. */
+/** Mode → lazy → exposure + edit primitive → deferred-wire allowlist →
+ * session-monotonic union (direct-only when `deferredWire`) → stable sort. */
 export function selectToolsForTurn(
   tools: ToolRegistry,
   mode: AgentMode,
@@ -112,9 +121,11 @@ export function selectToolsForTurn(
   if (opts.deferredWire || opts.lazyPlugin) {
     visible = visible.filter((t) => t.source !== "plugin");
   }
-  if (opts.model && opts.toolExposure && opts.toolExposure.length > 0) {
-    visible = filterToolsByModel(visible, opts.model, opts.toolExposure);
-  }
+  // Per-model downgrade + single edit primitive (see tools/modes).
+  visible = applyModelToolPolicy(visible, opts.model, {
+    toolExposure: opts.toolExposure,
+    editTool: opts.editTool,
+  });
   if (opts.deferredWire) {
     visible = visible.filter(isDirectWireTool);
   }
@@ -300,6 +311,11 @@ export const INTERRUPTED_RESULT =
   "(writing/editing files, running commands, network or data changes), first verify the actual " +
   "state (e.g. re-read the file or list the resource) or ask the user before re-running.]";
 
+/** Interrupted after start for a `replay: "safe"` tool — re-issue is OK. */
+export const INTERRUPTED_SAFE_RESULT =
+  "[interrupted: the turn was cut off before this tool's result was recorded. " +
+  "This call is marked replay-safe (read/network); you MAY re-issue it.]";
+
 // Synthetic result for a tool_use that was cut off BEFORE it started executing
 // — there is no `tool_started` marker, so the call never reached its handler
 // (killed while waiting on permission, or before dispatch). It had no chance to
@@ -348,6 +364,9 @@ export function compactTranscriptToProviderMessages(
   ): ProviderMessageContent[] => {
     const blocks: ProviderMessageContent[] = [];
     for (const img of imgs ?? []) {
+      // UI-only images (e.g. a generated image echoed back for inline display)
+      // never enter the provider context.
+      if (img.displayOnly) continue;
       if (!img.base64) continue;
       const key = `${img.mediaType}:${img.base64.length}:${img.base64.slice(0, 64)}:${img.base64.slice(-64)}`;
       const prior = seenImages.get(key);
@@ -390,15 +409,17 @@ export function compactTranscriptToProviderMessages(
     for (const id of open) {
       answered.add(id);
       const content = startedCalls.has(id) ? INTERRUPTED_RESULT : NOT_STARTED_RESULT;
-      push("user", [{ type: "tool_result", toolCallId: id, content, isError: true }]);
+      push("user", [{ type: "tool_result", toolCallId: id, content, isError: true, name: callNames.get(id) }]);
     }
     open = [];
   };
 
+  const callNames = new Map<string, string>();
   const addCall = (id: string, name: string, input: unknown): ProviderMessageContent | null => {
     if (emittedCalls.has(id)) return null;
     emittedCalls.add(id);
     open.push(id);
+    callNames.set(id, name);
     // Send the sealed tool_use input verbatim. Oversized args are bounded
     // once at seal time (runAgent); re-truncating here rewrites mid-history
     // relative to a previously cached full body and busts prefix cache.
@@ -418,7 +439,17 @@ export function compactTranscriptToProviderMessages(
           if (b.type === "text") {
             if (b.text !== "") blocks.push({ type: "text", text: b.text });
           } else if (b.type === "reasoning") {
-            // Persisted for audit/export only — do not re-send to the provider.
+            // Signed thinking blocks must be replayed (Anthropic rejects a
+            // tool-use turn without them); unsigned reasoning from other
+            // providers is audit/export only — not re-sent.
+            if (b.signature) {
+              blocks.push({
+                type: "reasoning",
+                text: b.text,
+                signature: b.signature,
+                ...(b.id ? { id: b.id } : {}),
+              });
+            }
             continue;
           } else if (b.type === "tool_use") {
             const call = addCall(b.id, b.name, b.input);
@@ -469,7 +500,7 @@ export function compactTranscriptToProviderMessages(
  // image blocks in the same user turn so a multimodal model sees the picture.
  // Deduped round-level.
       const imgs = imageBlocksFor(e.images);
-      pushResult({ type: "tool_result", toolCallId: e.toolCallId, content: e.content, isError: e.isError }, imgs);
+      pushResult({ type: "tool_result", toolCallId: e.toolCallId, content: e.content, isError: e.isError, name: e.name }, imgs);
       continue;
     }
     if (e.type === "compaction") {
@@ -591,8 +622,13 @@ export async function* streamOnce(
   // cuts the provider SSE. The caller distinguishes them after the stream ends:
   // a steer keeps partial text and re-samples; a Stop ends the run.
   const streamSignal = combineAbortSignals(deps.signal, extra.steerSignal);
+  const model = deps.config.model ?? provider.defaultModel;
+  // How this model accepts the level (plain effort field / token budget /
+  // toggle) comes from the remote `model-reasoning` catalog. A model with no
+  // row leaves this undefined and each adapter keeps its historical default.
+  const reasoningWire = wireForEntry(lookupModelReasoning(model));
   yield* provider.stream({
-    model: deps.config.model ?? provider.defaultModel,
+    model,
     messages: effectiveMessages,
     tools,
     systemPrompt: systemBlock,
@@ -601,6 +637,7 @@ export async function* streamOnce(
     maxTokens: deps.config.maxTokens,
     reasoningEffort: deps.config.reasoningEffort,
     thinkingBudget: deps.config.thinkingBudget,
+    reasoningWire,
     promptCacheKey: deps.promptCacheKey,
     responseFormat: deps.responseFormat,
     onRetry: extra.onRetry,

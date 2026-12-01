@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Event } from "@codepilot/core";
 import { initialState, reducer, type AppState } from "../src/state/reducer.js";
 import {
+  assistantTtftMs,
   currentActivity,
   dateBucket,
   deriveUsageMetrics,
@@ -187,6 +188,30 @@ describe("derived views", () => {
     expect(files[0]).toMatchObject({ kind: "written", edits: 2 });
   });
 
+  it("touchedFiles does not re-add a full write when a later edit touches lines", () => {
+    // New file: 10 lines written, then an edit that drops 3 and writes 10 back.
+    // The file now holds 17 lines — not the 20 the per-call blocks sum to.
+    const lines = (n: number, tag: string): string =>
+      Array.from({ length: n }, (_, i) => `${tag}${i}`).join("\n");
+    const s = play([
+      call("w1", "write_file", { path: "new.ts", content: lines(10, "l") }),
+      result("w1", "write_file", "wrote new.ts"),
+      call("e1", "edit_file", {
+        path: "new.ts",
+        search: lines(3, "l1"),
+        replace: lines(10, "m"),
+      }),
+      result("e1", "edit_file", "applied 1 edit(s)"),
+    ]);
+    expect(touchedFiles(s.rows)[0]).toMatchObject({
+      path: "new.ts",
+      kind: "written",
+      edits: 2,
+      added: 17,
+      removed: 0,
+    });
+  });
+
   it("lastUserPrompt, currentActivity and endsInError read the tail", () => {
     const s = play([
       user("u1", "first"),
@@ -244,6 +269,27 @@ describe("derived views", () => {
     expect(toolTarget({ action: "wait", session_id: "sub_abc" }, "task")).toBe("sub_abc");
   });
 
+  it("does not label other task-category tools as delegations", () => {
+    // goal loops, the shared board, skill loading and the task boundary all
+    // carry the `task` category but never dispatch a sub-agent.
+    expect(toolVerb("goal", { action: "status", status: "completed" })).toBe("Goal status");
+    expect(toolVerb("goal", { action: "start", objective: "ship it" })).toBe("Started goal");
+    expect(toolVerb("task_board", { action: "list" })).toBe("Listed board tasks");
+    expect(toolVerb("task_board", { action: "claim", id: "t1" })).toBe("Claimed board task");
+    expect(toolVerb("skill", { name: "review" })).toBe("Loaded skill");
+    expect(toolVerb("start_new_task", { reason: "done" })).toBe("Started new task");
+    // A delegation still reads as one.
+    expect(toolVerb("task", { objective: "audit" })).toBe("Delegated");
+    expect(toolVerb("team", { objective: "audit" })).toBe("Delegated");
+    // Subjects differ too: goal shows the objective/reason, board the task.
+    expect(toolTarget({ action: "start", objective: "ship it" }, "goal")).toBe("ship it");
+    expect(toolTarget({ action: "status", reason: "tests pass" }, "goal")).toBe("tests pass");
+    expect(toolTarget({ action: "claim", id: "t1", title: "Board item" }, "task_board")).toBe(
+      "Board item",
+    );
+    expect(toolTarget({ action: "list" }, "task_board")).toBe("");
+  });
+
   it("formats durations and date buckets", () => {
     expect(formatDuration(450)).toBe("450ms");
     expect(formatDuration(2300)).toBe("2.3s");
@@ -272,5 +318,46 @@ describe("derived views", () => {
     expect(anthropic.total).toBe(200 + 40 + 5000 + 100);
     expect(anthropic.cache).toBe(5100);
     expect(anthropic.cacheRatio).toBeCloseTo(5000 / (200 + 5000 + 100));
+  });
+});
+
+describe("assistantTtftMs", () => {
+  it("prefers the recorded per-request ttft over any live anchor", () => {
+    // The core `request` event measured the provider stream itself; a live
+    // firstTokenAt from a different anchor must not override it.
+    expect(
+      assistantTtftMs({
+        id: "a1",
+        role: "assistant",
+        text: "",
+        streaming: false,
+        requestStartedAt: 1_000,
+        firstTokenAt: 9_000,
+        requestTiming: { ttftMs: 420, durationMs: 3_000 },
+      }),
+    ).toBe(420);
+  });
+
+  it("measures live TTFT from the current request, not the turn's user prompt", () => {
+    // Second reply of a turn: the user asked at t=0 and tools ran until t=5000.
+    // Its own request started at 6_000, first token at 6_300 → 300ms, not 6300.
+    expect(
+      assistantTtftMs({
+        id: "a2",
+        role: "assistant",
+        text: "…",
+        streaming: true,
+        requestStartedAt: 6_000,
+        firstTokenAt: 6_300,
+      }),
+    ).toBe(300);
+  });
+
+  it("returns undefined instead of falling back to the whole turn", () => {
+    // Replayed history has no deltas and no request event: better to show
+    // nothing than a number that is really the turn duration.
+    expect(
+      assistantTtftMs({ id: "a3", role: "assistant", text: "done", streaming: false }),
+    ).toBeUndefined();
   });
 });

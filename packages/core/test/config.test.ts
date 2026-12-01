@@ -8,6 +8,8 @@ import {
   useProvider,
   resolveModelAlias,
   DEFAULT_CONFIG,
+  HooksConfigSchema,
+  SandboxConfigSchema,
 } from "../src/config/config.js";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,12 +155,24 @@ describe("validateConfig", () => {
         hardSlack: 2,
         noProgressSoft: 6,
         noProgressStrong: 10,
-        noProgressLock: 14,
+        noProgressLock: 0,
+        noExplorationSoft: 10,
+        noExplorationStrong: 15,
+        noExplorationLock: 0,
         remainingNudgeAt: 3,
       },
-    }) as { convergence?: { cap?: number; remainingNudgeAt?: number } };
+    }) as {
+      convergence?: {
+        cap?: number;
+        remainingNudgeAt?: number;
+        noProgressLock?: number;
+        noExplorationLock?: number;
+      };
+    };
     expect(r.convergence?.cap).toBe(20);
     expect(r.convergence?.remainingNudgeAt).toBe(3);
+    expect(r.convergence?.noProgressLock).toBe(0);
+    expect(r.convergence?.noExplorationLock).toBe(0);
   });
 
   it("rejects an unknown convergence key", () => {
@@ -182,7 +196,7 @@ describe("validateConfig", () => {
   });
 
   it("accepts a sandbox gitWrite mode and rejects an unknown one", () => {
-    for (const gitWrite of ["protect", "allow-git-cli", "ask"] as const) {
+    for (const gitWrite of ["protect", "protect-metadata", "allow-git-cli", "ask"] as const) {
       const r = validateConfig({ sandbox: { gitWrite } }) as {
         sandbox?: { gitWrite?: string };
       };
@@ -566,6 +580,47 @@ describe("managed config lockdown", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("enforces non-weakening managed permissions (deny/ask union and boundary floor)", async () => {
+    writeManaged({
+      permissions: {
+        deny: ["bash(rm -rf *)", "edit_file(*.env)"],
+        ask: ["bash(git push *)"],
+        workspaceBoundary: "deny-write",
+        workspaceBoundaryRead: "ask",
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "cfg-managed-perms-"));
+    try {
+      // Lower layer tries to replace deny/ask with empty/smaller lists and relax boundaries.
+      const result = await loadConfigWithSources(dir, {
+        permissions: {
+          deny: ["bash(curl *)"],
+          ask: [],
+          allow: ["bash(npm test *)"],
+          workspaceBoundary: "ask",
+          workspaceBoundaryRead: "allow",
+        },
+      });
+      expect(result.config.permissions?.deny).toEqual([
+        "bash(rm -rf *)",
+        "edit_file(*.env)",
+        "bash(curl *)",
+      ]);
+      expect(result.config.permissions?.ask).toEqual(["bash(git push *)"]);
+      expect(result.config.permissions?.allow).toEqual(["bash(npm test *)"]);
+      expect(result.config.permissions?.workspaceBoundary).toBe("deny-write");
+      expect(result.config.permissions?.workspaceBoundaryRead).toBe("ask");
+
+      // Tightening workspaceBoundary from deny-write to deny-read-write IS allowed.
+      const tighter = await loadConfigWithSources(dir, {
+        permissions: { workspaceBoundary: "deny-read-write" },
+      });
+      expect(tighter.config.permissions?.workspaceBoundary).toBe("deny-read-write");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("useProvider", () => {
@@ -676,5 +731,21 @@ describe("DEFAULT_CONFIG", () => {
     expect(DEFAULT_CONFIG.permissionMode).toBe("ask");
     expect(DEFAULT_CONFIG.agentMode).toBe("agent");
     expect(DEFAULT_CONFIG.contextWindow).toBe(200_000);
+  });
+});
+
+describe("HooksConfigSchema", () => {
+  it("accepts failClosed on a PreToolUse entry", () => {
+    const parsed = HooksConfigSchema.safeParse({
+      PreToolUse: [{ matcher: "bash", command: "check.sh", failClosed: true }],
+    });
+    expect(parsed.success).toBe(true);
+  });
+});
+
+describe("SandboxConfigSchema", () => {
+  it("accepts the opt-in strictReadModel flag", () => {
+    expect(SandboxConfigSchema.safeParse({ strictReadModel: true }).success).toBe(true);
+    expect(SandboxConfigSchema.safeParse({ strictReadModel: "yes" }).success).toBe(false);
   });
 });

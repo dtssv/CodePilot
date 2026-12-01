@@ -16,7 +16,12 @@ export interface RedactionPattern {
   re: RegExp;
  /** Replacement; `$1` may reference a capture group to keep context. */
   replace: string;
+ /** Optional predicate on captured value (group 3); when true, skip redacting. */
+  skip?: (match: string, ...groups: string[]) => boolean;
 }
+
+const NON_SECRET_LITERAL_RE =
+  /^(?:-?(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)|true|false|null|undefined|\[REDACTED(?::[^\]]+)?\])$/i;
 
 const PATTERNS: RedactionPattern[] = [
  // PEM private key blocks (any flavour).
@@ -43,10 +48,14 @@ const PATTERNS: RedactionPattern[] = [
  // Password inside a connection-string URL: scheme://user:password@host
   { name: "url-password", re: /([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)[^@\s]+(@)/gi, replace: "$1[REDACTED:password]$2" },
  // key=value secrets in env-style output.
+ // Excludes plural `*_TOKENS` counters (e.g. MAX_TOKENS, TARGET_TOKENS),
+ // numeric/boolean/null literals, and code/markdown delimiters (`;`, `,`, `` ` ``, `)`, `]`, `}`)
+ // so source code constants like `STATIC_PREFIX_TARGET_TOKENS = 3500;` are never corrupted.
   {
     name: "env-secret",
-    re: /\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*)\s*=\s*["']?[^\s"']{4,}["']?/g,
+    re: /\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN(?!S\b)|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*)\s*=\s*(["']?)([^\s"'`;,)\]}]{4,})\2/g,
     replace: "$1=[REDACTED]",
+    skip: (_m, _k, _q, val) => NON_SECRET_LITERAL_RE.test(val),
   },
  // JSON-style "password": "value".
   {
@@ -64,12 +73,24 @@ const PATTERNS: RedactionPattern[] = [
  */
 export function redactSecrets(text: string, extra?: readonly RedactionPattern[]): string {
   let out = text;
-  for (const { re, replace } of PATTERNS) {
-    out = out.replace(re, replace);
+  const applyPattern = ({ re, replace, skip }: RedactionPattern) => {
+    if (!skip) {
+      out = out.replace(re, replace);
+      return;
+    }
+    out = out.replace(re, (match, ...args) => {
+      // args: [...capturedGroups, offset, wholeString]
+      const groups = args.slice(0, -2) as string[];
+      if (skip(match, ...groups)) return match;
+      return replace.replace(/\$(\d+)/g, (_, n) => groups[Number(n) - 1] ?? "");
+    });
+  };
+  for (const p of PATTERNS) {
+    applyPattern(p);
   }
   if (extra) {
-    for (const { re, replace } of extra) {
-      out = out.replace(re, replace);
+    for (const p of extra) {
+      applyPattern(p);
     }
   }
   return out;

@@ -32,6 +32,8 @@ export interface ChatViewOptions {
   onUiPrefs?(prefs: UiPrefs): void;
  /** Called after the engine (re)started on the webview's request. */
   onEngineError?(message: string): void;
+  /** Open a before↔after diff for an edit/write tool call (user clicked the step). */
+  onOpenDiff?(toolCallId: string): void | Promise<void>;
   log?(line: string): void;
 }
 
@@ -40,6 +42,8 @@ type FromWebview =
   | { type: "ready" }
   | { type: "restart" }
   | { type: "openFile"; path: string; line?: number }
+  /** Open a vscode.diff for a prior edit_file/write_file (by tool call id). */
+  | { type: "openDiff"; toolCallId: string }
   | { type: "insertText"; text: string }
   | { type: "setCwd"; cwd: string }
   | { type: "openSettings" }
@@ -141,6 +145,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case "openFile":
         void this.openFile(msg.path, msg.line);
         return;
+      case "openDiff":
+        if (typeof msg.toolCallId === "string" && msg.toolCallId.trim()) {
+          void this.opts.onOpenDiff?.(msg.toolCallId.trim());
+        }
+        return;
       case "insertText":
         void this.insertText(msg.text);
         return;
@@ -199,14 +208,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private async openFile(rawPath: string, line?: number): Promise<void> {
     const root = this.opts.cwd();
-    // Strip trailing `:line[:col]` so we never open a non-existent `foo.ts:79`.
+    // Strip a trailing anchor (`:line`, `:line:col`, `:4,19`, `:4-19`) so we
+    // never open a non-existent `foo.ts:79`.
     // Keep in sync with `@codepilot/protocol/paths` parseReference.
-    const anchor = /:(\d{1,9})(?::(\d{1,9}))?$/.exec(rawPath.trim());
+    const anchor = /:(\d{1,9})(?::(\d{1,9})|([,-]\d{1,9}(?:[,-]\d{1,9})*))?$/.exec(rawPath.trim());
     let path = rawPath.trim();
     if (anchor) {
       const head = path.slice(0, anchor.index);
       const pathLike = /[\\/]|\.[a-z0-9]{1,16}$/i.test(head);
-      if (pathLike && head.length > 0) {
+      // A list/range anchor must land on an extension-bearing head.
+      const ok = pathLike && head.length > 0 && (anchor[3] === undefined || /\.[a-z0-9]{1,16}$/i.test(head));
+      if (ok) {
         path = head;
         if (line === undefined) {
           const n = Number(anchor[1]);

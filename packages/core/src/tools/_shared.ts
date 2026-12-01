@@ -7,7 +7,6 @@ import { assertPathAllowed, assertPathAllowedAsync } from "../sandbox/sandbox.js
 import { hashFileContent } from "../workspace/fsObservation.js";
 import {
   isUnderDeliveryRoots,
-  mergeDeliveryRoots,
   normalizeRoot,
 } from "../workspace/deliveryRoots.js";
 
@@ -93,6 +92,19 @@ export function rgRuntimeExcludeArgs(): string[] {
   ]);
 }
 
+/**
+ * ripgrep globs for the same heavy directory basenames the JS walker skips.
+ * Without these, rg (gitignore-driven) and the walker disagree on trees that
+ * are not gitignored — e.g. an untracked `dist/` is invisible to glob's walker
+ * but still searchable via rg.
+ */
+export function rgDefaultDirExcludeArgs(): string[] {
+  return [...DEFAULT_IGNORED_DIRS].flatMap((name) => [
+    `--glob=!**/${name}`,
+    `--glob=!**/${name}/` + "**",
+  ]);
+}
+
 /** True when `name` is a known heavy/cache directory basename. */
 export function isIgnoredDirName(name: string): boolean {
   return DEFAULT_IGNORED_DIRS.has(name);
@@ -147,22 +159,47 @@ export async function spillHeadTail(
   ctx: ToolContext,
   content: string,
   hint: string,
-  opts: { head?: number; tail?: number } = {}
+  opts: { head?: number; tail?: number; threshold?: number } = {},
 ): Promise<{ content: string; artifactRef?: string }> {
-  if (content.length <= ARTIFACT_THRESHOLD) return { content };
-  const head = opts.head ?? DEFAULT_SPILL_HEAD;
-  const tail = opts.tail ?? DEFAULT_SPILL_TAIL;
+  const threshold = opts.threshold ?? ARTIFACT_THRESHOLD;
+  if (content.length <= threshold) return { content };
+  const headBudget = opts.head ?? DEFAULT_SPILL_HEAD;
+  const tailBudget = opts.tail ?? DEFAULT_SPILL_TAIL;
   const artifactRef = await ctx.artifact(content, hint);
-  const omitted = content.length - head - tail;
+  const omitted = content.length - headBudget - tailBudget;
   // Degenerate guard: if head+tail would cover (or overlap) the whole body,
   // just return it verbatim with the ref — slicing would duplicate content.
   if (omitted <= 0) return { content, artifactRef };
+  // Snap to line boundaries so the inline view never cuts mid-line the way a
+  // raw char slice would (read_file windows already keep whole lines).
+  const headEnd = snapHeadLineEnd(content, headBudget);
+  const tailStart = snapTailLineStart(content, tailBudget);
+  if (tailStart <= headEnd) return { content, artifactRef };
+  const omittedChars = tailStart - headEnd;
   const view =
-    content.slice(0, head) +
-    `\n\n[... ${omitted.toLocaleString()} chars omitted; full output in artifact ${artifactRef} — ` +
+    content.slice(0, headEnd) +
+    `\n\n[... ${omittedChars.toLocaleString()} chars omitted; full output in artifact ${artifactRef} — ` +
     `use read_artifact with startLine/maxLines for any slice ...]\n\n` +
-    content.slice(content.length - tail);
+    content.slice(tailStart);
   return { content: view, artifactRef };
+}
+
+/** Largest index ≤ budget that ends on a newline (or budget if none). */
+function snapHeadLineEnd(content: string, budget: number): number {
+  if (budget >= content.length) return content.length;
+  if (budget <= 0) return 0;
+  const nl = content.lastIndexOf("\n", budget - 1);
+  return nl >= 0 ? nl + 1 : budget;
+}
+
+/** Smallest index ≥ length-budget that starts a line (or length-budget). */
+function snapTailLineStart(content: string, budget: number): number {
+  if (budget >= content.length) return 0;
+  if (budget <= 0) return content.length;
+  const start = content.length - budget;
+  const nl = content.indexOf("\n", start);
+  if (nl < 0) return start;
+  return nl + 1;
 }
 
 /**
@@ -279,19 +316,22 @@ export async function guardDeliveryWrite(
   };
 }
 
-/** Extend session delivery roots (via callback or in-place mutate). */
+/**
+ * Extend session delivery roots through the host callback only. Never mutate
+ * `roots` in place — that array is shared across concurrent tool executions
+ * and an in-place splice races with siblings still reading it.
+ */
 async function adoptDeliveryRoot(
   ctx: ToolContext,
-  roots: string[],
+  _roots: string[],
   dir: string,
 ): Promise<void> {
   if (ctx.addDeliveryRoot) {
     await ctx.addDeliveryRoot(dir);
     return;
   }
-  const merged = mergeDeliveryRoots(roots, [dir]);
-  roots.length = 0;
-  roots.push(...merged);
+  // No host callback (tests / incomplete ctx): skip accounting. The write may
+  // still proceed when the OS sandbox already allows the path.
 }
 
 export interface GuardFreshWriteOptions {

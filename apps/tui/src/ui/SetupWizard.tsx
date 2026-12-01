@@ -21,6 +21,8 @@ import { ConnectWizard } from "./ConnectWizard.js";
 export interface SetupWizardProps {
   /** Existing provider ids, forwarded to the embedded ConnectWizard. */
   existingIds: string[];
+  /** Provider presets, forwarded so an already-authorized Copilot endpoint is reused. */
+  providers?: Record<string, unknown>;
   /** True when at least one provider is already configured, so the provider
    * step can be offered as "skip (already connected)". */
   hasProvider: boolean;
@@ -75,7 +77,7 @@ type Step =
   | { kind: "saving" };
 
 export function SetupWizard(props: SetupWizardProps): React.ReactElement {
-  const { existingIds, hasProvider, onProviderConnected, onDone } = props;
+  const { existingIds, providers, hasProvider, onProviderConnected, onDone } = props;
   const [step, setStep] = React.useState<Step>({ kind: "welcome" });
   const [error, setError] = React.useState<string | undefined>();
   const [engines, setEngines] = React.useState<SearchEngineTemplate[]>([]);
@@ -158,6 +160,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
         </Text>
         <ConnectWizard
           existingIds={existingIds}
+          providers={providers}
           onDone={(result) => {
             if (result.cancelled || !result.id) {
               advance("provider");

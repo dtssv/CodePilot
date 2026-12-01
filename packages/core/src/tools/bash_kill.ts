@@ -2,11 +2,20 @@
 
 import { z } from "zod";
 import type { ToolDef } from "./types.js";
-import { killJob, getJob, describeUnknownJob, assertJobOwner } from "./bashJobs.js";
+import {
+  killJob,
+  getJob,
+  describeUnknownJob,
+  assertJobOwner,
+  readJobLog,
+} from "./bashJobs.js";
 
 const schema = z.object({
   job_id: z.string().describe("Job id returned by bash (e.g. \"job_1a2b3c4d\")."),
 });
+
+/** Tail lines attached when killing a job that already reached a terminal state. */
+const TERMINAL_TAIL_LINES = 40;
 
 export const bashKillTool: ToolDef<typeof schema> = {
   name: "bash_kill",
@@ -23,10 +32,19 @@ export const bashKillTool: ToolDef<typeof schema> = {
     if (ownerErr) return { content: ownerErr, isError: true };
     const ok = await killJob(ctx.cwd, input.job_id);
     if (ok) return { content: `sent SIGTERM to ${input.job_id}` };
-    // Distinguish "no such job" (handled above) from "exists but already stopped".
+    // Stopping an already-finished job is an idempotent no-op rather than an
+    // error; include the exit code and log tail so the caller does not need an
+    // extra bash_output turn to inspect what happened.
+    const exitInfo =
+      job.meta.exitCode !== undefined && job.meta.exitCode !== null
+        ? ` (exit code ${job.meta.exitCode})`
+        : "";
+    const tail = await readJobLog(ctx.cwd, input.job_id, TERMINAL_TAIL_LINES).catch(
+      () => "",
+    );
+    const header = `job ${input.job_id} is already ${job.meta.status}${exitInfo} — nothing to kill`;
     return {
-      content: `job ${input.job_id} is already ${job.meta.status} — nothing to kill`,
-      isError: true,
+      content: tail.trim() ? `${header}\n\n${tail}` : header,
     };
   },
 };

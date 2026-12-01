@@ -5,11 +5,12 @@ import type {
   PermissionDecision,
   PromptFile,
   QuestionAnswers,
+  ReasoningEffort,
   SessionSummary,
 } from "@codepilot/core";
 import type { SessionResumeResult } from "@codepilot/protocol";
 
-import type { ClientRpcHost, ContextReport } from "./clientTypes.js";
+import type { ClientRpcHost, ContextReport, SandboxStatusInfo } from "./clientTypes.js";
 
 export async function newSession(
   host: ClientRpcHost,
@@ -157,9 +158,16 @@ export async function setPreset(
 ): Promise<{
   preset: import("@codepilot/core").PermissionPresetName;
   permissionMode: import("@codepilot/core").PermissionMode;
-  sandbox: { mode: string; unavailable?: boolean; backend?: string };
+  sandbox: SandboxStatusInfo;
 }> {
   return host.call("session/setPreset", { sessionId, preset });
+}
+
+export async function getSandboxStatus(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<{ sandbox: SandboxStatusInfo }> {
+  return host.call("session/getSandboxStatus", { sessionId });
 }
 
 export async function describeSessionHooks(
@@ -304,11 +312,11 @@ export async function setModel(
   sessionId: string,
   model: string,
   providerId?: string,
-  reasoningEffort?: "low" | "medium" | "high" | null,
+  reasoningEffort?: ReasoningEffort | null,
 ): Promise<{
   model: string;
   providerId?: string;
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
 }> {
   return host.call("session/setModel", {
     sessionId,
@@ -316,6 +324,14 @@ export async function setModel(
     providerId,
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
   });
+}
+
+export async function setReasoningEffort(
+  host: ClientRpcHost,
+  sessionId: string,
+  reasoningEffort: ReasoningEffort | null,
+): Promise<{ reasoningEffort?: ReasoningEffort }> {
+  return host.call("session/setReasoningEffort", { sessionId, reasoningEffort });
 }
 
 export async function getEndpoint(
@@ -326,7 +342,7 @@ export async function getEndpoint(
   providerId?: string;
   provider?: string;
   baseURL?: string;
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
 }> {
   return host.call("session/getEndpoint", { sessionId });
 }
@@ -337,6 +353,30 @@ export async function fork(host: ClientRpcHost, sessionId: string, atEventIndex?
     { sessionId, atEventIndex },
   );
   return forked;
+}
+
+export interface BranchTreeNode {
+  id: string;
+  parentId?: string;
+  index: number;
+  type: string;
+  label: string;
+  current: boolean;
+}
+
+export async function branch(
+  host: ClientRpcHost,
+  sessionId: string,
+  nodeId: string,
+): Promise<{ leaf?: string }> {
+  return host.call<{ leaf?: string }>("session/branch", { sessionId, nodeId });
+}
+
+export async function branchTree(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<{ leaf?: string; nodes: BranchTreeNode[] }> {
+  return host.call<{ leaf?: string; nodes: BranchTreeNode[] }>("session/branchTree", { sessionId });
 }
 
 export async function respondPermission(

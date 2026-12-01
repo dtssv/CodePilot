@@ -1,0 +1,187 @@
+// Crash → seal → Continue (resumeInterrupted) without a new user bubble.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Session } from "../src/session/session.js";
+import { summarizeInterruptedToolCheckpoint } from "../src/session/session-claims.js";
+import { sessionPath, SESSIONS_DIR } from "../src/session/session-utils.js";
+import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { Event } from "../src/types.js";
+
+const silentProvider: ChatProvider = {
+  name: "mock",
+  defaultModel: "mock",
+  smallModel: "mock",
+  async *stream(): AsyncIterable<StreamEvent> {
+    yield { kind: "text_delta", text: "continued after interrupt" };
+    yield { kind: "done", finishReason: "stop" };
+  },
+};
+
+function seedSession(id: string, events: Event[]): void {
+  mkdirSync(SESSIONS_DIR, { recursive: true });
+  writeFileSync(
+    sessionPath(id),
+    events.map((e) => JSON.stringify(e)).join("\n") + "\n",
+    "utf-8",
+  );
+}
+
+function cleanup(id: string): void {
+  for (const suffix of ["jsonl", "title", "cwd", "state", "history.md"]) {
+    const p = join(SESSIONS_DIR, `${id}.${suffix}`);
+    if (existsSync(p)) rmSync(p, { force: true });
+  }
+}
+
+describe("Session.resumeInterrupted", () => {
+  let dir: string;
+  let session: Session;
+  const ids: string[] = [];
+
+  afterEach(async () => {
+    await session?.dispose().catch(() => undefined);
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    for (const id of ids) cleanup(id);
+    ids.length = 0;
+  });
+
+  it("exposes claim phase/lastSeq after sealing a sampling-phase crash", async () => {
+    dir = mkdtempSync(join(tmpdir(), "resume-int-"));
+    const id = `resume_int_${Date.now()}_a`;
+    ids.push(id);
+    seedSession(id, [
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "do the thing" }],
+      },
+      {
+        type: "status",
+        status: "running",
+        claim: {
+          executionId: "exec_test",
+          turn: 1,
+          model: "mock",
+          fingerprint: "fp1",
+          startedAt: Date.now() - 1000,
+          lastSeq: 1,
+          phase: "sampling",
+        },
+      },
+    ]);
+    session = new Session(id, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock-model",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        maxRetries: 0,
+        stopVerify: "off",
+      },
+      model: "mock-model",
+      provider: silentProvider,
+      pluginRuntimes: false,
+    });
+    await session.init();
+    const recovery = session.getInterruptedRecovery();
+    expect(recovery?.claim?.executionId).toBe("exec_test");
+    expect(recovery?.claim?.phase).toBe("sampling");
+    expect(recovery?.claim?.lastSeq).toBe(1);
+    expect(session.canResumeInterrupted()).toBe(true);
+
+    const result = await session.resumeInterrupted();
+    expect(result).toBe("started");
+    // Second Continue has nothing left.
+    expect(session.canResumeInterrupted()).toBe(false);
+    expect(await session.resumeInterrupted()).toBe("noop");
+  });
+
+  it("seals started read tools with replay-safe copy", async () => {
+    dir = mkdtempSync(join(tmpdir(), "resume-safe-"));
+    const id = `resume_int_${Date.now()}_b`;
+    ids.push(id);
+    seedSession(id, [
+      {
+        type: "message",
+        id: "u1",
+        role: "user",
+        content: [{ type: "text", text: "read it" }],
+      },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "a.ts" } }],
+      },
+      { type: "tool_call", id: "c1", name: "read_file", input: { path: "a.ts" } },
+      { type: "tool_started", toolCallId: "c1", name: "read_file" },
+      {
+        type: "status",
+        status: "running",
+        claim: {
+          executionId: "exec_r",
+          turn: 1,
+          model: "mock",
+          fingerprint: "fp2",
+          startedAt: Date.now() - 500,
+          phase: "tools",
+          lastSeq: 4,
+        },
+      },
+    ]);
+    session = new Session(id, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock-model",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        maxRetries: 0,
+        stopVerify: "off",
+      },
+      model: "mock-model",
+      provider: silentProvider,
+      pluginRuntimes: false,
+    });
+    await session.init();
+    const events = session.getEvents();
+    const sealed = events.find(
+      (e) => e.type === "tool_result" && e.toolCallId === "c1",
+    );
+    expect(sealed && sealed.type === "tool_result" && sealed.isError).toBe(true);
+    expect(
+      sealed && sealed.type === "tool_result" && sealed.content,
+    ).toMatch(/replay-safe/i);
+  });
+
+  it("classifies interrupted tool calls via structured replay policy instead of copy substring", () => {
+    const events: Event[] = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        type: "message",
+        id: "a1",
+        role: "assistant",
+        content: [
+          { type: "tool_use", id: "c1", name: "read_file", input: { path: "a.ts" } },
+          { type: "tool_use", id: "c2", name: "bash", input: { command: "rm -rf tmp" } },
+        ],
+      },
+      { type: "tool_result", toolCallId: "c1", name: "read_file", content: "[interrupted by crash]", isError: true },
+      { type: "tool_result", toolCallId: "c2", name: "bash", content: "[interrupted by crash]", isError: true },
+    ];
+    const summary = summarizeInterruptedToolCheckpoint(events, (name) =>
+      name === "read_file" ? "safe" : "verify",
+    );
+    expect(summary.replaySafe.map((c) => c.id)).toEqual(["c1"]);
+    expect(summary.needsVerify.map((c) => c.id)).toEqual(["c2"]);
+  });
+});

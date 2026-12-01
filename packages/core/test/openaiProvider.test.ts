@@ -20,6 +20,33 @@ function sseResponse(frames: string[]): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
+/** A 200 whose body errors before any frame — the mid-body network drop. */
+function droppedBodyResponse(): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new Error("socket reset"));
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+/** Emits the frames, then stalls forever (never closes) so the caller can
+ * abort mid-read. */
+function stallingResponse(frames: string[]): Response {
+  const enc = new TextEncoder();
+  let i = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (i < frames.length) {
+        controller.enqueue(enc.encode(frames[i]!));
+        i++;
+      }
+      // else: never close — park the read like a model that stopped sending.
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 const DONE = ['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', "data: [DONE]\n\n"];
 
 async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
@@ -76,6 +103,111 @@ describe("OpenAIProvider request shape", () => {
     expect(url).toBe("https://example.com/v1/chat/completions");
     expect(headers?.authorization).toBe("Bearer k");
     expect(headers && "api-key" in headers).toBe(false);
+  });
+
+  it("flags a truncated Chat Completions stream (no [DONE], no finish_reason)", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n']),
+    );
+    const p = new OpenAIProvider({ apiKey: "k", baseURL: "https://example.com/v1" });
+    const events = await collect(
+      p.stream({ model: "gpt-4o", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    expect(events.some((e) => e.kind === "error" && /stream ended unexpectedly/.test(e.message))).toBe(
+      true,
+    );
+    expect(events.some((e) => e.kind === "done")).toBe(false);
+  });
+
+  it("accepts a terminal finish_reason even when [DONE] is omitted", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+      ]),
+    );
+    const p = new OpenAIProvider({ apiKey: "k", baseURL: "https://example.com/v1" });
+    const events = await collect(
+      p.stream({ model: "gpt-4o", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
+  });
+
+  it("re-issues the request when the body dies before any event", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls += 1;
+      return calls === 1 ? droppedBodyResponse() : sseResponse(DONE);
+    });
+    const p = new OpenAIProvider({ apiKey: "k", baseURL: "https://example.com/v1" });
+    const events = await collect(
+      p.stream({ model: "gpt-4o", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    expect(calls).toBe(2);
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
+  });
+
+  it("does not re-issue once a delta was yielded — the error surfaces instead", async () => {
+    let calls = 0;
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'));
+        setTimeout(() => controller.error(new Error("socket reset")), 10);
+      },
+    });
+    vi.stubGlobal("fetch", async () => {
+      calls += 1;
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    });
+    const p = new OpenAIProvider({ apiKey: "k", baseURL: "https://example.com/v1" });
+    const events = await collect(
+      p.stream({ model: "gpt-4o", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    expect(calls).toBe(1);
+    expect(
+      events.some((e) => e.kind === "error" && /stream read failed/.test(e.message)),
+    ).toBe(true);
+    expect(events.some((e) => e.kind === "done")).toBe(false);
+  });
+
+  it("ends cleanly (no truncation error) when the caller aborts mid-stream", async () => {
+    const ac = new AbortController();
+    vi.stubGlobal("fetch", async () =>
+      stallingResponse(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n']),
+    );
+    const p = new OpenAIProvider({ apiKey: "k", baseURL: "https://example.com/v1" });
+    const events: StreamEvent[] = [];
+    for await (const ev of p.stream({
+      model: "gpt-4o",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      signal: ac.signal,
+    })) {
+      events.push(ev);
+      if (ev.kind === "text_delta") ac.abort();
+    }
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
+  });
+
+  it("keeps the baseURL as-is when appendV1 is false (root-served API)", async () => {
+    // Copilot serves /chat/completions at the root; inserting /v1 there is a
+    // 404 page not found from its gateway.
+    let url: string | undefined;
+    vi.stubGlobal("fetch", async (u: string) => {
+      url = u;
+      return sseResponse(DONE);
+    });
+    const p = new OpenAIProvider({
+      apiKey: "k",
+      baseURL: "https://api.githubcopilot.com",
+      appendV1: false,
+    });
+    await collect(
+      p.stream({ model: "gpt-4o", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    expect(url).toBe("https://api.githubcopilot.com/chat/completions");
   });
 
   it("merges custom headers but keeps Bearer auth winning", async () => {
@@ -380,6 +512,99 @@ describe("OpenAIProvider Responses dialect", () => {
     ]);
   });
 
+  it("reports a truncated Responses stream without a terminal event", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse(['event: response.output_text.delta\ndata: {"delta":"hi"}\n\n']),
+    );
+    const events = await collect(
+      responsesProvider().stream({
+        model: "gpt-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+    );
+    expect(
+      events.some((e) => e.kind === "error" && /no response\.completed/.test(e.message)),
+    ).toBe(true);
+    expect(events.some((e) => e.kind === "done")).toBe(false);
+  });
+
+  it("re-issues a Responses request when the body dies before any event", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls += 1;
+      return calls === 1
+        ? droppedBodyResponse()
+        : sseResponse([
+            'event: response.completed\ndata: {"response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+          ]);
+    });
+    const events = await collect(
+      responsesProvider().stream({
+        model: "gpt-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+    );
+    expect(calls).toBe(2);
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
+  });
+
+  it("replays encrypted reasoning items on the next stateless call", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string) as Record<string, unknown>;
+      return sseResponse([
+        'event: response.completed\ndata: {"response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+      ]);
+    });
+    await collect(
+      responsesProvider().stream({
+        model: "gpt-5",
+        reasoningEffort: "high",
+        messages: [
+          { role: "user", content: [{ type: "text", text: "hi" }] },
+          {
+            role: "assistant",
+            content: [
+              { type: "reasoning", text: "why", signature: "enc", id: "rs_1" },
+              { type: "text", text: "answer" },
+            ],
+          },
+          { role: "user", content: [{ type: "text", text: "go on" }] },
+        ],
+      }),
+    );
+    expect(body?.store).toBe(false);
+    expect(body?.include).toEqual(["reasoning.encrypted_content"]);
+    const input = body?.input as Array<Record<string, unknown>>;
+    const reasoning = input.find((i) => i.type === "reasoning");
+    expect(reasoning).toMatchObject({
+      id: "rs_1",
+      summary: [{ type: "summary_text", text: "why" }],
+      encrypted_content: "enc",
+    });
+  });
+
+  it("seals a replayable thinking_block from a Responses reasoning item", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse([
+        'event: response.output_item.done\ndata: {"item":{"type":"reasoning","id":"rs_1","encrypted_content":"enc"}}\n\n',
+        'event: response.completed\ndata: {"response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+      ]),
+    );
+    const events = await collect(
+      responsesProvider().stream({
+        model: "gpt-5",
+        reasoningEffort: "high",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+    );
+    const block = events.find((e) => e.kind === "thinking_block") as
+      | { id?: string; signature?: string }
+      | undefined;
+    expect(block).toMatchObject({ id: "rs_1", signature: "enc" });
+  });
+
   it("maps output_text/reasoning deltas to text/thinking events in order", async () => {
     vi.stubGlobal("fetch", async () =>
       sseResponse([
@@ -481,6 +706,57 @@ describe("OpenAIProvider Responses dialect", () => {
       arguments: JSON.stringify({ path: "a.ts" }),
     });
     expect(input).toContainEqual({ type: "function_call_output", call_id: "call_1", output: "contents" });
+  });
+});
+
+describe("OpenAIProvider reasoning wire (catalog-driven)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function capture(opts: Partial<Parameters<OpenAIProvider["stream"]>[0]>, apiStyle?: "openai" | "responses") {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_u: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([apiStyle === "responses"
+        ? 'event: response.completed\ndata: {"response":{"usage":{}}}\n\n'
+        : "data: [DONE]\n\n"]);
+    });
+    const p = new OpenAIProvider({ apiKey: "k", baseURL: "https://example.com/v1", ...(apiStyle ? { apiStyle } : {}) });
+    await collect(p.stream({
+      model: "gpt-5",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      ...opts,
+    }));
+    return body;
+  }
+
+  it("defaults to reasoning_effort when the catalog has no row", async () => {
+    const body = await capture({ reasoningEffort: "high" });
+    expect(body?.reasoning_effort).toBe("high");
+  });
+
+  it("honours the catalog field name for effort wires", async () => {
+    const body = await capture({
+      reasoningEffort: "max",
+      reasoningWire: { kind: "effort", field: "reasoning_effort" },
+    });
+    expect(body?.reasoning_effort).toBe("max");
+  });
+
+  it("sets the Responses dialect path + summary from a dotted effort wire", async () => {
+    const body = await capture(
+      { reasoningEffort: "xhigh", reasoningWire: { kind: "effort", field: "reasoning.effort", summary: "auto" } },
+      "responses",
+    );
+    expect(body?.reasoning).toEqual({ effort: "xhigh", summary: "auto" });
+  });
+
+  it("sends a toggle instead of a level for toggle-wired models (kimi-k2)", async () => {
+    const body = await capture({
+      reasoningEffort: "high",
+      reasoningWire: { kind: "toggle", field: "thinking" },
+    });
+    expect(body?.thinking).toEqual({ type: "enabled" });
+    expect(body?.reasoning_effort).toBeUndefined();
   });
 });
 

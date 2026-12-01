@@ -32,7 +32,7 @@ function fakeModel(requests: Req[]): Promise<{ server: Server; url: string }> {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const chunk = (delta: object, finish: string | null): string =>
         `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
-      res.end(chunk({ role: "assistant", content: "SUMMARY-OR-REPLY" }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+      res.end(chunk({ role: "assistant", content: "## Goals\n- x\n\n## Concepts\n- (none)\n\n## Key files\n- (none)\n\n## Errors\n- (none)\n\n## Done\n- (none)\n\n## Pending\n- (none)\n\n## Current\n- (none)\n\n## Up next\n- (none)\n\n## Critical\n- (none)" }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
     });
   });
   return new Promise((done) =>
@@ -136,9 +136,12 @@ describe("compaction keeps the dropped turns reachable", () => {
     expect(text).toContain("### USER");
     expect(text).toContain("设计一个消息重试方案");
 
-    const summariserCall = requests.find((r) => r.system?.includes("handoff checkpoint"));
-    expect(summariserCall?.system).toBeDefined();
+    const summariserCall = requests.find(
+      (r) => r.system?.includes("handoff checkpoint") || r.last.includes("handoff checkpoint"),
+    );
+    expect(summariserCall).toBeDefined();
     expect(summariserCall!.system).toContain("## Goals");
+    expect(summariserCall!.last).toContain("USER:");
 
     // The retained tail must be written to the log exactly ONCE. compaction's
     // only new durable fact is the summary boundary (+ a rescued plan); it must

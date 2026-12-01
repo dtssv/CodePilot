@@ -729,6 +729,26 @@ describe("runTeam", () => {
     expect(result.mergeStrategy).toBe("concat");
     expect(runner.calls).toHaveLength(1);
   });
+
+  it("threads the parent abort signal into every member spec", async () => {
+    const controller = new AbortController();
+    const runner = fakeRunner({ fallback: "done" });
+    await runTeam(
+      {
+        objective: "g",
+        members: [
+          { role: "worker", name: "a", objective: "work a" },
+          { role: "worker", name: "b", objective: "work b" },
+        ],
+        merge_strategy: "concat",
+      },
+      { runner, cwd: "/repo", signal: controller.signal },
+    );
+    expect(runner.calls.length).toBeGreaterThan(0);
+    for (const call of runner.calls) {
+      expect(call.signal).toBe(controller.signal);
+    }
+  });
 });
 
 describe("renderTeamResult", () => {

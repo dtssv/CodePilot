@@ -7,6 +7,7 @@ import {
   totalHeight,
   viewportWindow,
 } from "../src/ui/viewport.js";
+import { mergeMeasurements } from "../src/ui/TranscriptViewport.js";
 
 const heights = [3, 5, 2, 10];
 
@@ -71,5 +72,37 @@ describe("rowAtLine / rowAtScreenY", () => {
     // Line 14 is inside row 3 (which spans 10..20).
     expect(rowAtScreenY(heights, win, 0)).toBe(3);
     expect(rowAtScreenY(heights, win, -1)).toBe(-1);
+  });
+});
+
+describe("mergeMeasurements", () => {
+  const live = new Set(["a", "b", "c"]);
+
+  it("keeps heights for rows that scrolled out of the window", () => {
+    // "a" is no longer rendered but is still in the transcript: dropping it
+    // falls back to its estimate and re-triggers a measurement loop.
+    const prev = new Map([
+      ["a", 7],
+      ["b", 3],
+    ]);
+    expect(mergeMeasurements(prev, new Map([["b", 3]]), live)).toEqual(
+      new Map([
+        ["a", 7],
+        ["b", 3],
+      ]),
+    );
+  });
+
+  it("returns the previous map when nothing moved, so the owner does not re-render", () => {
+    const prev = new Map([["b", 3]]);
+    expect(mergeMeasurements(prev, new Map([["b", 3]]), live)).toBe(prev);
+  });
+
+  it("applies a changed height and prunes keys that left the transcript", () => {
+    const prev = new Map([
+      ["gone", 9],
+      ["b", 3],
+    ]);
+    expect(mergeMeasurements(prev, new Map([["b", 5]]), live)).toEqual(new Map([["b", 5]]));
   });
 });

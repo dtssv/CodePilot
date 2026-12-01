@@ -166,7 +166,9 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
   React.useEffect(() => {
     if (menu?.kind === "palette") {
       const q = value.startsWith("/") ? value.slice(1).split(/\s/)[0] ?? "" : "";
-      if (q !== menu.query) setMenu({ ...menu, query: q });
+      // A refined query re-ranks the list, so the highlight must follow the new
+      // best match instead of pointing at whatever row sat at the old index.
+      if (q !== menu.query) setMenu({ ...menu, query: q, selected: 0 });
       return;
     }
     if (

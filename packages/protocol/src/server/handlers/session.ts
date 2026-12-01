@@ -5,27 +5,29 @@ import type {
   Event,
   PermissionMode,
   PermissionPresetName,
+  ReasoningEffort,
   Session,
 } from "@codepilot/core";
 import {
-  createSession,
-  SessionLockedError,
-  liveSessionLockOwner,
   listSessions as coreListSessions,
-  setSessionPinned as coreSetSessionPinned,
   setSessionArchived as coreSetSessionArchived,
+  setSessionPinned as coreSetSessionPinned,
+  createSession,
+  describeAgents,
+  describeHooks,
+  exportSession,
+  formatAgents,
+  formatHooks,
+  liveSessionLockOwner,
+  loadConfigWithSources,
   loadCwdFromDisk,
   normalizeCwd,
-  loadConfigWithSources,
-  exportSession,
-  describeHooks,
-  formatHooks,
-  describeAgents,
-  formatAgents,
   PERMISSION_PRESETS,
   type RichSessionSummary,
+  SessionLockedError,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
+import { SUPPORTED_MODES } from "../../server.js";
 import {
   assertCwdInGrantScope,
   assertInitialized,
@@ -33,7 +35,6 @@ import {
   requireSession,
   type ServerContext,
 } from "../context.js";
-import { loadConfigSafe } from "../loadConfigSafe.js";
 import {
   liveForRequest,
   liveSessions,
@@ -46,13 +47,15 @@ import {
   settlePrompt,
   toResolution,
 } from "../liveSessions.js";
+import { loadConfigSafe } from "../loadConfigSafe.js";
+import { toSandboxStatusWire, type SandboxStatusWire } from "../sandboxWire.js";
 import { makeMcpOpenAuthUrl } from "../mcpOpenAuth.js";
-import { SUPPORTED_MODES } from "../../server.js";
 import {
   DEFAULT_RESUME_HISTORY_LIMIT,
   type DiagnosticsRequestParams,
   type DiagnosticsRequestResult,
   type EventParams,
+  type PermissionRespondParams,
   type PermissionRuleEffect,
   type PermissionRuleScope,
   type PermissionsAddResult,
@@ -60,8 +63,9 @@ import {
   type PermissionsListParams,
   type PermissionsListResult,
   type PermissionsRemoveResult,
-  type PermissionRespondParams,
   type QuestionRespondParams,
+  type SessionBranchParams,
+  type SessionBranchTreeParams,
   type SessionForkParams,
   type SessionHistoryParams,
   type SessionHistoryResult,
@@ -69,8 +73,9 @@ import {
   type SessionNewParams,
   type SessionResumeParams,
   type SessionResumeResult,
-  type SessionSetModeParams,
   type SessionSetModelParams,
+  type SessionSetModeParams,
+  type SessionSetReasoningEffortParams,
 } from "../wireTypes.js";
 
 function makeDiagnosticsProvider(ctx: ServerContext, getSession: () => Session): DiagnosticsProvider {
@@ -158,7 +163,7 @@ export function handleSessionSetPreset(
 ): {
   preset: PermissionPresetName;
   permissionMode: PermissionMode;
-  sandbox: { mode: string; unavailable?: boolean; backend?: string };
+  sandbox: SandboxStatusWire;
 } {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
@@ -173,12 +178,18 @@ export function handleSessionSetPreset(
   return {
     preset: out.preset,
     permissionMode: out.permissionMode,
-    sandbox: {
-      mode: out.sandbox.mode,
-      unavailable: out.sandbox.unavailable,
-      backend: out.sandbox.backend,
-    },
+    sandbox: toSandboxStatusWire(out.sandbox),
   };
+}
+
+export function handleSessionGetSandboxStatus(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): { sandbox: SandboxStatusWire } {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  return { sandbox: toSandboxStatusWire(session.getSandboxStatus()) };
 }
 
 export async function handleSessionExport(
@@ -277,7 +288,7 @@ export async function handleSessionSetModel(
 ): Promise<{
   model: string;
   providerId?: string;
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
 }> {
   assertInitialized(ctx);
   if (!params?.sessionId || !params.model) {
@@ -316,6 +327,23 @@ export async function handleSessionSetModel(
   };
 }
 
+/**
+ * `session/setReasoningEffort`: change thinking intensity in place, so the
+ * intensity control does not have to re-send the model to take effect.
+ */
+export async function handleSessionSetReasoningEffort(
+  ctx: ServerContext,
+  params: SessionSetReasoningEffortParams,
+): Promise<{ reasoningEffort?: ReasoningEffort }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  const session = requireSession(ctx, params.sessionId);
+  session.setReasoningEffort(params.reasoningEffort === null ? undefined : params.reasoningEffort);
+  return { reasoningEffort: session.getReasoningEffort() };
+}
+
 export async function handleSessionGetEndpoint(
   ctx: ServerContext,
   params: { sessionId: string },
@@ -324,7 +352,7 @@ export async function handleSessionGetEndpoint(
   providerId?: string;
   provider?: string;
   baseURL?: string;
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
 }> {
   assertInitialized(ctx);
   if (!params?.sessionId) {
@@ -544,6 +572,7 @@ export async function handleSessionResume(
  // After the resume response, so the client has the session open first.
     setImmediate(() => {
       replayPrompts(ctx, existing.id);
+      forwardPendingFollowUps(ctx, existing);
       forwardInterruptedRecovery(ctx, existing);
     });
     return resumeHistoryPayload(existing, params);
@@ -585,8 +614,12 @@ export async function handleSessionResume(
   registerSession(ctx, session);
  // A session loaded from disk may have been sealed from a crash-interrupted
  // run during init (reconcileStaleStatus) — before this client could subscribe.
- // Forward the recovery advisory now that the client is attached.
-  setImmediate(() => forwardInterruptedRecovery(ctx, session));
+ // Forward the recovery advisory and any persisted follow-up queue now that
+ // the client is attached.
+  setImmediate(() => {
+    forwardPendingFollowUps(ctx, session);
+    forwardInterruptedRecovery(ctx, session);
+  });
   return resumeHistoryPayload(session, params, {
     ...(params.readOnly ? { readOnly: true } : {}),
   });
@@ -608,6 +641,19 @@ export async function handleSessionHistory(
   const limit =
     params.limit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.limit;
   return sliceHistoryBefore(session.getHistory(), params.before, limit);
+}
+
+/** Replay queued follow-up prompts to a resuming client. Follow-up events are
+ * live notifications rather than persisted transcript records, so switching
+ * sessions clears client state unless the current queue is re-sent on resume. */
+function forwardPendingFollowUps(ctx: ServerContext, session: Session): void {
+  if (typeof session.listFollowUps !== "function") return;
+  const items = session.listFollowUps();
+  if (items.length === 0) return;
+  ctx.peer.notify<EventParams>("event", {
+    sessionId: session.id,
+    event: { type: "followup", action: "queued", items },
+  });
 }
 
 /** Push the one-shot crash-recovery advisory to the resuming client, if the
@@ -736,6 +782,75 @@ export async function handleSessionFork(
   }
   const forked = await session.fork(params.atEventIndex);
   return registerSession(ctx, forked);
+}
+
+/** Move the in-file branch leaf. New events become children of `nodeId`. */
+export async function handleSessionBranch(
+  ctx: ServerContext,
+  params: SessionBranchParams,
+): Promise<{ leaf?: string }> {
+  assertInitialized(ctx);
+  const session = ctx.sessions.get(params.sessionId);
+  if (!session) {
+    throw new RpcError(
+      ErrorCode.SessionNotFound,
+      `session not found: ${params.sessionId}`,
+    );
+  }
+  await session.branchFrom(params.nodeId);
+  return { leaf: session.getLeafNodeId() };
+}
+
+/** In-file branch graph: node ids, parents and the current leaf. */
+export async function handleSessionBranchTree(
+  ctx: ServerContext,
+  params: SessionBranchTreeParams,
+): Promise<{
+  leaf?: string;
+  nodes: Array<{
+    id: string;
+    parentId?: string;
+    index: number;
+    type: string;
+    label: string;
+    current: boolean;
+  }>;
+}> {
+  assertInitialized(ctx);
+  const session = ctx.sessions.get(params.sessionId);
+  if (!session) {
+    throw new RpcError(
+      ErrorCode.SessionNotFound,
+      `session not found: ${params.sessionId}`,
+    );
+  }
+  const tree = session.getBranchTree();
+  const leaf = session.getLeafNodeId();
+  return {
+    leaf,
+    nodes: tree.order.map((id) => {
+      const node = tree.nodes.get(id)!;
+      const event = node.event;
+      let label: string = event.type;
+      if (event.type === "message") {
+        const text = event.content
+          .filter((b): b is { type: "text"; text: string } => b.type === "text")
+          .map((b) => b.text)
+          .join(" ");
+        label = `${event.role}: ${text.slice(0, 100)}`;
+      } else if (event.type === "tool_call") {
+        label = `tool_call: ${event.name}`;
+      }
+      return {
+        id,
+        ...(node.parentId ? { parentId: node.parentId } : {}),
+        index: node.index,
+        type: event.type,
+        label,
+        current: id === leaf,
+      };
+    }),
+  };
 }
 
 export async function handlePermissionRespond(

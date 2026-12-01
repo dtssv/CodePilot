@@ -10,6 +10,7 @@ import type {
   Event,
   PermissionMode,
   PlanStep,
+  ReasoningEffort,
   QuestionRequest,
   TeamMessageEvent,
   TextBlock,
@@ -87,6 +88,9 @@ export interface PendingPermission {
   reason: string;
   /** Live-disk before/after preview for write/edit/apply_patch. */
   preview?: string;
+  /** Domain-gated network call (web_fetch / web_search): option 2 allows this
+   * host for the session, option 3 also saves `rule` to the project config. */
+  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
 }
 
 export interface TuiState {
@@ -95,6 +99,9 @@ export interface TuiState {
   model: string | undefined;
  /** Named provider preset id when known. */
   providerId?: string;
+ /** Thinking intensity in force for the current model (`undefined` = provider
+  * default, i.e. the picker's "off" tier). */
+  reasoningEffort?: ReasoningEffort;
   permissionMode: PermissionMode;
  /** Collaboration mode (which tools the model can call). */
   agentMode: AgentMode;
@@ -156,7 +163,15 @@ export type Row =
     };
 
 export type TuiAction =
-  | { type: "init"; sessionId: string | undefined; cwd: string; model: string | undefined; permissionMode: TuiState["permissionMode"]; agentMode: AgentMode }
+  | {
+      type: "init";
+      sessionId: string | undefined;
+      cwd: string;
+      model: string | undefined;
+      permissionMode: TuiState["permissionMode"];
+      agentMode: AgentMode;
+      reasoningEffort?: ReasoningEffort;
+    }
   | { type: "event"; event: Event }
   | { type: "set-input"; value: string }
   | { type: "permission-pending"; req: PendingPermission }
@@ -167,7 +182,13 @@ export type TuiAction =
   | { type: "set-busy"; busy: boolean }
   | { type: "set-notice"; text: string | undefined }
   | { type: "set-plan"; plan: PlanStep[] }
-  | { type: "set-model"; model: string | undefined; providerId?: string }
+  | {
+      type: "set-model";
+      model: string | undefined;
+      providerId?: string;
+      /** Thinking intensity for the newly selected model; `undefined` = unset. */
+      reasoningEffort?: ReasoningEffort;
+    }
   | { type: "set-mode"; mode: TuiState["permissionMode"] }
   | { type: "set-agent-mode"; mode: AgentMode }
   | { type: "set-sessions"; sessions: TuiState["sessions"] }
@@ -182,6 +203,7 @@ export function initialState(opts: {
   model: string | undefined;
   permissionMode: TuiState["permissionMode"];
   agentMode: AgentMode;
+  reasoningEffort?: ReasoningEffort;
 }): TuiState {
   return {
     sessionId: opts.sessionId,
@@ -189,6 +211,7 @@ export function initialState(opts: {
     model: opts.model,
     permissionMode: opts.permissionMode,
     agentMode: opts.agentMode,
+    reasoningEffort: opts.reasoningEffort,
     status: "idle",
     rows: [],
     plan: undefined,
@@ -423,6 +446,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         model: action.model,
         permissionMode: action.permissionMode,
         agentMode: action.agentMode,
+        reasoningEffort: action.reasoningEffort,
       };
     case "set-input":
       return { ...state, input: action.value };
@@ -446,6 +470,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         ...state,
         model: action.model,
         providerId: action.providerId ?? state.providerId,
+        reasoningEffort: action.reasoningEffort,
       };
     case "set-mode":
       return { ...state, permissionMode: action.mode };
@@ -819,12 +844,11 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
               : `Model → ${ev.model}`,
           };
         case "mode_request":
- // plan_done was approved by the user; the session has already
- // switched modes, so mirror it here.
+          // Already user-approved; mirror mode for snappiness. Skip the toast —
+          // the following `mode` event shows "Collaboration mode: …".
           return {
             ...state,
             agentMode: ev.mode,
-            notice: `Plan approved — switching to ${ev.mode} mode`,
           };
         case "goal_progress": {
  // Live per-round progress of an active goal loop. We keep ONE durable

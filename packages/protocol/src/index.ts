@@ -6,6 +6,7 @@
 
 export * from "./rpc.js";
 export * from "./server.js";
+export * from "./toolMeta.js";
 export {
   startAcpServer,
   registerAcpServer,

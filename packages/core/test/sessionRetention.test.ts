@@ -37,6 +37,7 @@ import {
   readColdSessionText,
 } from "../src/session/sessionCompression.js";
 import { Session } from "../src/session/session.js";
+import { acquireSessionLock } from "../src/session/sessionLock.js";
 import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
 import type { CodepilotConfig, Event } from "../src/types.js";
 
@@ -217,6 +218,27 @@ describe("retention sweep", () => {
     expect(existsSync(sessionPath(fresh))).toBe(true);
   });
 
+  it("keeps a parent that an existing fork references", async () => {
+    const parent = uid("forkparent");
+    const child = uid("forkchild");
+    seed(parent, sampleEvents);
+    writeFileSync(
+      sessionPath(child),
+      JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: parent } }) + "\n",
+      "utf-8",
+    );
+    backdate(sessionPath(parent), 10);
+    const r = await sweepSessionRetention({ config: cfg(1) });
+    expect(r.deleted).not.toContain(parent);
+    expect(existsSync(sessionPath(parent))).toBe(true);
+
+    // Once the child is gone, the parent is no longer protected.
+    rmSync(sessionPath(child), { force: true });
+    const again = await sweepSessionRetention({ config: cfg(1) });
+    expect(again.deleted).toContain(parent);
+    expect(existsSync(sessionPath(parent))).toBe(false);
+  });
+
   it("exempts a pinned session from retention", async () => {
     const id = uid("pinned");
     seed(id, sampleEvents);
@@ -225,6 +247,20 @@ describe("retention sweep", () => {
     const r = await sweepSessionRetention({ config: cfg(1) });
     expect(r.deleted).not.toContain(id);
     expect(existsSync(sessionPath(id))).toBe(true);
+  });
+
+  it("exempts a session with a live lock owner (force delete skips the check)", async () => {
+    const id = uid("locked");
+    seed(id, sampleEvents);
+    backdate(sessionPath(id), 30);
+    const lease = acquireSessionLock(id);
+    try {
+      const r = await sweepSessionRetention({ config: cfg(1) });
+      expect(r.deleted).not.toContain(id);
+      expect(existsSync(sessionPath(id))).toBe(true);
+    } finally {
+      lease.release();
+    }
   });
 
   it("deletes a cold (compressed) session past the cutoff", async () => {

@@ -516,6 +516,16 @@ ipcMain.handle("codepilot:open-path", async (_ev, path: unknown) => {
 
 ipcMain.handle("codepilot:get-lan-access", () => settings.lanAccess === true);
 
+/** Current daemon endpoint for the SPA's reconnect path. The token is split out
+ * of the URL so the client appends exactly one copy. */
+ipcMain.handle("codepilot:get-daemon-endpoint", async () => {
+  const info = await readLiveServeInfo();
+  if (!info) return null;
+  const url = new URL(info.url);
+  url.searchParams.delete("token");
+  return { url: url.toString(), token: info.token || undefined };
+});
+
 ipcMain.handle("codepilot:set-lan-access", async (_ev, enabled: unknown) => {
   const next = enabled === true;
   if (settings.lanAccess !== next) {

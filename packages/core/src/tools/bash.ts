@@ -11,6 +11,7 @@ import type { ToolDef } from "./types.js";
 import {
   wrapCommand,
   resolveSandbox,
+  refreshGitProtectedSubpaths,
   looksLikeSandboxWriteDenial,
   looksLikeSandboxNetworkDenial,
   modelShellEnv,
@@ -18,6 +19,7 @@ import {
 } from "../sandbox/sandbox.js";
 import { spillHeadTail } from "./_shared.js";
 import { adoptBackgroundJob, spawnBackgroundJob } from "./bashJobs.js";
+import { isReadOnlyCommand } from "../permissions/commandSafety.js";
 import type { ChildProcess } from "node:child_process";
 
 const schema = z.object({
@@ -94,29 +96,28 @@ export function detectBlockedSleepPattern(command: string): string | null {
   return null;
 }
 
-/** Read-only-ish git/status commands that can share a turn with file reads. */
+/** Commands that can share a turn with file reads: exactly the ones the
+ * permission layer classifies as read-only (every segment read-only, no
+ * substitution, no file-writing redirection), so scheduling and approval never
+ * disagree about whether a command writes. */
 function isConcurrencySafeBash(command: string): boolean {
-  const c = command.trim();
-  // Single simple command or pipes of read-only git/status tools.
-  if (/[;&`]|\$\(|\n/.test(c)) return false;
-  if (/\b(rm|mv|cp|chmod|chown|kill|reboot|shutdown|dd|mkfs|sudo)\b/i.test(c)) return false;
-  return /^(git\s+(status|diff|log|show|branch|rev-parse|describe|ls-files|remote)\b|pwd|ls\b|echo\b|true|false|test\b|\[ )/i.test(
-    c,
-  );
+  return isReadOnlyCommand(command.trim());
 }
 
 export const bashTool: ToolDef<typeof schema> = {
   name: "bash",
   description:
     "Run a shell command for builds, tests, git, installs, and process control. " +
-    "Prefer dedicated tools when they fit: read_file (not cat/head/tail), " +
-    "edit_file/apply_patch (not sed/awk), write_file (not echo>/heredoc), " +
-    "grep/glob (not find/grep/rg). Most bash calls serialize with write/execute tools; " +
-    "read-only `git status`/`git diff`/`pwd` may share a turn with file reads. " +
-    "Interactive → run_in_background + write_stdin (set `tty: true` when a PTY is required). " +
-    "Do not foreground-`sleep` ≥2s to poll — use run_in_background instead. " +
-    "Default timeout 60s (max 10m); on timeout continues as a background job " +
-    "(bash_output / bash_kill). Large output → artifact. Scratch → scratch_dir.",
+    "For reading and searching files prefer read_file, grep and glob over shell " +
+    "cat/head/tail or grep/rg/find/fd. Prefer edit_file/apply_patch over " +
+    "sed/awk and write_file over echo>/heredoc. Most bash calls serialize with " +
+    "write/execute tools; read-only `git status`/`git diff`/`pwd` may share a turn with " +
+    "file reads. Interactive → run_in_background + write_stdin (set `tty: true` when a " +
+    "PTY is required). Do not foreground-`sleep` ≥2s to poll — use run_in_background " +
+    "instead. Default timeout 60s (max 10m); on timeout continues as a background job " +
+    "(bash_output / bash_kill). Avoid piping test/build commands through `| tail` or `| head` " +
+    "(hides non-zero exit codes; output truncation and artifact spill are automatic). " +
+    "Large output → artifact. Scratch → scratch_dir.",
   inputSchema: schema,
   permission: "execute",
   concurrencySafe: (input) => isConcurrencySafeBash(input.command),
@@ -135,7 +136,7 @@ export const bashTool: ToolDef<typeof schema> = {
     }
     const timeout = input.timeout ?? 60_000;
     const cwd = input.cwd ?? ctx.cwd;
-    const basePolicy = ctx.sandbox ?? resolveSandbox(undefined, cwd);
+    const basePolicy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
     // Per-command escalation: run THIS command without the OS jail. The
     // permission engine has already forced (and the user granted) an approval
     // prompt — or a matching session escalation Always grant covers this
@@ -271,12 +272,19 @@ export const bashTool: ToolDef<typeof schema> = {
           `session.`;
       }
     }
-    const spilled = await spillHeadTail(ctx, content, `bash:${input.command.slice(0, 80)}`);
+    const spilled = await spillHeadTail(
+      ctx,
+      content,
+      `bash:${input.command.slice(0, 80)}`,
+      bashTool.spillThreshold !== undefined
+        ? { threshold: bashTool.spillThreshold }
+        : {},
+    );
     content = spilled.content;
     const artifactRef = spilled.artifactRef;
     // Non-zero exit is data (grep/diff/test). isError only when the command did
-    // not finish: hard kill/interrupt, or a timeout that could not be detached
-    // (e.g. output soft-cap kill). Soft abort stays non-error.
+    // not finish: hard kill/interrupt, or a timeout that could not be detached.
+    // Soft abort stays non-error.
     const isError =
       timedOut || r.signal === "SIGINT" || r.signal === "SIGKILL";
     return {
@@ -358,8 +366,7 @@ interface RunResult {
   interleaved?: string;
   code: number | null;
   signal: NodeJS.Signals | null;
-  /** Why the wait ended. "ok": process exited. "timeout": wall clock or soft-cap.
-   * "abort": caller's AbortSignal. */
+  /** Why the wait ended. "ok": process exited. "timeout": wall clock. "abort": AbortSignal. */
   reason: "ok" | "timeout" | "abort";
   /** Present when `onTimeout: "detach"` fired — process is still running. */
   proc?: ChildProcess;
@@ -408,6 +415,69 @@ function createByteTail(cap: number): { push(b: Buffer): void; toBuffer(): Buffe
   };
 }
 
+type InterleavedChunk = { stream: "out" | "err"; data: Buffer };
+
+/** Keep the first and last bytes of an interleaved stream within one fixed budget. */
+function createInterleavedHeadTail(cap: number): {
+  push(stream: "out" | "err", b: Buffer): void;
+  text(): string;
+} {
+  const headCap = Math.floor(cap / 2);
+  const tailCap = cap - headCap;
+  const head: InterleavedChunk[] = [];
+  const tail: InterleavedChunk[] = [];
+  let headBytes = 0;
+  let tailBytes = 0;
+  let totalBytes = 0;
+
+  const boundary = (text: string, next: string): string => {
+    if (text.length === 0) return next;
+    if (next.length === 0) return text;
+    return text + (text.endsWith("\n") || next.startsWith("\n") ? "" : "\n") + next;
+  };
+
+  return {
+    push(stream, b) {
+      totalBytes += b.length;
+      let offset = 0;
+      const headRoom = headCap - headBytes;
+      if (headRoom > 0) {
+        const take = Math.min(headRoom, b.length);
+        if (take > 0) {
+          head.push({ stream, data: Buffer.from(b.subarray(0, take)) });
+          headBytes += take;
+          offset = take;
+        }
+      }
+      if (offset >= b.length || tailCap <= 0) return;
+      const chunk = Buffer.from(b.subarray(offset));
+      tail.push({ stream, data: chunk });
+      tailBytes += chunk.length;
+      while (tailBytes > tailCap && tail.length > 0) {
+        const excess = tailBytes - tailCap;
+        const first = tail[0]!;
+        if (first.data.length <= excess) {
+          tail.shift();
+          tailBytes -= first.data.length;
+        } else {
+          first.data = first.data.subarray(excess);
+          tailBytes -= excess;
+        }
+      }
+    },
+    text() {
+      const omitted = totalBytes - headBytes - tailBytes;
+      if (omitted <= 0) return joinInterleaved([...head, ...tail]);
+      const headText = joinInterleaved(head);
+      const text = boundary(headText, `[... ${omitted} bytes omitted ...]`);
+      if (tail.length === 0) return text;
+      const tailText = joinInterleaved(tail);
+      const streamLabel = tail[0]!.stream === "out" ? "[stdout]\n" : "";
+      return boundary(text, streamLabel + tailText);
+    },
+  };
+}
+
 function signalNumber(sig: NodeJS.Signals): number | null {
   const map: Partial<Record<NodeJS.Signals, number>> = {
     SIGHUP: 1,
@@ -437,16 +507,13 @@ function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
     const pgid = child.pid;
     const onTimeout = opts.onTimeout ?? "kill";
 
-    // Bounded in-memory tails (soft-cap still detaches/kills the process).
+    // Bounded in-memory tails; output volume does not stop the process.
     const OUT_CAP = Math.floor((50 * 1024) / 3);
     const ERR_CAP = Math.floor((50 * 1024) * (2 / 3));
     const outTail = createByteTail(OUT_CAP);
     const errTail = createByteTail(ERR_CAP);
-    const streamChunks: { stream: "out" | "err"; data: Buffer }[] = [];
-    let totalOut = 0;
-    const SOFT_CAP = 5 * 1024 * 1024;
     const INTERLEAVE_CAP = 50 * 1024;
-    let interleaveBytes = 0;
+    const interleaved = createInterleavedHeadTail(INTERLEAVE_CAP);
 
     const killGroup = (sig: NodeJS.Signals): void => {
       try {
@@ -473,22 +540,30 @@ function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       resolve({
         stdout: outTail.toBuffer().toString("utf-8"),
         stderr: errTail.toBuffer().toString("utf-8"),
-        interleaved: joinInterleaved(streamChunks),
+        interleaved: interleaved.text(),
         code,
         signal,
         reason: termCause ?? "ok",
       });
     };
 
+    /**
+     * Escalating stop so long builds can flush/cleanup before hard kill:
+     * SIGINT (cooperative traps) → SIGTERM → SIGKILL. Timeouts that detach
+     * never reach here; kill-on-timeout / user abort share this ladder.
+     */
     const terminate = (cause: "timeout" | "abort"): void => {
       killed = true;
       if (termCause === null) termCause = cause;
-      killGroup("SIGTERM");
       if (graceTimer) return;
+      killGroup("SIGINT");
       graceTimer = setTimeout(() => {
-        killGroup("SIGKILL");
-        setTimeout(() => finish(null, "SIGTERM"), 500);
-      }, 2000);
+        killGroup("SIGTERM");
+        graceTimer = setTimeout(() => {
+          killGroup("SIGKILL");
+          setTimeout(() => finish(null, "SIGTERM"), 500);
+        }, 2000);
+      }, 1500);
     };
 
     /** Hand the still-running child to the caller without killing it. */
@@ -502,7 +577,7 @@ function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       resolve({
         stdout: outTail.toBuffer().toString("utf-8"),
         stderr: errTail.toBuffer().toString("utf-8"),
-        interleaved: joinInterleaved(streamChunks),
+        interleaved: interleaved.text(),
         code: null,
         signal: null,
         reason: "timeout",
@@ -523,35 +598,13 @@ function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       else opts.signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    const hitSoftCap = (): void => {
-      if (onTimeout === "detach") detachForTimeout();
-      else terminate("timeout");
-    };
     child.stdout?.on("data", (b: Buffer) => {
-      totalOut += b.length;
-      if (totalOut > SOFT_CAP) {
-        hitSoftCap();
-        return;
-      }
       outTail.push(b);
-      if (interleaveBytes < INTERLEAVE_CAP) {
-        const take = b.subarray(0, Math.min(b.length, INTERLEAVE_CAP - interleaveBytes));
-        streamChunks.push({ stream: "out", data: Buffer.from(take) });
-        interleaveBytes += take.length;
-      }
+      interleaved.push("out", b);
     });
     child.stderr?.on("data", (b: Buffer) => {
-      totalOut += b.length;
-      if (totalOut > SOFT_CAP) {
-        hitSoftCap();
-        return;
-      }
       errTail.push(b);
-      if (interleaveBytes < INTERLEAVE_CAP) {
-        const take = b.subarray(0, Math.min(b.length, INTERLEAVE_CAP - interleaveBytes));
-        streamChunks.push({ stream: "err", data: Buffer.from(take) });
-        interleaveBytes += take.length;
-      }
+      interleaved.push("err", b);
     });
     child.on("error", (err) => {
       if (settled) return;
@@ -562,7 +615,7 @@ function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       resolve({
         stdout: outTail.toBuffer().toString("utf-8"),
         stderr: err.message,
-        interleaved: joinInterleaved(streamChunks),
+        interleaved: interleaved.text(),
         code: 1,
         signal: null,
         reason: termCause ?? "ok",

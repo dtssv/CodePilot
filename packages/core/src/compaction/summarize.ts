@@ -6,20 +6,40 @@ import {
   type PlanStep,
 } from "../types.js";
 import type { ChatProvider } from "../providers/types.js";
-import { estimateTokens as defaultTokenEstimator } from "./tokens.js";
+import { estimateTokens as defaultTokenEstimator, estimateMessagesTokens } from "./tokens.js";
 import {
   shouldCompact,
   estimateEventTokens,
   FORCED_SHRINK_RATIO,
 } from "./geometry.js";
-import { foldToolResults, findCutoff, type CompactionResult } from "./fold.js";
+import {
+  foldToolResults,
+  findCutoff,
+  defaultKeepRecentTokens,
+  MIN_KEEP_RECENT_MESSAGES,
+  type CompactionResult,
+} from "./fold.js";
 import { applyToolResultPruneOverlays } from "./prune.js";
 import { truncateToolCallInput } from "./toolInput.js";
 import type { CompactionOptions } from "./geometry.js";
+import { extractFileLedger, formatFileLedger, mergeFileLedgers, type FileLedger } from "./fileLedger.js";
 
 /** Error tool_results keep a short diagnostic head for Errors;
  * successful bodies are omitted. */
 const SUMMARY_ERROR_RESULT_CHARS = 400;
+const SUMMARY_RESULT_CHARS = 800;
+const SUMMARY_DEGRADED_RESULT_CHARS = 160;
+const SUMMARY_USER_CLIP_CHARS = 2_000;
+
+/** Fidelity levels for the transcript sent to the summariser. Higher levels
+ * omit more detail so the request can fit a bounded input budget. */
+export type SummarySerializationLevel = 0 | 1 | 2 | 3 | 4;
+
+function clipMiddle(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const side = Math.max(1, Math.floor(maxChars / 2));
+  return `${text.slice(0, side)}\n[... ${text.length - maxChars} chars omitted ...]\n${text.slice(-side)}`;
+}
 
 type ToolCallMeta = { name: string; target?: string };
 
@@ -54,17 +74,22 @@ function collectToolCallMeta(events: Event[]): Map<string, ToolCallMeta> {
 export function serializeForSummary(
   e: Event,
   callMeta: Map<string, ToolCallMeta> = new Map(),
+  level: SummarySerializationLevel = 0,
 ): string {
   switch (e.type) {
     case "message": {
+      if (level >= 4) return "";
+      if (level >= 3 && e.role !== "user") return "";
       const text = e.content
-        .map((b) =>
-          b.type === "text"
-            ? b.text
-            : b.type === "tool_use"
-              ? `[call ${b.name} ${JSON.stringify(truncateToolCallInput(b.input))}]`
-              : "",
-        )
+        .map((b) => {
+          if (b.type === "text") {
+            return level >= 3 ? clipMiddle(b.text, SUMMARY_USER_CLIP_CHARS) : b.text;
+          }
+          if (b.type === "tool_use" && level < 3) {
+            return `[call ${b.name} ${JSON.stringify(truncateToolCallInput(b.input))}]`;
+          }
+          return "";
+        })
         .filter((s) => s !== "")
         .join("\n");
       return text ? `${e.role.toUpperCase()}: ${text}` : "";
@@ -74,34 +99,113 @@ export function serializeForSummary(
       const target = meta?.target;
       const targetBit = target ? ` target=${JSON.stringify(target)}` : "";
       const refBit = e.artifactRef ? ` artifact=${e.artifactRef}` : "";
+      if (level >= 2) {
+        return `RESULT ${e.name}${targetBit}${refBit} (omitted)`;
+      }
+      const errorCap = level >= 1 ? SUMMARY_DEGRADED_RESULT_CHARS : SUMMARY_ERROR_RESULT_CHARS;
       if (e.isError) {
         const head =
-          e.content.length > SUMMARY_ERROR_RESULT_CHARS
-            ? `${e.content.slice(0, SUMMARY_ERROR_RESULT_CHARS)}…`
+          e.content.length > errorCap
+            ? `${e.content.slice(0, errorCap)}…`
             : e.content;
         return `RESULT ${e.name} (error)${targetBit}${refBit}: ${head.replace(/\s+/g, " ").trim()}`;
       }
-      // Success: omit body entirely — next agent re-reads paths as needed.
-      return `RESULT ${e.name}${targetBit}${refBit} (${e.content.length} chars) [body omitted — re-read if needed]`;
+      // Success: include a bounded head of the body — the summariser cannot
+      // tell verified facts from guesses when every result reads "omitted",
+      // and a handoff built on guesses re-does work. Whitespace-collapsed,
+      // capped; the full body stays on disk for re-reads.
+      if (e.content === "") {
+        return `RESULT ${e.name}${targetBit}${refBit} (empty)`;
+      }
+      const resultCap = level >= 1 ? SUMMARY_DEGRADED_RESULT_CHARS : SUMMARY_RESULT_CHARS;
+      const body =
+        e.content.length > resultCap
+          ? `${e.content.slice(0, resultCap)}…`
+          : e.content;
+      return `RESULT ${e.name}${targetBit}${refBit} (${e.content.length} chars): ${body.replace(/\s+/g, " ").trim()}`;
     }
-    case "plan":
-      return `PLAN: ${e.steps.map((s) => `[${s.status}] ${s.id} ${s.title}`).join("; ")}`;
+    case "plan": {
+      if (level >= 4) return "";
+      const text = `PLAN: ${e.steps.map((s) => `[${s.status}] ${s.id} ${s.title}`).join("; ")}`;
+      return level >= 3 ? clipMiddle(text, SUMMARY_USER_CLIP_CHARS) : text;
+    }
     case "compaction":
-      return `EARLIER SUMMARY:\n${e.summary}`;
+      if (level >= 4) return "";
+      return level >= 3
+        ? `EARLIER SUMMARY:\n${clipMiddle(e.summary, SUMMARY_USER_CLIP_CHARS)}`
+        : `EARLIER SUMMARY:\n${e.summary}`;
     case "error":
-      return `ERROR: ${e.message}`;
+      if (level >= 4) return "";
+      return level >= 3 ? `ERROR: ${clipMiddle(e.message, SUMMARY_USER_CLIP_CHARS)}` : `ERROR: ${e.message}`;
     default:
       return "";
   }
 }
 
 /** Full transcript text fed to the summariser model. */
-export function serializeEventsForSummary(events: Event[]): string {
+export function serializeEventsForSummary(
+  events: Event[],
+  level: SummarySerializationLevel = 0,
+): string {
   const callMeta = collectToolCallMeta(events);
   return events
-    .map((e) => serializeForSummary(e, callMeta))
+    .map((e) => serializeForSummary(e, callMeta, level))
     .filter((s) => s !== "")
     .join("\n---\n");
+}
+
+/** Choose the highest-fidelity serialisation whose estimated cost fits the
+ * summariser input budget. Throws when even user messages cannot fit; the
+ * caller then uses the deterministic local compaction path instead of paying
+ * for a request that is already known to be oversized. */
+export function serializeEventsForSummaryWithinBudget(
+  events: Event[],
+  budgetTokens: number,
+  estimateTokens: (text: string) => number = defaultTokenEstimator,
+): string {
+  for (const level of [0, 1, 2, 3] as SummarySerializationLevel[]) {
+    const text = serializeEventsForSummary(events, level);
+    if (estimateTokens(text) <= budgetTokens) return text;
+  }
+
+  const renderSuffix = (start: number): string => {
+    const marker = `[... ${start} oldest events omitted ...]`;
+    const body = serializeEventsForSummary(events.slice(start), 3);
+    return body ? `${marker}\n---\n${body}` : marker;
+  };
+  if (estimateTokens(renderSuffix(events.length)) > budgetTokens) {
+    throw new Error("summariser input exceeds its token budget");
+  }
+  let lo = 1;
+  let hi = events.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (estimateTokens(renderSuffix(mid)) <= budgetTokens) hi = mid;
+    else lo = mid + 1;
+  }
+  return renderSuffix(lo);
+}
+
+const SUMMARY_REQUIRED_HEADINGS = [
+  "## Goals",
+  "## Concepts",
+  "## Key files",
+  "## Errors",
+  "## Done",
+  "## Pending",
+  "## Current",
+  "## Up next",
+  "## Critical",
+];
+
+/** Structural acceptance bar for a checkpoint: non-empty and at least most of
+ * the fixed handoff sections are present. Invalid output is treated as a
+ * summarisation failure rather than persisted as if it were a handoff. */
+export function hasSummaryStructure(text: string): boolean {
+  if (!text.trim()) return false;
+  const lines = new Set(text.split("\n").map((line) => line.trim()));
+  const present = SUMMARY_REQUIRED_HEADINGS.filter((heading) => lines.has(heading)).length;
+  return present >= Math.ceil(SUMMARY_REQUIRED_HEADINGS.length * 0.7);
 }
 /**
  * Handoff checkpoint prompt. Fixed section order (goals → concepts → files →
@@ -114,6 +218,7 @@ Output ONLY the Markdown below. No preamble, no closing line, no tool calls, no 
 
 ## Goals
 - Every distinct user request, correction, and hard constraint for this work, in order. Quote exact wording when it matters.
+- Preserve all non-superseded user messages and explicit constraints (e.g. "do not touch X", "must use Y") so early directives survive long sessions.
 - Do not drop an earlier goal because a later message refined it — keep both if both still apply.
 - If the user said what "done" looks like, one short line for that.
 
@@ -272,12 +377,21 @@ export function trimEventsToBudget(
   budget: number,
   opts: {
     keepRecentMessages?: number;
+    /** Token tail kept verbatim (primary criterion, `keepRecentMessages` is
+     * then a floor). Capped at half the budget and halved on every escalation
+     * step, so it can never stop the trim from fitting. Unset → legacy
+     * count-only ladder. */
+    keepRecentTokens?: number;
     estimateTokens?: (text: string) => number;
   } = {},
 ): { events: Event[]; trimmed: boolean; foldedCount: number } {
   const est = opts.estimateTokens ?? defaultTokenEstimator;
   const initialKeep = opts.keepRecentMessages ?? 8;
   if (budget <= 0) return { events: events.slice(), trimmed: false, foldedCount: 0 };
+  const baseKeepTokens =
+    opts.keepRecentTokens !== undefined && opts.keepRecentTokens > 0
+      ? Math.min(opts.keepRecentTokens, Math.floor(budget / 2))
+      : undefined;
 
   let foldedCount = 0;
   let trimmed = false;
@@ -286,11 +400,19 @@ export function trimEventsToBudget(
 
   // Never shrink the keep window below 2 (≈ last user + reply): dropping the
   // active user request is the #1 cause of post-compact task derailment.
-  for (const keep of uniqueDescending([initialKeep, 6, 4, 2]).filter((k) => k >= 2)) {
+  const ladder = uniqueDescending([initialKeep, 6, 4, 2]).filter((k) => k >= 2);
+  for (let step = 0; step < ladder.length; step++) {
+    const keep = ladder[step]!;
     if (!over()) break;
+    const cutOpts = {
+      keepRecentTokens:
+        baseKeepTokens === undefined ? undefined : Math.floor(baseKeepTokens / 2 ** step),
+      estimateTokens: est,
+    };
     const folded = foldToolResults(working, {
       keepRecentMessages: keep,
       minChars: keep <= 4 ? 80 : 160,
+      ...cutOpts,
     });
     working = folded.events;
     foldedCount += folded.foldedCount;
@@ -298,7 +420,12 @@ export function trimEventsToBudget(
 
     let guard = 0;
     while (over() && guard++ < 32) {
-      const rawCutoff = findCutoff(working, keep);
+      let rawCutoff = findCutoff(working, keep, cutOpts);
+      // Token mode returns 0 when the estimator says everything fits — but
+      // `over()` just measured the opposite, so fall back to the count cutoff.
+      if (rawCutoff <= 0 && cutOpts.keepRecentTokens !== undefined) {
+        rawCutoff = findCutoff(working, keep);
+      }
       const lastUser = findLastUserMessageIndex(working);
       // Do not cut into the last user turn (or anything after it).
       const cutoff =
@@ -334,10 +461,11 @@ export function trimEventsToBudget(
         (e): e is Extract<Event, { type: "message" }> =>
           e.type === "message" && e.pinned === true,
       );
+      const ledgerEv = ledgerFromDropped(drop);
       working =
         plan && !recentHasPlan
-          ? [stub, ...carriedPins, { type: "plan", steps: plan }, ...recentClean]
-          : [stub, ...carriedPins, ...recentClean];
+          ? [stub, ...(ledgerEv ? [ledgerEv] : []), ...carriedPins, { type: "plan", steps: plan }, ...recentClean]
+          : [stub, ...(ledgerEv ? [ledgerEv] : []), ...carriedPins, ...recentClean];
       trimmed = true;
     }
 
@@ -411,15 +539,30 @@ function buildTrimStub(
  * Deterministic handoff when turns are dropped without an LLM summariser.
  * Same section shape as SUMMARY_SYSTEM_PROMPT so resume UX stays consistent.
  */
+
+/** Merge tool-call extraction with any prior `file_ledger` events in `drop`. */
+function ledgerFromDropped(drop: Event[]): Extract<Event, { type: "file_ledger" }> | null {
+  let merged: FileLedger = { read: [], modified: [] };
+  for (const e of drop) {
+    if (e.type === "file_ledger") {
+      merged = mergeFileLedgers(merged, { read: e.read, modified: e.modified });
+    }
+  }
+  const fromTools = extractFileLedger(drop.filter((e) => e.type !== "compaction" && e.type !== "file_ledger"));
+  merged = mergeFileLedgers(merged, fromTools);
+  if (merged.read.length === 0 && merged.modified.length === 0) return null;
+  return { type: "file_ledger", read: merged.read, modified: merged.modified };
+}
+
 export function buildLocalHandoffSummary(
   dropped: Event[],
   maxChars: number = HANDOFF_MAX_CHARS,
 ): string {
   const userAsks: string[] = [];
-  const files = new Set<string>();
   const errors: string[] = [];
   const decisions: string[] = [];
   const askCap = Math.min(500, Math.max(120, Math.floor(maxChars / 6)));
+  const ledger = extractFileLedger(dropped);
 
   for (const e of dropped) {
     if (e.type === "message" && e.role === "user") {
@@ -448,8 +591,6 @@ export function buildLocalHandoffSummary(
     }
     if (e.type === "tool_call") {
       const inp = e.input as Record<string, unknown> | undefined;
-      const path = inp?.path;
-      if (typeof path === "string" && path.length > 0) files.add(path);
       const command = inp?.command;
       if (typeof command === "string" && /(?:npm|pnpm|yarn|pytest|cargo|go test|make)\b/i.test(command)) {
         decisions.push(`ran: ${command.length > 160 ? `${command.slice(0, 160)}…` : command}`);
@@ -462,10 +603,15 @@ export function buildLocalHandoffSummary(
   }
 
   const plan = extractPlan(dropped);
-  // Keep several user asks — original goal + later corrections both matter.
+  // Preserve the initial user goal plus the most recent asks so early
+  // constraints do not roll off in long sessions.
+  const keptAsks =
+    userAsks.length <= 5
+      ? userAsks
+      : [userAsks[0]!, ...userAsks.slice(-4)];
   const objective =
-    userAsks.length > 0
-      ? userAsks.slice(-4).map((u) => `- ${u}`).join("\n")
+    keptAsks.length > 0
+      ? keptAsks.map((u) => `- ${u}`).join("\n")
       : "- (none)";
   const details: string[] = [];
   for (const d of decisions.slice(-8)) details.push(`- ${d}`);
@@ -498,8 +644,11 @@ export function buildLocalHandoffSummary(
     "- (none)",
     "",
     "## Key files",
-    ...(files.size > 0
-      ? [...files].slice(-15).map((p) => `- \`${p}\` — touched in dropped turns`)
+    ...(ledger.modified.length > 0 || ledger.read.length > 0
+      ? [
+          ...ledger.modified.slice(-15).map((p) => `- \`${p}\` — modified`),
+          ...ledger.read.slice(-15).map((p) => `- \`${p}\` — read`),
+        ]
       : ["- (none)"]),
     "",
     "## Errors",
@@ -523,7 +672,12 @@ export function buildLocalHandoffSummary(
     "## Critical",
     ...(details[0] === "- (none)" ? ["- (none)"] : details),
   ];
-  return capText(sections.join("\n"), maxChars);
+  const body = sections.join("\n");
+  const tags = formatFileLedger({
+    read: ledger.read.slice(-40),
+    modified: ledger.modified.slice(-80),
+  });
+  return capText(tags ? `${tags}\n\n${body}` : body, maxChars);
 }
 
 /**
@@ -705,15 +859,29 @@ export async function compact(
   }
 
   const est = opts.estimateTokens ?? defaultTokenEstimator;
-  const keep = opts.keepRecentMessages ?? 8;
+  // Token tail is the primary retention criterion — it tracks the real cost
+  // of the context window rather than message count; `keepRecentMessages` is
+  // only its floor. A caller that passes ONLY `keepRecentMessages` keeps the
+  // legacy count-only behaviour.
+  const tokenMode =
+    opts.keepRecentTokens !== undefined || opts.keepRecentMessages === undefined;
+  const keep = opts.keepRecentMessages ?? MIN_KEEP_RECENT_MESSAGES;
   // Forced runs (API already over window) must aim well below the trigger;
   // otherwise the under-counting estimator thinks we're "fine" and drops nothing.
   const target = opts.force
     ? Math.min(opts.contextWindow, Math.max(8_000, Math.floor(opts.contextWindow * FORCED_SHRINK_RATIO)))
     : opts.contextWindow;
+  // Never let the verbatim tail claim more than half of what we aim to keep.
+  const keepTokens = tokenMode
+    ? Math.min(
+        opts.keepRecentTokens ?? defaultKeepRecentTokens(opts.contextWindow),
+        Math.floor(target / 2),
+      )
+    : undefined;
+  const cutOpts = { keepRecentTokens: keepTokens, estimateTokens: est };
 
  // Pass 1: local folding of old tool results.
-  const folded = foldToolResults(events, { keepRecentMessages: keep });
+  const folded = foldToolResults(events, { keepRecentMessages: keep, ...cutOpts });
   let working = folded.events;
   let droppedRange: { from: number; to: number } | undefined;
   let summary = "";
@@ -723,12 +891,27 @@ export async function compact(
     opts.summariser &&
     (opts.force || estimateEventTokens(working, est) >= target)
   ) {
-    const cutoff = findCutoff(working, keep);
+    let cutoff = findCutoff(working, keep, cutOpts);
+    // Token mode returns 0 when the local estimate says the whole transcript
+    // fits. `force` exists precisely because the provider disagrees with that
+    // estimate (and the caller is already over target), so fall back to the
+    // message-count cutoff and still summarize.
+    if (cutoff <= 0 && cutOpts.keepRecentTokens !== undefined) {
+      cutoff = findCutoff(working, keep);
+    }
     if (cutoff > 0) {
       const drop = working.slice(0, cutoff);
       const recent = working.slice(cutoff);
       try {
-        summary = await callSummariser(opts.summariser, drop, opts.summaryModel, opts.extraInstructions);
+        summary = await callSummariser(
+          opts.summariser,
+          drop,
+          opts.summaryModel,
+          opts.extraInstructions,
+          opts.cacheFriendlyPrefix,
+          Math.max(4_000, Math.floor(target / 2)),
+          est,
+        );
       } catch {
         summary = "";
       }
@@ -740,9 +923,12 @@ export async function compact(
         const compactionEvent: Event = { type: "compaction", kind: "summary", summary };
         const plan = extractPlan(drop);
         const keepPlan = plan && !recent.some((e) => e.type === "plan");
-        const replacement = keepPlan
-          ? [compactionEvent, { type: "plan", steps: plan } as Event]
-          : [compactionEvent];
+        const ledgerEv = ledgerFromDropped(drop);
+        const replacement: Event[] = [
+          compactionEvent,
+          ...(ledgerEv ? [ledgerEv] : []),
+          ...(keepPlan && plan ? [{ type: "plan", steps: plan } as Event] : []),
+        ];
         const droppedTokens = estimateEventTokens(drop, est);
         const replacementTokens = estimateEventTokens(replacement, est);
         if (replacementTokens < droppedTokens) {
@@ -763,6 +949,7 @@ export async function compact(
   if (opts.force || estimateEventTokens(working, est) >= target) {
     const hard = trimEventsToBudget(working, Math.max(1, target - 1), {
       keepRecentMessages: keep,
+      keepRecentTokens: keepTokens,
       estimateTokens: est,
     });
     working = hard.events;
@@ -785,12 +972,54 @@ async function callSummariser(
   events: Event[],
   model: string | undefined,
   extraInstructions?: string,
+  cacheFriendlyPrefix?: CompactionOptions["cacheFriendlyPrefix"],
+  budgetTokens = 32_000,
+  estimateTokens: (text: string) => number = defaultTokenEstimator,
 ): Promise<string> {
-  const userContent = serializeEventsForSummary(events);
-  const collected: string[] = [];
   const systemPrompt = composeSummaryPrompt(extraInstructions);
+  const targetModel = model ?? provider.smallModel;
+  const promptTokens = estimateTokens(systemPrompt);
+  const transcriptBudget = Math.max(1, budgetTokens - promptTokens - 500);
+  if (
+    cacheFriendlyPrefix &&
+    cacheFriendlyPrefix.messages.length > 0 &&
+    estimateMessagesTokens(cacheFriendlyPrefix.messages) +
+      promptTokens +
+      estimateTokens(JSON.stringify(cacheFriendlyPrefix.tools ?? [])) <=
+      budgetTokens
+  ) {
+    try {
+      const collected: string[] = [];
+      const stream = provider.stream({
+        model: targetModel,
+        messages: [
+          ...cacheFriendlyPrefix.messages,
+          {
+            role: "user",
+            content: [{ type: "text", text: `${systemPrompt}\n\nSummarize the conversation above following the required sections.` }],
+          },
+        ],
+        systemPrompt: cacheFriendlyPrefix.systemPrompt,
+        systemPromptBlocks: cacheFriendlyPrefix.systemPromptBlocks,
+        tools: cacheFriendlyPrefix.tools,
+        toolChoice: "none",
+        promptCacheKey: cacheFriendlyPrefix.promptCacheKey,
+      });
+      for await (const ev of stream) {
+        if (ev.kind === "text_delta") collected.push(ev.text);
+        if (ev.kind === "error") throw new Error(ev.message);
+      }
+      const text = collected.join("").trim();
+      if (hasSummaryStructure(text)) return text;
+      throw new Error("summary did not follow the required handoff structure");
+    } catch {
+      // Fall back to compact serialized transcript on overflow or error.
+    }
+  }
+  const userContent = serializeEventsForSummaryWithinBudget(events, transcriptBudget, estimateTokens);
+  const collected: string[] = [];
   const stream = provider.stream({
-    model: model ?? provider.smallModel,
+    model: targetModel,
     messages: [{ role: "user", content: [{ type: "text", text: userContent }] }],
     systemPrompt,
   });
@@ -798,7 +1027,11 @@ async function callSummariser(
     if (ev.kind === "text_delta") collected.push(ev.text);
     if (ev.kind === "error") throw new Error(ev.message);
   }
-  return collected.join("").trim() || "(no summary produced)";
+  const text = collected.join("").trim();
+  if (!hasSummaryStructure(text)) {
+    throw new Error("summary did not follow the required handoff structure");
+  }
+  return text;
 }
 
 /** Compose the summariser system prompt: the base checkpoint spec plus an

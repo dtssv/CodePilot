@@ -84,20 +84,27 @@ export async function setPanelPosition(
   return position;
 }
 
-export async function focusChatView(position = readPanelPosition()): Promise<void> {
-  const viewId = chatViewIdFor(position);
-  // Reveal the container first (helps when switching from a hidden `when` branch).
+function containerIdFor(position: PanelPosition): string {
   // Container ids must be [a-z0-9_-] only — dots break secondarySidebar/panel registration.
-  const container =
-    position === "right"
-      ? "workbench.view.extension.codepilot-right"
-      : position === "top" || position === "bottom"
-        ? "workbench.view.extension.codepilot-panel"
-        : "workbench.view.extension.codepilot";
-  await vscode.commands.executeCommand(container).then(
+  if (position === "right") return "workbench.view.extension.codepilot-right";
+  if (position === "top" || position === "bottom") return "workbench.view.extension.codepilot-panel";
+  return "workbench.view.extension.codepilot";
+}
+
+/** Show the container that holds the chat, without moving keyboard focus.
+ * Used at activation so the window opens on the chat rather than on the dock
+ * anchor the primary sidebar keeps once the chat lives elsewhere. */
+export async function revealChatContainer(position = readPanelPosition()): Promise<void> {
+  await vscode.commands.executeCommand(containerIdFor(position)).then(
     () => undefined,
     () => undefined,
   );
+}
+
+export async function focusChatView(position = readPanelPosition()): Promise<void> {
+  const viewId = chatViewIdFor(position);
+  // Reveal the container first (helps when switching from a hidden `when` branch).
+  await revealChatContainer(position);
   await vscode.commands.executeCommand(`${viewId}.focus`).then(
     () => undefined,
     () => undefined,

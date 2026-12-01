@@ -9,7 +9,10 @@
 // Static sections come from fixed blocks + profiles (see blocks.ts / profiles.ts).
 // Sub-agents use a dedicated specialist path — see subagentPrompt.ts.
 
-import { assembleSections } from "./assemble.js";
+import {
+  assembleSectionsDetailed,
+  type SectionTokenReport,
+} from "./assemble.js";
 import { materializeBlocks } from "./blocks.js";
 import { buildHarnessSuffix, buildVolatileHarness, renderPlanBlock } from "./harness.js";
 import { blocksForContext } from "./profiles.js";
@@ -17,9 +20,12 @@ import { buildSubagentSystemPrompt } from "./subagentPrompt.js";
 import type { OutputStyle, SystemPromptContext, SystemPromptResult } from "./types.js";
 import type { AgentMode } from "../types.js";
 
-/** Doc-only budget target for the static harness prefix. */
-const STATIC_PREFIX_TARGET_TOKENS = 3500;
-void STATIC_PREFIX_TARGET_TOKENS;
+/**
+ * Soft budget for the assembled static system prefix (excludes stableContext).
+ * Soft warn above this; hard warn above 2×. Tests assert over-budget via
+ * {@link assertStaticPrefixBudget}.
+ */
+export const STATIC_PREFIX_TARGET_TOKENS = 3500;
 
 export { renderPlanBlock };
 
@@ -31,13 +37,14 @@ export async function buildSystemPrompt(
     return buildSubagentSystemPrompt(ctx);
   }
 
-  const staticPrefix = buildStaticPrefix(ctx);
+  const assembled = buildStaticPrefixDetailed(ctx);
+  warnStaticPrefixBudget(assembled.sections, assembled.totalTokens);
   const { stable, volatile } = await buildHarnessSuffix(ctx, {
     mode: "parent",
     modeGuidance: modeGuidance(ctx.mode ?? "agent", ctx.toolNames),
     outputStyleGuidance: outputStyleGuidance(ctx.outputStyle ?? "concise"),
   });
-  return assembleResult(staticPrefix, stable, volatile);
+  return assembleResult(assembled.text, stable, volatile, assembled.sections);
 }
 
 /**
@@ -62,6 +69,7 @@ function assembleResult(
   staticPrefix: string,
   stable: string,
   volatile: string,
+  sections?: SectionTokenReport[],
 ): SystemPromptResult {
   const full =
     staticPrefix +
@@ -75,13 +83,44 @@ function assembleResult(
     volatileSuffix: volatile,
     dynamicSuffix: stable,
     full,
+    sections: sections?.map((s) => ({ name: s.name, text: s.text, tokens: s.tokens })),
   };
 }
 
-function buildStaticPrefix(ctx: SystemPromptContext): string {
+function buildStaticPrefixDetailed(ctx: SystemPromptContext) {
   const have = new Set(ctx.toolNames);
   const parts = materializeBlocks(blocksForContext(ctx), ctx);
-  return assembleSections(parts, have);
+  return assembleSectionsDetailed(parts, have);
+}
+
+/** Soft/hard warn when the static prefix exceeds {@link STATIC_PREFIX_TARGET_TOKENS}. */
+export function warnStaticPrefixBudget(
+  sections: SectionTokenReport[],
+  totalTokens: number,
+): void {
+  if (totalTokens <= STATIC_PREFIX_TARGET_TOKENS) return;
+  const top = [...sections]
+    .sort((a, b) => b.tokens - a.tokens)
+    .slice(0, 5)
+    .map((s) => `${s.name}=${s.tokens}`)
+    .join(", ");
+  const level = totalTokens > STATIC_PREFIX_TARGET_TOKENS * 2 ? "hard" : "soft";
+  console.warn(
+    `[systemPrompt] static prefix ${level} budget: ${totalTokens} tokens ` +
+      `(target ${STATIC_PREFIX_TARGET_TOKENS}). top: ${top}`,
+  );
+}
+
+/**
+ * Test helper: throw when the assembled static prefix exceeds the soft budget.
+ * Production uses {@link warnStaticPrefixBudget} (warn-only).
+ */
+export function assertStaticPrefixBudget(totalTokens: number): void {
+  if (totalTokens > STATIC_PREFIX_TARGET_TOKENS) {
+    throw new Error(
+      `static prefix over budget: ${totalTokens} > ${STATIC_PREFIX_TARGET_TOKENS}`,
+    );
+  }
 }
 
 function modeGuidance(mode: AgentMode, _toolNames: string[]): string {

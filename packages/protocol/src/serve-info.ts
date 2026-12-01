@@ -24,19 +24,25 @@ export interface ServeInfo {
   version?: string;
 }
 
+/** Resolve the base CodePilot data directory, honoring CODEPILOT_HOME when set. */
+function codepilotHome(): string {
+  const override = process.env.CODEPILOT_HOME?.trim();
+  return override || join(homedir(), ".codepilot");
+}
+
 function serveInfoPath(): string {
-  return join(homedir(), ".codepilot", "serve.json");
+  return join(codepilotHome(), "serve.json");
 }
 
 /** Alias path from the shared-daemon plan (`server.json`). */
 function serverJsonPath(): string {
-  return join(homedir(), ".codepilot", "server.json");
+  return join(codepilotHome(), "server.json");
 }
 
 /** Write the discovery file. Best-effort; never throws. */
 export async function writeServeInfo(info: ServeInfo): Promise<void> {
   try {
-    const dir = join(homedir(), ".codepilot");
+    const dir = codepilotHome();
     await mkdir(dir, { recursive: true });
     const body = JSON.stringify(info, null, 2);
     await writeFile(serveInfoPath(), body, "utf-8");
@@ -112,7 +118,7 @@ export async function readLiveServeInfo(): Promise<ServeInfo | null> {
 /** Default path of the installed unified CLI binary. */
 export function installedDaemonBinaryPath(): string {
   const name = process.platform === "win32" ? "codepilot.exe" : "codepilot";
-  return join(homedir(), ".codepilot", "bin", name);
+  return join(codepilotHome(), "bin", name);
 }
 
 /**

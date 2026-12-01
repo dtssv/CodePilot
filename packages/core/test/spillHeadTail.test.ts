@@ -51,6 +51,18 @@ describe("spillHeadTail", () => {
     expect(r.content.length).toBeLessThan(body.length);
   });
 
+  it("snaps head/tail to line boundaries instead of cutting mid-line", async () => {
+    const { ctx } = captureCtx();
+    const line = "abcdefghij\n"; // 11 chars
+    const body = line.repeat(Math.ceil((ARTIFACT_THRESHOLD + 50) / line.length));
+    const r = await spillHeadTail(ctx, body, "hint", { head: 25, tail: 25 });
+    expect(r.artifactRef).toBeTruthy();
+    const [before] = r.content.split("[... ");
+    expect(before!.endsWith("\n")).toBe(true);
+    const after = r.content.slice(r.content.lastIndexOf("...]\n\n") + 6);
+    expect(after.startsWith("abcdefghij\n") || after.length === 0).toBe(true);
+  });
+
   it("default head+tail just over threshold is shorter than the original", async () => {
     const { ctx } = captureCtx();
     // Regression: when threshold == head+tail, a tiny overflow produced a

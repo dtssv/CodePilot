@@ -25,6 +25,7 @@ import {
   DOCK_VIEW,
   isPanelPosition,
   readPanelPosition,
+  revealChatContainer,
   setPanelPosition,
   focusChatView,
 } from "./panelPosition.js";
@@ -138,6 +139,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void context.workspaceState.update(ACTIVE_CWD_KEY, next);
     },
     onOpenWideSettings: () => settingsView?.show(),
+    onOpenDiff: (toolCallId) => showDiffForToolCall(toolCallId),
     onUiPrefs: handleUiPrefs,
     log: (line) => OUTPUT.appendLine(line),
     onEngineError: (message) => {
@@ -290,6 +292,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.languages.registerInlineCompletionItemProvider({ pattern: "**" }, completion),
     { dispose: () => completion.dispose() },
   );
+
+  // Open the window on the chat where the config says it lives. The primary
+  // container keeps the `codepilot.dock` anchor once the chat is docked
+  // elsewhere, and VS Code restores the activity bar selection, so without this
+  // a fresh window can greet the "docked elsewhere" placeholder instead.
+  const docked = readPanelPosition();
+  if (docked !== "left") void revealChatContainer(docked);
 
   // Plugin channel only — engine updates live in Settings → Updates / `codepilot update`.
   void notifyExtensionUpdateIfAvailable(context);
@@ -476,10 +485,11 @@ function onEngineEvent(ev: Event, statusBar: StatusBar): void {
   } else if (ev.type === "mode") {
     statusBar.setMode(ev.mode);
   } else if (ev.type === "tool_call" && (ev.name === "edit_file" || ev.name === "write_file")) {
+    // Snapshot before content so a later click on the tool step can open
+    // vscode.diff. Do NOT auto-open here — multi-file edits would spam tabs.
     void snapshotBeforeEdit(ev.input, ev.id);
   } else if (ev.type === "tool_result" && (ev.name === "edit_file" || ev.name === "write_file")) {
-    if (!ev.isError) void showDiffForResult(ev.toolCallId);
-    else editSnapshots.delete(ev.toolCallId);
+    if (ev.isError) editSnapshots.delete(ev.toolCallId);
   }
 }
 
@@ -504,13 +514,17 @@ async function snapshotBeforeEdit(input: unknown, toolCallId: string): Promise<v
   }
 }
 
-async function showDiffForResult(toolCallId: string): Promise<void> {
+/** Open a before↔after diff for a prior edit/write tool call (user-initiated). */
+export async function showDiffForToolCall(toolCallId: string): Promise<void> {
+  if (!showDiffEnabled()) return;
   const snap = editSnapshots.get(toolCallId);
   if (!snap) return;
-  editSnapshots.delete(toolCallId);
   const uri = pathToUri(snap.path);
   try {
-    const before = await vscode.workspace.openTextDocument({ content: snap.before, language: detectLanguage(snap.path) });
+    const before = await vscode.workspace.openTextDocument({
+      content: snap.before,
+      language: detectLanguage(snap.path),
+    });
     await vscode.commands.executeCommand(
       "vscode.diff",
       before.uri,

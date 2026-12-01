@@ -40,9 +40,20 @@ const STEER_SKIPPED_RESULT: ToolExecResult = {
   isError: true,
 };
 
+/** Default cap on parallel-safe tool calls running concurrently in one turn. */
+export const DEFAULT_MAX_TOOL_CONCURRENCY = 10;
+
+export function normalizeToolConcurrency(maxConcurrency: number | undefined): number {
+  if (typeof maxConcurrency === "number" && Number.isFinite(maxConcurrency) && maxConcurrency >= 1) {
+    return Math.floor(maxConcurrency);
+  }
+  return DEFAULT_MAX_TOOL_CONCURRENCY;
+}
+
 /**
  * Execute a turn's tool calls with a read/write barrier, returning results in
- * original call order. Reads parallelize, writes serialize.
+ * original call order. Reads parallelize (up to `maxConcurrency`, default 10),
+ * writes serialize.
  *
  * `shouldPause`: checked between batches after the first; when true the rest are
  * marked interrupted, so a mid-tools steer lands at the next turn boundary
@@ -52,9 +63,10 @@ export async function runToolsWithBarrier<T>(
   calls: readonly T[],
   isParallelSafe: (call: T) => boolean,
   run: (call: T) => Promise<ToolExecResult>,
-  opts?: { shouldPause?: () => boolean },
+  opts?: { shouldPause?: () => boolean; maxConcurrency?: number },
 ): Promise<ToolExecResult[]> {
   const results = new Array<ToolExecResult>(calls.length);
+  const limit = normalizeToolConcurrency(opts?.maxConcurrency);
   let i = 0;
   let finishedBatch = false;
   while (i < calls.length) {
@@ -64,11 +76,20 @@ export async function runToolsWithBarrier<T>(
     }
     if (isParallelSafe(calls[i]!)) {
       // Gather the maximal run of adjacent parallel-safe calls and run them
-      // together; a mutating call (or the end) closes the batch.
+      // together with bounded concurrency; a mutating call (or the end) closes
+      // the batch.
       const start = i;
       while (i < calls.length && isParallelSafe(calls[i]!)) i++;
-      const batch = await Promise.all(calls.slice(start, i).map((c) => run(c)));
-      for (let j = 0; j < batch.length; j++) results[start + j] = batch[j]!;
+      const batchCalls = calls.slice(start, i);
+      const workers = Math.min(limit, batchCalls.length);
+      let next = 0;
+      const runWorker = async (): Promise<void> => {
+        while (next < batchCalls.length) {
+          const idx = next++;
+          results[start + idx] = await run(batchCalls[idx]!);
+        }
+      };
+      await Promise.all(Array.from({ length: workers }, () => runWorker()));
     } else {
       // Exclusive: nothing else runs while this mutating call is in flight.
       results[i] = await run(calls[i]!);

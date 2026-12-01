@@ -50,8 +50,16 @@ export interface PluginContextMessage {
   content: Array<
     | { type: "text"; text: string }
     | { type: "tool_use"; id: string; name: string; input: unknown }
-    | { type: "tool_result"; toolCallId: string; content: string; isError?: boolean }
+    | {
+        type: "tool_result";
+        toolCallId: string;
+        content: string;
+        isError?: boolean;
+        /** Tool name — mirrors `ToolResultBlock.name` so the two stay assignable. */
+        name?: string;
+      }
     | { type: "image"; mediaType: string; base64: string }
+    | { type: "reasoning"; text: string; signature?: string }
   >;
 }
 

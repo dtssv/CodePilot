@@ -13,6 +13,8 @@ export type {
   UsageInfo,
   Event,
   InterruptedRunInfo,
+  ExecutionClaim,
+  ClaimPhase,
   TeamMessageEvent,
   MessageDelta,
   TextDelta,
@@ -68,11 +70,20 @@ export {
   parseSse,
   renderContent,
   userMessage,
+  startCopilotDeviceFlow,
+  pollCopilotDeviceFlow,
+  refreshCopilotAccessToken,
+  isCopilotTokenExpiring,
+  resolveGithubClientId,
+  CopilotAuthError,
+  DEFAULT_GITHUB_CLIENT_ID,
 } from "./providers/index.js";
 export type {
   AnthropicProviderOptions,
   OpenAIProviderOptions,
   CopilotProviderOptions,
+  CopilotDeviceCode,
+  CopilotAuthResult,
   GeminiProviderOptions,
   ChatProvider,
   CountTokensOptions,
@@ -89,6 +100,8 @@ export type {
 export {
   ToolRegistry,
   zodToJsonSchema,
+  defaultReplayPolicy,
+  effectiveReplayPolicy,
   bashTool,
   bashOutputTool,
   bashKillTool,
@@ -113,6 +126,8 @@ export {
   filterToolsByModeFromRegistry,
   filterToolNames,
   filterToolsByModel,
+  usesPatchEditing,
+  applyEditToolPolicy,
   chainDiagnostics,
 } from "./tools/index.js";
 export type {
@@ -120,6 +135,7 @@ export type {
   ToolContext,
   ToolResult,
   PermissionLevel,
+  ToolReplayPolicy,
   EditOutcome,
   MemorySink,
   SubagentRunner,
@@ -130,6 +146,17 @@ export type {
 // ---- Permissions ----
 export { PermissionEngine, matchRule, persistRule } from "./permissions/permissions.js";
 export type { PermissionCheckResult } from "./permissions/permissions.js";
+export {
+  PREAPPROVED_HOSTS,
+  isPreapprovedHost,
+  domainRuleFor,
+  resolveNetworkApproval,
+} from "./permissions/networkDomains.js";
+export type { NetworkTarget, NetworkApproval } from "./permissions/networkDomains.js";
+export {
+  networkDefaultsNoticeText,
+  takeNetworkDefaultsNotice,
+} from "./config/networkNotice.js";
 
 // ---- Sandbox ----
 export {
@@ -137,8 +164,11 @@ export {
   wrapCommand,
   buildSeatbeltProfile,
   detectSandboxBackend,
+  detectSandboxEnforcement,
+  landlockLauncherCapabilities,
   landlockLauncherPath,
   slirp4netnsPath,
+  proxyNetworkEnforcement,
   sandboxUnavailableHint,
   buildSandboxUnavailable,
   formatSandboxPromptNote,
@@ -157,7 +187,9 @@ export type {
   ResolvedSandbox,
   WrappedCommand,
   SandboxBackend,
+  SandboxEnforcement,
   SandboxUnavailable,
+  LandlockLauncherCapabilityReport,
   PathCheckResult,
 } from "./sandbox/sandbox.js";
 export { startNetProxy, parseAuthority } from "./workspace/netProxy.js";
@@ -239,7 +271,11 @@ export type { SystemPromptContext, SystemPromptResult } from "./systemPrompt/ind
 // ---- Delivery roots (task deliverable targets; ≠ sandbox writable) ----
 export {
   extractDeliveryRootsFromText,
+  filterSpuriousWritablePaths,
   formatDeliveryRoots,
+  isLikelySpuriousWritablePath,
+  isPlausibleAbsoluteDeliveryPath,
+  isPlausibleRelativeDeliveryToken,
   isUnderDeliveryRoots,
   mergeDeliveryRoots,
   normalizeRoot,
@@ -252,6 +288,7 @@ export {
   shouldCompact,
   foldToolResults,
   DEFAULT_MAX_TOOL_RESULTS_IN_CONTEXT,
+  defaultKeepRecentTokens,
   planToolResultPrune,
   applyToolResultPruneOverlays,
   DEFAULT_PRUNE_TRIGGER_CHARS,
@@ -262,11 +299,18 @@ export {
   TOOL_INPUT_SPILL_CHARS,
   truncateToolCallInput,
   spillToolCallInputForContext,
+  resolveCompactionPolicy,
+  compactionGeometry,
+  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
+  ESTIMATOR_CALIBRATION_RATIO,
 } from "./compaction/compaction.js";
 export type {
   CompactionOptions,
   CompactionResult,
   CompactionDecision,
+  CompactionPolicy,
+  CompactionHardTrigger,
+  SendHardBudget,
   PrunePlan,
   ToolResultFold,
   SpillToolCallInputResult,
@@ -287,11 +331,29 @@ export {
   reasoningEffortFromChoice,
   reasoningEffortToChoice,
 } from "./config/reasoningEffort.js";
+export {
+  REASONING_EFFORTS,
+  REASONING_EFFORT_CHOICES,
+} from "./config/reasoningEffort.js";
 export type {
   ReasoningEffort,
   ReasoningEffortCaps,
   ReasoningEffortChoice,
 } from "./config/reasoningEffort.js";
+export {
+  BUNDLED_MODEL_REASONING,
+  getModelReasoningCatalog,
+  lookupModelReasoning,
+  setModelReasoningCatalog,
+  setModelReasoningOverrides,
+  wireForEntry,
+} from "./config/modelReasoning.js";
+export type {
+  ModelReasoningDoc,
+  ModelReasoningEntry,
+  ModelReasoningOverrides,
+  ReasoningWire,
+} from "./config/modelReasoning.js";
 export { formatUploadNote, materializeUploads } from "./workspace/promptFiles.js";
 
 // ---- Agent runtime (pluggable loop) ----
@@ -382,10 +444,17 @@ export {
 export type { ArtifactGcResult } from "./workspace/artifactGc.js";
 export { openSessionIndex } from "./session/sessionIndex.js";
 export type { SessionIndex, SuspendedSession } from "./session/sessionIndex.js";
+export { getSessionTree } from "./session/sessionTree.js";
+export type { SessionTreeEntry } from "./session/sessionTree.js";
+export type { BranchNode, BranchTree } from "./session/session-tree-path.js";
 export {
   createSession,
   listSessions,
   recoverSuspendedSessions,
+  listSuspendedClaims,
+  countResume,
+  releaseOrphanedChildClaims,
+  interruptedClaimResumeNote,
   resetSessionIndex,
   setSessionPinned,
   setSessionArchived,
@@ -396,6 +465,8 @@ export {
   loadCwdFromDisk,
   persistSessionCwd,
   buildSingleProvider,
+  SESSION_ID_PATTERN,
+  assertValidSessionId,
 } from "./session/session-utils.js";
 export type { RecoveredSession, ReconcileSummary } from "./session/session-utils.js";
 export {
@@ -452,6 +523,9 @@ export {
   TelemetryConfigSchema,
   UsageConfigSchema,
   McpServerConfigSchema,
+  GatewayConfigSchema,
+  GatewayTokenSchema,
+  GATEWAY_PROTOCOLS,
 } from "./config/config.js";
 export type {
   ModelsConfig,
@@ -463,6 +537,9 @@ export type {
   LoggingConfig,
   TelemetryConfig,
   UsageConfig,
+  GatewayConfig,
+  GatewayToken,
+  GatewayProtocol,
   ResolvedCodepilotConfig,
   ConfigLayer,
   LoadConfigResult,
@@ -579,6 +656,8 @@ export type {
 
 export { skillTool, createSkillTool, StaticSkillStore, setDefaultSkillStore } from "./tools/skill.js";
 export type { SkillStore, SkillToolHandle } from "./tools/skill.js";
+export { maybeDownsampleImage, mediaTypeForImageBuffer, probeImageDimensions } from "./tools/imageDownsample.js";
+export type { ImageDimensions } from "./tools/imageDownsample.js";
 export { LspManager, languageIdForPath, parseLocations, DEFAULT_LSP_SERVERS } from "./workspace/lsp.js";
 export type { LspServerConfig, LspLocation, LspPosition } from "./workspace/lsp.js";
 export { makeLspNavigateTool } from "./tools/lsp_navigate.js";
@@ -664,6 +743,8 @@ export type { TokenEstimator, ModelContextWindow, ModelCost } from "./compaction
 // ---- Prompt-cache analysis ----
 export {
   analyzeCacheWaste,
+  analyzeCacheWasteAsync,
+  hashPromptPart,
   DEFAULT_CACHE_TTL_MS,
   CACHE_MISS_NOISE_FLOOR,
 } from "./compaction/cacheStats.js";
@@ -672,6 +753,7 @@ export type {
   CacheMiss,
   CacheMissCause,
   CacheWasteReport,
+  AnalyzeCacheWasteOpts,
 } from "./compaction/cacheStats.js";
 export {
   decideCacheWarm,
@@ -723,10 +805,13 @@ export type {
 // ---- Snapshots (checkpoint rewind) ----
 export {
   createSnapshot,
+  createSnapshotFromContents,
   rewindToSnapshot,
   listSnapshots,
   deleteSnapshot,
+  DEFAULT_MAX_SNAPSHOTS_PER_SESSION,
 } from "./session/snapshots.js";
+export type { SnapshotCreateOpts, SnapshotEntry, SnapshotManifest } from "./session/snapshots.js";
 
 // ---- /init project guidance ----
 export { initProjectGuidance } from "./config/projectInit.js";
@@ -758,14 +843,14 @@ export {
   removeScheduledTask,
   schedulerTick,
   startSchedulerWatcher,
-} from "./agent/scheduler.js";
+} from "./agent/scheduledTasks.js";
 export type {
   ScheduledTask,
   ScheduledTaskKind,
   ScheduledDelivery,
   SchedulerTickContext,
   SchedulerWatcherHandle,
-} from "./agent/scheduler.js";
+} from "./agent/scheduledTasks.js";
 
 // ---- LAN advertise (phone QR) ----
 export { listLanIPv4, advertiseUrl, isLoopbackHost } from "./workspace/netAdvertise.js";
@@ -846,6 +931,8 @@ export {
   refreshAllCatalogs,
   shouldAttemptDailyUpdate,
   resetCatalogMemoryForTests,
+  syncModelReasoningCatalog,
+  syncModelCostCatalog,
 } from "./config/remoteCatalog.js";
 export type { CatalogName, CacheFile as CatalogCacheFile } from "./config/remoteCatalog.js";
 export { listSearchEngines, SEARCH_ENGINES } from "./config/searchEngines.js";
@@ -999,6 +1086,17 @@ export {
   countAssistantTurns,
 } from "./agent/headless.js";
 export type { OutputFormat, HeadlessResult, HeadlessOptions, HeadlessSession } from "./agent/headless.js";
+export {
+  SESSION_FORMAT_VERSION,
+  SESSION_MIGRATIONS,
+  migrateSessionEvents,
+  migrateV0ToV1,
+  UnsupportedSessionVersionError,
+} from "./session/session-migrate.js";
+export type { SessionMigrationStep, SessionMigrationResult } from "./session/session-migrate.js";
+export { droppedFileArtifacts } from "./compaction/compactionRestore.js";
+export { DEFAULT_FETCH_MAX_RETRIES } from "./providers/retry.js";
+export { didMutateWorkspace } from "./agent/agent-tools.js";
 
 // ---- Status line (declarative preset or custom script) ----
 export {
@@ -1020,7 +1118,14 @@ export type {
 } from "./config/statusLine.js";
 
 // ---- OpenTelemetry-compatible telemetry (OTLP/HTTP-JSON export) ----
-export { Tracer, loadTelemetryConfig, getTracer, setTracer } from "./telemetry/telemetry.js";
+export {
+  Tracer,
+  loadTelemetryConfig,
+  getTracer,
+  setTracer,
+  initTelemetry,
+  TELEMETRY_SPAN_HARD_CAP,
+} from "./telemetry/telemetry.js";
 export type { Span, TelemetryConfig as OtelTelemetryConfig } from "./telemetry/telemetry.js";
 
 // ---- Plugins (bundled, distributable extensions + marketplace) ----

@@ -44,7 +44,11 @@ async function main() {
   const webDist = join(REPO_ROOT, "apps", "web", "dist");
   if (!existsSync(join(webDist, "index.html"))) fail("web dist missing");
  // Stage web into desktop resources expected by main.ts findWebRoot.
+  // This dir is a build artifact and `cpSync` is additive: without clearing it
+  // first, every rebuild leaves the previous hashed bundles behind. That grew
+  // it to 77 stale `index-*.js` + 127 `.map` (564 MB) inside a 1 GB app.
   const staged = join(appDir, "resources", "web");
+  rmSync(staged, { recursive: true, force: true });
   copyTree(webDist, staged);
 
  // Trim local build residue from the workspace deps electron-builder will

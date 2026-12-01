@@ -39,7 +39,7 @@ All settings live under the `codepilot.*` namespace (see `contributes.configurat
 | `codepilot.provider` | `""` | Optional default provider (`anthropic` / `openai` / `copilot`). |
 | `codepilot.systemPromptExtra` | `""` | Extra system prompt text appended to new sessions. |
 | `codepilot.autoApprove` | `[]` | Tool names or bash regexes that auto-approve (forwarded to core via env/config). |
-| `codepilot.showDiff` | `true` | When true, `edit_file` / `write_file` tool calls open a `vscode.diff` tab. |
+| `codepilot.showDiff` | `true` | When true, clicking an `edit_file` / `write_file` step in chat opens a `vscode.diff` tab (not auto on every edit). |
 | `codepilot.protocolVersion` | `1` | Headless protocol version. |
 
 ## Commands

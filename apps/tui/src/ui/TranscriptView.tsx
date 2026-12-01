@@ -14,7 +14,7 @@ import { brand, color, formatDuration, glyph, oneLine, shortPath } from "./theme
 import { tokenizeLine, type TokenKind } from "./highlight.js";
 import { syntax } from "./theme.js";
 import { planProgress } from "./transcript.js";
-import { agentType, bashCommand, editDiff, resultPreview, toolLabel, toolSubject } from "./toolDisplay.js";
+import { agentType, bashCommand, conclusionLines, editDiff, resultPreview, toolLabel, toolSubject } from "./toolDisplay.js";
 import { wrapLine } from "./textWidth.js";
 
 const SYNTAX_COLOR: Record<TokenKind, string | undefined> = {
@@ -564,9 +564,13 @@ function SubagentBody({
       ) : null;
     }
     const preview = resultPreview({ ...tool, category: "other" }, 3);
-    return preview.lines.length > 0 ? (
+    // No run details (e.g. a backfilled session): the report body is still
+    // readable, but its JSON findings must not print as raw braces.
+    const fallback =
+      tool.name === "task" || tool.name === "team" ? conclusionLines(tool.resultText, 12).slice(0, 3) : preview.lines;
+    return fallback.length > 0 ? (
       <Result>
-        {preview.lines.map((l, i) => (
+        {fallback.map((l, i) => (
           <Text key={i} color={tool.status === "error" ? color.remove : color.faint} wrap="truncate-end">
             {l}
           </Text>
@@ -607,13 +611,12 @@ export function SubagentRunView({
   const ms = run.startedAt ? (run.finishedAt ?? Date.now()) - run.startedAt : 0;
   const stateColor = run.state === "running" ? color.accent : run.state === "ok" ? color.add : color.remove;
   const stateWord = run.state === "running" ? "working" : run.state === "ok" ? "done" : run.state;
-  const previewLines = run.text
-    ? run.text
-        .split("\n")
-        .map((l) => l.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, ""))
-        .filter((l) => l.trim())
-        .slice(0, run.state === "running" ? 1 : 2)
-    : [];
+  // Flattened rather than raw: a sub-agent that answers with JSON would
+  // otherwise print braces and quoted keys into the transcript.
+  const previewLines = conclusionLines(run.text, 12)
+    .map((l) => l.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, ""))
+    .filter((l) => l.trim())
+    .slice(0, run.state === "running" ? 1 : 2);
   return (
     <Box flexDirection="column">
       {/* Header: the objective is the content, so it gets the normal foreground

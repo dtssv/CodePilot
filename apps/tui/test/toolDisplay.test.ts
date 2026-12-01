@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import type { Row, ToolRow } from "../src/ui/state.js";
 import { initialState, reducer, rowKeys, settledCount } from "../src/ui/state.js";
-import { bashCommand, editDiff, resultPreview, toolLabel, toolSubject } from "../src/ui/toolDisplay.js";
+import {
+  bashCommand,
+  conclusionLines,
+  displayLines,
+  editDiff,
+  harnessResultPreview,
+  resultPreview,
+  toolLabel,
+  toolSubject,
+} from "../src/ui/toolDisplay.js";
 import { detailLines, viewerTools } from "../src/ui/ToolViewer.js";
 import { textWidth, wrapLine } from "../src/ui/textWidth.js";
 import type { Event } from "@codepilot/core";
@@ -75,6 +84,25 @@ describe("toolDisplay", () => {
     ).toBe("Write");
   });
 
+  it("labels non-delegating task-family tools by what they did", () => {
+    const label = (name: string, input: unknown) =>
+      toolLabel(tool({ id: name, name, category: "task", input }));
+    expect(label("goal", { action: "status", status: "completed" })).toBe("Goal status");
+    expect(label("goal", { action: "start", objective: "ship it" })).toBe("Start goal");
+    expect(label("task_board", { action: "claim", id: "t1" })).toBe("Board task");
+    expect(label("start_new_task", { reason: "done" })).toBe("New task");
+    expect(label("skill", { name: "review" })).toBe("Skill");
+    expect(label("task", { action: "list" })).toBe("List subtasks");
+    expect(label("task", { objective: "audit" })).toBe("Task");
+
+    const subject = (name: string, input: unknown, target = "") =>
+      toolSubject(tool({ id: name, name, category: "task", input, target }));
+    expect(subject("goal", { action: "status", reason: "tests pass" })).toBe("tests pass");
+    expect(subject("task_board", { action: "claim", id: "t1", title: "Board item" })).toBe(
+      "Board item",
+    );
+  });
+
   it("previews bash output and edit diffs", () => {
     const bash = tool({
       id: "b",
@@ -85,6 +113,26 @@ describe("toolDisplay", () => {
       target: "x",
     });
     expect(resultPreview(bash, 3)).toEqual({ lines: ["a", "b", "c"], hidden: 2, tone: "normal" });
+    const interrupted = tool({
+      id: "i",
+      name: "bash",
+      category: "bash",
+      status: "error",
+      resultText:
+        "[interrupted: the turn was cut off before this tool started running, so it had no effect. " +
+        "It is safe to re-issue the call.]",
+      target: "x",
+    });
+    expect(resultPreview(interrupted)).toEqual({
+      lines: ["Interrupted: this tool never started — safe to retry."],
+      hidden: 0,
+      tone: "faint",
+    });
+    expect(
+      harnessResultPreview(
+        "invalid arguments for tool bash:\n  - timeout: Number must be less than or equal to 600000\nFix the arguments and call the tool again.",
+      )?.line,
+    ).toContain("Invalid arguments for bash");
     const edit = tool({
       id: "e",
       name: "edit_file",
@@ -95,6 +143,79 @@ describe("toolDisplay", () => {
     const diff = editDiff(edit);
     expect(diff.lines.some((l) => l.sign === "-" && l.text.includes("old"))).toBe(true);
     expect(diff.lines.some((l) => l.sign === "+" && l.text.includes("extra"))).toBe(true);
+  });
+
+  it("hides the machine-facing exit_code line from bash output", () => {
+    const ok = tool({
+      id: "b0",
+      name: "bash",
+      category: "bash",
+      status: "ok",
+      resultText: "exit_code: 0\nline one\nline two",
+      target: "x",
+    });
+    expect(displayLines(ok)).toEqual(["line one", "line two"]);
+    expect(resultPreview(ok)).toEqual({ lines: ["line one", "line two"], hidden: 0, tone: "normal" });
+    // A failure keeps its `[exit N]` summary — that one the user needs.
+    const failed = tool({
+      id: "b1",
+      name: "bash",
+      category: "bash",
+      status: "error",
+      resultText: "[exit 1]\nexit_code: 1\nboom",
+      target: "x",
+    });
+    expect(displayLines(failed)).toEqual(["[exit 1]", "boom"]);
+    // Non-bash results are untouched even if they look similar.
+    expect(displayLines(tool({ id: "r", name: "read_file", category: "read", resultText: "exit_code: 0" }))).toEqual([
+      "exit_code: 0",
+    ]);
+  });
+
+  it("flattens a JSON conclusion instead of printing braces and quoted keys", () => {
+    const fenced = [
+      "```json",
+      '{ "repo": "cursor-docs", "dimensions": [], "strongestIdeas": ["a", "b"] }',
+      "```",
+    ].join("\n");
+    const lines = conclusionLines(fenced);
+    expect(lines).toContain("repo: cursor-docs");
+    expect(lines).toContain("dimensions: (empty)");
+    expect(lines).toContain("strongestIdeas: a");
+    expect(lines.join("\n")).not.toContain("{");
+    // Bare JSON (no fence) is flattened the same way.
+    expect(conclusionLines('{"a":1,"b":"x"}')).toEqual(["a: 1", "b: x"]);
+    // Prose is left alone; a fenced JSON block inside it is expanded in place.
+    expect(conclusionLines("Found it.")).toEqual(["Found it."]);
+    expect(conclusionLines(["### Findings", "```json", '{"gap":"no retry"}', "```", "Done."].join("\n"))).toEqual([
+      "### Findings",
+      "gap: no retry",
+      "Done.",
+    ]);
+    expect(conclusionLines('{"a":1,"b":2,"c":3}', 2)).toEqual(["a: 1", "b: 2"]);
+  });
+
+  it("salvages a conclusion the spill cut in half", () => {
+    // The real shape: spillHeadTail cuts the object, so it no longer parses and
+    // the fence never closes.
+    const cut = [
+      "### Task 1 (47 steps)",
+      "",
+      "```json",
+      "{",
+      '  "repo": "codex",',
+      '  "dimensions": [',
+      "    {",
+      '      "name": "loop",',
+      "      [... 139,330 chars omitted; full output in artifact art_3eba9957",
+    ].join("\n");
+    const lines = conclusionLines(cut);
+    expect(lines).toContain("### Task 1 (47 steps)");
+    expect(lines).toContain("  repo: codex");
+    expect(lines).toContain("      name: loop");
+    expect(lines.some((l) => l.includes("139,330 chars omitted"))).toBe(true);
+    expect(lines.join("\n")).not.toContain('"repo":');
+    expect(lines).not.toContain("{");
   });
 });
 

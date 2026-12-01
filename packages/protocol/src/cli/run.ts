@@ -300,12 +300,13 @@ export async function cmdRun(
   }
 
   const assistantBuf = new AssistantBuffer();
+  const effectiveMaxTurns = opts.maxTurns ?? config?.maxTurns;
   const session = await createSession({
     cwd,
     config: {
       ...(config ?? {}),
       permissionMode: opts.permissionMode,
-      ...(opts.maxTurns !== undefined ? { maxTurns: opts.maxTurns } : {}),
+      ...(effectiveMaxTurns !== undefined ? { maxTurns: effectiveMaxTurns } : {}),
     },
     model: opts.model,
     onPermissionRequest: async (req) => {
@@ -465,7 +466,10 @@ export async function cmdGoal(
   try {
     const result = await runGoal({
       cwd,
-      config,
+      config:
+        opts.maxTurns !== undefined
+          ? { ...(config ?? {}), maxTurns: opts.maxTurns }
+          : config,
       objective,
       maxRounds: opts.maxRounds,
       maxStalls: opts.maxStalls,

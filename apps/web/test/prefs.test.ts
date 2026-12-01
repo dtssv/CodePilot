@@ -11,6 +11,11 @@ import {
   resolvePreferredEndpoint,
   addWorkspace,
   replaceWorkspaces,
+  loadDefaultReasoningEffort,
+  saveDefaultReasoningEffort,
+  loadReasoningEffort,
+  loadReasoningEffortChoice,
+  saveReasoningEffort,
 } from "../src/prefs.js";
 
 class FakeStorage implements Storage {
@@ -182,5 +187,49 @@ describe("prefs", () => {
   it("replaceWorkspaces normalizes trailing slashes and dedupes", () => {
     const next = replaceWorkspaces(["/work/a/", "/work/a", "/work/b//"]);
     expect(next).toEqual(["/work/a", "/work/b"]);
+  });
+});
+
+describe("reasoning effort prefs", () => {
+  it("round-trips a default that models without an override follow", () => {
+    expect(loadDefaultReasoningEffort()).toBeUndefined();
+    saveDefaultReasoningEffort("high");
+    expect(loadDefaultReasoningEffort()).toBe("high");
+    expect(loadReasoningEffort("gpt-5", "openai")).toBe("high");
+  });
+
+  it("keeps every tier, including the wide ones", () => {
+    // A three-value filter used to silently drop these on reload.
+    for (const tier of ["minimal", "low", "medium", "high", "xhigh", "max"] as const) {
+      saveDefaultReasoningEffort(tier);
+      expect(loadDefaultReasoningEffort()).toBe(tier);
+    }
+  });
+
+  it("lets one model override the default without touching the others", () => {
+    saveDefaultReasoningEffort("medium");
+    saveReasoningEffort("claude-opus-4-5", "anthropic", "xhigh");
+    expect(loadReasoningEffort("claude-opus-4-5", "anthropic")).toBe("xhigh");
+    expect(loadReasoningEffort("gpt-5", "openai")).toBe("medium");
+  });
+
+  it("pins a model off even when a default exists", () => {
+    saveDefaultReasoningEffort("high");
+    saveReasoningEffort("kimi-k2", "moonshot", "off");
+    expect(loadReasoningEffortChoice("kimi-k2", "moonshot")).toBe("off");
+    expect(loadReasoningEffort("kimi-k2", "moonshot")).toBeUndefined();
+  });
+
+  it("drops an override so the model tracks the default again", () => {
+    saveDefaultReasoningEffort("low");
+    saveReasoningEffort("gpt-5", "openai", "max");
+    saveReasoningEffort("gpt-5", "openai", undefined);
+    expect(loadReasoningEffortChoice("gpt-5", "openai")).toBeUndefined();
+    expect(loadReasoningEffort("gpt-5", "openai")).toBe("low");
+  });
+
+  it("ignores a stale stored tier instead of surfacing it", () => {
+    local.setItem("codepilot.defaultReasoningEffort", "turbo");
+    expect(loadDefaultReasoningEffort()).toBeUndefined();
   });
 });

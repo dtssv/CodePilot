@@ -11,6 +11,7 @@ import {
   estimateObjectTokens,
   estimateEventsTokens,
   IMAGE_TOKEN_ESTIMATE,
+  capabilitiesForModel,
   lookupContextWindow,
   resolveCompactionThreshold,
 } from "../src/compaction/tokens.js";
@@ -220,6 +221,30 @@ describe("lookupContextWindow", () => {
     const w = lookupContextWindow("totally-unknown-xyz", 32_000);
     expect(w.contextWindow).toBe(32_000);
     expect(w.compactionThreshold).toBe(25_600);
+  });
+
+  it("honours per-model capabilities over the generic default", () => {
+    const w = lookupContextWindow("m", 200_000, {
+      contextWindow: 1_000_000,
+      maxOutputTokens: 64_000,
+    });
+    expect(w.contextWindow).toBe(1_000_000);
+    expect(w.compactionThreshold).toBe(800_000);
+    expect(w.maxOutputTokens).toBe(64_000);
+  });
+
+  it("capabilitiesForModel reads the active provider preset only", () => {
+    const config = {
+      provider: "p1",
+      providers: {
+        p1: { modelCapabilities: { m1: { contextWindow: 128_000 } } },
+        p2: { modelCapabilities: { m1: { contextWindow: 64_000 } } },
+      },
+    };
+    expect(capabilitiesForModel(config, "m1")?.contextWindow).toBe(128_000);
+    expect(capabilitiesForModel(config, "missing")).toBeUndefined();
+    expect(capabilitiesForModel({ provider: "p1" }, "m1")).toBeUndefined();
+    expect(capabilitiesForModel(config, undefined)).toBeUndefined();
   });
 });
 

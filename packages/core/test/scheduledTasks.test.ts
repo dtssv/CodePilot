@@ -18,7 +18,7 @@ import {
   listScheduledTasks,
   removeScheduledTask,
   hasPendingScheduledTasks,
-} from "../src/agent/scheduler.js";
+} from "../src/agent/scheduledTasks.js";
 
 const STORE = join(homedir(), ".codepilot", "scheduled-tasks.json");
 

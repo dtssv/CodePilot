@@ -1,24 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-
-import { describeError } from "../protocol/client.js";
-import type { Codepilot } from "../state/useCodepilot.js";
-import { loadPrefs, sameCwd } from "../prefs.js";
-import type { Layout, Surface, Theme, ThemeName } from "../surface.js";
-import { t } from "../i18n.js";
-import { Transcript } from "../components/Transcript.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FilePreview } from "../components/AgentView.js";
+import { BrowserPanel } from "../components/BrowserPanel.js";
 import {
   Composer,
   ConnectScreen,
   ThemeToggle,
-  WorkspaceSessionNav,
   useStickyScroll,
+  WorkspaceSessionNav,
 } from "../components/Chrome.js";
-import { FilePreview } from "../components/AgentView.js";
-import { parseReference } from "../state/paths.js";
+import { CommandPalette, type PaletteCommand } from "../components/CommandPalette.js";
 import { FeatureDialogHost, openFeature } from "../components/FeatureDialog.js";
 import { FeatureMenu } from "../components/FeatureMenu.js";
-import { SettingsPanel } from "../components/SettingsPanel.js";
-import { WorkspacePanel } from "../components/WorkspacePanel.js";
+import { useFindShortcut } from "../components/FindBar.js";
+import { FindOverlay } from "../components/FindOverlay.js";
+import { GitPanel } from "../components/GitPanel.js";
 import {
   FolderIcon,
   GitIcon,
@@ -31,15 +26,21 @@ import {
   SpinnerIcon,
   WrenchIcon,
 } from "../components/Icons.js";
+import { SettingsPanel } from "../components/SettingsPanel.js";
 import { TrajectoryPanel } from "../components/TrajectoryPanel.js";
-import { BrowserPanel } from "../components/BrowserPanel.js";
-import { GitPanel } from "../components/GitPanel.js";
-import { CommandPalette, type PaletteCommand } from "../components/CommandPalette.js";
-import type { LayoutProps } from "./layoutTypes.js";
-import { needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature, shortCwd } from "./helpers.js";
-import { useComposer } from "./useComposer.js";
+import { Transcript } from "../components/Transcript.js";
+import { WorkspacePanel } from "../components/WorkspacePanel.js";
+import { t } from "../i18n.js";
+import { loadPrefs, sameCwd } from "../prefs.js";
+import { describeError } from "../protocol/client.js";
+import { parseReference } from "../state/paths.js";
+import type { Codepilot } from "../state/useCodepilot.js";
+import type { Layout, Surface, Theme, ThemeName } from "../surface.js";
 import { ChatEmpty } from "./ChatEmpty.js";
+import { needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature, shortCwd } from "./helpers.js";
+import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
+import { useComposer } from "./useComposer.js";
 
 export function WebLayout({
   cp,
@@ -68,6 +69,16 @@ export function WebLayout({
   const [showGit, setShowGit] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [showFind, setShowFind] = useState(false);
+  /** Bumped on every ⌘F so a repeat press refocuses the field. */
+  const [findKey, setFindKey] = useState(0);
+  /** Transcript content searched by the ⌘F bar (not the scroll container, so
+   * matches never include the composer or headers). */
+  const findRootRef = useRef<HTMLDivElement>(null);
+  const openFind = useCallback(() => {
+    setShowFind(true);
+    setFindKey((k) => k + 1);
+  }, []);
   const [preview, setPreview] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -141,6 +152,11 @@ export function WebLayout({
     scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""),
     { sessionKey: state.sessionId, onNearTop: () => void cp.loadOlderHistory() },
   );
+  // ⌘F opens the transcript find bar; the file preview (when open) registers a
+  // later scope and takes the shortcut over.
+  useFindShortcut(openFind, state.rows.length > 0);
+  // A session switch must not leave matches pointing at the previous transcript.
+  useEffect(() => setShowFind(false), [state.sessionId]);
   const composer = useComposer(cp, draft, setDraft, t("Ask CodePilot…"));
   const connected = state.connection === "connected";
   const canBootstrap = !!(
@@ -311,7 +327,10 @@ export function WebLayout({
             onPinSession={(id, pinned) => void cp.pinSession(id, pinned)}
             onArchiveSession={(id, archived) => void cp.archiveSession(id, archived)}
             canFork={!!state.sessionId}
+            canBranch={!!state.sessionId}
             onFork={() => void cp.forkSession()}
+            onBranchTree={() => cp.getBranchTree()}
+            onBranchTo={(nodeId) => cp.branchTo(nodeId)}
             onRefresh={() => void cp.refreshSessions()}
           />
           <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] px-3 py-2">
@@ -335,7 +354,7 @@ export function WebLayout({
         </aside>
       )}
 
-      <main className={`min-w-0 flex-1 flex-col bg-[var(--color-bg)] ${workspaceMax && showWorkspace && state.cwd ? "hidden" : "flex"}`}>
+      <main className={`relative min-w-0 flex-1 flex-col bg-[var(--color-bg)] ${workspaceMax && showWorkspace && state.cwd ? "hidden" : "flex"}`}>
         {!showSidebar && surface.desktop && window.codepilotDesktop?.platform === "darwin" && (
           <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
         )}
@@ -425,7 +444,7 @@ export function WebLayout({
           ref={scrollRef}
           className="min-h-0 flex-1 overflow-auto"
         >
-          <div className="mx-auto w-full max-w-3xl px-5 py-6">
+          <div ref={findRootRef} className="mx-auto w-full max-w-3xl px-5 py-6">
             {state.rows.length === 0 && !state.permission && !state.question && state.status === "idle" ? (
               <ChatEmpty
                 hasSession={!!state.sessionId}
@@ -467,6 +486,14 @@ export function WebLayout({
             <Composer {...composer} />
           </div>
         </div>
+        {showFind && (
+          <FindOverlay
+            rootRef={findRootRef}
+            onClose={() => setShowFind(false)}
+            placeholder={t("Find in conversation…")}
+            focusKey={findKey}
+          />
+        )}
       </main>
 
       {connected && showTrajectory && state.sessionId && (

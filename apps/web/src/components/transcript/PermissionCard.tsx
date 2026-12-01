@@ -14,6 +14,13 @@ import { formatInput } from "./Steps.js";
  * shown verbatim and untruncated: approving something you cannot fully read
  * is exactly what this card exists to prevent.
  */
+function isModeSwitchRequest(req: PendingPermission): boolean {
+  if (req.toolName === "suggest_mode") return true;
+  if (req.toolName !== "plan") return false;
+  const action = (req.input as { action?: unknown } | null)?.action;
+  return action === "done";
+}
+
 export function PermissionCard({
   req,
   onDecide,
@@ -27,6 +34,10 @@ export function PermissionCard({
   const [feedbackMode, setFeedbackMode] = useState(false);
   const [feedback, setFeedback] = useState("");
   const feedbackRef = useRef<HTMLTextAreaElement>(null);
+  const modeSwitch = isModeSwitchRequest(req);
+  // Domain-gated web_fetch / web_search: the three choices are "once",
+  // "this domain for the session" and "save this domain to the project".
+  const net = req.networkDomain;
   useEffect(() => allowRef.current?.focus(), [req.requestId]);
   useEffect(() => {
     if (feedbackMode) feedbackRef.current?.focus();
@@ -36,7 +47,9 @@ export function PermissionCard({
       <div className="flex items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
         <ShieldIcon className="h-3.5 w-3.5" />
         <span className="font-semibold">{t("Permission required")}</span>
-        <span className="text-[var(--color-ink-dim)]">· {t("CodePilot wants to run")}</span>
+        <span className="text-[var(--color-ink-dim)]">
+          · {modeSwitch ? t("CodePilot wants to switch mode") : t("CodePilot wants to run")}
+        </span>
         <span className="cp-chip">
           <CategoryIcon name={req.toolName} className="h-3 w-3" />
           {req.toolName}
@@ -125,10 +138,14 @@ export function PermissionCard({
               <button
                 type="button"
                 onClick={() => onDecide("always-project")}
-                title={t("Save this rule to the project config so it applies in future sessions")}
+                title={
+                  net
+                    ? t("Save $RULE to this project's permissions.allow").replaceAll("$RULE", net.rule)
+                    : t("Save this rule to the project config so it applies in future sessions")
+                }
                 className="cp-btn-ghost"
               >
-                {t("Always (project)")}
+                {net ? t("Always allow $HOST (project)").replaceAll("$HOST", net.host) : t("Always (project)")}
               </button>
             ) : null}
             <button
@@ -139,7 +156,14 @@ export function PermissionCard({
                   ? t("Save this folder to sandbox.writablePaths for future sessions")
                   : req.sandboxEscalation
                     ? t("Remember this unsandboxed pattern for this session")
-                    : "Remember this command pattern for this session — other commands still ask"
+                    : modeSwitch
+                      ? t("Auto-accept future mode suggestions this session")
+                      : net
+                        ? t("Allow every request to $HOST for the rest of this session").replaceAll(
+                            "$HOST",
+                            net.host,
+                          )
+                        : "Remember this command pattern for this session — other commands still ask"
               }
               className="cp-btn-ghost"
             >
@@ -147,11 +171,19 @@ export function PermissionCard({
                 ? t("Always allow folder")
                 : req.sandboxEscalation
                   ? t("Always allow unsandboxed")
-                  : t("Always allow")}
+                  : modeSwitch
+                    ? t("Always switch")
+                    : net
+                      ? t("Allow $HOST this session").replaceAll("$HOST", net.host)
+                      : t("Always allow")}
             </button>
             <button ref={allowRef} type="button" onClick={() => onDecide("allow")} className="cp-btn-primary">
               <CheckIcon className="h-3 w-3" />
-              {req.sandboxExpand ? t("Allow folder once") : t("Allow once")}
+              {req.sandboxExpand
+                ? t("Allow folder once")
+                : modeSwitch
+                  ? t("Switch once")
+                  : t("Allow once")}
             </button>
           </div>
         )}

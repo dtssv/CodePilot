@@ -4,15 +4,17 @@
 // dependency-free; never throws from detection.
 
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, parse, resolve } from "node:path";
-import type { ResolvedSandbox, SandboxBackend, WrappedCommand, ShellEnvOptions } from "./types.js";
 import {
   buildSandboxUnavailable,
   detectSandboxBackend,
+  landlockLauncherCapabilities,
   landlockLauncherPath,
   slirp4netnsPath,
 } from "./backend.js";
 import { networkDenied, SENSITIVE_READ_PATHS } from "./policy.js";
+import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "./types.js";
 
 // ---------------------------------------------------------------------------
 // Layer 1: process sandbox for bash
@@ -53,11 +55,12 @@ function proxyPort(url: string): number | null {
 }
 
 /**
- * Build the Seatbelt profile: starts from `(allow default)`, denies writes
- * globally and re-allows writable roots, denies network when off, and denies
- * sensitive reads before the default allow takes effect.
+ * Build the Seatbelt profile. The default is deny-all with an explicit
+ * system/toolchain allow list plus the workspace and writable roots; setting
+ * `strictReadModel: false` keeps the legacy allow-default blacklist.
  */
 export function buildSeatbeltProfile(policy: ResolvedSandbox): string {
+  if (policy.strictReadModel) return buildStrictSeatbeltProfile(policy);
   const lines: string[] = [];
   lines.push("(version 1)");
   lines.push("(allow default)");
@@ -115,7 +118,162 @@ export function buildSeatbeltProfile(policy: ResolvedSandbox): string {
   return lines.join("\n");
 }
 
-/** Wrap a command for the given policy. Never throws. */
+/** Experimental strict-read Seatbelt profile: `(deny default)` plus an explicit
+ * allow list for system/toolchain roots and the workspace. Secrets under
+ * SENSITIVE_READ_PATHS stay denied even when a parent root is allowed. */
+function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
+  const lines: string[] = [];
+  lines.push("(version 1)");
+  lines.push("(deny default)");
+  lines.push("(allow process-exec)");
+  lines.push("(allow process-fork)");
+  lines.push("(allow signal (target same-sandbox))");
+  lines.push("(allow process-info* (target same-sandbox))");
+  lines.push("(allow sysctl-read)");
+  lines.push("(allow mach-lookup)");
+
+  if (networkDenied(policy)) {
+    lines.push("(deny network*)");
+  } else if (policy.networkPolicy.mode === "proxy") {
+    lines.push("(deny network*)");
+    const port = proxyPort(policy.proxyUrl!);
+    if (port) lines.push(`(allow network-outbound (remote ip "localhost:${port}"))`);
+  } else {
+    lines.push("(allow network*)");
+  }
+
+  const home = homedir();
+  const readRoots = new Set<string>([
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/Library",
+    "/private/etc",
+    "/etc",
+    "/private/var/db",
+    "/private/var/select",
+    "/var/select",
+    "/private/var/run",
+    "/var/run",
+    "/private/var/folders",
+    "/private/tmp",
+    "/private/var/tmp",
+    "/tmp",
+    "/var/tmp",
+    "/dev",
+    "/opt/homebrew",
+    "/usr/local",
+    "/Applications",
+    // Toolchain stores/caches that carry code, not credentials. Credential
+    // files are carved back out below even when they sit under an allowed root.
+    resolve(home, ".npm"),
+    resolve(home, ".cache"),
+    resolve(home, ".local", "share"),
+    resolve(home, ".config"),
+    resolve(home, ".nvm"),
+    resolve(home, ".pyenv"),
+    resolve(home, ".rbenv"),
+    resolve(home, ".sdkman"),
+    resolve(home, ".gradle"),
+    resolve(home, ".m2"),
+    resolve(home, ".ivy2"),
+    resolve(home, ".go"),
+    resolve(home, "go"),
+    resolve(home, ".bun"),
+    resolve(home, ".cargo"),
+    resolve(home, ".rustup"),
+    resolve(home, ".deno"),
+    resolve(home, "Library", "pnpm"),
+    resolve(home, "Library", "Java"),
+    resolve(home, "Library", "Caches"),
+  ]);
+  const writeRoots = new Set<string>();
+  for (const root of policy.writableRoots) {
+    readRoots.add(root);
+    writeRoots.add(root);
+    try {
+      const real = realpathSync(root);
+      readRoots.add(real);
+      writeRoots.add(real);
+    } catch {
+      // Not created yet — allow reads/writes through the parent so mkdir works.
+      const parent = dirname(root);
+      if (parent !== root) {
+        readRoots.add(parent);
+        writeRoots.add(parent);
+      }
+    }
+  }
+  for (const root of readRoots) {
+    lines.push(`(allow file-read* (subpath ${JSON.stringify(root)}))`);
+  }
+  // Seatbelt checks the root inode itself when resolving a path; without this
+  // even `/bin/echo` aborts under `(deny default)`. The symlink parents and
+  // git's (non-credential) config are needed for toolchain path resolution.
+  lines.push(
+    `(allow file-read* (literal "/") (literal "/private") (literal "/var") ` +
+      `(literal "/private/var") (literal "/etc") (literal "/Users") ` +
+      `(literal ${JSON.stringify(homedir())}) ` +
+      `(literal ${JSON.stringify(resolve(homedir(), ".gitconfig"))}))`,
+  );
+  // realpath() walks every parent component; allow metadata on the parents of
+  // the toolchain stores above without opening their contents.
+  for (const rel of [".cache", ".local", ".local/share", "Library", ".npm", ".config"]) {
+    lines.push(`(allow file-read* (literal ${JSON.stringify(resolve(home, rel))}))`);
+  }
+  // Login shells source these; they are ordinary user config, not credentials.
+  for (const rel of [
+    ".zshrc",
+    ".zprofile",
+    ".zshenv",
+    ".zlogin",
+    ".bashrc",
+    ".bash_profile",
+    ".profile",
+    ".gitconfig",
+  ]) {
+    lines.push(`(allow file-read* (literal ${JSON.stringify(resolve(home, rel))}))`);
+  }
+  // Loader mappings for system/toolchain dylibs and frameworks.
+  lines.push(
+    '(allow file-map-executable (subpath "/System") (subpath "/usr/lib") ' +
+      '(subpath "/Library") (subpath "/opt/homebrew") (subpath "/usr/local"))',
+  );
+  lines.push("(deny file-write*)");
+  for (const root of writeRoots) {
+    lines.push(`(allow file-write* (subpath ${JSON.stringify(root)}))`);
+    lines.push(`(allow file-write* (literal ${JSON.stringify(root)}))`);
+  }
+  // Deny reads of credentials/control files even when they sit under an
+  // allowed root (deny rules win regardless of order).
+  for (const p of [...SENSITIVE_READ_PATHS, ...(policy.controlPaths ?? [])]) {
+    for (const form of pathForms(p)) {
+      lines.push(`(deny file-read* (subpath ${JSON.stringify(form)}))`);
+    }
+  }
+  // Protected metadata / control files stay read-only.
+  for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
+    for (const form of pathForms(p)) {
+      lines.push(`(deny file-write* (subpath ${JSON.stringify(form)}))`);
+    }
+  }
+  lines.push(
+    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") ' +
+      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))'
+  );
+  return lines.join("\n");
+}
+
+function pathForms(p: string): string[] {
+  const forms = new Set<string>([p]);
+  try {
+    forms.add(realpathSync(p));
+  } catch {
+    /* may not resolve — the literal form still applies */
+  }
+  return [...forms];
+}
 /** Prefix `export`s routing a sandboxed command's HTTP(S) traffic through the
  * loopback allowlist proxy when a "proxy" policy is active and
  * policy.proxyUrl is set; no-op otherwise. `hostOverride` rewrites the proxy
@@ -336,6 +494,10 @@ export function wrapCommand(
     for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
       if (existsSync(p)) args.push("--ro", p);
     }
+    const launcherReport = landlockLauncherCapabilities(launcher);
+    if (launcherReport?.capabilities.includes("sensitive-read-deny")) {
+      for (const p of SENSITIVE_READ_PATHS) args.push("--deny-read", p);
+    }
     args.push("--", "/bin/sh", "-c", command);
     return { command: args.map(shellQuote).join(" "), sandboxed: true, backend };
   }
@@ -345,7 +507,26 @@ export function wrapCommand(
  // are translated the same way. Network restriction uses --unshare-net.
     const wslRoots = policy.writableRoots.map(winPathToWsl);
     const wslCwd = winPathToWsl(policy.writableRoots[0] ?? resolve("/"));
-    const args: string[] = ["bwrap", "--unshare-user-try", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
+    const args: string[] = [
+      "bwrap",
+      // Namespace isolation: user+pid+ipc, no capabilities, new session.
+      // `--unshare-user-try` would silently degrade to no userns on restricted
+      // kernels while still reporting sandboxed:true — fail the command instead
+      // so the degradation is visible.
+      "--unshare-user",
+      "--unshare-pid",
+      "--unshare-ipc",
+      "--cap-drop",
+      "ALL",
+      "--new-session",
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev",
+      "/dev",
+      "--proc",
+      "/proc",
+    ];
     for (const root of wslRoots) {
       args.push("--bind", root, root);
     }
@@ -386,7 +567,26 @@ export function wrapCommand(
       backend,
     };
   }
-  const args: string[] = ["bwrap", "--unshare-user-try", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
+  const args: string[] = [
+    "bwrap",
+    // Namespace isolation: user+pid+ipc, no capabilities, new session.
+    // `--unshare-user-try` would silently degrade to no userns on restricted
+    // kernels while still reporting sandboxed:true — fail the command instead
+    // so the degradation is visible.
+    "--unshare-user",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--cap-drop",
+    "ALL",
+    "--new-session",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+  ];
   for (const root of bindableRoots(policy.writableRoots)) {
     args.push("--bind", root, root);
   }

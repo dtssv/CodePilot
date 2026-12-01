@@ -37,6 +37,62 @@ describe("Session — setSandboxMode (live sandbox switch)", () => {
     await s.dispose();
   });
 
+  it("reports the normalized network posture on the status", async () => {
+    const s = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "workspace-write", network: { mode: "proxy", allow: ["example.com"] } } },
+    });
+    const status = s.getSandboxStatus();
+    expect(status.network).toMatchObject({ mode: "proxy", allowCount: 1 });
+    expect(status.network.defaulted).toBeUndefined();
+    await s.dispose();
+  });
+
+  it("marks a cooperative proxy as partial enforcement", async () => {
+    const s = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "workspace-write", network: "proxy" } },
+    });
+    const policy = s.getSandbox();
+    policy.proxyUrl = "http://127.0.0.1:9999";
+    policy.proxyEnforcement = "best-effort";
+    const status = s.getSandboxStatus();
+    expect(status.network).toMatchObject({ mode: "proxy", enforcement: "best-effort" });
+    expect(status.enforcement).toBe("partial");
+    expect(status.missing).toContain("network-proxy-os-enforcement");
+    await s.dispose();
+  });
+
+  it("marks an unenforceable proxy as missing OS network enforcement", async () => {
+    const s = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "workspace-write", network: "proxy" } },
+    });
+    const policy = s.getSandbox();
+    policy.proxyUrl = "http://127.0.0.1:9999";
+    policy.proxyEnforcement = "unavailable";
+    const status = s.getSandboxStatus();
+    expect(status.network.enforcement).toBe("unavailable");
+    expect(status.enforcement).toBe("partial");
+    expect(status.missing).toContain("network-proxy-os-enforcement");
+    await s.dispose();
+  });
+
+  it("keeps the running proxy binding across a live mode switch", async () => {
+    const s = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "workspace-write", network: "proxy" } },
+    });
+    const policy = s.getSandbox();
+    policy.proxyUrl = "http://127.0.0.1:9999";
+    policy.proxyEnforcement = "best-effort";
+    s.setSandboxMode("read-only");
+    expect(s.getSandbox().proxyUrl).toBe("http://127.0.0.1:9999");
+    expect(s.getSandbox().proxyEnforcement).toBe("best-effort");
+    expect(s.getSandboxStatus().network.enforcement).toBe("best-effort");
+    await s.dispose();
+  });
+
   it("mirrors the structured unavailable reason on the status", async () => {
     const s = await createSession({ cwd: workDir });
     const status = s.getSandboxStatus();

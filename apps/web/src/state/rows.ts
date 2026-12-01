@@ -24,6 +24,14 @@ export interface MessageRow {
   streaming: boolean;
  /** Wall-clock of first streamed token (assistant only) — for TTFT. */
   firstTokenAt?: number;
+ /** Wall-clock start of the provider request that produced this message.
+  * Anchors live TTFT to THIS request (the `activity` "model" stamp emitted
+  * just before the stream), not to the turn's user prompt. */
+  requestStartedAt?: number;
+ /** Authoritative timing from the core `request` event for this message's
+  * request — `ttftMs` is measured from the provider stream start, so it stays
+  * correct after replay (deltas are not persisted, `firstTokenAt` is lost). */
+  requestTiming?: { ttftMs?: number; durationMs?: number };
 }
 
 export interface ToolRow {

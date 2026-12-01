@@ -8,6 +8,16 @@ import { resolve } from "node:path";
 export const AGENT_MODES = ["chat", "plan", "agent"] as const;
 export type AgentMode = (typeof AGENT_MODES)[number];
 
+export const PROVIDER_KINDS = [
+  "anthropic",
+  "openai",
+  "copilot",
+  "gemini",
+  "azure",
+  "bedrock",
+] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
 /** Words that, when they appear as the first argv token, select a subcommand. */
 export const SUBCOMMANDS = ["bundle"] as const;
 
@@ -30,7 +40,7 @@ export const CLI_COMMANDS = new Set([
 export type ParsedArgs = {
   cwd: string;
   model?: string;
-  provider?: "anthropic" | "openai" | "copilot";
+  provider?: ProviderKind;
   yolo: boolean;
   resume?: string;
   mock: boolean;
@@ -148,9 +158,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case a === "--provider":
       case a.startsWith("--provider="): {
         const v = takeValue();
-        if (v === "anthropic" || v === "openai" || v === "copilot") {
-          out.provider = v;
-        }
+        const kind = PROVIDER_KINDS.find((p) => p === v);
+        if (kind) out.provider = kind;
         break;
       }
       case a === "--resume":

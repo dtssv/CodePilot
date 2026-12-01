@@ -98,4 +98,9 @@ export interface SystemPromptResult {
   /** Alias of stableContext (back-compat). */
   dynamicSuffix: string;
   full: string;
+  /**
+   * Per-section token attribution for `staticPrefix` (empty for sub-agent
+   * short templates). Used by `/context` and budget warnings.
+   */
+  sections?: Array<{ name: string; text: string; tokens: number }>;
 }

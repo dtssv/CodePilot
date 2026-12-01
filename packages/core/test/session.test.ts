@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createSession, listSessions, getSessionsDir } from "../src/session/session.js";
+import { createSession, exportSession, getSessionsDir, listSessions } from "../src/session/session.js";
 import type { Event } from "../src/types.js";
 
 // HOME is redirected in test/setup.ts before this module is loaded, so
@@ -122,7 +122,7 @@ describe("Session", () => {
       new Response(
         new ReadableStream<Uint8Array>({
           start(c) {
-            c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"SUMMARY"}}]}\n\n'));
+            c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"## Goals\\n- x\\n\\n## Concepts\\n- (none)\\n\\n## Key files\\n- (none)\\n\\n## Errors\\n- (none)\\n\\n## Done\\n- (none)\\n\\n## Pending\\n- (none)\\n\\n## Current\\n- (none)\\n\\n## Up next\\n- (none)\\n\\n## Critical\\n- (none)"}}]}\n\n'));
             c.enqueue(enc.encode("data: [DONE]\n\n"));
             c.close();
           },
@@ -192,6 +192,88 @@ describe("Session", () => {
     vi.restoreAllMocks();
   });
 
+  it("skips background precompute when prompt-cache TTL margin is exhausted", async () => {
+    const { vi } = await import("vitest");
+    let summariserCalls = 0;
+    const enc = new TextEncoder();
+    vi.stubGlobal("fetch", async () => {
+      summariserCalls++;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"## Goals\\n- x\\n\\n## Concepts\\n- (none)\\n\\n## Key files\\n- (none)\\n\\n## Errors\\n- (none)\\n\\n## Done\\n- (none)\\n\\n## Pending\\n- (none)\\n\\n## Current\\n- (none)\\n\\n## Up next\\n- (none)\\n\\n## Critical\\n- (none)"}}]}\n\n'));
+            c.enqueue(enc.encode("data: [DONE]\n\n"));
+            c.close();
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    });
+
+    const id = "precompact-ttl-skip";
+    const words = "the quick brown fox jumps over lazy dog alpha beta gamma delta epsilon zeta function return const value error retry commit branch diff patch index token window budget".split(" ");
+    const para = (seed: number, n: number): string =>
+      Array.from({ length: n }, (_, i) => words[(seed * 7 + i * 13) % words.length]).join(" ");
+    const lines: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      lines.push(JSON.stringify({ type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: para(i, 120) }] }));
+      lines.push(JSON.stringify({ type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: para(i + 100, 120) }] }));
+    }
+    mkdirSync(getSessionsDir(), { recursive: true });
+    writeFileSync(join(getSessionsDir(), `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+
+    const { estimateEventTokens } = await import("../src/compaction/compaction.js");
+    const { estimateTokens } = await import("../src/compaction/tokens.js");
+    const probe = await createSession({
+      cwd: workDir,
+      sessionId: id,
+      config: { provider: "anthropic", apiKey: "k", baseURL: "https://example.com/v1", model: "claude-sonnet-4" },
+    });
+    const histTokens = estimateEventTokens(probe.getHistory(), estimateTokens);
+    const hardTrigger = Math.ceil(histTokens / 0.92);
+    const window = hardTrigger + 1024;
+
+    const session = await createSession({
+      cwd: workDir,
+      sessionId: id,
+      config: {
+        provider: "anthropic",
+        apiKey: "k",
+        baseURL: "https://example.com/v1",
+        model: "claude-sonnet-4",
+        smallModel: "claude-haiku-3",
+        maxTokens: 1024,
+        contextWindow: window,
+        compactionThreshold: 0.92,
+      },
+    });
+
+    const internal = session as unknown as {
+      precomputeCompaction: () => Promise<void>;
+      precompact: unknown;
+      cacheTurns: Array<{
+        at: number;
+        model: string;
+        input: number;
+        cacheRead: number;
+      }>;
+    };
+    // Cache entry aged past ttl−30s margin (default Claude TTL = 5m).
+    internal.cacheTurns = [
+      {
+        at: Date.now() - (5 * 60_000 - 10_000),
+        model: "claude-sonnet-4",
+        input: 1000,
+        cacheRead: 800,
+      },
+    ];
+    await internal.precomputeCompaction();
+    expect(internal.precompact).toBeNull();
+    expect(summariserCalls).toBe(0);
+
+    vi.restoreAllMocks();
+  });
+
   it("rehydrates offloaded image refs from the artifact store on resume", async () => {
     const { ArtifactStore } = await import("../src/tools/artifacts.js");
     const { projectStatePath } = await import("../src/workspace/projectState.js");
@@ -226,6 +308,35 @@ describe("Session", () => {
     expect(msg).toBeTruthy();
     // After resume the base64 is rehydrated from the artifact.
     expect(msg!.images[0]!.base64).toBe(base64);
+  });
+
+  it("preserves displayOnly through image offload/rehydrate", async () => {
+    const { ArtifactStore } = await import("../src/tools/artifacts.js");
+    const { projectStatePath } = await import("../src/workspace/projectState.js");
+    const id = "img-display-only";
+    const base64 = "QUJD".repeat(4000);
+    const store = new ArtifactStore(projectStatePath(workDir, "artifacts"));
+    await store.init();
+    const ref = await store.write(base64, "image/png");
+    // As written by persistEvent's offload: ref + displayOnly, no base64.
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    writeFileSync(
+      path,
+      JSON.stringify({
+        type: "tool_result",
+        toolCallId: "c1",
+        name: "image_gen",
+        content: "Image generated and saved to `generated-images/x.png`",
+        images: [{ mediaType: "png", ref, displayOnly: true }],
+      }) + "\n",
+      "utf-8",
+    );
+    const session = await createSession({ cwd: workDir, sessionId: id });
+    const tr = session.getHistory().find((e) => e.type === "tool_result") as
+      | { images?: Array<{ mediaType: string; base64?: string; displayOnly?: boolean }> }
+      | undefined;
+    expect(tr?.images?.[0]?.base64).toBe(base64);
+    expect(tr?.images?.[0]?.displayOnly).toBe(true);
   });
 
   it("pins a message against compaction and reapplies the anchor on resume", async () => {
@@ -447,7 +558,9 @@ describe("Session", () => {
     expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(true);
   });
 
-  it("sandbox grants a user-named dir silently in yolo mode (no prompt)", async () => {
+  it("sandbox still asks for a user-named dir in yolo mode (prose ≠ tool yolo)", async () => {
+    // yolo means "don't ask about tool calls", not "guess directories from free
+    // text". Mentions must go through the same sandbox-expand prompt.
     const outside = `/opt/cp-yolo-${Math.random().toString(36).slice(2, 8)}`;
     let asked = 0;
     const session = await createSession({
@@ -461,8 +574,21 @@ describe("Session", () => {
     await (session as unknown as {
       grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
     }).grantSandboxForMentionedRoots([outside]);
-    expect(asked).toBe(0); // yolo never prompts
+    expect(asked).toBe(1);
     expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(true);
+  });
+
+  it("sandbox does not silently widen the jail under yolo when no permission handler", async () => {
+    const outside = `/opt/cp-yolo-noask-${Math.random().toString(36).slice(2, 8)}`;
+    const session = await createSession({
+      cwd: workDir,
+      config: { sandbox: { mode: "workspace-write" }, permissionMode: "yolo" },
+      // no onPermissionRequest
+    });
+    await (session as unknown as {
+      grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
+    }).grantSandboxForMentionedRoots([outside]);
+    expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
   });
 
   it("sandbox feeds a decline-with-feedback back to the model and does not widen the jail", async () => {
@@ -564,8 +690,155 @@ describe("Session", () => {
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(fullTexts).toEqual(["old question", "old answer", "new question"]);
 
+    const resumedFull = await createSession({ cwd: workDir, sessionId: fullFork.id });
+    const resumedTexts = (resumedFull.getEvents() as Event[])
+      .filter((e) => e.type === "message")
+      .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
+    expect(resumedTexts).toEqual(["old question", "old answer", "new question"]);
+
+    await resumedFull.dispose();
     await defaultFork.dispose();
     await fullFork.dispose();
+    await session.dispose();
+  });
+
+  it("fork stores only its own events and replays the parent prefix", async () => {
+    const parentId = "fork-ref-parent";
+    writeFileSync(
+      join(getSessionsDir(), `${parentId}.jsonl`),
+      JSON.stringify({ type: "message", id: "r1", role: "user", content: [{ type: "text", text: "first" }] }) +
+        "\n" +
+        JSON.stringify({ type: "message", id: "r2", role: "assistant", content: [{ type: "text", text: "ans" }] }) +
+        "\n",
+      "utf-8",
+    );
+    const parent = await createSession({ cwd: workDir, sessionId: parentId });
+    const child = await parent.fork();
+    const texts = (events: Event[]) =>
+      events
+        .filter((e) => e.type === "message")
+        .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
+    expect(texts(child.getEvents())).toEqual(["first", "ans"]);
+
+    await child.setAgentMode("plan");
+
+    // The child file is a header + its own new event, not a copy of the prefix.
+    const childLines = readFileSync(join(getSessionsDir(), `${child.id}.jsonl`), "utf-8")
+      .split("\n")
+      .filter((l) => l.trim().length > 0)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(childLines).toHaveLength(2);
+    expect(childLines[0]).toMatchObject({
+      type: "format",
+      forkedFrom: { sessionId: parentId },
+    });
+    expect(childLines[1]).toMatchObject({ type: "mode", mode: "plan" });
+
+    // Exporting the child includes the inherited turns (self-contained archive).
+    const exported = await exportSession(child.id, "jsonl");
+    expect(exported).toContain("first");
+    expect(exported).toContain("ans");
+
+    // Reopening from disk merges the parent prefix back in.
+    const resumed = await createSession({ cwd: workDir, sessionId: child.id });
+    expect(texts(resumed.getEvents())).toEqual(["first", "ans"]);
+    const resumedEvents = resumed.getEvents();
+    expect(resumedEvents[resumedEvents.length - 1]).toMatchObject({ type: "mode", mode: "plan" });
+
+    await resumed.dispose();
+    await child.dispose();
+    await parent.dispose();
+  });
+
+  it("branches in one append-only file and projects only the leaf path", async () => {
+    const id = "branch-tree-test";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const lines = [
+      { type: "message", id: "b1", role: "user", content: [{ type: "text", text: "first" }] },
+      { type: "message", id: "b2", role: "assistant", content: [{ type: "text", text: "old answer" }] },
+      { type: "message", id: "b3", role: "user", content: [{ type: "text", text: "old followup" }] },
+    ];
+    writeFileSync(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf-8");
+    const session = await createSession({ cwd: workDir, sessionId: id });
+    const root = session.getBranchTree().roots[0]!;
+    expect(session.getEvents()).toHaveLength(3);
+
+    // Move the leaf back to the first message, then continue on a new branch.
+    await session.branchFrom(root);
+    expect(session.getEvents()).toHaveLength(1);
+    await session.setAgentMode("plan");
+
+    const texts = (session.getEvents() as Event[])
+      .filter((e) => e.type === "message")
+      .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
+    expect(texts).toEqual(["first"]);
+
+    // The old branch is still in the file and visible as siblings in the tree.
+    const tree = session.getBranchTree();
+    expect(tree.nodes.size).toBe(4); // b1,b2,b3 + mode
+    expect(tree.nodes.get(root)?.event.type).toBe("message");
+
+    // A reload follows the persisted leaf sidecar, not file order.
+    const resumed = await createSession({ cwd: workDir, sessionId: id });
+    expect(
+      (resumed.getEvents() as Event[])
+        .filter((e) => e.type === "message")
+        .map((e) => (e as { content: { text: string }[] }).content[0]?.text),
+    ).toEqual(["first"]);
+    expect(resumed.getLeafNodeId()).toBeTruthy();
+
+    // Export/index views use the same path projection.
+    const exported = await exportSession(id, "jsonl");
+    expect(exported).toContain("first");
+    expect(exported).not.toContain("old answer");
+    expect(exported).not.toContain("old followup");
+
+    const listed = (await listSessions(workDir)).find((s) => s.id === id);
+    expect(listed?.messageCount).toBe(1);
+
+    await resumed.dispose();
+    await session.dispose();
+  });
+
+  it("nested forks resolve the ancestor chain", async () => {
+    const parentId = "fork-nested-parent";
+    writeFileSync(
+      join(getSessionsDir(), `${parentId}.jsonl`),
+      JSON.stringify({ type: "message", id: "n1", role: "user", content: [{ type: "text", text: "first" }] }) +
+        "\n" +
+        JSON.stringify({ type: "message", id: "n2", role: "assistant", content: [{ type: "text", text: "ans" }] }) +
+        "\n",
+      "utf-8",
+    );
+    const parent = await createSession({ cwd: workDir, sessionId: parentId });
+    const child = await parent.fork();
+    const grandchild = await child.fork(1);
+    const texts = (events: Event[]) =>
+      events
+        .filter((e) => e.type === "message")
+        .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
+    expect(texts(grandchild.getEvents())).toEqual(["first"]);
+
+    await grandchild.dispose();
+    await child.dispose();
+    await parent.dispose();
+  });
+
+  it("fork with a missing parent still loads its own events", async () => {
+    const id = "fork-orphan";
+    writeFileSync(
+      join(getSessionsDir(), `${id}.jsonl`),
+      JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: "gone-parent" } }) +
+        "\n" +
+        JSON.stringify({ type: "message", id: "o1", role: "user", content: [{ type: "text", text: "only" }] }) +
+        "\n",
+      "utf-8",
+    );
+    const session = await createSession({ cwd: workDir, sessionId: id });
+    const texts = (session.getEvents() as Event[])
+      .filter((e) => e.type === "message")
+      .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
+    expect(texts).toEqual(["only"]);
     await session.dispose();
   });
 

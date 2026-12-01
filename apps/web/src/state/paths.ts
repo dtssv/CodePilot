@@ -16,6 +16,18 @@ export function looksLikeWorkspacePath(raw: string): boolean {
   return protocolLooksLike(raw);
 }
 
+/** Parent of a workspace-relative (or absolute) path, for the folder preview's
+ * ".." row. Single segment → "." (the workspace root, which the RPC accepts);
+ * absolute roots stop at "/"; the root itself has no parent (`null`). */
+export function parentPath(path: string): string | null {
+  const norm = path.replace(/[/\\]+$/, "");
+  if (!norm || norm === "." || norm === "/") return null;
+  const idx = Math.max(norm.lastIndexOf("/"), norm.lastIndexOf("\\"));
+  if (idx < 0) return ".";
+  const head = norm.slice(0, idx + 1);
+  return head === "/" ? "/" : head.replace(/[/\\]+$/, "");
+}
+
 /** Prefer preview-in-app for these kinds. Strips a trailing `:line[:col]` first. */
 export function previewKind(path: string): "markdown" | "image" | "code" | "text" {
   const lower = parseReference(path).path.toLowerCase();

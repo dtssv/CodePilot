@@ -9,7 +9,12 @@ export type {
   SystemPromptResult,
 } from "./types.js";
 
-export { assembleSections, type StaticSection } from "./assemble.js";
+export {
+  assembleSections,
+  assembleSectionsDetailed,
+  type StaticSection,
+  type SectionTokenReport,
+} from "./assemble.js";
 export {
   SUBAGENT_ROLE_BLOCK,
   SUBAGENT_PLAN_ROLE_BLOCK,
@@ -31,6 +36,9 @@ export {
   buildSystemPrompt,
   refreshVolatileSystemPrompt,
   renderPlanBlock,
+  STATIC_PREFIX_TARGET_TOKENS,
+  warnStaticPrefixBudget,
+  assertStaticPrefixBudget,
 } from "./build.js";
 
 export type { EnvironmentProvider, EnvironmentSnapshot, GitStatus } from "../config/env.js";

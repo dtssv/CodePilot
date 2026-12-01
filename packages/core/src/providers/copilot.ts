@@ -3,29 +3,75 @@
 // API token via https://api.github.com/copilot_internal/v2/token, then call
 // https://api.githubcopilot.com/chat/completions (OpenAI-compatible streaming).
 
-import { OpenAIProvider } from "./openai.js";
-import type { StreamChatOptions, StreamEvent, ChatProvider } from "./types.js";
 import type { OpenAIProviderOptions } from "./openai.js";
+import { OpenAIProvider } from "./openai.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "./types.js";
 
 export interface CopilotProviderOptions {
   githubToken?: string;
   defaultModel?: string;
   smallModel?: string;
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  abortOnDelayMs?: number;
 }
 
 const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
-const COPILOT_BASE_URL = "https://api.githubcopilot.com";
+export const COPILOT_BASE_URL = "https://api.githubcopilot.com";
+
+/** The gateway rejects a bare Bearer token ("missing Editor-Version header for
+ * IDE auth"), so every request must identify as an IDE client. These are the
+ * minimum headers that satisfy it. */
+export const COPILOT_HEADERS: Record<string, string> = {
+  "editor-version": "vscode/1.99.3",
+  "copilot-integration-id": "vscode-chat",
+  "user-agent": "GitHubCopilotChat/0.26.7",
+};
 
 interface CachedToken {
   token: string;
   expiresAt: number;
 }
 
+/** Exchange a GitHub token for a Copilot API token. */
+export async function exchangeCopilotToken(
+  githubToken: string,
+  now = Date.now(),
+): Promise<CachedToken> {
+  const res = await fetch(COPILOT_TOKEN_URL, {
+    method: "GET",
+    headers: {
+      authorization: `token ${githubToken}`,
+      accept: "application/json",
+      "user-agent": "codepilot",
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`Copilot token exchange failed: ${res.status} ${text.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as { token?: string; expires_at?: number };
+  if (!data.token) throw new Error("Copilot token exchange: missing token in response");
+  return {
+    token: data.token,
+    expiresAt:
+      typeof data.expires_at === "number" ? data.expires_at * 1000 : now + 25 * 60 * 1000,
+  };
+}
+
 export class CopilotProvider implements ChatProvider {
   readonly name = "copilot";
   readonly defaultModel: string;
   readonly smallModel: string;
+  readonly maxRetries: number;
   private readonly githubToken: string;
+  private readonly retryOpts: {
+    maxRetries?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    abortOnDelayMs?: number;
+  };
   private cached: CachedToken | null = null;
   private inflight: Promise<CachedToken> | null = null;
 
@@ -39,6 +85,13 @@ export class CopilotProvider implements ChatProvider {
     this.githubToken = tok;
     this.defaultModel = opts.defaultModel ?? "gpt-4o";
     this.smallModel = opts.smallModel ?? "gpt-4o-mini";
+    this.retryOpts = {
+      maxRetries: opts.maxRetries,
+      baseDelayMs: opts.baseDelayMs,
+      maxDelayMs: opts.maxDelayMs,
+      abortOnDelayMs: opts.abortOnDelayMs,
+    };
+    this.maxRetries = opts.maxRetries ?? 8;
   }
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
@@ -48,6 +101,12 @@ export class CopilotProvider implements ChatProvider {
       baseURL: COPILOT_BASE_URL,
       defaultModel: this.defaultModel,
       smallModel: this.smallModel,
+      appendV1: false,
+      headers: COPILOT_HEADERS,
+      maxRetries: this.retryOpts.maxRetries,
+      baseDelayMs: this.retryOpts.baseDelayMs,
+      maxDelayMs: this.retryOpts.maxDelayMs,
+      abortOnDelayMs: this.retryOpts.abortOnDelayMs,
     };
     const inner = new OpenAIProvider(providerOpts);
  // Forward all events.
@@ -66,29 +125,7 @@ export class CopilotProvider implements ChatProvider {
       return t.token;
     }
     this.inflight = (async () => {
-      const res = await fetch(COPILOT_TOKEN_URL, {
-        method: "GET",
-        headers: {
-          authorization: `token ${this.githubToken}`,
-          accept: "application/json",
-          "user-agent": "codepilot",
-        },
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        throw new Error(
-          `Copilot token exchange failed: ${res.status} ${text.slice(0, 200)}`
-        );
-      }
-      const data = (await res.json()) as { token?: string; expires_at?: number };
-      if (!data.token) {
-        throw new Error("Copilot token exchange: missing token in response");
-      }
-      const expiresMs =
-        typeof data.expires_at === "number"
-          ? data.expires_at * 1000
-          : now + 25 * 60 * 1000;
-      this.cached = { token: data.token, expiresAt: expiresMs };
+      this.cached = await exchangeCopilotToken(this.githubToken, now);
       return this.cached;
     })();
     try {

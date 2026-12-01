@@ -36,10 +36,10 @@ export default defineConfig({
         "src/**/index.ts",
       ],
       thresholds: {
- // Coverage target: core ≥80%. Providers (anthropic/openai/copilot/sse)
+ // Coverage gate: core ≥60%. Providers (anthropic/openai/copilot/sse)
  // are real HTTP clients with minimal unit coverage and pull the average
- // down. Gate sits under the local floor (~72% lines) with headroom for
- // OS/CI variance.
+ // down. The gate sits under the local floor with headroom for OS/CI
+ // variance; raise it after adding provider HTTP coverage.
         lines: 60,
         functions: 60,
         statements: 60,

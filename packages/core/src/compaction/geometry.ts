@@ -4,35 +4,34 @@ import type {
   Event,
   UsageInfo,
 } from "../types.js";
-import type { ChatProvider } from "../providers/types.js";
+import type { ChatProvider, ProviderMessage, ProviderToolDef } from "../providers/types.js";
 import { estimateTokens as defaultTokenEstimator, IMAGE_TOKEN_ESTIMATE } from "./tokens.js";
 import { truncateToolCallInput } from "./toolInput.js";
 
+export interface CacheFriendlySummaryPrefix {
+  messages: ProviderMessage[];
+  systemPrompt?: string;
+  systemPromptBlocks?: string[];
+  tools?: ProviderToolDef[];
+  promptCacheKey?: string;
+  cacheControl?: boolean;
+}
+
 export interface CompactionOptions {
- /** Trigger compaction when total estimated tokens >= this. */
   contextWindow: number;
- /** Number of recent messages to keep verbatim. Default 8. */
+  /** Message floor of the verbatim tail (default 5 in token mode). Passing
+   * ONLY this (no `keepRecentTokens`) keeps the legacy count-only cutoff. */
   keepRecentMessages?: number;
- /** Token estimator override. Defaults to the segmented estimator in
- * `./tokens.js` (CJK-aware, code-punctuation-aware, no third-party
- * dependency). */
+  /** Token budget of the verbatim tail, the primary retention criterion.
+   * Default `defaultKeepRecentTokens(contextWindow)`; always capped at half the
+   * compaction target. 0 = count-only with the default floor. */
+  keepRecentTokens?: number;
   estimateTokens?: (text: string) => number;
- /** When provided, called to summarise (small model path). */
   summariser?: ChatProvider;
- /** Model to use for summarisation. */
   summaryModel?: string;
-  /**
-   * Skip the local-estimate gate and shrink toward ~50% of `contextWindow`.
-   * Needed when the gateway already reported input over the configured
-   * window but `estimateEventTokens` still under-counts (CJK/tools/images).
-   */
   force?: boolean;
-  /**
-   * User-authored "compact instructions" — what the summary MUST preserve.
-   * Merged from project memory, `/compact <focus…>`, and a PreCompact hook.
-   * Appended to the summariser's system prompt; empty leaves it unchanged.
-   */
   extraInstructions?: string;
+  cacheFriendlyPrefix?: CacheFriendlySummaryPrefix;
 }
 
 export interface CompactionDecision {
@@ -119,6 +118,65 @@ export function compactionGeometry(input: {
   return { window, fraction, outputReserve, hardUsable, hardTrigger, softTrigger };
 }
 
+/**
+ * History-compaction hard trigger. Distinct from {@link SendHardBudget} so
+ * callers cannot accidentally `min()` a per-request send ceiling into the
+ * auto-compact trigger (that double-counts system/output reserves).
+ */
+export type CompactionHardTrigger = number & {
+  readonly __compactionHardTrigger: unique symbol;
+};
+
+/** Per-request provider send ceiling — never use as a compaction trigger. */
+export type SendHardBudget = number & { readonly __sendHardBudget: unique symbol };
+
+export function asCompactionHardTrigger(n: number): CompactionHardTrigger {
+  return n as CompactionHardTrigger;
+}
+
+export function asSendHardBudget(n: number): SendHardBudget {
+  return n as SendHardBudget;
+}
+
+/** When provider-reported input / local estimate exceeds this, shrink the
+ * send budget so hard-trim absorbs tokenizer lag. */
+export const ESTIMATOR_CALIBRATION_RATIO = 1.05;
+/** Default token threshold for session checkpoints. */
+export const DEFAULT_CHECKPOINT_TOKEN_THRESHOLD = 100_000;
+
+/** Unified compaction policy: geometry + shared coefficients. */
+export interface CompactionPolicy {
+  geometry: CompactionGeometry;
+  /** Same as `geometry.hardTrigger`, branded so it can't mix with send budgets. */
+  hardTrigger: CompactionHardTrigger;
+  softTrigger: number;
+  calibrationRatio: number;
+  providerInputRatio: number;
+  hardTrimRatio: number;
+  checkpointTokenThreshold: number;
+}
+
+/** Resolve every compaction coefficient from window + config in one place. */
+export function resolveCompactionPolicy(input: {
+  window: number;
+  thresholdFraction?: number;
+  maxTokens?: number;
+  maxOutputTokens?: number;
+  checkpointTokenThreshold?: number;
+}): CompactionPolicy {
+  const geometry = compactionGeometry(input);
+  return {
+    geometry,
+    hardTrigger: asCompactionHardTrigger(geometry.hardTrigger),
+    softTrigger: geometry.softTrigger,
+    calibrationRatio: ESTIMATOR_CALIBRATION_RATIO,
+    providerInputRatio: PROVIDER_INPUT_COMPACTION_RATIO,
+    hardTrimRatio: HARD_TRIM_RATIO,
+    checkpointTokenThreshold:
+      input.checkpointTokenThreshold ?? DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
+  };
+}
+
 /** Providers bill a downscaled image at roughly 1–1.6K tokens; base64 length
  * says nothing about it. */
 
@@ -197,6 +255,7 @@ function serializeEventForEstimate(e: Event): string {
     case "rewind":
     case "goal_status":
     case "tool_started":
+    case "file_ledger":
     case "doom_loop":
     case "turn_budget":
     case "provider_failover":

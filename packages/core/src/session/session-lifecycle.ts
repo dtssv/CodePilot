@@ -1,6 +1,11 @@
 // Session init/dispose and lifecycle-only helpers. Extracted from Session (move-only split).
 
-import { INTERRUPTED_RESULT, NOT_STARTED_RESULT } from "../agent/agent-messages.js";
+import {
+  INTERRUPTED_RESULT,
+  INTERRUPTED_SAFE_RESULT,
+  NOT_STARTED_RESULT,
+} from "../agent/agent-messages.js";
+import { effectiveReplayPolicy } from "../tools/types.js";
 import { discoverCustomAgents, type CustomAgent } from "../skills/customAgents.js";
 import { discoverSkills, type Skill } from "../skills/skills.js";
 import { AuditLogger } from "../telemetry/audit.js";
@@ -46,6 +51,7 @@ import { persistSessionCwd } from "./session-utils.js";
 import type { BoundedSinkQueue } from "./sessionSink.js";
 import { loadSessionInbox } from "./session-inbox.js";
 import { emitFollowUp, type SteeringItem } from "./session-steer.js";
+import { countResume } from "./session-claims.js";
 
 export type LifecycleHost = PersistHost & {
   disposed: boolean;
@@ -139,11 +145,17 @@ async function sessionSealOrphanedToolCalls(host: LifecycleHost): Promise<number
   let sealed = 0;
   for (const [id, name] of callNames) {
     if (answered.has(id)) continue;
+    let content = NOT_STARTED_RESULT;
+    if (started.has(id)) {
+      const def = host.toolRegistry.get(name);
+      content =
+        effectiveReplayPolicy(def) === "safe" ? INTERRUPTED_SAFE_RESULT : INTERRUPTED_RESULT;
+    }
     const ev: Event = {
       type: "tool_result",
       toolCallId: id,
       name,
-      content: started.has(id) ? INTERRUPTED_RESULT : NOT_STARTED_RESULT,
+      content,
       isError: true,
     };
     host.events.push(ev);
@@ -151,6 +163,16 @@ async function sessionSealOrphanedToolCalls(host: LifecycleHost): Promise<number
     sealed += 1;
   }
   return sealed;
+}
+
+/** Count sealed interrupts for the same fingerprint in the last `windowMs`. */
+function countRecentRestarts(
+  events: Event[],
+  fingerprint: string | undefined,
+  windowMs: number,
+  now = Date.now(),
+): number {
+  return countResume(events, fingerprint, { windowMs, now });
 }
 
 async function sessionReconcileStaleStatus(host: LifecycleHost): Promise<void> {
@@ -169,6 +191,15 @@ async function sessionReconcileStaleStatus(host: LifecycleHost): Promise<void> {
     host.events.push(ev);
     await sessionPersistEventImpl(host, ev).catch(() => undefined);
     host.resumedFromInterrupt = true;
+    const limit = host.config.resumeInterruptedRestartLimit ?? 3;
+    const recent = countRecentRestarts(
+      host.events,
+      lastClaim?.fingerprint,
+      10 * 60_000,
+    );
+    // +1 for this seal — if we've already hit the limit including this one,
+    // mark restartLimited so auto-resume stays off.
+    const restartLimited = recent >= limit;
     host.interruptedRecovery = {
       sessionId: host.id,
       ...(lastClaim
@@ -178,12 +209,24 @@ async function sessionReconcileStaleStatus(host: LifecycleHost): Promise<void> {
               turn: lastClaim.turn,
               model: lastClaim.model,
               startedAt: lastClaim.startedAt,
+              lastSeq: lastClaim.lastSeq,
+              phase: lastClaim.phase,
+              fingerprint: lastClaim.fingerprint,
             },
           }
         : {}),
       sealedToolCalls,
+      ...(restartLimited ? { restartLimited: true } : {}),
     };
     host.notify({ type: "interrupted_run", ...host.interruptedRecovery });
+  } else {
+    // A run that ended cleanly can still have left a tool_use without a result
+    // (older builds dropped the batch on a user stop or mid-stream steer; a
+    // tool may even have run). Pair each one now with the same started-marker
+    // rule — never-started = safe to retry, started = outcome UNKNOWN — so the
+    // JSONL stays self-consistent for replay/export and the UI does not show a
+    // forever-running row. Not a crash: no interrupted_run is surfaced.
+    await sessionSealOrphanedToolCalls(host);
   }
 }
 
@@ -197,14 +240,11 @@ async function sessionStartNetProxyIfConfigured(host: LifecycleHost): Promise<vo
       allowPorts: pol.allowPorts,
       denyLog: pol.denyLog,
     });
-    const { detectSandboxBackend, slirp4netnsPath } = await import("../sandbox/sandbox.js");
-    const backend = detectSandboxBackend();
-    const enforced =
-      backend === "seatbelt" || (backend === "bwrap" && slirp4netnsPath() !== null);
+    const { detectSandboxBackend, proxyNetworkEnforcement } = await import("../sandbox/sandbox.js");
     host.sandbox = {
       ...host.sandbox,
       proxyUrl: `http://127.0.0.1:${host.netProxy.port}`,
-      proxyEnforcement: enforced ? "enforced" : "best-effort",
+      proxyEnforcement: proxyNetworkEnforcement(detectSandboxBackend()),
     };
   } catch (err) {
     process.stderr.write(
@@ -277,7 +317,13 @@ export async function sessionInitAfterLease(host: LifecycleHost): Promise<void> 
       if (candidate) host.title = candidate;
     }
   }
-  const source = host.events.length > 0 ? "resume" : "startup";
+  const resumed = host.events.length > 0;
+  if (host.hooks.hasHooks("Setup")) {
+    await host.hooks
+      .runSetup({ resumed, sessionId: host.id })
+      .catch(() => undefined);
+  }
+  const source = resumed ? "resume" : "startup";
   await host.hooks.runSessionStart(source).catch(() => undefined);
   host.jobListeners.push(
     onJobCompletion(host.cwd, (meta) => {

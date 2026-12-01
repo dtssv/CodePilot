@@ -6,6 +6,7 @@ import {
   DEFAULT_MODEL_CONTEXT_WINDOW,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
 } from "../config/config.js";
+import { lookupModelCost } from "../config/modelCosts.js";
 
 /** A single estimator. Pure, total, no allocation beyond locals. */
 export type TokenEstimator = (text: string) => number;
@@ -211,21 +212,49 @@ export interface ModelContextWindow {
   maxOutputTokens: number;
 }
 
-/** Default window used when config does not set `contextWindow`. Model id is
- * ignored — new models do not need an entry here. */
+/** Per-model capabilities as configured on the active provider preset
+ * (`providers[id].modelCapabilities[model]`) — the fields the context-window
+ * fallback cares about. */
+export interface ModelWindowCapabilities {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}
+
+/** Resolve the configured capabilities for a model against the config's
+ * active provider. Best-effort: returns undefined when the config carries no
+ * per-model entry. */
+export function capabilitiesForModel(
+  config: {
+    provider?: string;
+    providers?: Record<
+      string,
+      { modelCapabilities?: Record<string, ModelWindowCapabilities | undefined> }
+    >;
+  },
+  model: string | undefined,
+): ModelWindowCapabilities | undefined {
+  if (!model || !config.provider) return undefined;
+  return config.providers?.[config.provider]?.modelCapabilities?.[model];
+}
+
+/** Window used when `config.contextWindow` is unset. Prefers the provider's
+ * per-model capabilities (configured on the preset); the generic default is
+ * only a last resort — new models do not need an entry here. */
 export function lookupContextWindow(
-  _model?: string | undefined,
+  model?: string | undefined,
   fallback = DEFAULT_MODEL_CONTEXT_WINDOW,
+  capabilities?: ModelWindowCapabilities,
 ): ModelContextWindow {
-  const threshold = Math.floor(fallback * 0.8);
+  const contextWindow = capabilities?.contextWindow ?? fallback;
+  const threshold = Math.floor(contextWindow * 0.8);
   return {
-    contextWindow: fallback,
+    contextWindow,
     compactionThreshold: threshold,
-    maxOutputTokens: DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
+    maxOutputTokens: capabilities?.maxOutputTokens ?? DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
   };
 }
 
-/** Resolve the effective compaction threshold. Config override > 80% of default. */
+/** @deprecated Use `compactionGeometry` / `resolveCompactionPolicy` instead. */
 export function resolveCompactionThreshold(
   model: string | undefined,
   configWindow: number | undefined
@@ -247,42 +276,32 @@ export interface ModelCost {
   cacheRead?: number;
 }
 
-const MODEL_COSTS: Array<{ match: (id: string) => boolean; cost: ModelCost }> = [
-  { match: (id) => id.includes("claude-opus-4"), cost: { input: 15, output: 75, cacheRead: 1.5 } },
-  { match: (id) => id.includes("claude-sonnet-4") || id.includes("claude-3-5-sonnet"), cost: { input: 3, output: 15, cacheRead: 0.3 } },
-  { match: (id) => id.includes("claude-haiku"), cost: { input: 0.8, output: 4, cacheRead: 0.08 } },
-  { match: (id) => id.includes("claude"), cost: { input: 3, output: 15 } },
-  { match: (id) => id.includes("gpt-5-mini"), cost: { input: 0.25, output: 2 } },
-  { match: (id) => id.includes("gpt-5"), cost: { input: 1.25, output: 10 } },
-  { match: (id) => id.includes("gpt-4.1-mini"), cost: { input: 0.4, output: 1.6 } },
-  { match: (id) => id.includes("gpt-4.1") || id.includes("gpt-4-1"), cost: { input: 2, output: 8 } },
-  { match: (id) => id.includes("gpt-4o-mini"), cost: { input: 0.15, output: 0.6 } },
-  { match: (id) => id.includes("gpt-4o"), cost: { input: 2.5, output: 10 } },
-  { match: (id) => id.includes("deepseek"), cost: { input: 0.27, output: 1.1 } },
-  { match: (id) => id.includes("qwen"), cost: { input: 0.3, output: 1.2 } },
-  { match: (id) => id.includes("gemini-2.5-pro") || id.includes("gemini-1.5-pro"), cost: { input: 1.25, output: 10 } },
-  { match: (id) => id.includes("gemini-2.5-flash") || id.includes("gemini-2.0-flash") || id.includes("gemini-1.5-flash"), cost: { input: 0.3, output: 2.5 } },
-  { match: (id) => id.includes("gemini"), cost: { input: 0.3, output: 2.5 } },
-];
-
 /**
  * Estimate USD cost of one usage record; undefined when the model is unknown.
- * Cache-write = 1.25x input; cache-read = table's cacheRead or input * 0.1.
+ * Prices come from `config/modelCosts.ts` (bundled seed + GitHub catalog).
+ * Cache-write = 1.25x input; cache-read = catalog's cacheRead or input * 0.1.
  */
 export function estimateCostUSD(
   model: string | undefined,
   usage: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
 ): number | undefined {
   const id = (model ?? "").toLowerCase().trim();
-  const entry = MODEL_COSTS.find((e) => e.match(id));
+  const entry = lookupModelCost(id);
   if (!entry) return undefined;
-  const { input, output, cacheRead } = entry.cost;
+  // Prompt length counts fresh input + cache reads + cache writes; providers
+  // with a long-context band price the whole request at the higher tier.
+  const promptTokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+  const threshold = entry.longContextThreshold ?? 200_000;
+  const tier =
+    entry.longContext && promptTokens > threshold ? entry.longContext : entry;
+  const { input, output, cacheRead } = tier;
+  const cacheWrite = tier.cacheWrite ?? input * 1.25;
   const m = 1_000_000;
   return (
     ((usage.input ?? 0) / m) * input +
     ((usage.output ?? 0) / m) * output +
     ((usage.cacheRead ?? 0) / m) * (cacheRead ?? input * 0.1) +
-    ((usage.cacheWrite ?? 0) / m) * (input * 1.25)
+    ((usage.cacheWrite ?? 0) / m) * cacheWrite
   );
 }
 

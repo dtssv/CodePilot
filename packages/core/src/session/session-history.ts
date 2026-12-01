@@ -52,7 +52,7 @@ export async function sessionSnapshot(host: HistoryHost, label: string): Promise
     // Nothing touched yet — still record a snapshot so rewind can detect
     // files created after this point.
   }
-  return createSnapshot(host.cwd, paths, label);
+  return createSnapshot(host.cwd, paths, label, { sessionId: host.id });
 }
 
 /** Rewind every touched file to its state at snapshot `id`. */

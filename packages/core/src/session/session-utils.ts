@@ -7,3 +7,4 @@ export * from "./sessionTitle.js";
 export * from "./sessionIo.js";
 export * from "../providers/sessionProviders.js";
 export * from "./sessionFactory.js";
+export * from "./session-claims.js";

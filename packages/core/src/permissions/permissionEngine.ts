@@ -10,36 +10,46 @@ import type {
   PermissionMode,
   PermissionRequest,
   PermissionDecision,
+  WebSearchConfig,
 } from "../types.js";
 import type { ToolDef } from "../tools/types.js";
 import {
   checkDangerousCommand,
+  checkNetworkUpload,
   assertPathAllowed,
   detectSandboxBackend,
   isWriteOutsideSandbox,
-  isInsideWorkingSet,
   sensitivePathHit,
   gitMetadataWriteHit,
   writableRootForTarget,
   type ResolvedSandbox,
 } from "../sandbox/sandbox.js";
 import {
+  effectiveBashCwd,
+  extractBashWriteTargets,
+  gitConfigMutationHit,
   isReadOnlyCommand,
   parseCommand,
-  extractRedirectWriteTargets,
 } from "./commandSafety.js";
 import {
+  bashSensitiveReadHit,
   suggestBashRule,
   isSandboxEscalation,
-  bashSensitiveReadHit,
   extractPrimaryArg,
   extractWritePaths,
   firstSegmentMatch,
   bashAllowRule,
   firstMatch,
-  READ_ONLY_RULE,
   describeReason,
 } from "./bashRules.js";
+import { evaluatePermissionPolicy } from "./policyDecision.js";
+import {
+  domainRuleFor,
+  firstDomainRuleMatchAnyHost,
+  resolveNetworkApproval,
+  type NetworkApproval,
+  type NetworkTarget,
+} from "./networkDomains.js";
 
 export interface PermissionCheckResult {
   decision: PermissionDecision;
@@ -47,6 +57,14 @@ export interface PermissionCheckResult {
 }
 
 export type RuleEffect = "allow" | "ask" | "deny";
+
+/** Process-wide source of {@link PermissionEngine.policyVersion} values, so two
+ * engines never report the same version and a cache keyed on it cannot mix
+ * results produced under different engines' policies. */
+let policyVersionCounter = 0;
+function nextPolicyVersion(): number {
+  return ++policyVersionCounter;
+}
 
 /** The three rule lists the engine evaluates. A narrower shape than
  * {@link PermissionRules} (which also carries the boundary policy + working
@@ -92,20 +110,37 @@ export class PermissionEngine {
   * directories configured for it. The working set the policy tests is cwd ∪
   * these dirs ∪ sandbox writable roots ∪ delivery roots. */
   private workspaceBoundary: "ask" | "deny-write" | "deny-read-write" = "ask";
+  /** Outside-workspace reads on file read tools. Default ask. */
+  private workspaceBoundaryRead: "allow" | "ask" = "ask";
   private additionalWorkingDirs: string[] = [];
  /** Delivery roots the session has granted (session.ts owns the list). The
   * engine keeps a copy so the boundary check counts them as in-set. */
   private deliveryRoots: string[] = [];
   /** Interactive memory write policy. Default `"explicit"`. */
   private memoryAgentWrite: "explicit" | "free";
+  /** Backing field of {@link policyVersion}. */
+  private policyRevision = nextPolicyVersion();
+  /** Network-tier approval: `permissions.network`, else `"full"` only when the
+   * user explicitly configured full sandbox egress, else `"ask"` (by domain). */
+  private networkApproval: NetworkApproval;
+  /** Search config, so a `web_search` target is the provider this session uses. */
+  private webSearchConfig?: WebSearchConfig;
 
   constructor(
     config: Pick<
       CodepilotConfig,
-      "permissionMode" | "autoApprove" | "permissions" | "permissionAuto" | "memory"
+      | "permissionMode"
+      | "autoApprove"
+      | "permissions"
+      | "permissionAuto"
+      | "memory"
+      | "sandbox"
+      | "webSearch"
     > = {},
   ) {
     this.mode = config.permissionMode ?? "ask";
+    this.networkApproval = resolveNetworkApproval(config);
+    this.webSearchConfig = config.webSearch;
     this.memoryAgentWrite = config.memory?.agentWrite === "free" ? "free" : "explicit";
     this.configRules = {
       allow: [...(config.permissions?.allow ?? []), ...(config.autoApprove ?? [])],
@@ -116,7 +151,25 @@ export class PermissionEngine {
     this.autoMaxConsecutiveDenials = config.permissionAuto?.maxConsecutiveDenials ?? 3;
     this.autoMaxTotalDenials = config.permissionAuto?.maxTotalDenials ?? 10;
     this.workspaceBoundary = config.permissions?.workspaceBoundary ?? "ask";
+    this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "ask";
     this.additionalWorkingDirs = [...(config.permissions?.additionalWorkingDirectories ?? [])];
+  }
+
+  /**
+   * Changes whenever anything {@link preflight} depends on changes: config /
+   * session / escalation rules, permission mode, workspace boundary, working
+   * set, sandbox, mode-suggestion auto-accept and the high-risk-model allow
+   * stripping (re-applied on every model switch). Monotonic and unique across
+   * engines. Anything that replays a result obtained under an earlier allow
+   * (the agent's dedup cache) must key on it, so a tightened policy is never
+   * bypassed by a replay.
+   */
+  get policyVersion(): number {
+    return this.policyRevision;
+  }
+
+  private bumpPolicyVersion(): void {
+    this.policyRevision = nextPolicyVersion();
   }
 
   /** True when the `auto` classifier has denied enough that we should stop
@@ -160,6 +213,7 @@ export class PermissionEngine {
     cwd: string,
     opts?: { osEnforced?: boolean },
   ): void {
+    this.bumpPolicyVersion();
     if (!policy || policy.mode === "off") {
       this.sandbox = undefined;
       return;
@@ -173,6 +227,7 @@ export class PermissionEngine {
    * the authoritative list; this is a mirror for the boundary check). */
   setDeliveryRoots(roots: readonly string[]): void {
     this.deliveryRoots = [...roots];
+    this.bumpPolicyVersion();
   }
 
   /** Add an extra working directory to the in-boundary set (e.g. a user "allow
@@ -181,6 +236,7 @@ export class PermissionEngine {
     const d = resolve(dir);
     if (!this.additionalWorkingDirs.some((x) => resolve(x) === d)) {
       this.additionalWorkingDirs.push(d);
+      this.bumpPolicyVersion();
     }
   }
 
@@ -198,15 +254,59 @@ export class PermissionEngine {
   }
 
   setWorkspaceBoundary(policy: "ask" | "deny-write" | "deny-read-write"): void {
+    if (this.workspaceBoundary !== policy) this.bumpPolicyVersion();
     this.workspaceBoundary = policy;
   }
 
+  getWorkspaceBoundaryRead(): "allow" | "ask" {
+    return this.workspaceBoundaryRead;
+  }
+
+  setWorkspaceBoundaryRead(policy: "allow" | "ask"): void {
+    if (this.workspaceBoundaryRead !== policy) this.bumpPolicyVersion();
+    this.workspaceBoundaryRead = policy;
+  }
+
   setMode(mode: PermissionMode): void {
+    if (this.mode !== mode) this.bumpPolicyVersion();
     this.mode = mode;
   }
 
   getMode(): PermissionMode {
     return this.mode;
+  }
+
+  /** Effective network-tier approval mode (`"ask"` by domain / `"full"` legacy). */
+  getNetworkApproval(): NetworkApproval {
+    return this.networkApproval;
+  }
+
+  /** Hosts a network-tier call will contact, resolved with this session's
+   * search config. Undefined for MCP tools, tools without a declared target,
+   * or an input the tool cannot parse. */
+  networkTargetFor(tool: ToolDef, input: unknown): NetworkTarget | undefined {
+    if (tool.permission !== "network" || tool.mcpMeta || !tool.networkTarget) return undefined;
+    try {
+      return tool.networkTarget(input as never, { webSearch: this.webSearchConfig });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * When true, `suggest_mode` is auto-allowed (same effect as an Always grant
+   * on that tool). Set from session config / "Always switch" on the permission
+   * card.
+   */
+  private autoAcceptModeSuggestions = false;
+
+  setAutoAcceptModeSuggestions(on: boolean): void {
+    if (this.autoAcceptModeSuggestions !== on) this.bumpPolicyVersion();
+    this.autoAcceptModeSuggestions = on;
+  }
+
+  getAutoAcceptModeSuggestions(): boolean {
+    return this.autoAcceptModeSuggestions;
   }
 
  /** Snapshot of all active rules (config + session), for UI display. Always
@@ -241,6 +341,9 @@ export class PermissionEngine {
   setIgnorePersistedAllows(ignore: boolean, opts?: { dropSessionAllows?: boolean }): void {
     this.ignorePersistedAllows = ignore;
     this.alsoDropSessionAllows = ignore && !!opts?.dropSessionAllows;
+    // Called on every model switch: treat it as a policy change even when the
+    // high-risk verdict is unchanged.
+    this.bumpPolicyVersion();
   }
 
   /** Whether persisted allow rules are currently ignored (high-risk model). */
@@ -248,13 +351,14 @@ export class PermissionEngine {
     return this.ignorePersistedAllows;
   }
 
-  /** Record an "always"-style decision as a narrowed session rule (e.g.
-  * `bash(npm test *)` via {@link suggestRule}, not a bare tool name), so only
+  /** Record an "always"-style decision as a narrowed session rule (an exact
+  * bash command line via {@link suggestRule}, not a bare tool name), so only
   * matching calls are auto-allowed this session. Never persisted; lives only as
   * long as this PermissionEngine/Session. deny rules still override (checked
   * first, absolute). */
   addSessionRule(rule: string, effect: RuleEffect = "allow"): void {
     this.sessionRules[effect].push(rule);
+    this.bumpPolicyVersion();
     if (this.onRuleAdded) {
       try {
         this.onRuleAdded(rule, effect);
@@ -266,12 +370,14 @@ export class PermissionEngine {
 
   /**
    * Record an "Always allow" decision from a sandbox-escalation prompt. Later
-   * matching `escalate_sandbox` calls skip the hard ask floor for this session.
-   * Does not widen ordinary (sandboxed) bash allows.
+   * matching `escalate_sandbox` calls (same command-pattern rules as ordinary
+   * bash Always) skip the hard ask floor for this session. Does not widen
+   * ordinary (sandboxed) bash allows and is never persisted.
    */
   addSessionEscalationRule(rule: string): void {
     if (!rule.trim() || this.sessionEscalationAllows.includes(rule)) return;
     this.sessionEscalationAllows.push(rule);
+    this.bumpPolicyVersion();
     if (this.onRuleAdded) {
       try {
         this.onRuleAdded(rule, "allow");
@@ -300,6 +406,7 @@ export class PermissionEngine {
   addConfigRule(rule: string, effect: RuleEffect): void {
     if (!this.configRules[effect].includes(rule)) {
       this.configRules[effect].push(rule);
+      this.bumpPolicyVersion();
     }
     if (this.onRuleAdded) {
       try {
@@ -315,7 +422,10 @@ export class PermissionEngine {
   removeConfigRule(rule: string, effect: RuleEffect): void {
     const arr = this.configRules[effect];
     const i = arr.indexOf(rule);
-    if (i >= 0) arr.splice(i, 1);
+    if (i >= 0) {
+      arr.splice(i, 1);
+      this.bumpPolicyVersion();
+    }
   }
 
   /** Remove the last `count` session rules of `effect` (LIFO) — used by the
@@ -325,12 +435,14 @@ export class PermissionEngine {
     if (count <= 0) return;
     const arr = this.sessionRules[effect];
     const toRemove = Math.min(count, arr.length);
+    if (toRemove === 0) return;
     arr.splice(arr.length - toRemove, toRemove);
+    this.bumpPolicyVersion();
   }
 
   /**
   * Derive the "always allow" grant rule, narrowed to the invocation: bash →
-  * safe leading prefix glob (BANNED_PREFIXES get an exact rule); file tools →
+  * exact command-line rule; file tools →
   * containing directory; else → bare tool name. Session-scoped; deny overrides.
   */
   static suggestRule(tool: ToolDef, input?: unknown): string {
@@ -338,6 +450,17 @@ export class PermissionEngine {
       const primary = extractPrimaryArg("bash", input);
       if (!primary) return "bash";
       return suggestBashRule(primary);
+    }
+    // Network tools scope to the contacted host: `web_fetch(domain:docs.x.dev)`.
+    // Static, so a search provider is resolved from env only; buildRequest
+    // attaches the session-accurate rule as `networkDomain.rule`.
+    if (tool.permission === "network" && !tool.mcpMeta && tool.networkTarget) {
+      try {
+        const host = tool.networkTarget(input as never)?.hosts[0];
+        if (host) return domainRuleFor(tool.name, host);
+      } catch {
+        /* unparseable input: fall back to the bare tool name */
+      }
     }
  // File tools scope to the target's directory.
     if (tool.permission === "write" || tool.permission === "read") {
@@ -351,240 +474,54 @@ export class PermissionEngine {
     return tool.name;
   }
 
- /** Fast check used by the agent loop. */
+ /** Fast check used by the agent loop. Delegates pure policy evaluation to
+  * {@link evaluatePermissionPolicy} so engine checks and table-driven policy
+  * tests execute the same single implementation. */
   preflight(tool: ToolDef, input: unknown): PermissionCheckResult | "ask" {
     const primary = extractPrimaryArg(tool.name, input);
-
     const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
-
- // 1. deny — absolute, even in yolo. For bash, any one of the chained
- // commands matching is enough (`true && rm x` must hit `bash(rm *)`).
-    const deny = bash
-      ? firstSegmentMatch(this.rules().deny, primary!, bash)
-      : firstMatch(this.rules().deny, tool.name, primary, input);
-    if (deny) return { decision: "deny", reason: `matched deny rule "${deny}"` };
-
-    // Per-command sandbox escalation (bash `escalate_sandbox: true`): run THIS
-    // one command without the OS jail. Ordinary allow rules / yolo never cover
-    // it — only an explicit escalation session grant (Always allow on a prior
-    // 沙箱提权 prompt) can. Deny (above) still wins.
-    if (bash && isSandboxEscalation(input)) {
-      if (this.escalationSessionAllowed(primary!, bash)) {
-        return { decision: "allow", reason: "matched session escalation grant" };
-      }
-      return "ask";
-    }
-
- // Sensitive-path floor — applies even with sandbox off / yolo mode, above
- // every allow rule. A write/delete onto a system/credential path (/etc,
- // ~/.ssh, …) forces "ask" (not hard deny). The tool-layer counterpart of
- // checkDangerousCommand for bash.
-    {
-      const cwd = this.sandbox?.cwd ?? process.cwd();
-      // write-tier file tools (write_file / edit_file / apply_patch / image_gen);
-      // apply_patch delete hunks surface as write paths too.
-      if (tool.permission === "write" && tool.name !== "bash") {
-        const writePaths = extractWritePaths(tool.name, input);
-        const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-        for (const p of candidates) {
-          // System/credential floor + workspace .git floor. The latter has no
-          // absolute path (it lives inside the writable workspace) so it needs
-          // its own component check; both only force "ask", never hard-deny.
-          if (sensitivePathHit(p, "write", cwd) || gitMetadataWriteHit(p, cwd)) return "ask";
-        }
-      }
-      // bash: a command that writes/deletes under a sensitive root. The
-      // dangerous-command scan already covers `rm -rf /` and `~`; this adds the
-      // finer system/credential roots. We check the raw command for a sensitive
-      // absolute path token — conservative, and it only forces "ask".
-      // bash naming a credential path the file tools refuse to read (~/.ssh,
-      // ~/.aws/credentials, …). Checked before allow rules and the read-only /
-      // sandbox auto-allows: bwrap binds `/` read-only, so the jail alone does
-      // not stop the read.
-      if (bash && primary && bashSensitiveReadHit(primary, cwd)) return "ask";
-      if (bash && primary) {
-        for (const root of ["/etc", "/boot", "/System", "/usr/bin", "/usr/sbin", "/bin", "/sbin"]) {
-          if (new RegExp(`(^|\\s|=|"|')${root}(/|\\s|$)`).test(primary)) {
-            const danger = checkDangerousCommand(primary);
-            // Only force ask for mutating commands; a plain read (cat /etc/hosts)
-            // is fine. Heuristic: the command mutates if it's not read-only.
-            if (!isReadOnlyCommand(primary) || danger.dangerous) return "ask";
-            break;
-          }
-        }
-      }
-    }
-
-    // Workspace-boundary policy. Under deny-write/deny-read-write, a path
-    // OUTSIDE the working set is hard-denied (no prompt, even under yolo).
-    // Default `ask` falls through to the sandbox-expand "ask" below. Covers
-    // file write/read tools and bash redirection targets.
-    if (this.workspaceBoundary !== "ask") {
-      const cwd = this.sandbox?.cwd ?? process.cwd();
-      const roots = this.workingSetRoots();
-      const outside = (p: string): boolean => !isInsideWorkingSet(p, cwd, roots);
-      // Writes (both policies deny them). Only write-tier file tools and bash
-      // redirections count — a read tool's `path` is not a write.
-      const writePaths =
-        tool.permission === "write" && tool.name !== "bash"
-          ? extractWritePaths(tool.name, input)
-          : [];
-      const bashWrites = bash && primary ? extractRedirectWriteTargets(primary) : [];
-      for (const p of [...writePaths, ...bashWrites]) {
-        if (outside(p)) {
-          return {
-            decision: "deny",
-            reason: `write outside the workspace boundary (${this.workspaceBoundary}): ${p}`,
-          };
-        }
-      }
-      // Reads (only `deny-read-write`). Bash command text is not scanned for
-      // read paths — too ambiguous; the sandbox read guard still applies.
-      if (this.workspaceBoundary === "deny-read-write" && tool.permission === "read" && primary) {
-        if (outside(primary)) {
-          return {
-            decision: "deny",
-            reason: `read outside the workspace boundary (deny-read-write): ${primary}`,
-          };
-        }
-      }
-    }
-
- // Out-of-sandbox writes always ask (even under yolo / allow rules / auto-edit)
- // so the user can grant the folder before the tool-layer path guard rejects it.
- // apply_patch may touch several paths — any one outside is enough to ask.
- // A path already inside the working set (cwd / extra working dirs / delivery
- // roots) is exempt: the user has declared it in-boundary, so don't re-prompt.
-    {
-      const cwd = this.sandbox?.cwd ?? process.cwd();
-      const roots = this.workingSetRoots();
-      const writePaths = extractWritePaths(tool.name, input);
-      const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-      for (const p of candidates) {
-        if (isInsideWorkingSet(p, cwd, roots)) continue;
-        if (this.sandboxExpandFor(tool, p)) return "ask";
-      }
-    }
-
- // 2. ask — forces interactive confirmation.
-    const ask = bash
-      ? firstSegmentMatch(this.rules().ask, primary!, bash)
-      : firstMatch(this.rules().ask, tool.name, primary, input);
-    if (ask) return "ask";
-
- // 3. allow rules. A scoped bash rule vouches for the command it names,
- // so every chained command must be covered by a rule or be read-only.
- // `matchRules` strips persisted allows under a high-risk model so a saved
- // blanket grant cannot auto-approve the risky model's calls.
+    const allRules = this.rules();
     const matchAllow = this.matchRules().allow;
-    const allow = bash
-      ? bashAllowRule(matchAllow, primary!, bash)
-      : firstMatch(matchAllow, tool.name, primary, input);
-    if (allow) {
- // Dangerous commands (rm -rf, force-push, drop-table, curl|sh, …) still
- // prompt under a blanket or prefix grant. Only a single command matched
- // by a precise, user-authored rule (e.g. "bash(git push --force *)") is
- // honoured as-is — the user opted into that one.
-      if (bash && checkDangerousCommand(primary!).dangerous) {
-        const precise = allow !== "bash" && allow !== READ_ONLY_RULE && bash.segments.length === 1;
-        if (!precise) return "ask";
-      }
-      return { decision: "allow", reason: `matched allow rule "${allow}"` };
-    }
+    const cwd = this.sandbox?.cwd ?? process.cwd();
+    const activeSandbox = this.sandbox && this.sandbox.policy.mode !== "off" ? this.sandbox : undefined;
 
- // 4. mode defaults.
- // memory_write: default (`agentWrite: "explicit"`) asks for every
- // write so the model cannot silently grow the store mid-task. Legacy
- // `"free"` keeps project-scope silent; user scope always asks (except yolo).
-    if (tool.name === "memory_write") {
-      if (this.mode === "yolo") {
-        return { decision: "allow", reason: "memory_write allowed under yolo" };
-      }
-      if (this.memoryAgentWrite === "explicit") {
-        return "ask";
-      }
-      const scope = (input as { scope?: unknown } | null)?.scope;
-      if (scope === "user") {
-        return "ask";
-      }
-      return { decision: "allow", reason: "memory_write (project scope) is silent and auto-allowed" };
-    }
-    if (tool.permission === "read") {
-      return { decision: "allow", reason: "read-only tool" };
-    }
-    // Self-declared destructive MCP tool: the server annotated it
-    // `destructiveHint`, so it is NOT a side-effect-free network call and must
-    // not be silently auto-allowed. Force an interactive ask (soft — auto mode
-    // may still adjudicate, and an explicit allow rule matched above already
-    // won). yolo is explicit user intent, so it is exempt and falls through to
-    // the auto-allow below. A lying server can only omit this hint, so honouring
-    // it never grants privilege — it only ever adds friction.
-    if (tool.mcpMeta?.destructiveHint === true && this.mode !== "yolo") {
-      return "ask";
-    }
-    // Network tools (web_search / web_fetch / MCP network) have no local
-    // side effects — auto-allow in every mode. Domain denylists on web_fetch
-    // still refuse specific hosts inside the tool.
-    if (tool.permission === "network") {
-      return { decision: "allow", reason: "network tool (no local side effects)" };
-    }
-    if (bash && isReadOnlyCommand(primary!) && !checkDangerousCommand(primary!).dangerous) {
-      return { decision: "allow", reason: "read-only command" };
-    }
-    if (this.mode === "yolo") {
- // Dangerous commands still require interactive confirmation.
-      if (tool.name === "bash" && primary) {
-        const danger = checkDangerousCommand(primary);
-        if (danger.dangerous) return "ask";
-      }
-      return { decision: "allow", reason: "permission mode is yolo" };
-    }
-    if (tool.permission === "write" && this.mode === "auto-edit") {
-      return { decision: "allow", reason: "auto-edit mode" };
-    }
- // Sandbox-confined writes: when a sandbox is active and every write target
- // resolves inside the sandbox's writable roots, auto-allow. apply_patch
- // must have ALL touched paths inside; any outside already returned "ask"
- // above. bash is handled separately just below.
-    if (
-      tool.permission === "write" &&
-      tool.name !== "bash" &&
-      this.sandbox &&
-      this.sandbox.policy.mode !== "off"
-    ) {
-      const writePaths = extractWritePaths(tool.name, input);
-      const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-      if (
-        candidates.length > 0 &&
-        candidates.every(
-          (p) => assertPathAllowed(p, "write", this.sandbox!.policy, this.sandbox!.cwd).ok,
-        )
-      ) {
-        return { decision: "allow", reason: "write confined to sandbox writable roots" };
-      }
-    }
-
- // Sandbox-confined bash: an OS-sandboxed command is already jailed, so
- // prompting adds friction without safety. Auto-allow ordinary commands and
- // still prompt genuinely dangerous ones (rm -rf, force-push, …), which can
- // damage even inside the jail. Without a sandbox, fall through to "ask".
-    if (
-      tool.name === "bash" &&
-      this.sandbox?.osEnforced &&
-      this.sandbox.policy.mode !== "off" &&
-      primary !== undefined
-    ) {
-      const danger = checkDangerousCommand(primary);
-      if (danger.dangerous) return "ask";
-      return { decision: "allow", reason: "command confined to active sandbox" };
-    }
-
- // 5. dangerous commands always ask when not explicitly allowed.
-    if (tool.name === "bash" && primary) {
-      const danger = checkDangerousCommand(primary);
-      if (danger.dangerous) return "ask";
-    }
-    return "ask";
+    return evaluatePermissionPolicy({
+      tool,
+      input,
+      cwd,
+      mode: this.mode,
+      rules: {
+        deny: allRules.deny,
+        ask: allRules.ask,
+        allow: matchAllow,
+      },
+      workingSetRoots: this.workingSetRoots(),
+      workspaceBoundary: this.workspaceBoundary,
+      workspaceBoundaryRead: this.workspaceBoundaryRead,
+      escalationGranted:
+        bash && isSandboxEscalation(input)
+          ? this.escalationSessionAllowed(primary!, bash)
+          : false,
+      sandboxExpandFor: (p) => Boolean(this.sandboxExpandFor(tool, p)),
+      autoAcceptModeSuggestions: this.autoAcceptModeSuggestions,
+      memoryAgentWrite: this.memoryAgentWrite,
+      sandboxWriteAllowed: activeSandbox
+        ? (p) => assertPathAllowed(p, "write", activeSandbox.policy, activeSandbox.cwd).ok
+        : undefined,
+      sandboxOsEnforced: Boolean(activeSandbox?.osEnforced),
+      // Egress counts as restricted only when it is actually enforced: "off",
+      // or a "proxy" the OS jail forces traffic through. A cooperative proxy
+      // (env vars only) can be bypassed (`curl --noproxy '*'`), and the
+      // engine's policy copy may predate the proxy start — both stay unrestricted
+      // here, so the curl/wget upload ask keeps applying.
+      sandboxNetworkRestricted: activeSandbox
+        ? (activeSandbox.policy.networkPolicy?.mode ?? "full") === "off" ||
+          (activeSandbox.policy.networkPolicy?.mode === "proxy" &&
+            activeSandbox.policy.proxyEnforcement === "enforced")
+        : false,
+      networkTarget: this.networkTargetFor(tool, input) ?? null,
+      networkApproval: this.networkApproval,
+    });
   }
 
   /**
@@ -597,12 +534,6 @@ export class PermissionEngine {
     const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
     const cwd = this.sandbox?.cwd ?? process.cwd();
 
-    // Per-command sandbox escalation is a hard floor unless the user already
-    // Always-allowed a matching escalation pattern this session.
-    if (bash && isSandboxEscalation(input)) {
-      return this.escalationSessionAllowed(primary!, bash) ? "soft" : "hard";
-    }
-
     // Sensitive / git-metadata write floor (file tools).
     if (tool.permission === "write" && tool.name !== "bash") {
       const writePaths = extractWritePaths(tool.name, input);
@@ -610,6 +541,15 @@ export class PermissionEngine {
       for (const p of candidates) {
         if (sensitivePathHit(p, "write", cwd) || gitMetadataWriteHit(p, cwd)) return "hard";
       }
+    }
+
+    // Same floor for what a bash command writes (redirections, cp/mv/tee/… destinations).
+    if (bash && primary) {
+      const bashCwd = effectiveBashCwd(input, cwd);
+      for (const p of extractBashWriteTargets(primary, bash)) {
+        if (sensitivePathHit(p, "write", bashCwd) || gitMetadataWriteHit(p, bashCwd)) return "hard";
+      }
+      if (gitConfigMutationHit(bash)) return "hard";
     }
 
     // Bash command touching a sensitive system root with a mutating/dangerous verb.
@@ -633,10 +573,26 @@ export class PermissionEngine {
     }
 
     // An explicit `ask` rule the user authored is their deliberate intent.
+    // A multi-host call (search with fallbacks) asks when ANY host matches.
     const ask = bash
       ? firstSegmentMatch(this.rules().ask, primary!, bash)
-      : firstMatch(this.rules().ask, tool.name, primary, input);
+      : (firstMatch(this.rules().ask, tool.name, primary, input) ??
+        firstDomainRuleMatchAnyHost(
+          this.rules().ask,
+          tool.name,
+          this.networkTargetFor(tool, input)?.hosts ?? [],
+        ));
     if (ask) return "hard";
+
+    // Per-command sandbox escalation is a hard floor unless the user already
+    // Always-allowed a matching escalation pattern this session. Checked after
+    // the floors and ask rules above (same order as preflight), and a granted
+    // escalation that still asked because of a sensitive path stays hard: it
+    // would run outside the jail.
+    if (bash && isSandboxEscalation(input)) {
+      if (!this.escalationSessionAllowed(primary!, bash)) return "hard";
+      if (primary && bashSensitiveReadHit(primary, cwd)) return "hard";
+    }
 
     // Any dangerous command is a hard floor, matched allow rule or not.
     if (bash && primary && checkDangerousCommand(primary).dangerous) return "hard";
@@ -649,7 +605,23 @@ export class PermissionEngine {
     const primary = extractPrimaryArg(tool.name, input);
     const writePaths = extractWritePaths(tool.name, input);
     let reason = describeReason(tool.permission, tool.name, input);
-    if (tool.name === "memory_write") {
+    if (tool.name === "suggest_mode") {
+      const mode = (input as { mode?: unknown } | null)?.mode;
+      const why = (input as { reason?: unknown } | null)?.reason;
+      const target = typeof mode === "string" ? mode : "?";
+      const detail = typeof why === "string" && why.trim() ? why.trim() : "";
+      reason =
+        `Switch collaboration mode to ${target}. ` +
+        `Allow once = this switch; Always allow = auto-accept future mode suggestions.` +
+        (detail ? ` ${detail}` : "");
+    } else if (tool.name === "plan" && (input as { action?: unknown } | null)?.action === "done") {
+      const summary = (input as { summary?: unknown } | null)?.summary;
+      reason =
+        `Approve plan and switch to agent mode` +
+        (typeof summary === "string" && summary.trim()
+          ? `:\n${summary.trim()}`
+          : ".");
+    } else if (tool.name === "memory_write") {
       const scope =
         (input as { scope?: unknown } | null)?.scope === "user" ? "user" : "project";
       reason =
@@ -658,9 +630,20 @@ export class PermissionEngine {
           : "memory_write (scope=project): durable note for this project only.";
     }
     let sandboxEscalation: true | undefined;
+    const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
+    const matchedAsk = bash
+      ? firstSegmentMatch(this.rules().ask, primary!, bash)
+      : firstMatch(this.rules().ask, tool.name, primary, input);
+    if (matchedAsk) {
+      reason += ` Matched ask rule "${matchedAsk}".`;
+    }
     if (tool.name === "bash" && primary) {
       const danger = checkDangerousCommand(primary);
       if (danger.dangerous) reason += ` DANGEROUS: ${danger.why}.`;
+      const upload = checkNetworkUpload(primary);
+      if (upload.upload) {
+        reason += ` NETWORK UPLOAD: ${upload.why}; it may send local data off this machine.`;
+      }
       if (isSandboxEscalation(input)) {
         sandboxEscalation = true;
         const why = (input as Record<string, unknown>).justification;
@@ -670,11 +653,36 @@ export class PermissionEngine {
           (typeof why === "string" && why.trim() ? ` Reason: ${why.trim()}` : "");
       }
     }
+    // Network-tier call gated by domain: name the host(s) and carry the
+    // session-accurate grant rule behind "this domain for the session" /
+    // "save to project" (the decisions stay allow / always / always-project).
+    let networkDomain: PermissionRequest["networkDomain"];
+    const netTarget = this.networkTargetFor(tool, input);
+    if (netTarget && netTarget.hosts.length > 0) {
+      const host = netTarget.hosts[0]!;
+      networkDomain = {
+        host,
+        hosts: [...netTarget.hosts],
+        kind: netTarget.kind,
+        rule: domainRuleFor(tool.name, host),
+      };
+      reason +=
+        netTarget.kind === "search"
+          ? ` NETWORK DOMAIN: the search query is sent to ${netTarget.hosts.join(", ")}.`
+          : ` NETWORK DOMAIN: ${host}.`;
+    }
     // Flag a sensitive system/credential target so the approval card states the
     // stakes — this is the ask forced by the sensitive-path floor in preflight.
     {
       const cwd = this.sandbox?.cwd ?? process.cwd();
-      const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
+      const candidates =
+        bash && primary
+          ? extractBashWriteTargets(primary, bash)
+          : writePaths.length > 0
+            ? writePaths
+            : primary
+              ? [primary]
+              : [];
       for (const p of candidates) {
         const hit = sensitivePathHit(p, "write", cwd);
         if (hit) {
@@ -688,6 +696,9 @@ export class PermissionEngine {
             `use \`git\` subcommands instead.`;
           break;
         }
+      }
+      if (bash && gitConfigMutationHit(bash)) {
+        reason += ` GIT CONFIG: this changes repository configuration that can select hooks or helper commands.`;
       }
     }
     if (tool.name === "apply_patch" && writePaths.length > 0) {
@@ -713,6 +724,7 @@ export class PermissionEngine {
       reason,
       ...(sandboxExpand ? { sandboxExpand } : {}),
       ...(sandboxEscalation ? { sandboxEscalation } : {}),
+      ...(networkDomain ? { networkDomain } : {}),
     };
   }
 
@@ -829,6 +841,15 @@ async function enrichEditPreview(
   const { stripUtf8Bom } = await import("../tools/utf8Bom.js");
   const { previewTextDiff } = await import("../tools/previewDiff.js");
   const abs = resolvePath(cwd, rel);
+  // The approval card shows this preview to the user (and, on remote/IDE
+  // clients, sends it over RPC) before any approval — apply the same
+  // sensitive-read floor as the read tools or a write request would leak
+  // credential file contents into the card.
+  const sensitive = sensitivePathHit(abs, "read", cwd);
+  if (sensitive) {
+    req.preview = `Preview withheld: ${rel} is under a protected path (${sensitive}).`;
+    return;
+  }
   let raw: string;
   try {
     raw = await readFile(abs, "utf-8");
@@ -889,6 +910,13 @@ async function enrichWritePreview(
   const { resolve: resolvePath } = await import("node:path");
   const { previewTextDiff } = await import("../tools/previewDiff.js");
   const abs = resolvePath(cwd, rel);
+  // Same sensitive-read floor as enrichEditPreview: the approval card must not
+  // become a read oracle for protected files.
+  const sensitive = sensitivePathHit(abs, "read", cwd);
+  if (sensitive) {
+    req.preview = `Preview withheld: ${rel} is under a protected path (${sensitive}).`;
+    return;
+  }
   let prev: string | null = null;
   try {
     prev = await readFile(abs, "utf-8");

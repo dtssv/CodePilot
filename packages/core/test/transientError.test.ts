@@ -25,6 +25,8 @@ describe("isTransientError (shared classifier)", () => {
       "too many requests",
       'tokens limit for minute (访问限制)',
       "stream ended unexpectedly",
+      "stream read failed: socket reset",
+      "StreamTruncatedError: stream truncated",
     ]) {
       expect(isTransientError(msg), msg).toBe(true);
     }

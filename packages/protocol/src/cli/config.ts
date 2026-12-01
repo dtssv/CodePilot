@@ -153,6 +153,7 @@ export async function cmdConfig(
           smallModel: preset.smallModel,
           baseURL: preset.baseURL,
           apiKey: preset.apiKey,
+          bedrockApi: preset.bedrockApi,
         });
       }
       process.stdout.write(`ok: provider "${id}" saved${flags["use"] === true ? " (active)" : ""}\n`);
@@ -197,6 +198,7 @@ export async function cmdConfig(
         smallModel: preset.smallModel,
         baseURL: preset.baseURL,
         apiKey: preset.apiKey,
+        bedrockApi: preset.bedrockApi,
       });
       process.stdout.write(`ok: active → ${id}${model ? ` · ${model}` : ""}\n`);
       return 0;

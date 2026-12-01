@@ -125,7 +125,7 @@ describe("McpStdioClient framing", () => {
     }
   });
 
-  it("parses tool annotations, keeping only explicit boolean-true hints", async () => {
+  it("parses tool annotations, keeping explicit boolean-true hints (+ destructiveHint:false)", async () => {
     const mock = writeMockMcpServer([
       {
         match: { method: "initialize" },
@@ -159,6 +159,14 @@ describe("McpStdioClient framing", () => {
               description: "no annotations",
               inputSchema: { type: "object" },
             },
+            {
+              name: "declared_safe",
+              description: "explicitly non-destructive",
+              inputSchema: { type: "object" },
+              // MCP default for destructiveHint is true, so an explicit false is
+              // the only opt-out and must survive normalisation.
+              annotations: { destructiveHint: false },
+            },
           ],
         },
       },
@@ -172,6 +180,7 @@ describe("McpStdioClient framing", () => {
       // All hints were non-boolean / falsey → dropped entirely (undefined).
       expect(byName.fuzzy!.annotations).toBeUndefined();
       expect(byName.plain!.annotations).toBeUndefined();
+      expect(byName.declared_safe!.annotations).toEqual({ destructiveHint: false });
       await c.stop();
     } finally {
       mock.cleanup();

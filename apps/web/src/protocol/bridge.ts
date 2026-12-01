@@ -59,6 +59,8 @@ export type UiToHost =
   | { type: "ready" }
   | { type: "restart" }
   | { type: "openFile"; path: string; line?: number }
+  /** Ask the IDE host to open a before↔after diff for this edit/write tool call. */
+  | { type: "openDiff"; toolCallId: string }
   /** Insert code at the host editor's caret (or replace its selection). The
    * host writes the active editor — this never touches disk, so it carries no
    * apply/write semantics; the user still edits and saves as usual. */

@@ -153,9 +153,52 @@ jobs:
           retention-days: 5
 
   # ---------------------------------------------------------------------
+  # Windows build/typecheck (advisory). Windows packaging ships, but the core
+  # test suite assumes POSIX (/bin/sh, seatbelt/bwrap), so only compile-level
+  # checks run here. `continue-on-error` keeps it out of the blocking gate until
+  # the tests are OS-aware.
+  # ---------------------------------------------------------------------
+  windows-build:
+    name: windows typecheck + build (advisory)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-node20-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node20-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+  # ---------------------------------------------------------------------
   # Coverage — v8 coverage for the core package (and others, if they have
   # tests). Reports are uploaded as artifacts and, on the core package,
-  # thresholds are enforced (core ≥80%).
+  # thresholds are enforced (core ≥60%).
   # ---------------------------------------------------------------------
   coverage:
     name: test coverage

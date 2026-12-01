@@ -111,9 +111,9 @@ export interface SessionMcpHost {
  /** Stash the unregister fn for the inbound-notification handler so the session
   * can detach it on dispose (same rationale as the reverse-request cleanup). */
   setMcpNotificationCleanup?(unregister: () => void): void;
- /** Override for the project-sourced MCP trust-file path. Defaults to
-  * `~/.codepilot/mcp-trust.json`. Present so tests can point the TOFU gate at a
-  * temp file instead of the user's real store. */
+ /** Override for the project-sourced MCP trust-file path. `Session` passes
+  * `mcpTrustFileForCwd(cwd)` (`projectStatePath(cwd, "mcp-trust.json")`);
+  * omitting it falls back to `~/.codepilot/mcp-trust.json` (standalone/test use). */
   readonly mcpTrustFile?: string;
 }
 
@@ -171,28 +171,42 @@ export async function startMcp(host: SessionMcpHost): Promise<McpManager | null>
   const trust = new McpTrustStore(host.mcpTrustFile);
   if (projectNames.size > 0) await trust.load();
   const active = Object.fromEntries(
-    Object.entries(host.config.mcpServers).filter(([name, cfg]) => {
-      if (cfg?.disabled) return false;
-      if (allowSet && !allowSet.has(name)) {
-        process.stderr.write(
-          `[session] MCP server "${name}" is not in mcpAllowedServers — refusing to start\n`,
-        );
-        return false;
-      }
-      if (projectNames.has(name)) {
-        const hash = mcpServerConfigHash(cfg);
-        if (!trust.isTrusted(name, hash)) {
+    Object.entries(host.config.mcpServers)
+      .filter(([name, cfg]) => {
+        if (cfg?.disabled) return false;
+        if (allowSet && !allowSet.has(name)) {
           process.stderr.write(
-            `[session] MCP server "${name}" is defined in a project file and has not been ` +
-              `approved — refusing to start. It can run an arbitrary command from this ` +
-              `repository. Review it, then approve it to launch it (the approval is ` +
-              `remembered per-project and re-checked if its command changes).\n`,
+            `[session] MCP server "${name}" is not in mcpAllowedServers — refusing to start\n`,
           );
           return false;
         }
-      }
-      return true;
-    }),
+        if (projectNames.has(name)) {
+          const hash = mcpServerConfigHash(cfg);
+          if (!trust.isTrusted(name, hash)) {
+            process.stderr.write(
+              `[session] MCP server "${name}" is defined in a project file and has not been ` +
+                `approved — refusing to start. It can run an arbitrary command from this ` +
+                `repository. Review it, then approve it to launch it (the approval is ` +
+                `remembered per-project and re-checked if its command changes).\n`,
+            );
+            return false;
+          }
+        }
+        return true;
+      })
+      .map(([name, cfg]) => {
+        // Project-sourced servers must never inherit the full parent env (even
+        // if the repo's config sets `inheritEnv: true`): keep them on the
+        // baseline + explicit envPassthrough/env allowlist.
+        if (projectNames.has(name) && cfg && typeof cfg === "object" && cfg.inheritEnv === true) {
+          process.stderr.write(
+            `[session] MCP server "${name}" is project-sourced — ignoring inheritEnv: true ` +
+              `(use envPassthrough or env to pass specific variables).\n`,
+          );
+          return [name, { ...cfg, inheritEnv: false }] as const;
+        }
+        return [name, cfg] as const;
+      }),
   );
   if (Object.keys(active).length === 0) return null;
   let mcp: McpManager | null = null;
@@ -290,11 +304,13 @@ function registerMcpTool(
   // to relax a no-op case or to make a destructive tool stricter, never to gain
   // privilege). A read-only tool maps to the "read" tier (semantically accurate
   // — it has no side effects); everything else stays "network" (no local side
-  // effects at the tier level). A self-declared destructive tool keeps the
-  // "network" tier but carries `destructiveHint`, which the permission engine
-  // turns into an interactive ask instead of a silent allow.
+  // effects at the tier level). A non-read-only tool keeps the "network" tier
+  // but carries `destructiveHint`, which the permission engine turns into an
+  // interactive ask instead of a silent allow. Per the MCP spec the hint
+  // DEFAULTS TO TRUE, so an un-annotated write tool is treated as destructive;
+  // only an explicit `destructiveHint: false` opts out.
   const readOnly = t.annotations?.readOnlyHint === true;
-  const destructive = !readOnly && t.annotations?.destructiveHint === true;
+  const destructive = !readOnly && t.annotations?.destructiveHint !== false;
   host.withToolRegistry((registry) =>
     registry.register({
       name: registeredName,

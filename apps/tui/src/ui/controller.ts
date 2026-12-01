@@ -65,6 +65,9 @@ export interface PendingPermission {
   input: unknown;
   reason: string;
   preview?: string;
+  /** Domain-gated network call (web_fetch / web_search): option 2 allows this
+   * host for the session, option 3 also saves `rule` to the project config. */
+  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
 }
 
 /**

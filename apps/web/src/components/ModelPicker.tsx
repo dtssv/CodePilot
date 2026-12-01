@@ -4,57 +4,15 @@ import { createPortal } from "react-dom";
 import type { Codepilot } from "../state/useCodepilot.js";
 import type { ModelCapabilities, SelectableModelInfo } from "../protocol/client.js";
 import { describeError } from "../protocol/client.js";
-import { loadReasoningEffort, saveReasoningEffort } from "../prefs.js";
-import {
-  reasoningEffortChoicesForModel,
-  reasoningEffortFromChoice,
-  reasoningEffortToChoice,
-  type ReasoningEffort,
-  type ReasoningEffortCaps,
-  type ReasoningEffortChoice,
-} from "../reasoningEffort.js";
+import { loadReasoningEffort } from "../prefs.js";
+import type { ReasoningEffort, ReasoningEffortCaps } from "../reasoningEffort.js";
+import { effortChoices } from "./thinkingEffortChoices.js";
 import { t } from "../i18n.js";
 import { ChevronIcon } from "./Icons.js";
 
 type MenuPos = { left: number; bottom: number; width: number };
 
-function effortLabel(choice: ReasoningEffortChoice): string {
-  if (choice === "off") return t("Think off");
-  if (choice === "low") return t("Think low");
-  if (choice === "medium") return t("Think medium");
-  return t("Think high");
-}
-
-function providerKind(label: string, providerId: string): string | undefined {
-  const s = `${label} ${providerId}`.toLowerCase();
-  if (s.includes("anthropic") || s.includes("claude")) return "anthropic";
-  if (s.includes("openai") || s.includes("copilot")) return "openai";
-  if (s.includes("gemini") || s.includes("google")) return "gemini";
-  return undefined;
-}
-
-function capsFor(
-  capsByKey: Record<string, ReasoningEffortCaps>,
-  providerId: string,
-  model: string,
-): ReasoningEffortCaps | undefined {
-  return capsByKey[`${providerId}::${model}`];
-}
-
-function effortChoices(
-  model: string,
-  providerLabel: string,
-  providerId: string,
-  capsByKey: Record<string, ReasoningEffortCaps>,
-): ReasoningEffortChoice[] {
-  return reasoningEffortChoicesForModel(
-    model,
-    providerKind(providerLabel, providerId),
-    capsFor(capsByKey, providerId, model),
-  );
-}
-
-/** Composer-adjacent picker: models grouped by provider + per-model thinking effort. */
+/** Composer-adjacent picker: models grouped by provider. Intensity has its own chip. */
 export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | null {
   const { state, client } = cp;
   const [open, setOpen] = useState(false);
@@ -62,7 +20,6 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pos, setPos] = useState<MenuPos | null>(null);
-  const [effortByKey, setEffortByKey] = useState<Record<string, ReasoningEffortChoice>>({});
   const [capsByKey, setCapsByKey] = useState<Record<string, ReasoningEffortCaps>>({});
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -86,15 +43,6 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
         }
       }
       setCapsByKey(nextCaps);
-      const next: Record<string, ReasoningEffortChoice> = {};
-      for (const m of list) {
-        const choices = effortChoices(m.model, m.providerLabel, m.providerId, nextCaps);
-        if (choices.length === 0) continue;
-        const saved = loadReasoningEffort(m.model, m.providerId);
-        const choice = reasoningEffortToChoice(saved);
-        next[modelKey(m)] = choices.includes(choice) ? choice : choices[0]!;
-      }
-      setEffortByKey(next);
     } catch (err) {
       setModels([]);
       setLoadError(describeError(err));
@@ -200,45 +148,20 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
 
   if (state.connection !== "connected") return null;
 
-  const activeRow = models.find(
-    (m) => m.model === state.model && m.providerId === state.providerId,
-  );
-  const activeChoices = state.model
-    ? effortChoices(
-        state.model,
-        activeRow?.providerLabel ?? "",
-        state.providerId ?? "",
-        capsByKey,
-      )
-    : [];
-  const activeEffort = state.model
-    ? effortByKey[`${state.providerId ?? "_"}::${state.model}`] ??
-      reasoningEffortToChoice(loadReasoningEffort(state.model, state.providerId))
-    : "off";
-
-  // Trigger shows a short chip label; full provider · model · effort stays in title.
+  // Trigger keeps provider · model in the title; intensity has its own chip.
   const fullLabel = state.model
-    ? `${state.providerId ? `${state.providerId} · ` : ""}${state.model}${
-        activeChoices.length > 0 ? ` · ${effortLabel(activeEffort)}` : ""
-      }`
+    ? `${state.providerId ? `${state.providerId} · ` : ""}${state.model}`
     : t("Select model");
-  const label = state.model
-    ? `${state.model}${activeChoices.length > 0 ? ` · ${effortLabel(activeEffort)}` : ""}`
-    : t("Select model");
+  const label = state.model ?? t("Select model");
 
-  const apply = async (
-    m: SelectableModelInfo,
-    choice: ReasoningEffortChoice | undefined,
-  ): Promise<void> => {
+  const apply = async (m: SelectableModelInfo): Promise<void> => {
     setOpen(false);
     const choices = effortChoices(m.model, m.providerLabel, m.providerId, capsByKey);
-    let effort: ReasoningEffort | null | undefined;
-    if (choices.length > 0) {
-      const picked = choice ?? effortByKey[modelKey(m)] ?? choices[0]!;
-      effort = reasoningEffortFromChoice(picked) ?? null;
-      saveReasoningEffort(m.model, m.providerId, effort ?? undefined);
-      setEffortByKey((prev) => ({ ...prev, [modelKey(m)]: picked }));
-    }
+    // The target model may expose no intensity knob: clear the session's effort
+    // rather than leaving the previous model's value in force. In every other
+    // case the effort is left to the intensity chip (override → global default).
+    const effort: ReasoningEffort | null =
+      choices.length > 0 ? (loadReasoningEffort(m.model, m.providerId) ?? null) : null;
     try {
       await cp.setModel(m.model, m.providerId, effort);
     } catch (err) {
@@ -273,8 +196,6 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
               const active =
                 m.model === state.model &&
                 (!state.providerId || m.providerId === state.providerId);
-              const choices = effortChoices(m.model, g.label, m.providerId, capsByKey);
-              const effort = effortByKey[modelKey(m)] ?? choices[0] ?? "off";
               return (
                 <div
                   key={m.id}
@@ -287,38 +208,10 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
                     role="option"
                     aria-selected={active}
                     className="flex w-full px-1 py-1 text-left font-mono text-[12px] text-[var(--color-ink)]"
-                    onClick={() => void apply(m, choices.length > 0 ? effort : undefined)}
+                    onClick={() => void apply(m)}
                   >
                     {m.model}
                   </button>
-                  {choices.length > 0 && (
-                    <div className="mb-1 flex flex-wrap items-center gap-1 px-1">
-                      <span className="mr-0.5 text-[10px] text-[var(--color-ink-faint)]">
-                        {t("Thinking intensity")}
-                      </span>
-                      {choices.map((c) => {
-                        const on = effort === c;
-                        return (
-                          <button
-                            key={c}
-                            type="button"
-                            className={`rounded px-1.5 py-0.5 text-[10.5px] ${
-                              on
-                                ? "bg-[var(--color-accent)] text-white"
-                                : "bg-[var(--color-surface)] text-[var(--color-ink-dim)] ring-1 ring-[var(--color-edge-subtle)] hover:text-[var(--color-ink)]"
-                            }`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setEffortByKey((prev) => ({ ...prev, [modelKey(m)]: c }));
-                              void apply(m, c);
-                            }}
-                          >
-                            {effortLabel(c)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               );
             })}

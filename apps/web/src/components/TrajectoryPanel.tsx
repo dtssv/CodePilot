@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlanStep, UsageInfo } from "@codepilot/core";
 import type { Row, ToolRow } from "../state/rows.js";
 import {
+  assistantTtftMs,
   deriveUsageMetrics,
   formatCacheRatio,
   toolTarget,
@@ -11,6 +12,7 @@ import {
   type TouchedFile,
 } from "../state/selectors.js";
 import { t } from "../i18n.js";
+import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { formatInput } from "./transcript/Steps.js";
 import { FileIcon, ListIcon, XIcon } from "./Icons.js";
 
@@ -185,8 +187,8 @@ type Step =
       text: string;
       model?: string;
       streaming?: boolean;
-      firstTokenAt?: number;
-      turnStartedAt?: number;
+      /** Measured from THIS request's stream start, not the turn's prompt. */
+      ttftMs?: number;
     }
   | { kind: "tool"; id: string; at: number; tool: ToolRow }
   | { kind: "usage"; id: string; at: number; usage: UsageInfo }
@@ -199,14 +201,10 @@ type Step =
 
 function buildSteps(rows: Row[]): Step[] {
   const steps: Step[] = [];
-  /** Last user message time — for TTFT on the next assistant chunk. */
-  let lastUserAt: number | undefined;
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
     if (row.kind === "message" && row.msg.role === "user") {
-      // Steers are mid-run corrections — keep TTFT anchored to the real prompt.
-      if (!row.msg.steer) lastUserAt = row.at;
       steps.push({
         kind: "user",
         id: `user-${row.msg.id}`,
@@ -221,8 +219,7 @@ function buildSteps(rows: Row[]): Step[] {
         text: row.msg.text,
         model: row.msg.model,
         streaming: row.msg.streaming,
-        firstTokenAt: row.msg.firstTokenAt,
-        turnStartedAt: lastUserAt,
+        ttftMs: assistantTtftMs(row.msg),
       });
     } else if (row.kind === "tool") {
       steps.push({
@@ -306,12 +303,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
         </Block>
       );
     case "assistant": {
-      const ttft =
-        step.firstTokenAt !== undefined && step.turnStartedAt !== undefined
-          ? Math.max(0, step.firstTokenAt - step.turnStartedAt)
-          : step.turnStartedAt !== undefined && !step.streaming
-            ? Math.max(0, step.at - step.turnStartedAt)
-            : undefined;
+      const ttft = step.ttftMs;
       return (
         <Block
           index={index}
@@ -419,16 +411,27 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
 function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: number }): React.ReactElement {
   const [showResult, setShowResult] = useState(false);
   const target = toolTarget(tool.input, tool.name);
-  const cmd =
-    tool.name === "bash" || tool.name === "shell" || tool.name === "run_command"
-      ? extractCommand(tool.input)
-      : undefined;
   const dur =
     tool.startedAt && tool.finishedAt ? tool.finishedAt - tool.startedAt : undefined;
-  const tone =
-    tool.status === "error" ? "error" : tool.status === "running" ? "running" : "ok";
-  // Errors always show their message; success results stay behind a toggle.
+  const display = formatToolResultForDisplay(tool.result, {
+    status: tool.status,
+    translate: t,
+    toolName: tool.name,
+  });
+  const interrupted = display.kind === "interrupted";
+  const tone = interrupted
+    ? "info"
+    : tool.status === "error"
+      ? "error"
+      : tool.status === "running"
+        ? "running"
+        : "ok";
+  // Errors / interrupts always show their message; success stays behind a toggle.
   const resultOpen = tool.status === "error" || showResult;
+  // formatInput appends timeout/cwd/path meta when present — prefer it over a bare target.
+  const inputView = tool.input !== undefined ? formatInput(tool.input) : undefined;
+  const primary = inputView || target || "—";
+  const showingFormatted = Boolean(inputView);
 
   return (
     <Block
@@ -442,8 +445,8 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
         .filter(Boolean)
         .join(" · ")}
     >
-      <div className="font-mono text-[11px] text-[var(--color-ink)]">{cmd || target || "—"}</div>
-      {tool.input !== undefined && !cmd && (
+      <div className="font-mono text-[11px] text-[var(--color-ink)] whitespace-pre-wrap">{primary}</div>
+      {tool.input !== undefined && !showingFormatted && (
         <details className="mt-1">
           <summary className="cursor-pointer text-[10.5px] text-[var(--color-ink-faint)]">
             {t("Input")}
@@ -466,19 +469,25 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
             </button>
           )}
           {tool.status === "error" && (
-            <div className="mb-0.5 text-[10px] font-semibold tracking-wide text-[var(--color-remove)] uppercase">
-              {t("error")}
+            <div
+              className={`mb-0.5 text-[10px] font-semibold tracking-wide uppercase ${
+                interrupted ? "text-[var(--color-ink-dim)]" : "text-[var(--color-remove)]"
+              }`}
+            >
+              {t(display.labelKey)}
             </div>
           )}
           {resultOpen && (
             <pre
               className={`mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md p-1.5 font-mono text-[10.5px] ${
-                tool.status === "error"
-                  ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
-                  : "bg-[var(--color-bg)] text-[var(--color-ink-dim)]"
+                interrupted
+                  ? "bg-[var(--color-bg)] text-[var(--color-ink-dim)]"
+                  : tool.status === "error"
+                    ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
+                    : "bg-[var(--color-bg)] text-[var(--color-ink-dim)]"
               }`}
             >
-              {tool.result || "(no output)"}
+              {display.text}
             </pre>
           )}
         </div>
@@ -572,18 +581,4 @@ function formatMs(ms: number): string {
   const m = Math.floor(ms / 60_000);
   const s = ((ms % 60_000) / 1000).toFixed(0);
   return `${m}m ${s}s`;
-}
-
-function extractCommand(input: unknown): string | undefined {
-  if (!input || typeof input !== "object") return undefined;
-  const c = (input as Record<string, unknown>).command;
-  return typeof c === "string" ? c : undefined;
-}
-
-function safeJson(v: unknown): string {
-  try {
-    return JSON.stringify(v, null, 2);
-  } catch {
-    return String(v);
-  }
 }

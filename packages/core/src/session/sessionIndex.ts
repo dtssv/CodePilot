@@ -3,29 +3,16 @@
 // Cross-process safe (WAL + busy_timeout); fail-soft (errors → null → full
 // scan). Metadata-only search.
 
-import type Database from "better-sqlite3";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { brotliDecompressSync } from "node:zlib";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import type { AgentMode, Event } from "../types.js";
+import type Database from "better-sqlite3";
+import type { AgentMode } from "../types.js";
+import { forkChainStampSync, loadSessionEventsSync } from "./session-fork-chain.js";
 import type { RichSessionSummary } from "./sessionFactory.js";
 import { getSessionsDir, sameCwd } from "./sessionPaths.js";
 
-/** Read a session's JSONL whether live (`.jsonl`) or cold (`.jsonl.br`). Sync
- * (the index parses synchronously); "" when neither exists. */
-function readSessionJsonlSync(dir: string, id: string): string {
-  try {
-    return readFileSync(join(dir, `${id}.jsonl`), "utf-8");
-  } catch {
-    /* try cold */
-  }
-  try {
-    return brotliDecompressSync(readFileSync(join(dir, `${id}.jsonl.br`))).toString("utf-8");
-  } catch {
-    return "";
-  }
-}
+
 
 function readSidecar(dir: string, id: string, ext: string): string | null {
   try {
@@ -36,7 +23,7 @@ function readSidecar(dir: string, id: string, ext: string): string | null {
   }
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 interface IndexRow {
   id: string;
@@ -78,6 +65,9 @@ export interface SessionIndex {
 /** Parse a session JSONL the same way extractTitleAndMeta does, plus the first
  * user snippet used for search. Mirrors session-utils semantics so index
  * results equal full-scan results. */
+/** Cap body corpus indexed into FTS (matches sessionIo search corpus). */
+const FTS_BODY_LINE_CAP = 200;
+
 function parseSession(
   dir: string,
   id: string,
@@ -91,34 +81,37 @@ function parseSession(
   pinned: number;
   archived: number;
   lastStatus: string | null;
+  /** Message text corpus for FTS (first {@link FTS_BODY_LINE_CAP} JSONL lines). */
+  body: string;
 } {
   let firstUserText = "";
   let mode: AgentMode | undefined;
   let model: string | undefined;
   let messageCount = 0;
   let lastStatus: string | null = null;
+  const bodyParts: string[] = [];
+  let bodyLines = 0;
   try {
-    const text = readSessionJsonlSync(dir, id);
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const e = JSON.parse(line) as Event;
-        if (e.type === "message") {
-          if (e.role === "user" || e.role === "assistant") messageCount++;
-          if (e.role === "user" && !firstUserText) {
-            const first = e.content.find((b) => b.type === "text");
-            if (first && first.type === "text") firstUserText = first.text;
-          }
-          if (e.role === "assistant" && e.model) model = e.model;
-        } else if (e.type === "model" && e.model) {
-          model = e.model;
-        } else if (e.type === "mode") {
-          mode = e.mode;
-        } else if (e.type === "status") {
-          lastStatus = e.status;
+    for (const e of loadSessionEventsSync(dir, id)) {
+      if (e.type === "message") {
+        if (e.role === "user" || e.role === "assistant") messageCount++;
+        if (e.role === "user" && !firstUserText) {
+          const first = e.content.find((b) => b.type === "text");
+          if (first && first.type === "text") firstUserText = first.text;
         }
-      } catch {
-        /* skip malformed line */
+        if (e.role === "assistant" && e.model) model = e.model;
+        if (bodyLines < FTS_BODY_LINE_CAP) {
+          bodyLines++;
+          for (const b of e.content) {
+            if (b.type === "text" && b.text) bodyParts.push(b.text);
+          }
+        }
+      } else if (e.type === "model" && e.model) {
+        model = e.model;
+      } else if (e.type === "mode") {
+        mode = e.mode;
+      } else if (e.type === "status") {
+        lastStatus = e.status;
       }
     }
   } catch {
@@ -149,6 +142,7 @@ function parseSession(
     pinned,
     archived,
     lastStatus,
+    body: bodyParts.join("\n"),
   };
 }
 
@@ -170,10 +164,15 @@ class SqliteSessionIndex implements SessionIndex {
   private readonly upsert: Database.Statement;
   private readonly del: Database.Statement;
   private readonly selectAll: Database.Statement;
+  private readonly ftsUpsert: Database.Statement | null;
+  private readonly ftsDel: Database.Statement | null;
+  private readonly ftsMatch: Database.Statement | null;
+  private readonly ftsLike: Database.Statement | null;
 
   constructor(
     private readonly db: Database.Database,
     private readonly dir: string,
+    ftsEnabled: boolean,
   ) {
     this.upsert = db.prepare(
       `INSERT INTO sessions
@@ -186,6 +185,25 @@ class SqliteSessionIndex implements SessionIndex {
     );
     this.del = db.prepare(`DELETE FROM sessions WHERE id = ?`);
     this.selectAll = db.prepare(`SELECT * FROM sessions ORDER BY updated_at DESC`);
+    if (ftsEnabled) {
+      // Standalone FTS5: delete+insert keeps id↔body in sync with sessions.
+      this.ftsDel = db.prepare(`DELETE FROM sessions_fts WHERE id = ?`);
+      this.ftsUpsert = db.prepare(`INSERT INTO sessions_fts(id, body) VALUES (?, ?)`);
+      this.ftsMatch = db.prepare(
+        `SELECT id FROM sessions_fts WHERE sessions_fts MATCH ?`,
+      );
+      // Trigram matching needs >=3 chars (a shorter query contains no full
+      // trigram) — a 2-char CJK word is a perfectly normal search though, so
+      // fall back to a bounded LIKE scan for short queries.
+      this.ftsLike = db.prepare(
+        `SELECT id FROM sessions_fts WHERE body LIKE ? ESCAPE '!' LIMIT 500`,
+      );
+    } else {
+      this.ftsUpsert = null;
+      this.ftsDel = null;
+      this.ftsMatch = null;
+      this.ftsLike = null;
+    }
   }
 
   /** Bring the index in line with the sessions directory. Only re-parses files
@@ -220,6 +238,8 @@ class SqliteSessionIndex implements SessionIndex {
             /* sidecar absent */
           }
         }
+        // A forked child's inherited prefix also changes when its parent does.
+        stamp = Math.max(stamp, forkChainStampSync(this.dir, id));
         onDisk.set(id, { updatedAt: st.mtimeMs, stamp, size: st.size });
       } catch {
         /* vanished between readdir and stat */
@@ -255,10 +275,21 @@ class SqliteSessionIndex implements SessionIndex {
           size_bytes: st.size,
           last_status: m.lastStatus,
         });
+        if (this.ftsDel && this.ftsUpsert) {
+          try {
+            this.ftsDel.run(id);
+            this.ftsUpsert.run(id, ftsBody(m.title, m.cwd, m.firstUser, m.body));
+          } catch {
+            /* FTS write fail-soft — metadata row still valid */
+          }
+        }
       }
       // Delete rows whose files are gone.
       for (const id of indexed.keys()) {
-        if (!onDisk.has(id)) this.del.run(id);
+        if (!onDisk.has(id)) {
+          this.del.run(id);
+          this.ftsDel?.run(id);
+        }
       }
     });
     // IMMEDIATE so only one process reparses a batch at a time; others wait up
@@ -295,27 +326,55 @@ class SqliteSessionIndex implements SessionIndex {
       const out = live.map(rowToSummary);
       return opts.limit ? out.slice(0, opts.limit) : out;
     }
-    const scored: Array<{ r: IndexRow; score: number }> = [];
+    const byId = new Map(live.map((r) => [r.id, r]));
+    const scored = new Map<string, { r: IndexRow; score: number }>();
     for (const r of live) {
-      if (r.title.toLowerCase().includes(q)) scored.push({ r, score: 100 });
+      if (r.title.toLowerCase().includes(q)) scored.set(r.id, { r, score: 100 });
       else if (
         r.cwd.toLowerCase().includes(q) ||
         (r.first_user ? r.first_user.toLowerCase().includes(q) : false)
       ) {
-        scored.push({ r, score: 1 });
+        scored.set(r.id, { r, score: 1 });
+      }
+    }
+    // FTS5 trigram body hits (CJK-safe). Fail-soft to metadata-only above.
+    if (this.ftsMatch && q.length >= 3) {
+      try {
+        const matchQ = escapeFtsQuery(q);
+        for (const row of this.ftsMatch.all(matchQ) as Array<{ id: string }>) {
+          const r = byId.get(row.id);
+          if (!r) continue;
+          const prev = scored.get(r.id);
+          if (!prev || prev.score < 10) scored.set(r.id, { r, score: 10 });
+        }
+      } catch {
+        /* MATCH syntax / missing table — keep metadata hits */
+      }
+    } else if (this.ftsLike && q.length > 0) {
+      try {
+        const likeQ = `%${q.replace(/[!%_]/g, (c) => `!${c}`)}%`;
+        for (const row of this.ftsLike.all(likeQ) as Array<{ id: string }>) {
+          const r = byId.get(row.id);
+          if (!r) continue;
+          const prev = scored.get(r.id);
+          if (!prev || prev.score < 10) scored.set(r.id, { r, score: 10 });
+        }
+      } catch {
+        /* keep metadata hits */
       }
     }
     // Stable order across platforms: score, then recency, then id as a final
     // deterministic tie-break. Without the id key, two rows with the same score
     // and the same mtime (common on filesystems with coarse mtime granularity,
     // e.g. some Linux CI runners) would sort nondeterministically.
-    scored.sort(
+    const ranked = [...scored.values()];
+    ranked.sort(
       (a, b) =>
         b.score - a.score ||
         b.r.updated_at - a.r.updated_at ||
         (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0),
     );
-    const out = scored.map((s) => rowToSummary(s.r));
+    const out = ranked.map((s) => rowToSummary(s.r));
     return opts.limit ? out.slice(0, opts.limit) : out;
   }
 
@@ -357,6 +416,11 @@ export function openSessionIndex(dir?: string): SessionIndex | null {
     if (version !== SCHEMA_VERSION) {
       // Derived index — safe to drop and rebuild on a schema change.
       db.exec(`DROP TABLE IF EXISTS sessions`);
+      try {
+        db.exec(`DROP TABLE IF EXISTS sessions_fts`);
+      } catch {
+        /* fts may be absent */
+      }
       db.pragma(`user_version = ${SCHEMA_VERSION}`);
     }
     db.exec(`
@@ -379,8 +443,39 @@ export function openSessionIndex(dir?: string): SessionIndex | null {
       CREATE INDEX IF NOT EXISTS sessions_cwd_idx ON sessions(cwd);
       CREATE INDEX IF NOT EXISTS sessions_status_idx ON sessions(last_status);
     `);
-    return new SqliteSessionIndex(db, sessionsDir);
+    // FTS5 trigram — required for CJK substring search. Fail-soft when the
+    // build lacks fts5 or trigram (metadata search still works).
+    let ftsEnabled = false;
+    try {
+      db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
+          id UNINDEXED,
+          body,
+          tokenize = 'trigram'
+        );
+      `);
+      ftsEnabled = true;
+    } catch {
+      ftsEnabled = false;
+    }
+    return new SqliteSessionIndex(db, sessionsDir, ftsEnabled);
   } catch {
     return null;
   }
+}
+
+/** Join metadata + message body into one FTS document. */
+function ftsBody(
+  title: string,
+  cwd: string,
+  firstUser: string | null,
+  body: string,
+): string {
+  return [title, cwd, firstUser ?? "", body].filter(Boolean).join("\n");
+}
+
+/** Escape a user query for FTS5 MATCH (trigram treats it as a phrase). */
+function escapeFtsQuery(q: string): string {
+  // Wrap as a phrase; escape embedded double-quotes.
+  return `"${q.replace(/"/g, '""')}"`;
 }

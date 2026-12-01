@@ -156,6 +156,9 @@ export function StatusBar({
     // Drop the provider prefix first: the model name is the part being read.
     { text: state.model ?? "model unset", dim: true },
   ];
+  if (state.reasoningEffort) {
+    leftCandidates.push({ text: `think ${state.reasoningEffort}`, color: color.info });
+  }
   const tb = state.turnBudget;
   const ceiling =
     tb === undefined

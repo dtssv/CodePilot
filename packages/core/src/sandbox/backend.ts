@@ -5,7 +5,7 @@
 
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import type { SandboxBackend, SandboxUnavailable } from "./types.js";
+import type { SandboxBackend, SandboxEnforcement, SandboxUnavailable } from "./types.js";
 
 /** Platform-specific guidance for restoring a working OS sandbox backend. */
 export function sandboxUnavailableHint(platform: NodeJS.Platform = process.platform): string {
@@ -81,6 +81,110 @@ export function landlockLauncherPath(): string | null {
   return cachedLandlock;
 }
 
+export interface LandlockLauncherCapabilityReport {
+  path: string;
+  /** Which launcher contract answered: the rich `--capabilities` JSON contract,
+   * the functional `--probe` contract, or neither. */
+  contract: "capabilities" | "probe" | "unverified";
+  capabilities: string[];
+  probeResult?: string;
+}
+
+const landlockCapabilityCache = new Map<string, LandlockLauncherCapabilityReport>();
+
+function parseLandlockCapabilities(out: string): string[] | null {
+  for (const line of out.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as { version?: unknown; capabilities?: unknown };
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        parsed.version === 1 &&
+        Array.isArray(parsed.capabilities) &&
+        parsed.capabilities.every((c) => typeof c === "string")
+      ) {
+        return parsed.capabilities as string[];
+      }
+    } catch {
+      /* try the next line */
+    }
+  }
+  return null;
+}
+
+/**
+ * Query the Landlock launcher contract. Preferred form: `--capabilities`
+ * prints one JSON line `{"version":1,"capabilities":[...]}` and exits 0.
+ * Recognized capabilities are `filesystem-write` (the `--rw`/`--ro` grant
+ * vocabulary confines writes) and `sensitive-read-deny` (the launcher accepts
+ * `--deny-read` and can refuse reads below that path). As a fallback, a
+ * successful `--probe` functionally verifies basic filesystem confinement but
+ * says nothing about read denial.
+ */
+export function landlockLauncherCapabilities(
+  launcher: string | null = landlockLauncherPath(),
+): LandlockLauncherCapabilityReport | null {
+  if (!launcher) return null;
+  const cached = landlockCapabilityCache.get(launcher);
+  if (cached) return cached;
+  let report: LandlockLauncherCapabilityReport = {
+    path: launcher,
+    contract: "unverified",
+    capabilities: [],
+  };
+  try {
+    const out = execFileSync(launcher, ["--capabilities"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 2_000,
+    });
+    const capabilities = parseLandlockCapabilities(out);
+    if (capabilities) {
+      report = { path: launcher, contract: "capabilities", capabilities };
+    }
+  } catch {
+    /* fall through to the functional probe */
+  }
+  if (report.contract === "unverified") {
+    try {
+      const out = execFileSync(launcher, ["--probe"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 5_000,
+      }).trim();
+      if (out === "full" || out === "partial" || out.length === 0) {
+        report = {
+          path: launcher,
+          contract: "probe",
+          capabilities: ["filesystem-write"],
+          probeResult: out || undefined,
+        };
+      }
+    } catch {
+      /* no usable contract */
+    }
+  }
+  landlockCapabilityCache.set(launcher, report);
+  return report;
+}
+
+
+/** How a loopback egress proxy is enforced for a backend. Seatbelt and
+ * bwrap+slirp force traffic through the proxy; Landlock and bwrap without
+ * slirp cannot run proxy-mode commands; other backends only get cooperative
+ * proxy environment variables. */
+export function proxyNetworkEnforcement(
+  backend: SandboxBackend,
+  opts?: { slirpAvailable?: boolean },
+): "enforced" | "best-effort" | "unavailable" {
+  const slirpAvailable = opts?.slirpAvailable ?? slirp4netnsPath() !== null;
+  if (backend === "seatbelt" || (backend === "bwrap" && slirpAvailable)) return "enforced";
+  if (backend === "bwrap" || backend === "landlock") return "unavailable";
+  return "best-effort";
+}
+
 /** Probe the host for an available sandbox backend. Cached per process.
  * Linux: bwrap first, then Landlock fallback. Windows: WSL2 + bwrap.
  * No backend → "none" (fail-closed). */
@@ -103,11 +207,52 @@ export function detectSandboxBackend(): SandboxBackend {
   return cachedBackend;
 }
 
+/**
+ * How strongly the selected backend can enforce sandbox policy.
+ * Landlock is filesystem-only → `partial`. No backend → `unavailable`.
+ */
+export function detectSandboxEnforcement(
+  backend: SandboxBackend = detectSandboxBackend(),
+  opts?: { landlockPath?: string | null },
+): { backend: SandboxBackend; enforcement: SandboxEnforcement; missing: string[] } {
+  if (backend === "none") {
+    return {
+      backend,
+      enforcement: "unavailable",
+      missing: ["os-sandbox"],
+    };
+  }
+  if (backend === "landlock") {
+    const missing = ["network-namespace"];
+    const report = landlockLauncherCapabilities(
+      opts?.landlockPath !== undefined ? opts.landlockPath : landlockLauncherPath(),
+    );
+    if (!report?.capabilities.includes("filesystem-write")) {
+      missing.push("filesystem-write-unverified");
+    }
+    if (!report?.capabilities.includes("sensitive-read-deny")) {
+      missing.push("sensitive-read-floor-unverified");
+    }
+    return {
+      backend,
+      enforcement: "partial",
+      missing,
+    };
+  }
+  if (backend === "bwrap" || backend === "wsl-bwrap") {
+    // Network jail via --unshare-net works for network=off; proxy-through-
+    // loopback needs slirp but that is reported via proxyEnforcement, not here.
+    return { backend, enforcement: "full", missing: [] };
+  }
+  return { backend, enforcement: "full", missing: [] };
+}
+
 /** Test hook: reset the cached probe. */
 export function resetSandboxBackendCache(): void {
   cachedBackend = null;
   cachedSlirp = null;
   cachedLandlock = undefined;
+  landlockCapabilityCache.clear();
 }
 
 let cachedSlirp: string | null | undefined = undefined;

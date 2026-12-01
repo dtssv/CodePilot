@@ -60,12 +60,13 @@ export function fileChangeFromToolCall(
 
   if (toolName === "write_file") {
     const content = typeof o.content === "string" ? o.content : "";
-    const { lines, truncated } = toLines(content, "add");
+    const { lines, total, truncated } = toLines(content, "add");
     return {
       path,
       operation: "write",
       hunks: [{ label: "new content", lines }],
-      added: countKind(lines, "add"),
+      // Count full line total before render truncation so the +N badge matches disk.
+      added: total,
       removed: 0,
       truncated,
     };
@@ -82,8 +83,8 @@ export function fileChangeFromToolCall(
       const before = toLines(edit.search, "remove");
       const after = toLines(edit.replace, "add");
       truncated = truncated || before.truncated || after.truncated;
-      removed += countKind(before.lines, "remove");
-      added += countKind(after.lines, "add");
+      removed += before.total;
+      added += after.total;
       const label =
         edits.length > 1 ? `edit ${i + 1} of ${edits.length}` : undefined;
       const lines: DiffLine[] = [...before.lines, ...after.lines];
@@ -216,8 +217,8 @@ function readEdits(o: Record<string, unknown>): EditSpec[] {
 function toLines(
   text: string,
   kind: DiffLineKind,
-): { lines: DiffLine[]; truncated: boolean } {
-  if (text === "") return { lines: [], truncated: false };
+): { lines: DiffLine[]; total: number; truncated: boolean } {
+  if (text === "") return { lines: [], total: 0, truncated: false };
   const all = text.split("\n");
   const kept = all.slice(0, MAX_LINES_PER_HUNK);
   const lines: DiffLine[] = kept.map((text) => ({ kind, text }));
@@ -226,13 +227,9 @@ function toLines(
       kind: "meta",
       text: `… ${all.length - kept.length} more line(s) not shown`,
     });
-    return { lines, truncated: true };
+    return { lines, total: all.length, truncated: true };
   }
-  return { lines, truncated: false };
-}
-
-function countKind(lines: DiffLine[], kind: DiffLineKind): number {
-  return lines.filter((l) => l.kind === kind).length;
+  return { lines, total: all.length, truncated: false };
 }
 
 function firstString(

@@ -201,6 +201,7 @@ export class McpSseClient extends BaseJsonRpcClient {
               oauthScopes: (config as McpServerConfig).oauthScopes,
             },
             ctx.openAuthUrl,
+            config.url,
           )
         : null;
   }

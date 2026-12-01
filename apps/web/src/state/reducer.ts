@@ -35,6 +35,13 @@ export interface AppState {
  /** Timing of the most recent LLM request (from the core `request` event),
  * surfaced so the UI can show how long the last turn took. */
   lastRequest?: { durationMs: number; ttftMs?: number; inputTokens?: number; outputTokens?: number };
+ /** Start of the in-flight provider request — the `since` of the last
+  * `activity` phase "model" notice. Live TTFT anchors HERE (this request),
+  * not at the turn's user prompt. */
+  requestStartedAt?: number;
+ /** Timing of the last finished request, held until the assistant message it
+  * belongs to lands; then moved onto that row so it survives replay. */
+  pendingRequest?: { ttftMs?: number; durationMs?: number };
  /** What the running turn is waiting on right now (model vs tools). */
   activity?: Activity;
  /** Latest per-turn budget snapshot (from `turn_budget`). `windDownAt`/
@@ -173,6 +180,8 @@ export function reducer(state: AppState, action: Action): AppState {
         followUps: undefined,
         pendingSteers: undefined,
         lastRequest: undefined,
+        requestStartedAt: undefined,
+        pendingRequest: undefined,
         permission: undefined,
         question: undefined,
         historyBefore: action.historyBefore,
@@ -281,6 +290,8 @@ export function reducer(state: AppState, action: Action): AppState {
         followUps: undefined,
         pendingSteers: undefined,
         lastRequest: undefined,
+        requestStartedAt: undefined,
+        pendingRequest: undefined,
         permission: undefined,
         question: undefined,
         historyBefore: undefined,
@@ -393,6 +404,7 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
               ...row.msg,
               reasoning: (row.msg.reasoning ?? "") + e.delta.text,
               firstTokenAt: row.msg.firstTokenAt ?? at,
+              requestStartedAt: row.msg.requestStartedAt ?? state.requestStartedAt,
             },
           };
         } else {
@@ -406,6 +418,7 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
               reasoning: e.delta.text,
               streaming: true,
               firstTokenAt: at,
+              requestStartedAt: state.requestStartedAt,
             },
           });
         }
@@ -422,6 +435,7 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
             ...row.msg,
             text: row.msg.text + e.delta.text,
             firstTokenAt: row.msg.firstTokenAt ?? at,
+            requestStartedAt: row.msg.requestStartedAt ?? state.requestStartedAt,
           },
         };
       } else {
@@ -434,6 +448,7 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
             text: e.delta.text,
             streaming: true,
             firstTokenAt: at,
+            requestStartedAt: state.requestStartedAt,
           },
         });
       }
@@ -458,6 +473,9 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
             reasoning: reasoning || row.msg.reasoning,
             model: e.model ?? row.msg.model,
             streaming: false,
+            ...(e.role === "assistant" && state.pendingRequest
+              ? { requestTiming: state.pendingRequest }
+              : {}),
           },
         };
       } else if (text !== "" || reasoning !== "" || e.images?.length || e.files?.length) {
@@ -474,6 +492,9 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
             model: e.model,
             ...(e.steer ? { steer: true } : {}),
             streaming: false,
+            ...(e.role === "assistant" && state.pendingRequest
+              ? { requestTiming: state.pendingRequest }
+              : {}),
           },
         });
       }
@@ -491,7 +512,16 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
         }
         notice = undefined;
       }
-      return { ...state, rows, pendingSteers, notice, model: e.model ?? state.model };
+      return {
+        ...state,
+        rows,
+        pendingSteers,
+        notice,
+        model: e.model ?? state.model,
+        // Clear per assistant message, not per row: a tool-only message pushes
+        // no row, and its timing must not leak onto the next reply.
+        ...(e.role === "assistant" ? { pendingRequest: undefined } : {}),
+      };
     }
 
     case "tool_call": {
@@ -560,9 +590,12 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
     }
 
     case "retry": {
- // The discarded attempt's partial text and never-executed tool calls
- // are dropped; the regenerated turn streams in fresh. Consecutive
- // retries replace each other so the transcript shows one notice.
+ // The discarded attempt's partial text and its never-started tool calls
+ // are dropped; the regenerated turn streams in fresh. Core only sends
+ // `discardToolCallIds` for calls that never started (retryGate) — a call
+ // that ran is sealed with its real result and its row must stay visible.
+ // Without `discardMessageId` (sealed attempt) nothing is dropped.
+ // Consecutive retries replace each other so the transcript shows one notice.
       const dropTools = new Set(e.discardToolCallIds ?? []);
       const rows = state.rows.filter((r) => {
         if (r.kind === "message" && e.discardMessageId && r.msg.id === e.discardMessageId) return false;
@@ -632,6 +665,9 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
           since: e.since,
           tools: tools && tools.length > 0 ? tools : undefined,
         },
+        // A "model" phase starts a provider request: every delta that follows
+        // belongs to THIS request, so TTFT is measured from here.
+        ...(e.phase === "model" ? { requestStartedAt: e.since } : {}),
       };
     }
 
@@ -712,10 +748,10 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
       };
 
     case "mode_request":
-      return {
-        ...state,
-        notice: `agent asked for ${e.mode} mode${e.reason ? `: ${e.reason}` : ""}`,
-      };
+      // Already user-approved (plan done / suggest_mode PermissionCard). The
+      // session applies the switch and emits `mode` → "mode → …"; toasting
+      // "agent asked for …" here is redundant and misleading.
+      return state;
 
     case "goal_request":
       return {
@@ -782,6 +818,9 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
           inputTokens: e.inputTokens,
           outputTokens: e.outputTokens,
         },
+        // Hold the authoritative timing until the assistant message this
+        // request produced lands; the row then owns it (survives replay).
+        pendingRequest: { ttftMs: e.ttftMs, durationMs: e.durationMs },
       };
 
     case "interrupted_run": {

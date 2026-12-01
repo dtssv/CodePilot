@@ -53,6 +53,20 @@ describe("redactSecrets", () => {
     expect(containsSecretShape(text)).toBe(false);
     expect(redactSecrets(text)).toBe(text);
   });
+
+  it("does not corrupt source constants, numeric literals, or markdown backticks", () => {
+    const code = [
+      "export const STATIC_PREFIX_TARGET_TOKENS = 3500;",
+      "const MAX_TOKENS = 20_000;",
+      "const TOKEN_LIMIT = 4096;",
+      "const API_KEY_REQUIRED = true;",
+      "see `STATIC_PREFIX_TARGET_TOKENS=3500` in docs",
+    ].join("\n");
+    expect(containsSecretShape(code)).toBe(false);
+    expect(redactSecrets(code)).toBe(code);
+    // Real env secrets inside backticks still redact without eating the closing backtick
+    expect(redactSecrets("`DATABASE_PASSWORD=hunter2`")).toBe("`DATABASE_PASSWORD=[REDACTED]`");
+  });
 });
 
 describe("configurable redaction patterns (redact.patterns)", () => {
@@ -377,12 +391,11 @@ describe("ask_user_question / plan action=done", () => {
     expect(j.properties.action?.default).toBeUndefined();
   });
 
-  it("plan action=done emits the exit_plan_mode signal on approval", async () => {
-    const r = await planTool.execute(
-      { action: "done" },
-      ctx(async () => ({ approve: "Approve" })),
-    );
-    expect(r.content).toContain("approved");
+  it("plan action=done emits exit_plan_mode after permission was granted", async () => {
+    // Denial happens on the PermissionCard before execute; execute only runs
+    // when Allow/Always already approved the switch.
+    const r = await planTool.execute({ action: "done", summary: "ship" }, ctx());
+    expect(r.content).toMatch(/approved|switching to agent/i);
     const sig = JSON.parse(r.blocks![0]!.text) as {
       type: string;
       approved: boolean;
@@ -391,12 +404,11 @@ describe("ask_user_question / plan action=done", () => {
     expect(sig.approved).toBe(true);
   });
 
-  it("plan action=done stays in plan mode on rejection", async () => {
-    const r = await planTool.execute(
-      { action: "done" },
-      ctx(async () => ({ approve: "Revise" })),
-    );
-    expect(r.content).toContain("NOT approved");
+  it("plan action=done in agent mode does not exit plan mode", async () => {
+    const tool = { ...planTool, currentMode: () => "agent" as const };
+    const r = await tool.execute({ action: "done", summary: "ship" }, ctx());
+    expect(r.blocks).toBeUndefined();
+    expect(r.content).toMatch(/ignored for mode switch/);
   });
 });
 

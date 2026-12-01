@@ -1,7 +1,8 @@
-// Streamable HTTP transport (MCP 2025-03-26): POST-per-message; responses are
+// Streamable HTTP transport (MCP 2025-03-26+): POST-per-message; responses are
 // `application/json` or `text/event-stream`. Session state rides the
 // `mcp-session-id` header (assigned on `initialize`, echoed later, DELETE on
-// `stop`); notifications get `202 Accepted` with an empty body.
+// `stop`); notifications get `202 Accepted` with an empty body. After
+// `initialize`, every request carries the negotiated `MCP-Protocol-Version`.
 
 import { request as httpRequest, type RequestOptions } from "node:http";
 import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
@@ -51,6 +52,7 @@ export class McpHttpClient extends BaseJsonRpcClient {
               oauthScopes: (config as McpServerConfig).oauthScopes,
             },
             ctx.openAuthUrl,
+            config.url,
           )
         : null;
   }
@@ -125,8 +127,10 @@ export class McpHttpClient extends BaseJsonRpcClient {
   }
 
   private async outboundHeaders(): Promise<Record<string, string>> {
+    // Negotiated in `initialize` (BaseJsonRpcClient). Omitted before that and
+    // for servers that reported no version — servers then assume 2025-03-26.
     const out: Record<string, string> = {
-      "MCP-Protocol-Version": "2025-03-26",
+      ...(this.protocolVersion ? { "MCP-Protocol-Version": this.protocolVersion } : {}),
       ...this.headers,
     };
     if (this.sessionId) out["mcp-session-id"] = this.sessionId;
@@ -149,10 +153,26 @@ export class McpHttpClient extends BaseJsonRpcClient {
         if (newToken) {
           const retry = await this.doPost(msg, body, isNotification);
           if (retry === null) return;
- // If the retry also fails, fall through to the normal error path
- // using the retry's response.
-          void retry;
+ // doPost leaves a 401 for us to handle — the retry still being refused
+ // must fail the call instead of leaving it to the request timeout.
+          if (retry.status === 401) {
+            this.rejectPending(
+              msg.id,
+              new Error(`MCP ${this.serverName} HTTP 401 after OAuth: ${retry.body.slice(0, 300)}`),
+            );
+          }
+          return;
         }
+ // No token (OAuth failed, e.g. a PRM resource mismatch, or the server
+ // sent no resource_metadata): surface it now, with the reason.
+        const reason = this.oauth.lastError;
+        this.rejectPending(
+          msg.id,
+          new Error(
+            `MCP ${this.serverName} HTTP 401: ${reason ? `OAuth failed: ${reason}` : res.body.slice(0, 300)}`,
+          ),
+        );
+        return;
       }
  // The response was already dispatched to onMessage inside doPost on
  // success; on failure the pending entry was rejected there. Nothing

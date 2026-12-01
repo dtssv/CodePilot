@@ -25,7 +25,7 @@ describe("PrettyRenderer", () => {
     r.render({ type: "tool_call", id: "b", name: "grep", input: { pattern: "x" } });
     r.render({ type: "tool_result", toolCallId: "a", name: "bash", content: "\nboom happened\n", isError: true });
     expect(text()).not.toContain("\r");
-    expect(text()).toContain("  ✗ Ran npm test\n");
+    expect(text()).toContain("  ✗ Ran command npm test\n");
     expect(text()).toContain("│ boom happened");
   });
 
@@ -43,6 +43,26 @@ describe("PrettyRenderer", () => {
     r.render({ type: "tool_result", toolCallId: "p", name: "plan", content: "ok" });
     r.render({ type: "retry", attempt: 1, maxAttempts: 3, delayMs: 1500, reason: "ECONNRESET" });
     expect(text()).toBe("↻ Retrying (1/3) in 1.5s · ECONNRESET\n");
+  });
+
+  it("labels task-family control calls by what they did, not as delegation", () => {
+    const { r, text } = capture();
+    r.render({ type: "tool_call", id: "g", name: "goal", input: { action: "status", status: "completed" } });
+    r.render({ type: "tool_result", toolCallId: "g", name: "goal", content: "goal closed" });
+    r.render({ type: "tool_call", id: "b", name: "task_board", input: { action: "list" } });
+    r.render({ type: "tool_result", toolCallId: "b", name: "task_board", content: "none" });
+    r.render({ type: "tool_call", id: "w", name: "task", input: { action: "wait", session_id: "sub_1" } });
+    r.render({ type: "tool_result", toolCallId: "w", name: "task", content: "done" });
+    r.render({ type: "tool_call", id: "d", name: "task", input: { objective: "audit" } });
+    r.render({ type: "tool_result", toolCallId: "d", name: "task", content: "ok" });
+    expect(text()).toContain("Reporting goal status");
+    expect(text()).toContain("Goal status");
+    expect(text()).toContain("Listed board tasks");
+    expect(text()).toContain("Waiting for subtask");
+    expect(text()).toContain("Waited for subtask");
+    expect(text()).toContain("Delegating audit");
+    expect(text()).toContain("Delegated audit");
+    expect(text()).not.toContain("Delegated status");
   });
 
   it("streams reasoning under a one-time header, then the answer on its own line", () => {

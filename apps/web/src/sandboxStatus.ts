@@ -1,0 +1,85 @@
+import { t } from "./i18n.js";
+import type { SandboxStatusInfo } from "./protocol/clientTypes.js";
+
+export function sandboxMissingLabel(missing: string): string {
+  switch (missing) {
+    case "network-namespace":
+      return t("network namespace");
+    case "filesystem-write-unverified":
+      return t("unverified filesystem write confinement");
+    case "sensitive-read-floor-unverified":
+      return t("unverified sensitive-read blocking");
+    case "os-sandbox":
+      return t("OS sandbox");
+    case "network-proxy-os-enforcement":
+      return t("OS-enforced network proxy");
+    default:
+      return missing;
+  }
+}
+
+function sandboxNetworkLabel(status: SandboxStatusInfo): string | undefined {
+  const network = status.network;
+  if (!network) return undefined;
+  if (network.mode === "off") return t("network blocked");
+  if (network.mode === "full") return t("network unrestricted");
+  if (network.enforcement === "best-effort") return t("network proxy cooperative");
+  if (network.enforcement === "unavailable") return t("network proxy unavailable");
+  const base = network.enforcement === "enforced" ? t("network proxied through allowlist") : t("network proxy configured");
+  return `${base} (${network.allowCount})`;
+}
+
+/** Warning for a network proxy the OS sandbox cannot actually force traffic through. */
+function cooperativeNetworkWarning(status: SandboxStatusInfo): string | null {
+  if (status.network?.mode !== "proxy") return null;
+  if (status.network.enforcement === "best-effort") {
+    return t("Network proxy is cooperative; raw sockets can bypass it.");
+  }
+  if (status.network.enforcement === "unavailable") {
+    return t("Network proxy cannot be enforced; sandboxed bash commands will be refused.");
+  }
+  return null;
+}
+
+/** Concise persistent status for the sandbox settings row. */
+export function sandboxStatusHint(status: SandboxStatusInfo | null): string | undefined {
+  if (!status) return undefined;
+  if (status.mode === "off") {
+    return t("Sandbox is off; commands are not OS-confined.");
+  }
+  const capabilities = Array.isArray(status.missing) ? status.missing : [];
+  const missing = capabilities.length > 0 ? capabilities.map(sandboxMissingLabel).join(", ") : "";
+  const networkLabel = sandboxNetworkLabel(status);
+  if (status.enforcement !== "full" && status.enforcement !== "partial" && status.enforcement !== "unavailable") {
+    const base = `${t("Sandbox backend")}: ${status.backend} · ${t("enforcement unknown")}`;
+    return networkLabel ? `${base} · ${networkLabel}` : base;
+  }
+  if (status.enforcement === "unavailable") {
+    const base = missing
+      ? `${t("No OS sandbox backend; restrictions are not enforced.")} ${t("Missing")}: ${missing}`
+      : t("No OS sandbox backend; restrictions are not enforced.");
+    return networkLabel ? `${base} · ${networkLabel}` : base;
+  }
+  if (status.enforcement === "partial") {
+    const base = `${t("Sandbox backend")}: ${status.backend} · ${t("partial enforcement")}`;
+    const network = capabilities.includes("network-namespace") ? ` ${t("Network egress is not OS-restricted.")}` : "";
+    const detail = missing ? `${base} · ${t("Missing")}: ${missing}.${network}` : `${base}.${network}`;
+    return networkLabel ? `${detail} · ${networkLabel}` : detail;
+  }
+  const base = `${t("Sandbox backend")}: ${status.backend} · ${t("full OS enforcement")}`;
+  return networkLabel ? `${base} · ${networkLabel}` : base;
+}
+
+/** Warning for a transient notice after changing the sandbox posture. */
+export function sandboxStatusWarning(status: SandboxStatusInfo): string | null {
+  if (status.mode === "off") return null;
+  const networkWarning = cooperativeNetworkWarning(status);
+  if (status.enforcement === "full") return networkWarning;
+  if (status.enforcement === "unavailable") {
+    const base = status.unavailable
+      ? t("No OS sandbox backend is available; bash will refuse to run (fail-closed).")
+      : t("No OS sandbox backend is enforcing commands; filesystem and network restrictions are not enforced.");
+    return base;
+  }
+  return [sandboxStatusHint(status), networkWarning].filter(Boolean).join(" ");
+}

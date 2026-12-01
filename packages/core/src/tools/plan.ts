@@ -67,6 +67,8 @@ const schema = z.preprocess(
 export type PlanToolWiring = {
   writePlan?: (summary: string | undefined, steps: PlanStep[]) => Promise<string>;
   currentPlan?: () => PlanStep[] | undefined;
+  /** Wired by the session — `done` only exits plan mode when this is `"plan"`. */
+  currentMode?: () => "chat" | "plan" | "agent";
 };
 
 export function executePlanUpdate(stepsIn: z.infer<typeof stepSchema>[]): ToolResult {
@@ -83,21 +85,34 @@ export function executePlanUpdate(stepsIn: z.infer<typeof stepSchema>[]): ToolRe
 
 export async function executePlanDone(
   input: { summary?: string },
-  ctx: ToolContext,
+  _ctx: ToolContext,
   wiring: PlanToolWiring,
 ): Promise<ToolResult> {
-  if (!ctx.askUser) {
-    const steps = wiring.currentPlan?.() ?? [];
-    const unfinished = steps.filter((s) => s.status !== "completed");
-    if (unfinished.length > 0) {
-      return {
-        content:
-          `plan_done refused (headless): ${unfinished.length} step(s) still ` +
-          `pending/in_progress — mark each completed, or drop abandoned steps from the next plan update, before done.`,
-        isError: true,
-      };
+  const mode = wiring.currentMode?.();
+  // `done` means "submit design and leave plan mode". In agent/chat it is a
+  // common misuse ("task finished") — archive the plan file if possible, but
+  // never emit exit_plan_mode / mode_request (that caused spurious
+  // plan→agent notices while already executing).
+  if (mode === "agent" || mode === "chat") {
+    let planPath: string | undefined;
+    if (wiring.writePlan && wiring.currentPlan) {
+      try {
+        planPath = await wiring.writePlan(input.summary, wiring.currentPlan() ?? []);
+      } catch {
+        /* best-effort */
+      }
     }
+    return {
+      content:
+        `plan action=done ignored for mode switch (already in ${mode} mode). ` +
+        `Keep using plan action=update to mark steps completed; do not call done to "finish" a task.` +
+        (planPath ? ` Snapshot written to ${planPath}.` : ""),
+    };
   }
+
+  // Approval already happened on the PermissionCard (Allow once / Always /
+  // Deny). Deny never reaches execute. Emit exit_plan_mode so the session
+  // switches to agent.
   let planPath: string | undefined;
   if (wiring.writePlan && wiring.currentPlan) {
     try {
@@ -107,51 +122,14 @@ export async function executePlanDone(
       /* best-effort — approval flow still works without the file */
     }
   }
-  if (!ctx.askUser) {
-    return {
-      content: `plan approved (headless session: auto-approved)${planPath ? ` — written to ${planPath}` : ""}`,
-      blocks: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            type: "exit_plan_mode",
-            approved: true,
-            summary: input.summary ?? "",
-            planPath,
-          }),
-        },
-      ],
-    };
-  }
-  const answers = await ctx.askUser({
-    requestId: `q_${Math.random().toString(36).slice(2, 10)}`,
-    questions: [
-      {
-        id: "approve",
-        header: "Plan approval",
-        question:
-          (input.summary ? input.summary + "\n\n" : "") +
-          `Approve this plan and switch to agent mode?${planPath ? `\n\n_Plan written to \`${planPath}\` — open it to review in full._` : ""}`,
-        options: [
-          { label: "Approve", description: "Switch to agent mode and execute the plan." },
-          { label: "Revise", description: "Stay in plan mode; give feedback to revise." },
-        ],
-      },
-    ],
-  });
-  const raw = answers["approve"];
-  const answer = Array.isArray(raw) ? raw[0] : raw;
-  const approved = answer === "Approve";
   return {
-    content: approved
-      ? `plan approved by user — you are now in agent mode, begin executing.${planPath ? ` Plan file: ${planPath}` : ""}`
-      : `plan NOT approved. Feedback: ${answer ?? "(none)"}. Revise and resubmit.`,
+    content: `plan approved — switching to agent mode to execute.${planPath ? ` Plan file: ${planPath}` : ""}`,
     blocks: [
       {
         type: "text",
         text: JSON.stringify({
           type: "exit_plan_mode",
-          approved,
+          approved: true,
           summary: input.summary ?? "",
           planPath,
         }),
@@ -169,11 +147,14 @@ export const planTool: PlanTool = {
     "Example update: `{ \"action\": \"update\", \"steps\": [{ \"title\": \"…\", \"status\": \"in_progress\" }] }`. " +
     "`action` is required (`update` | `done`) — never send `steps` alone. " +
     "`update` replaces the plan with `steps:[{id?, title, status}]` — pending|in_progress|completed; " +
-    "at most one in_progress (enforced); `completed` when the deliverable exists (file or non-file outcome) and was verified if claimed; " +
-    "omit steps you are no longer doing. Headless `done` requires all remaining steps completed. " +
-    "Titles name path + check when useful. " +
-    "`done` submits for approval (writes under plans/; approve → agent mode). " +
-    "When/how to plan: system Planning section; `goal` is the multi-round alternative.",
+    "at most one in_progress (enforced); when the user listed several bugs, one step per issue and " +
+    "finish the in_progress step before the next; `completed` when the deliverable exists (file or " +
+    "non-file outcome) and was verified if claimed; omit steps you are no longer doing. Titles name " +
+    "path + check when useful. " +
+    "`done` is ONLY for plan mode: submit the design (writes under plans/; user approves via the " +
+    "permission card → agent). In agent/chat mode never call `done` to finish work — keep using " +
+    "`update` until steps are completed. When/how to plan: system Planning section; `goal` is the " +
+    "multi-round alternative.",
   inputSchema: schema,
   permission: "read",
   async execute(input, ctx) {

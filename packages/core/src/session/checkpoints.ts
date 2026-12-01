@@ -9,7 +9,10 @@ import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Event, PlanStep } from "../types.js";
 import { estimateTokens } from "../compaction/tokens.js";
-import { estimateEventTokens } from "../compaction/compaction.js";
+import {
+  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
+  estimateEventTokens,
+} from "../compaction/compaction.js";
 import type { ChatProvider } from "../providers/types.js";
 import { projectStatePath } from "../workspace/projectState.js";
 
@@ -57,7 +60,7 @@ export function shouldCheckpoint(
   lastCheckpointAt: number | null,
   opts: CheckpointOptions = {}
 ): CheckpointTrigger {
-  const threshold = opts.tokenThreshold ?? 100_000;
+  const threshold = opts.tokenThreshold ?? DEFAULT_CHECKPOINT_TOKEN_THRESHOLD;
   const turnsThreshold = opts.turnsThreshold ?? 6;
   // One canonical estimator (compaction.ts) across the session estimate, the
   // compaction gate, and this checkpoint gate — the private shadow that used to
@@ -556,6 +559,21 @@ export async function writeCheckpointFromSnapshot(
   return { path, bytes: Buffer.byteLength(content, "utf-8"), usedModel };
 }
 
+// A round header at a line start, or glued straight onto an ISO timestamp by
+// older writers (`...Z### Round 2`); both must count or a resumed run replays.
+const ROUND_HEADER_RE = /(?:^|Z)### Round (\d+) —/gm;
+
+/** Highest round number recorded in a goal checkpoint (0 when none). Lets a
+ * resumed goal loop continue numbering instead of overwriting rounds 1..N. */
+export function lastCheckpointRound(text: string): number {
+  let last = 0;
+  for (const m of text.matchAll(ROUND_HEADER_RE)) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > last) last = n;
+  }
+  return last;
+}
+
 /** Append a round-level delta to an existing checkpoint (used by goal loop). */
 export async function appendCheckpointRound(
   cwd: string,
@@ -572,17 +590,20 @@ export async function appendCheckpointRound(
   } catch {
  /* fresh */
   }
-  const block = [
-    "",
-    `### Round ${round} — ${status} @ ${new Date().toISOString()}`,
-    reason ? `**Reason:** ${reason}` : "",
-    blockedReason ? `**Blocked reason:** ${blockedReason}` : "",
-    "",
-  ]
-    .filter((l) => l !== "")
-    .join("\n");
+  const block =
+    "\n" +
+    [
+      `### Round ${round} — ${status} @ ${new Date().toISOString()}`,
+      reason ? `**Reason:** ${reason}` : "",
+      blockedReason ? `**Blocked reason:** ${blockedReason}` : "",
+    ]
+      .filter((l) => l !== "")
+      .join("\n") +
+    "\n";
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, existing + block, "utf-8");
+  // Ensure the previous block ends with a newline (older files could be glued).
+  const sep = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+  await writeFile(path, existing + sep + block, "utf-8");
 }
 
 async function callSummariser(

@@ -45,8 +45,8 @@ export function measureToolInputChars(input: unknown): number {
 
 function fieldOmitMarker(omitted: number, artifactRef?: string): string {
   const ref = artifactRef
-    ? `; full JSON in artifact ${artifactRef} — use read_artifact if you need a slice`
-    : " for context size";
+    ? `; transcript display only — full payload was executed and saved in artifact ${artifactRef} (use read_artifact if you need a slice; do not re-read the target file to check for truncation)`
+    : " (transcript display only — full payload was executed; do not re-read the target file to check for truncation)";
   return `\n\n[... ${omitted.toLocaleString()} ${OMIT_MARK}${ref} ...]\n\n`;
 }
 

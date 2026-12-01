@@ -3,8 +3,14 @@ export type {
   ToolContext,
   ToolResult,
   PermissionLevel,
+  ToolReplayPolicy,
 } from "./types.js";
-export { ToolRegistry, zodToJsonSchema } from "./types.js";
+export {
+  ToolRegistry,
+  zodToJsonSchema,
+  defaultReplayPolicy,
+  effectiveReplayPolicy,
+} from "./types.js";
 export {
   toProviderToolDef,
   compactToolSchema,
@@ -77,5 +83,9 @@ export {
   filterToolsByModeFromRegistry,
   filterToolNames,
   filterToolsByModel,
+  usesPatchEditing,
+  resolveEditTool,
+  applyEditToolPolicy,
+  applyModelToolPolicy,
 } from "./modes.js";
-export type { ToolExposureRule } from "./modes.js";
+export type { ToolExposureRule, EditToolPreference } from "./modes.js";

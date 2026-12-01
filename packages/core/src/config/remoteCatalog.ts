@@ -14,6 +14,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setModelReasoningCatalog } from "./modelReasoning.js";
+import { setModelCostCatalog } from "./modelCosts.js";
 
 const DEFAULT_BASE =
   "https://raw.githubusercontent.com/dtssv/CodePilot/main/catalog";
@@ -24,6 +26,8 @@ export type CatalogName =
   | "search-engines"
   | "mcp-markets"
   | "plugins"
+  | "model-reasoning"
+  | "model-costs"
   | "manifest";
 
 export interface CacheFile<T> {
@@ -185,6 +189,18 @@ export async function loadCatalogDocument<T>(
   throw new Error(`Catalog unavailable: ${name}`);
 }
 
+export async function syncModelCostCatalog(opts?: { force?: boolean }): Promise<{
+  source: "memory" | "cache" | "remote" | "bundled" | "unavailable";
+  applied: boolean;
+}> {
+  try {
+    const { data, source } = await loadCatalogDocument<unknown>("model-costs", opts);
+    return { source, applied: setModelCostCatalog(data) };
+  } catch {
+    return { source: "unavailable", applied: false };
+  }
+}
+
 /** Force a network refresh today (still keeps old data if fetch fails). */
 export async function refreshAllCatalogs(): Promise<{
   connectors: string;
@@ -192,19 +208,43 @@ export async function refreshAllCatalogs(): Promise<{
   searchEngines: string;
   markets: string;
   plugins: string;
+  modelReasoning: string;
+  modelCosts: string;
 }> {
   const c = await loadCatalogDocument("connectors", { force: true });
   const p = await loadCatalogDocument("provider-templates", { force: true });
   const s = await loadCatalogDocument("search-engines", { force: true });
   const m = await loadCatalogDocument("mcp-markets", { force: true });
   const pl = await loadCatalogDocument("plugins", { force: true });
+  const mr = await loadCatalogDocument("model-reasoning", { force: true });
+  const mc = await loadCatalogDocument("model-costs", { force: true });
   return {
     connectors: c.source,
     providers: p.source,
     searchEngines: s.source,
     markets: m.source,
     plugins: pl.source,
+    modelReasoning: mr.source,
+    modelCosts: mc.source,
   };
+}
+
+/**
+ * Apply the GitHub `model-reasoning` catalog to the in-memory tier resolver.
+ * Same once-per-calendar-day policy as every other catalog; a malformed or
+ * unreachable document keeps the previously applied (or bundled) tiers.
+ * Never throws — callers may fire-and-forget it at process boot.
+ */
+export async function syncModelReasoningCatalog(opts?: { force?: boolean }): Promise<{
+  source: "memory" | "cache" | "remote" | "bundled" | "unavailable";
+  applied: boolean;
+}> {
+  try {
+    const { data, source } = await loadCatalogDocument<unknown>("model-reasoning", opts);
+    return { source, applied: setModelReasoningCatalog(data) };
+  } catch {
+    return { source: "unavailable", applied: false };
+  }
 }
 
 export function resetCatalogMemoryForTests(): void {

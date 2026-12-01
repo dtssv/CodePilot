@@ -405,9 +405,17 @@ describe("CodepilotClient", () => {
 
 describe("automatic reconnect", () => {
  /** Open a client under fake timers and complete the initialize handshake. */
-  async function connectFake(cb: ConstructorParameters<typeof CodepilotClient>[0]) {
+  async function connectFake(
+    cb: ConstructorParameters<typeof CodepilotClient>[0],
+    extra: { rediscover?: () => Promise<{ url: string; token?: string } | null> } = {},
+  ) {
     const client = new CodepilotClient(cb);
-    const connecting = client.connect({ url: "ws://127.0.0.1:1/rpc", token: "t", cwd: "/repo" });
+    const connecting = client.connect({
+      url: "ws://127.0.0.1:1/rpc",
+      token: "t",
+      cwd: "/repo",
+      ...extra,
+    });
     await vi.advanceTimersByTimeAsync(0);
     const socket = FakeWebSocket.instances.at(-1)!;
     await vi.advanceTimersByTimeAsync(0);
@@ -464,6 +472,40 @@ describe("automatic reconnect", () => {
       socket.close();
       await vi.advanceTimersByTimeAsync(60000);
       expect(FakeWebSocket.instances).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-reads the endpoint after a failed redial so a new daemon token is used", async () => {
+    vi.useFakeTimers();
+    try {
+      let rediscoverCalls = 0;
+      const harness = callbacks();
+      const { client, socket: first } = await connectFake(harness.cb, {
+        rediscover: async () => {
+          rediscoverCalls++;
+          return { url: "ws://127.0.0.1:1/rpc", token: "fresh" };
+        },
+      });
+      expect(first.url).toContain("token=t");
+
+      // The daemon restarted: the redial with the old token fails its handshake.
+      first.close();
+      FakeWebSocket.failNext = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      const stale = FakeWebSocket.instances.at(-1)!;
+      expect(stale.url).toContain("token=t");
+      stale.failHandshake();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rediscoverCalls).toBe(1);
+
+      // The next attempt must dial the refreshed endpoint, not the old token.
+      await vi.advanceTimersByTimeAsync(2000);
+      const renewed = FakeWebSocket.instances.at(-1)!;
+      expect(renewed).not.toBe(stale);
+      expect(renewed.url).toContain("token=fresh");
+      await client.disconnect();
     } finally {
       vi.useRealTimers();
     }

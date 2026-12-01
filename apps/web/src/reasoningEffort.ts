@@ -9,6 +9,7 @@ export {
   reasoningEffortFromChoice,
   reasoningEffortToChoice,
   supportsReasoningEffort,
+  REASONING_EFFORTS,
 } from "@codepilot/core/reasoning";
 export type {
   ReasoningEffort,

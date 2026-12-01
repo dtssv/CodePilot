@@ -2,7 +2,7 @@
 // example runtimes (Phase 3).
 
 import { describe, expect, it, beforeEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -23,6 +23,7 @@ import { ToolRegistry } from "../src/tools/types.js";
 import { ArtifactStore } from "../src/tools/artifacts.js";
 import { PermissionEngine } from "../src/permissions/permissions.js";
 import { HookEngine } from "../src/hooks/hooks.js";
+import { FileObservationStore } from "../src/workspace/fsObservation.js";
 import type { Event, ToolUseBlock } from "../src/types.js";
 import type {
   ChatProvider,
@@ -255,10 +256,15 @@ describe("RuntimeToolkit", () => {
     // doom-loop refusal + idempotent-dedup the interface documents. A single
     // detector must persist across runTool calls for repeat detection to work.
     const toolkit = createRuntimeToolkit();
-    const deps = makeDeps(cwd, new MockProvider());
+    const fileObservations = new FileObservationStore();
+    const deps = makeDeps(cwd, new MockProvider(), { fileObservations });
+    writeFileSync(join(cwd, "a.ts"), "contents of a.ts");
 
-    // First identical call runs for real.
+    // First identical call runs for real; record the same metadata a real
+    // read_file execution records through the tool context.
     const first = await toolkit.runTool(call("read_file", { path: "a.ts" }), deps, async () => undefined);
+    const st = statSync(join(cwd, "a.ts"));
+    fileObservations.observe(join(cwd, "a.ts"), { mtimeMs: st.mtimeMs, size: st.size });
     expect(first.isError).toBe(false);
     expect(first.content).toBe("contents of a.ts");
     expect(executed).toEqual(["read_file:a.ts"]);

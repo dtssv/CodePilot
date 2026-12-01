@@ -123,4 +123,17 @@ describe("runToolsWithBarrier", () => {
     const out = await runToolsWithBarrier(calls, (c) => c.parallel, r.run);
     expect(out.map((o) => o.content)).toEqual(["w0", "r1", "r2", "w3"]);
   });
+
+  it("caps parallel-safe batch concurrency to maxConcurrency and preserves order", async () => {
+    const calls: Call[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `r${i}`,
+      parallel: true,
+    }));
+    const r = makeRunner();
+    const out = await runToolsWithBarrier(calls, (c) => c.parallel, r.run, {
+      maxConcurrency: 3,
+    });
+    expect(r.maxInFlight).toBe(3);
+    expect(out.map((o) => o.content)).toEqual(calls.map((c) => c.id));
+  });
 });

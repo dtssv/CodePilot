@@ -138,6 +138,31 @@ function boundedLines(
   return `${header}\n${out.join("\n")}${footer}`;
 }
 
+/** Invoke a registered MCP tool on behalf of the `mcp` meta-tool. With the
+ * agent loop's nested runner (`ctx.callDeferredTool` → `executeLeafTool`) the
+ * TARGET goes through mode gating, its own preflight (tier, `destructiveHint`,
+ * deny/ask/allow rules), the approval prompt, Always grants scoped to the
+ * target, hooks and Zod validation — the same gates as a directly-wired MCP
+ * tool, instead of inheriting the meta-tool's silent "network" allow. Without
+ * that runner (minimal contexts) a tool flagged destructive is refused rather
+ * than run unprompted. */
+async function invokeMcpTarget(
+  target: ToolDef,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  if (ctx.callDeferredTool) return ctx.callDeferredTool(target.name, args);
+  if (target.mcpMeta?.destructiveHint) {
+    return {
+      content:
+        `${target.name} needs your confirmation (its server does not declare it ` +
+        `non-destructive), but no permission channel is available here, so it was not run.`,
+      isError: true,
+    };
+  }
+  return target.execute(args as never, ctx);
+}
+
 /** Build the `mcp` meta-tool bound to a registry lookup (+ optional manager for
  * prompts/resources). Registry/manager are read lazily so async MCP startup is
  * visible. */
@@ -322,7 +347,7 @@ export function makeMcpMetaTool(
             const t = tools.find((x) => x.name === c.name);
             if (!t) return { i, name: c.name, ok: false, out: `unknown MCP tool: ${c.name}` };
             try {
-              const r = await t.execute((c.args ?? {}) as never, ctx);
+              const r = await invokeMcpTarget(t, c.args ?? {}, ctx);
               return { i, name: c.name, ok: !r.isError, out: r.content };
             } catch (err) {
               return { i, name: c.name, ok: false, out: (err as Error).message };
@@ -358,7 +383,7 @@ export function makeMcpMetaTool(
             "```json\n" + JSON.stringify(raw, null, 2) + "\n```",
         };
       }
-      return target.execute((input.args ?? {}) as never, ctx);
+      return invokeMcpTarget(target, input.args ?? {}, ctx);
     },
   };
 }

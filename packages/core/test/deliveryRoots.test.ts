@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   extractDeliveryRootsFromText,
+  filterSpuriousWritablePaths,
+  isLikelySpuriousWritablePath,
   isUnderDeliveryRoots,
   mergeDeliveryRoots,
   normalizeRoot,
@@ -24,7 +27,9 @@ describe("deliveryRoots extraction", () => {
     const text =
       "请把结果写到 /Users/me/web/test/index.html ，参考 ../shared/lib.ts";
     const found = extractDeliveryRootsFromText(text, cwd);
+    // Absolute under a cwd sibling (/Users/me/workspace ↔ /Users/me/web) is kept.
     expect(found).toContain(normalizeRoot("/Users/me/web/test"));
+    // Relative with a known extension is kept even if missing on disk.
     expect(found.some((r) => r.endsWith("shared") || r.includes("shared"))).toBe(
       true,
     );
@@ -58,10 +63,62 @@ describe("deliveryRoots extraction", () => {
     ).toEqual([normalizeRoot("/Users/me/web/testnn")]);
   });
 
+  it("rejects prose slash-joins and /plan-style mode names", () => {
+    const text =
+      "compare claim/settle with attempt/claim; Seatbelt/bwrap; cc/codex; " +
+      "config/mcp/plugins/skills; see /plan for the mode";
+    const found = extractDeliveryRootsFromText(text, cwd);
+    expect(found).toEqual([]);
+  });
+
+  it("keeps a relative path that exists on disk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cp-del-"));
+    mkdirSync(join(dir, "src", "components"), { recursive: true });
+    writeFileSync(join(dir, "src", "components", "a.ts"), "export {}\n");
+    const found = extractDeliveryRootsFromText("look at src/components/a.ts", dir);
+    expect(found.some((r) => r.endsWith("components") || r.includes("components"))).toBe(
+      true,
+    );
+  });
+
   it("isUnderDeliveryRoots matches children", () => {
     const roots = [normalizeRoot("/proj")];
     expect(isUnderDeliveryRoots("/proj/src/a.ts", roots, cwd)).toBe(true);
     expect(isUnderDeliveryRoots("/other/x.ts", roots, cwd)).toBe(false);
+  });
+});
+
+describe("spurious writablePaths cleanup", () => {
+  const cwd = "/Users/me/workspace/CodePilot";
+
+  it("flags prose slash-joins and /plan", () => {
+    expect(isLikelySpuriousWritablePath(resolve(cwd, "attempt/claim"), cwd)).toBe(true);
+    expect(isLikelySpuriousWritablePath("/plan", cwd)).toBe(true);
+    expect(isLikelySpuriousWritablePath(resolve(cwd, "Seatbelt/bwrap"), cwd)).toBe(true);
+  });
+
+  it("keeps real in-tree and existing home paths", () => {
+    expect(isLikelySpuriousWritablePath(cwd, cwd)).toBe(false);
+    expect(isLikelySpuriousWritablePath(join(cwd, "packages/core"), cwd)).toBe(false);
+  });
+
+  it("filterSpuriousWritablePaths drops the known false positives", () => {
+    const cleaned = filterSpuriousWritablePaths(
+      [
+        cwd,
+        resolve(cwd, "attempt/claim"),
+        resolve(cwd, "config/mcp/plugins/skills"),
+        "/plan",
+        "/Users/me/web/test",
+        "/data",
+      ],
+      cwd,
+    );
+    expect(cleaned).toContain(normalizeRoot(cwd));
+    expect(cleaned).toContain("/data");
+    expect(cleaned).toContain(normalizeRoot("/Users/me/web/test"));
+    expect(cleaned.some((p) => p.includes("attempt/claim"))).toBe(false);
+    expect(cleaned.some((p) => p.endsWith("/plan") || p === "/plan")).toBe(false);
   });
 });
 

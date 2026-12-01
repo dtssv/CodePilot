@@ -125,7 +125,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     // 8 tool turns then a final text reply — unset maxTurns allows many loops,
-    // and 9 turns is far below the default convergence cap (60), so the
+    // and 9 turns is far below any typical opt-in convergence cap, so the
     // convergence backstop does not engage here.
     provider.responses = [];
     for (let i = 0; i < 8; i++) {
@@ -232,9 +232,9 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
   it("disables the convergence backstop when convergenceCap is 0", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    // 70 WRITE turns (above the default cap of 60) then text — each write is
-    // durable progress, so the no-progress ladder never fires; with the absolute
-    // backstop disabled none of these should be capped.
+    // 70 WRITE turns then text — each write is durable progress, so the
+    // no-progress ladder never fires; with the absolute backstop disabled
+    // none of these should be capped.
     provider.responses = [];
     for (let i = 0; i < 70; i++) {
       provider.responses.push([
@@ -264,17 +264,52 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("locks tools after NO_PROGRESS_LOCK_TURNS of read-only spinning (soft land)", async () => {
+  it("does not lock tools by default after long read-only spinning (nudge only)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    // A provider that honors toolChoice:"none" by answering — like a real one
-    // that stops emitting tool calls when the lock is set.
-    provider.honorToolChoiceNone = true;
     // Model keeps calling a read-only tool with a different input each turn —
     // textually distinct (so the doom loop can't catch it), no durable progress.
-    // After 16 such turns the stall ladder must lock tools; the model then
-    // answers from what it has. convergenceCap raised high so the ABSOLUTE cap
-    // is not what stops it — this isolates the progress-gated path.
+    // Peer default: soft/strong nudges only; no toolChoice:"none" lock.
+    provider.responses = [];
+    for (let i = 0; i < 20; i++) {
+      provider.responses.push([
+        {
+          kind: "tool_call",
+          messageId: `m${i}`,
+          toolCall: { type: "tool_use", id: `t${i}`, name: "echo", input: { x: `v${i}` } },
+        },
+        { kind: "done", finishReason: "stop" },
+      ]);
+    }
+    provider.responses.push([
+      { kind: "text_delta", messageId: "done", text: "finished without lock" },
+      { kind: "done", finishReason: "stop" },
+    ]);
+    const f = makeDeps(dir, provider);
+    const deps = f.deps();
+    delete (deps as { maxTurns?: number }).maxTurns;
+    deps.config = { ...deps.config };
+    delete deps.config.maxTurns;
+    deps.convergenceCap = 500;
+    deps.systemPrompt = { staticPrefix: "SYS", volatileSuffix: "<plan></plan>" };
+    const r = await runAgent({ history: [], userText: "verify in circles" }, deps);
+    expect(provider.calls.length).toBe(21);
+    expect(provider.calls.every((c) => c.toolChoice === undefined)).toBe(true);
+    expect(r.finalText).toBe("finished without lock");
+    expect(r.events.some((e) => e.type === "error")).toBe(false);
+    const allSys = provider.calls
+      .flatMap((c) => c.messages.filter((m) => m.role === "system"))
+      .flatMap((m) => m.content)
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("\n");
+    expect(allSys).toMatch(/no durable progress/i);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("locks tools when config.convergence.noProgressLock is set (opt-in soft land)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-"));
+    const provider = new MockProvider();
+    provider.honorToolChoiceNone = true;
     provider.responses = [];
     for (let i = 0; i < 30; i++) {
       provider.responses.push([
@@ -289,17 +324,13 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const f = makeDeps(dir, provider);
     const deps = f.deps();
     delete (deps as { maxTurns?: number }).maxTurns;
-    deps.config = { ...deps.config };
+    deps.config = { ...deps.config, convergence: { noProgressLock: 16 } };
     delete deps.config.maxTurns;
-    deps.convergenceCap = 500; // keep the absolute cap out of the way
+    deps.convergenceCap = 500;
     const r = await runAgent({ history: [], userText: "verify in circles" }, deps);
-    // Streak increments at each turn's end; the start-of-turn lock fires once it
-    // reaches 16, so the lock turn is call index 16 → 17 calls total.
     expect(provider.calls.length).toBe(17);
-    // The locking turn (and only it) sent toolChoice:"none".
     expect(provider.calls.filter((c) => c.toolChoice === "none").length).toBe(1);
     expect(provider.calls[16]!.toolChoice).toBe("none");
-    // Soft land: the model answered, no error.
     expect(r.finalText).toBe("stopping — here is what I have");
     expect(r.events.some((e) => e.type === "error")).toBe(false);
     expect(r.events.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
@@ -309,9 +340,9 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
   it("does not throttle a long task that keeps making durable progress", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    // 24 turns that alternate: a few read-only probes, then a write. Because a
-    // write resets the no-progress streak before it reaches 16, tools are never
-    // locked and the run proceeds normally to its own text ending.
+    // 24 turns that alternate: a few read-only probes, then a write. Durable
+    // progress resets the no-progress streak; with an opt-in lock the run still
+    // never hits it, and with the peer default (lock off) tools stay available.
     provider.responses = [];
     for (let i = 0; i < 24; i++) {
       const isWrite = i % 4 === 3; // write every 4th turn → streak never hits 16
@@ -464,16 +495,17 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     await runAgent({ history: [], userText: "go" }, deps);
     // turn 2 (remaining == 2): soft tier-stable "few turns left" nudge still
     // rides runtime_context (no tool lock yet).
-    expect(systemText(provider.calls[2]!)).toMatch(/few turns left in your budget/i);
+    expect(systemText(provider.calls[2]!)).toMatch(/few turns left in the configured budget/i);
     // turn 3 (remaining == 1): hard wrap-up is a trailing user + toolChoice none
     // — not stuffed into runtime_context.
     const locked = provider.calls[3]!;
     expect(locked.toolChoice).toBe("none");
     expect(locked.tools?.length ?? 0).toBeGreaterThan(0);
     const wrapUp = trailingUserText(locked);
-    expect(wrapUp).toMatch(/reached the turn budget for this task/);
-    expect(wrapUp).toMatch(/[Dd]o NOT call any more|final answer now/);
-    expect(systemText(locked)).not.toMatch(/reached the turn budget for this task/);
+    expect(wrapUp).toMatch(/reached the configured turn budget for this task/);
+    expect(wrapUp).toMatch(/[Dd]o NOT call any more/);
+    expect(wrapUp).toMatch(/remaining unfinished|list remaining/i);
+    expect(systemText(locked)).not.toMatch(/reached the configured turn budget for this task/);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -557,9 +589,9 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
   it("never locks tools on convergence when config.convergence.cap is 0", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    // 70 WRITE turns (above the default cap of 60) then text — each write is
-    // durable progress, so the no-progress ladder never fires; with the cap
-    // disabled none of these should be capped.
+    // 70 WRITE turns then text — each write is durable progress, so the
+    // no-progress ladder never fires; with the cap disabled none of these
+    // should be capped.
     provider.responses = [];
     for (let i = 0; i < 70; i++) {
       provider.responses.push([
@@ -612,11 +644,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("lowers the no-progress lock via config.convergence.noProgressLock", async () => {
+  it("enables an early no-progress lock via config.convergence.noProgressLock", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    // Read-only calls make no durable progress; a low lock threshold should
-    // disable tools early (toolChoice:"none") well before the default of 16.
+    provider.honorToolChoiceNone = true;
+    // Read-only calls make no durable progress; an opt-in low lock threshold
+    // should disable tools early (toolChoice:"none").
     provider.responses = [];
     for (let i = 0; i < 10; i++) {
       provider.responses.push([
@@ -631,7 +664,6 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     delete deps.config.maxTurns;
     deps.config.convergence = { noProgressLock: 3, noProgressStrong: 2, noProgressSoft: 1 };
     const r = await runAgent({ history: [], userText: "spin read-only" }, deps);
-    // The tool lock fires once the stall streak reaches the lowered threshold.
     const lockedIdx = provider.calls.findIndex((c) => c.toolChoice === "none");
     expect(lockedIdx).toBeGreaterThanOrEqual(0);
     expect(lockedIdx).toBeLessThan(8);
@@ -640,9 +672,8 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
   });
 
   // Exploration-stall track: a pure read-only investigation (no writes) that
-  // keeps surfacing NEW evidence must NOT be wound down by the write ladder
-  // (8/12/16) — only by the wider exploration ladder (12/18/24). These pin that
-  // interaction and the gating of "new evidence".
+  // keeps surfacing NEW evidence must NOT get write-ladder "go write" nudges.
+  // Soft/strong exploration nudges may fire; lock is opt-in.
   function liveText(opts: StreamChatOptions): string {
     return opts.messages
       .filter((m) => m.role === "system")
@@ -691,10 +722,9 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     // 14 read_file turns, each with distinct input (dedup-cache MISS → new
-    // evidence) and distinct intent text (no reworded-spin veto). This passes
-    // the write ladder's lock point (16 is above 14, but the key check is that
-    // the 8/12 soft/strong nudges — which tell it to "go write something" — do
-    // NOT fire, because exploration progress resets turnsSinceNoProgress).
+    // evidence) and distinct intent text (no reworded-spin veto). Exploration
+    // progress resets turnsSinceNoProgress, so the write ladder's soft/strong
+    // "go write something" nudges must NOT fire.
     provider.responses = [];
     for (let i = 0; i < 14; i++) {
       provider.responses.push([
@@ -724,14 +754,44 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("winds down a read-only run at the exploration lock even while each read is 'new'", async () => {
+  it("does not lock a long read-only run by default even while each read is 'new'", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-"));
+    const provider = new MockProvider();
+    // 30 read_file turns with distinct evidence + intent. Peer default: no
+    // exploration lock — run continues until the model stops itself.
+    provider.responses = [];
+    for (let i = 0; i < 30; i++) {
+      provider.responses.push([
+        { kind: "text_delta", messageId: `m${i}`, text: DISTINCT_INTENTS[i]! },
+        { kind: "tool_call", messageId: `m${i}`, toolCall: { type: "tool_use", id: `t${i}`, name: "read_file", input: { x: `src/file_${i}.ts` } } },
+        { kind: "done", finishReason: "stop" },
+      ]);
+    }
+    provider.responses.push([
+      { kind: "text_delta", messageId: "fin", text: "done exploring" },
+      { kind: "done", finishReason: "stop" },
+    ]);
+    const f = makeDeps(dir, provider);
+    const deps = f.deps();
+    delete (deps as { maxTurns?: number }).maxTurns;
+    deps.config = { ...deps.config };
+    delete deps.config.maxTurns;
+    deps.convergenceCap = 500;
+    deps.systemPrompt = { staticPrefix: "SYS", volatileSuffix: "<plan></plan>" };
+    const r = await runAgent({ history: [], userText: "keep exploring" }, deps);
+    expect(provider.calls.length).toBe(31);
+    expect(provider.calls.every((c) => c.toolChoice === undefined)).toBe(true);
+    expect(r.finalText).toBe("done exploring");
+    expect(r.events.some((e) => e.type === "error")).toBe(false);
+    const allSys = provider.calls.map(liveText).join("\n---\n");
+    expect(allSys).toMatch(/exploring for several turns|spent many turns reading/i);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("locks tools when config.convergence.noExplorationLock is set", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.honorToolChoiceNone = true;
-    // 30 read_file turns, each with distinct input (always new evidence) and
-    // distinct intent (no veto). The write ladder is held off, but the wider
-    // exploration ladder (lock at 24) must eventually force synthesis so a
-    // read-only run that keeps finding trivially-"new" reads still terminates.
     provider.responses = [];
     for (let i = 0; i < 30; i++) {
       provider.responses.push([
@@ -743,15 +803,12 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const f = makeDeps(dir, provider);
     const deps = f.deps();
     delete (deps as { maxTurns?: number }).maxTurns;
-    deps.config = { ...deps.config };
+    deps.config = { ...deps.config, convergence: { noExplorationLock: 24 } };
     delete deps.config.maxTurns;
     deps.convergenceCap = 500;
     const r = await runAgent({ history: [], userText: "keep exploring" }, deps);
-    // The exploration lock (24) fires: streak hits 24 at the end of turn index
-    // 23, so the lock turn is call index 24 → 25 calls total.
     expect(provider.calls.length).toBe(25);
     expect(provider.calls[24]!.toolChoice).toBe("none");
-    // Exactly one locking turn; it soft-lands on text.
     expect(provider.calls.filter((c) => c.toolChoice === "none").length).toBe(1);
     expect(r.events.some((e) => e.type === "error")).toBe(false);
     expect(r.events.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
@@ -762,11 +819,8 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.honorToolChoiceNone = true;
-    // 20 read_file turns with the SAME input every turn → after the first, every
-    // call is a dedup-cache replay ([dedup: prefix) = NOT new evidence. With no
-    // exploration progress and no writes, the write ladder (lock at 16) governs,
-    // firing well before the exploration ladder would. Intent varies so the veto
-    // is not what stops it — the dedup replay is.
+    // Same input every turn → after the first, dedup replay = NOT new evidence.
+    // Opt-in write-ladder lock (16) must govern.
     provider.responses = [];
     for (let i = 0; i < 20; i++) {
       provider.responses.push([
@@ -778,14 +832,10 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const f = makeDeps(dir, provider);
     const deps = f.deps();
     delete (deps as { maxTurns?: number }).maxTurns;
-    deps.config = { ...deps.config };
+    deps.config = { ...deps.config, convergence: { noProgressLock: 16 } };
     delete deps.config.maxTurns;
     deps.convergenceCap = 500;
     const r = await runAgent({ history: [], userText: "re-read in circles" }, deps);
-    // The FIRST read is genuinely new evidence (resets the streak at turn 0);
-    // every later identical read is a dedup replay = not new, so the write
-    // ladder (lock at 16) governs from turn 1 → lock at call index 17 → 18
-    // calls. The exploration ladder (24) never gets there.
     expect(provider.calls.length).toBe(18);
     expect(provider.calls[17]!.toolChoice).toBe("none");
     expect(r.events.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
@@ -796,10 +846,8 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.honorToolChoiceNone = true;
-    // Distinct read inputs (each is 'new' by the dedup test) BUT the intent text
-    // is near-identical every turn (reworded spin). The similarity veto must
-    // cancel the write-ladder hold-off, so the write ladder (lock at 16) governs
-    // — NOT the wider exploration ladder (24).
+    // Distinct reads but near-identical intent → veto holds off exploringForward;
+    // opt-in write-ladder lock governs.
     provider.responses = [];
     for (let i = 0; i < 20; i++) {
       provider.responses.push([
@@ -811,14 +859,10 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const f = makeDeps(dir, provider);
     const deps = f.deps();
     delete (deps as { maxTurns?: number }).maxTurns;
-    deps.config = { ...deps.config };
+    deps.config = { ...deps.config, convergence: { noProgressLock: 16 } };
     delete deps.config.maxTurns;
     deps.convergenceCap = 500;
     const r = await runAgent({ history: [], userText: "reworded spin" }, deps);
-    // Turn 0 has no prior intent to compare against, so its new read resets the
-    // streak; from turn 1 on, the near-identical intent trips the veto and the
-    // write ladder (lock at 16) governs → lock at call index 17 → 18 calls. The
-    // exploration ladder (24) never gets there.
     expect(provider.calls.length).toBe(18);
     expect(provider.calls[17]!.toolChoice).toBe("none");
     expect(r.events.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
@@ -829,8 +873,6 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.honorToolChoiceNone = true;
-    // A read tool that returns empty output every turn: never new evidence, so
-    // the write ladder (lock at 16) governs. Register an empty-returning grep.
     const tools = new ToolRegistry();
     tools.register(makeTool("echo", "read", "echoed!"));
     tools.register(makeTool("write_file", "write", "wrote!"));
@@ -857,12 +899,11 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
       tools,
       artifacts,
       permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
-      config: { provider: "anthropic" },
+      config: { provider: "anthropic", convergence: { noProgressLock: 16 } },
       cwd: dir,
       convergenceCap: 500,
     };
     const r = await runAgent({ history: [], userText: "empty searches" }, deps);
-    // No new evidence (empty output) → write ladder locks at 16 → 17 calls.
     expect(provider.calls.length).toBe(17);
     expect(provider.calls[16]!.toolChoice).toBe("none");
     expect(r.events.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
@@ -1120,15 +1161,15 @@ describe("runAgent (mock provider)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it.each([
-    [["completed", "in_progress"], ["completed", "completed"]],
-    // Final-text close: unfinished steps are marked completed at end of run.
-    [["in_progress", "pending"], ["completed", "completed"]],
-  ])("closes a finished plan when the run ends (%j)", async (before, after) => {
+  it("leaves unfinished plan steps open when the run ends (no auto-complete)", async () => {
     const { planTool } = await import("../src/tools/plan.js");
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
-    const steps = before.map((status, i) => ({ id: String(i + 1), title: `step ${i + 1}`, status }));
+    const steps = [
+      { id: "1", title: "step 1", status: "in_progress" as const },
+      { id: "2", title: "step 2", status: "pending" as const },
+    ];
+    // Soft-continues while the plan is open; after the cap, end without rewriting steps.
     provider.responses = [
       [
         {
@@ -1142,15 +1183,63 @@ describe("runAgent (mock provider)", () => {
         { kind: "text_delta", messageId: "m2", text: "here is the report" },
         { kind: "done", finishReason: "stop" },
       ],
+      [
+        { kind: "text_delta", messageId: "m3", text: "still summarizing" },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m4", text: "handoff with work left" },
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m5", text: "final after soft-resume cap" },
+        { kind: "done", finishReason: "stop" },
+      ],
     ];
     const f = makeDeps(dir, provider);
     const deps = f.deps();
     deps.tools.register(planTool);
     const r = await runAgent({ history: [], userText: "go" }, deps);
     const plans = r.events.filter((e): e is Extract<Event, { type: "plan" }> => e.type === "plan");
-    const last = plans[plans.length - 1]!;
-    expect(last.steps.map((s) => s.status)).toEqual(after);
-    expect(plans).toHaveLength(2);
+    expect(plans).toHaveLength(1);
+    expect(plans[0]!.steps.map((s) => s.status)).toEqual(["in_progress", "pending"]);
+    expect(r.finalText).toBe("final after soft-resume cap");
+    // plan update + initial text + 3 soft resumes = 5 provider calls
+    expect(provider.calls.length).toBe(5);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not rewrite an already-completed plan on final text", async () => {
+    const { planTool } = await import("../src/tools/plan.js");
+    const dir = mkdtempSync(join(tmpdir(), "agent-"));
+    const provider = new MockProvider();
+    const steps = [
+      { id: "1", title: "step 1", status: "completed" as const },
+      { id: "2", title: "step 2", status: "completed" as const },
+    ];
+    provider.responses = [
+      [
+        {
+          kind: "tool_call",
+          messageId: "m1",
+          toolCall: { type: "tool_use", id: "p1", name: "plan", input: { action: "update", steps } },
+        },
+        { kind: "done", finishReason: "tool_use" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "all done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ];
+    const f = makeDeps(dir, provider);
+    const deps = f.deps();
+    deps.tools.register(planTool);
+    const r = await runAgent({ history: [], userText: "go" }, deps);
+    const plans = r.events.filter((e): e is Extract<Event, { type: "plan" }> => e.type === "plan");
+    expect(plans).toHaveLength(1);
+    expect(plans[0]!.steps.map((s) => s.status)).toEqual(["completed", "completed"]);
+    expect(r.finalText).toBe("all done");
+    expect(provider.calls.length).toBe(2);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -1482,13 +1571,17 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("soft-continues once when plan is unfinished and reply looks incomplete", async () => {
+  it("soft-continues when plan is unfinished even if the reply looks like a done summary", async () => {
     const { planTool } = await import("../src/tools/plan.js");
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     const steps = [
       { id: "1", title: "scaffold", status: "completed" as const },
       { id: "2", title: "verify physics", status: "in_progress" as const },
+    ];
+    const completed = [
+      { id: "1", title: "scaffold", status: "completed" as const },
+      { id: "2", title: "verify physics", status: "completed" as const },
     ];
     provider.responses = [
       [
@@ -1500,11 +1593,25 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
         { kind: "done", finishReason: "tool_use" },
       ],
       [
-        { kind: "text_delta", messageId: "m2", text: "Next, I will fix the physics loop." },
+        { kind: "text_delta", messageId: "m2", text: "here is the report — interface is in place." },
         { kind: "done", finishReason: "stop" },
       ],
       [
-        { kind: "text_delta", messageId: "m3", text: "physics fixed." },
+        {
+          kind: "tool_call",
+          messageId: "m3",
+          toolCall: {
+            type: "tool_use",
+            id: "p2",
+            name: "plan",
+            input: { action: "update", steps: completed },
+          },
+        },
+        { kind: "text_delta", messageId: "m3t", text: "physics fixed." },
+        { kind: "done", finishReason: "tool_use" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m4", text: "all plan steps done." },
         { kind: "done", finishReason: "stop" },
       ],
     ];
@@ -1512,12 +1619,12 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
     const deps = f.deps();
     deps.tools.register(planTool);
     const r = await runAgent({ history: [], userText: "go" }, deps);
-    expect(provider.calls.length).toBe(3);
+    expect(provider.calls.length).toBe(4);
     const soft = provider.calls[2]!.messages
       .flatMap((m) => m.content)
       .find((c) => c.type === "text" && c.text.includes("unfinished steps"));
     expect(soft).toBeTruthy();
-    expect(r.finalText).toBe("physics fixed.");
+    expect(r.finalText).toBe("all plan steps done.");
     rmSync(dir, { recursive: true, force: true });
   });
 

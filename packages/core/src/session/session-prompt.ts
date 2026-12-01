@@ -33,7 +33,6 @@ import { startPromptSpan, endPromptSpan, type PromptSpan } from "./session-telem
 import { resolveSessionMcpReferences } from "../mcp/sessionBind.js";
 import {
   extractDeliveryRootsFromText,
-  mergeDeliveryRoots,
 } from "../workspace/deliveryRoots.js";
 import { resolveImageMentions } from "../workspace/imageMentions.js";
 import { materializeUploads } from "../workspace/promptFiles.js";
@@ -119,6 +118,7 @@ export type PromptHost = {
     | undefined;
   dedupCache: DedupCache;
   fileObservations: FileObservationStore;
+  compactedDroppedPaths: Set<string>;
   postWrite: PostWrite;
   redactPatterns: readonly import("../permissions/redact.js").RedactionPattern[];
   pendingRelevantMemories: string | null;
@@ -189,6 +189,48 @@ export async function sessionResumeLastTurn(host: PromptHost): Promise<"started"
   if (!sessionCanResumeLastTurn(host)) return "noop";
   const lastUserText = lastUserPromptText(host) ?? "";
   return sessionPrompt(host, lastUserText, undefined, undefined, { resume: true });
+}
+
+/**
+ * Continue after crash-recovery sealed a stale `running` claim. Re-enters the
+ * agent loop without a new user bubble (same as {@link sessionResumeLastTurn}),
+ * using the interrupted-run recovery context already injected into the volatile
+ * prompt. Returns "noop" when there is no pending interrupted recovery.
+ *
+ * Does NOT honour `restartLimited` for manual Continue — only auto-resume on
+ * load respects the crash-loop guard.
+ */
+export async function sessionResumeInterrupted(
+  host: PromptHost & {
+    interruptedRecovery?: import("../types.js").InterruptedRunInfo;
+    getInterruptedRecovery?(): import("../types.js").InterruptedRunInfo | undefined;
+  },
+): Promise<"started" | "queued" | "noop"> {
+  if (host.disposed) throw new Error("session disposed");
+  if (host.isBusy()) return "queued";
+  const recovery =
+    host.interruptedRecovery ?? host.getInterruptedRecovery?.();
+  if (!recovery?.claim) return "noop";
+  const lastUserText = lastUserPromptText(host) ?? "";
+  if (!lastUserText && !host.events.some((e) => e.type === "message")) return "noop";
+  // Clear so a second Continue does not loop; resumedFromInterrupt stays set
+  // until the next prompt finishes so the model still sees <interrupted_run>.
+  host.interruptedRecovery = undefined;
+  return sessionPrompt(host, lastUserText || "(continue)", undefined, undefined, {
+    resume: true,
+  });
+}
+
+/** True when crash recovery left a claim the host can Continue from. */
+export function sessionCanResumeInterrupted(
+  host: PromptHost & {
+    interruptedRecovery?: import("../types.js").InterruptedRunInfo;
+    getInterruptedRecovery?(): import("../types.js").InterruptedRunInfo | undefined;
+  },
+): boolean {
+  const recovery =
+    host.interruptedRecovery ?? host.getInterruptedRecovery?.();
+  return !!recovery?.claim;
 }
 
 /**
@@ -329,19 +371,11 @@ export async function sessionPrompt(host: PromptHost,
  // server-side context (e.g. `@mcp:github/repos/foo/bar`).
   effectivePrompt = await resolveSessionMcpReferences(host.mcp, effectivePrompt);
 
- // Extend delivery roots from path-like tokens in the user prompt
- // (absolute, ~/…, drive, or relative with a slash). Generic — any task.
+ // Path-like tokens in the user prompt are *candidates* only. Never merge
+ // into deliveryRoots or widen the OS jail until the host explicitly allows
+ // (grantSandboxForMentionedRoots asks even under yolo — prose ≠ tool yolo).
   const mentionedRoots = extractDeliveryRootsFromText(effectivePrompt, host.cwd);
   if (mentionedRoots.length > 0) {
-    const merged = mergeDeliveryRoots(host.deliveryRoots, mentionedRoots);
-    host.deliveryRoots.length = 0;
-    host.deliveryRoots.push(...merged);
-    // Delivery roots are not the OS jail. When the user EXPLICITLY names a
-    // target directory, the sandbox must grant it up-front — otherwise the
-    // write is silently blocked by the jail, or the model is forced to ask.
-    // The sandbox itself requests the directory's permission here (host
-    // prompt in ask-mode; auto-granted in auto-edit/yolo), so a user-named
-    // path "just works" without the LLM negotiating for it.
     await host.grantSandboxForMentionedRoots(mentionedRoots).catch(() => undefined);
     // Delivery/sandbox notes only — keep cached static+stable intact.
     await host.rebuildSystemPrompt({ scope: "volatile" }).catch(() => undefined);
@@ -412,6 +446,8 @@ export async function sessionPrompt(host: PromptHost,
         model: host.turnOverrideModel ?? host.model,
         fingerprint: host.historyFingerprint(),
         startedAt: Date.now(),
+        lastSeq: host.events.length,
+        phase: "sampling",
       },
     };
     host.events.push(claimStatus);
@@ -476,6 +512,7 @@ export async function sessionPrompt(host: PromptHost,
       parentSpan: promptSpan,
       dedupCache: host.dedupCache,
       fileObservations: host.fileObservations,
+      compactedDroppedPaths: host.compactedDroppedPaths,
       relevantMemories: host.pendingRelevantMemories ?? undefined,
       drainSteering: (opts) => {
         const scope = opts?.scope ?? "all";
@@ -511,6 +548,25 @@ export async function sessionPrompt(host: PromptHost,
           (i) => i.source === "user" && i.delivery === "steer",
         ),
       getSteerSignal: () => host.steerController?.signal,
+      onClaimProgress: async ({ phase }) => {
+        let lastClaim: Extract<Event, { type: "status" }>["claim"] | undefined;
+        for (const e of host.events) {
+          if (e.type === "status" && e.claim) lastClaim = e.claim;
+        }
+        if (!lastClaim) return;
+        const ev: Event = {
+          type: "status",
+          status: "running",
+          claim: {
+            ...lastClaim,
+            phase,
+            lastSeq: host.events.length,
+          },
+        };
+        host.events.push(ev);
+        await host.persistEvent(ev).catch(() => undefined);
+        host.notify(ev);
+      },
       onEvent: async (e) => {
         // `tool_started` is awaited right before execution, so the base tree
         // still reflects the pre-tool state.
@@ -578,6 +634,7 @@ export async function sessionPrompt(host: PromptHost,
           // persist the preference to the user config so it survives a restart.
           if (e.rememberAuto) {
             host.autoAcceptModeSuggestions = true;
+            host.permissions.setAutoAcceptModeSuggestions(true);
             void persistAutoAcceptModeSuggestions().catch(() => undefined);
           }
           const target = e.mode === "agent" && host.prePlanMode === "chat"
@@ -608,7 +665,21 @@ export async function sessionPrompt(host: PromptHost,
               }
             }
             for (const p of paths) host.touchedFiles.add(p);
-            if (paths.length > 0) host.pendingWritePaths.set(t.id, paths);
+            if (paths.length > 0) {
+              host.pendingWritePaths.set(t.id, paths);
+              // Capture pre-images here (not only on tool_started). The
+              // scheduler may early-start exclusives as soon as admit runs;
+              // registering paths without bytes still races if a later
+              // refactor admits before this handler finishes.
+              for (const p of paths) {
+                const abs = pathResolve(host.cwd, p);
+                if (host.turnPreImages.has(abs)) continue;
+                host.turnPreImages.set(
+                  abs,
+                  await readFileOrNull(abs).catch(() => null),
+                );
+              }
+            }
           }
         }
       },
@@ -617,6 +688,13 @@ export async function sessionPrompt(host: PromptHost,
       onPermissionRequest: host.onPermissionRequest
         ? (req) => host.onPermissionRequestWithBatch(req)
         : undefined,
+      onModeSuggestionAlways: (persist) => {
+        host.autoAcceptModeSuggestions = true;
+        host.permissions.setAutoAcceptModeSuggestions(true);
+        if (persist) {
+          void persistAutoAcceptModeSuggestions().catch(() => undefined);
+        }
+      },
       // Background classifier for `auto` permission mode. Built lazily and
       // reused; only consulted by agent-tools when the mode is `auto`.
       permissionClassifier: host.getPermissionClassifier(),
@@ -883,8 +961,18 @@ export async function sessionPrompt(host: PromptHost,
     }
     if ((host.turnPreImages.size > 0 || treeChanged) && !host.cancelController?.signal.aborted) {
       try {
-        const baselineId = await createSnapshotFromContents(host.cwd, host.turnPreImages, `pre-turn-${Date.now()}`);
-        const afterId = await createSnapshot(host.cwd, [...host.turnPreImages.keys()], `post-turn-${Date.now()}`);
+        const baselineId = await createSnapshotFromContents(
+          host.cwd,
+          host.turnPreImages,
+          `pre-turn-${Date.now()}`,
+          { sessionId: host.id },
+        );
+        const afterId = await createSnapshot(
+          host.cwd,
+          [...host.turnPreImages.keys()],
+          `post-turn-${Date.now()}`,
+          { sessionId: host.id },
+        );
         const entry: UndoEntry = {
           baselineId,
           afterId,

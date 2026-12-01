@@ -23,10 +23,19 @@ export interface TelemetryConfig {
   enabled: boolean;
 }
 
-/** Parse OTEL config from environment variables. */
-export function loadTelemetryConfig(env: NodeJS.ProcessEnv = process.env): TelemetryConfig {
-  const endpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT || env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+/** Parse OTEL config: environment first, the config-file `telemetry` section
+ * only when the env sets no endpoint. */
+export function loadTelemetryConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  fileConfig?: { enabled?: boolean; endpoint?: string },
+): TelemetryConfig {
+  const envEndpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT || env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
   const exporter = env.OTEL_TRACES_EXPORTER ?? "otlp";
+  // An env-set endpoint is an explicit opt-in the config file cannot veto
+  // (OTEL_TRACES_EXPORTER=none remains the off-switch). The config file only
+  // supplies an endpoint when the env has none; `enabled: false` gates it.
+  const endpoint =
+    envEndpoint ?? (fileConfig?.enabled === false ? undefined : fileConfig?.endpoint);
   const enabled = Boolean(endpoint) && exporter !== "none";
   const resourceAttributes = parseResourceAttributes(env.OTEL_RESOURCE_ATTRIBUTES);
   return {
@@ -74,12 +83,19 @@ export interface Span {
 // Tracer
 // ---------------------------------------------------------------------------
 
+/** Hard cap on in-memory span retention (active + buffered). Ring-evicts oldest. */
+export const TELEMETRY_SPAN_HARD_CAP = 5_000;
+
 export class Tracer {
   private config: TelemetryConfig;
-  private spans: Span[] = [];
+  /** All recent spans by id — O(1) parent lookup. Insertion-ordered ring. */
+  private readonly byId = new Map<string, Span>();
+  /** Ended spans awaiting OTLP export (FIFO). */
+  private pending: Span[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly maxBatchSize = 64;
   private readonly flushDelayMs = 5000;
+  private readonly hardCap = TELEMETRY_SPAN_HARD_CAP;
 
   constructor(config?: TelemetryConfig) {
     this.config = config ?? loadTelemetryConfig();
@@ -99,14 +115,14 @@ export class Tracer {
     } = {}
   ): Span {
     const traceId = opts.parentSpanId
-      ? this.spans.find((s) => s.spanId === opts.parentSpanId)?.traceId ?? randomTraceId()
+      ? this.byId.get(opts.parentSpanId)?.traceId ?? randomTraceId()
       : randomTraceId();
     const resourceAttrs: Record<string, string> = {
       "service.name": this.config.serviceName ?? "codepilot",
       "host.name": hostname(),
       ...this.config.resourceAttributes,
     };
-    return {
+    const span: Span = {
       traceId,
       spanId: randomSpanId(),
       parentSpanId: opts.parentSpanId,
@@ -118,17 +134,34 @@ export class Tracer {
       status: { code: 0 },
       resource: { attributes: resourceAttrs },
     };
+    this.byId.set(span.spanId, span);
+    this.enforceCap();
+    return span;
   }
 
  /** End a span and queue it for export. */
   end(span: Span): void {
     if (!this.config.enabled) return;
     span.endTimeUnixNano = nowNano();
-    this.spans.push(span);
-    if (this.spans.length >= this.maxBatchSize) {
+    this.byId.set(span.spanId, span);
+    this.pending.push(span);
+    this.enforceCap();
+    if (this.pending.length >= this.maxBatchSize) {
       void this.flush();
     } else if (!this.flushTimer) {
       this.flushTimer = setTimeout(() => void this.flush(), this.flushDelayMs);
+    }
+  }
+
+  /** Drop oldest entries once {@link hardCap} is exceeded (Map insertion order). */
+  private enforceCap(): void {
+    while (this.byId.size > this.hardCap) {
+      const oldest = this.byId.keys().next().value;
+      if (oldest === undefined) break;
+      this.byId.delete(oldest);
+    }
+    while (this.pending.length > this.hardCap) {
+      this.pending.shift();
     }
   }
 
@@ -153,9 +186,9 @@ export class Tracer {
 
  /** Flush all buffered spans to the OTLP endpoint. */
   async flush(): Promise<void> {
-    if (!this.config.enabled || !this.config.endpoint || this.spans.length === 0) return;
+    if (!this.config.enabled || !this.config.endpoint || this.pending.length === 0) return;
     if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
-    const batch = this.spans.splice(0, this.spans.length);
+    const batch = this.pending.splice(0, this.pending.length);
     const payload = buildOtlpRequest(batch);
     try {
       await exportOtlp(this.config.endpoint, payload);
@@ -166,7 +199,12 @@ export class Tracer {
 
  /** For testing: get the count of buffered (unflushed) spans. */
   bufferedCount(): number {
-    return this.spans.length;
+    return this.pending.length;
+  }
+
+  /** For testing: retained span map size (active + recently ended, ≤ hard cap). */
+  retainedCount(): number {
+    return this.byId.size;
   }
 }
 
@@ -288,4 +326,14 @@ export function getTracer(): Tracer {
 /** Replace the global tracer (for testing). */
 export function setTracer(t: Tracer | null): void {
   _tracer = t;
+}
+
+/** Activate the global tracer from the merged env + config-file telemetry
+ * settings. Called once session config is known; a no-op when disabled. */
+export function initTelemetry(fileConfig?: { enabled?: boolean; endpoint?: string }): void {
+  const tracer = new Tracer(loadTelemetryConfig(process.env, fileConfig));
+  if (tracer.enabled) {
+    setTracer(tracer);
+    registerExitFlush();
+  }
 }

@@ -11,6 +11,10 @@ contextBridge.exposeInMainWorld("codepilotDesktop", {
   },
   /** Current LAN-access preference (daemon bound to 0.0.0.0 for phone QR). */
   getLanAccess: (): Promise<boolean> => ipcRenderer.invoke("codepilot:get-lan-access"),
+  /** Live daemon endpoint (url without token + the current token), so the SPA
+   * can redial after the daemon restarted and minted a fresh token. */
+  getDaemonEndpoint: (): Promise<{ url: string; token?: string } | null> =>
+    ipcRenderer.invoke("codepilot:get-daemon-endpoint"),
   /** Toggle LAN access; the main process restarts the shared daemon so the
    * change takes effect immediately. Resolves to the new value. */
   setLanAccess: (enabled: boolean): Promise<boolean> =>

@@ -3,8 +3,18 @@
 // tool calls are `functionCall` parts, results `functionResponse` on a user turn;
 // `?alt=sse` frames carry `candidates[].content.parts[]` + trailing `usageMetadata`.
 
+import type { ReasoningWire } from "../config/modelReasoning.js";
+import type { ReasoningEffort } from "../config/reasoningEffort.js";
+import type { UsageInfo } from "../types.js";
+import { budgetForEffort } from "./reasoningWire.js";
+import {
+  DEFAULT_FETCH_MAX_RETRIES,
+  fetchWithRetry,
+  parseRateLimitHeaders,
+  RateLimitAbortedError,
+  retryAfterMs,
+} from "./retry.js";
 import { parseSse } from "./sse.js";
-import { fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
 import type {
   ChatProvider,
   ProviderMessage,
@@ -13,42 +23,37 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "./types.js";
-import type { UsageInfo } from "../types.js";
+import { isVertexGeminiBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
 
 export interface GeminiProviderOptions {
   apiKey?: string;
   baseURL?: string;
   defaultModel?: string;
   smallModel?: string;
-  /** Extra HTTP headers merged into every request. */
   headers?: Record<string, string>;
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  abortOnDelayMs?: number;
 }
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
-
-// Map the shared `reasoningEffort` knob onto a Gemini 2.5 thinking budget (in
-// tokens), mirroring the Anthropic adapter's philosophy so a single
-// `reasoningEffort` setting works across providers. The values sit inside the
-// Gemini 2.5 Flash/Pro budget range. An explicit `thinkingBudget` always wins.
-const EFFORT_BUDGET: Record<"low" | "medium" | "high", number> = {
-  low: 4096,
-  medium: 10_000,
-  high: 24_000,
-};
 
 /**
  * Resolve the effective Gemini thinking budget from an explicit budget or the
  * shared effort knob. Returns 0 when thinking should stay off (no config
  * emitted). Explicit budget wins; a 0/negative explicit budget disables.
+ * The effort → budget table is shared with Anthropic (`reasoningWire.ts`).
  */
 export function resolveGeminiThinkingBudget(
   thinkingBudget: number | undefined,
-  reasoningEffort: "low" | "medium" | "high" | undefined,
+  reasoningEffort: ReasoningEffort | undefined,
+  wire?: ReasoningWire,
 ): number {
   if (typeof thinkingBudget === "number") {
     return thinkingBudget > 0 ? Math.floor(thinkingBudget) : 0;
   }
-  if (reasoningEffort) return EFFORT_BUDGET[reasoningEffort];
+  if (reasoningEffort) return budgetForEffort(reasoningEffort, wire);
   return 0;
 }
 
@@ -56,22 +61,40 @@ export class GeminiProvider implements ChatProvider {
   readonly name = "gemini";
   private readonly apiKey: string;
   private readonly baseURL: string;
+  private readonly vertex: boolean;
   private readonly extraHeaders: Record<string, string>;
   readonly defaultModel: string;
   readonly smallModel: string;
+  readonly maxRetries: number;
+  private readonly retryOpts: {
+    maxRetries: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    abortOnDelayMs?: number;
+  };
 
   constructor(opts: GeminiProviderOptions = {}) {
-    const key = opts.apiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY;
-    if (!key) {
+    this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.vertex = isVertexGeminiBaseURL(this.baseURL);
+    const key =
+      opts.apiKey ??
+      (this.vertex ? "" : (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY));
+    if (!key && !this.vertex) {
       throw new Error(
         "GeminiProvider: missing API key. Pass `apiKey` or set GEMINI_API_KEY / GOOGLE_API_KEY."
       );
     }
-    this.apiKey = key;
-    this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.apiKey = key ?? "";
     this.extraHeaders = { ...(opts.headers ?? {}) };
     this.defaultModel = opts.defaultModel ?? "gemini-2.5-flash";
     this.smallModel = opts.smallModel ?? "gemini-2.5-flash";
+    this.retryOpts = {
+      maxRetries: opts.maxRetries ?? DEFAULT_FETCH_MAX_RETRIES,
+      baseDelayMs: opts.baseDelayMs,
+      maxDelayMs: opts.maxDelayMs,
+      abortOnDelayMs: opts.abortOnDelayMs,
+    };
+    this.maxRetries = this.retryOpts.maxRetries;
   }
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
@@ -102,36 +125,60 @@ export class GeminiProvider implements ChatProvider {
     }
     if (Object.keys(genConfig).length > 0) body.generationConfig = genConfig;
 
-    const model = opts.model || this.defaultModel;
-    const url =
-      `${this.baseURL}/models/${encodeURIComponent(model)}:streamGenerateContent` +
-      `?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+    const model = (opts.model || this.defaultModel).replace(/^google\//, "");
+    const url = this.vertex
+      ? `${this.baseURL}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+      : `${this.baseURL}/models/${encodeURIComponent(model)}:streamGenerateContent` +
+        `?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+    const headers: Record<string, string> = {
+      ...this.extraHeaders,
+      "content-type": "application/json",
+    };
+    if (this.vertex) {
+      headers.authorization = `Bearer ${await resolveVertexAccessToken(this.apiKey || undefined)}`;
+    }
 
-    const res = await fetchWithRetry(
-      url,
-      {
-        method: "POST",
-        headers: {
-          ...this.extraHeaders,
-          "content-type": "application/json",
+    let res: Response;
+    try {
+      res = await fetchWithRetry(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: opts.signal,
         },
-        body: JSON.stringify(body),
-        signal: opts.signal,
-      },
-      {
-        signal: opts.signal,
-        onRetry: opts.onRetry
-          ? (attempt, delayMs, reason) => opts.onRetry!({ attempt, delayMs, reason })
-          : undefined,
-      },
-    );
+        {
+          signal: opts.signal,
+          maxRetries: this.retryOpts.maxRetries,
+          baseDelayMs: this.retryOpts.baseDelayMs,
+          maxDelayMs: this.retryOpts.maxDelayMs,
+          abortOnDelayMs: this.retryOpts.abortOnDelayMs,
+          onRetry: opts.onRetry
+            ? (attempt, delayMs, reason, maxAttempts) =>
+                opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
+            : undefined,
+        },
+      );
+    } catch (err) {
+      if (err instanceof RateLimitAbortedError) {
+        yield { kind: "error", message: err.message };
+        return;
+      }
+      throw err;
+    }
     if (opts.onRateLimit) {
       const rl = parseRateLimitHeaders(res);
       if (rl) opts.onRateLimit(rl);
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
-      yield { kind: "error", message: `Gemini ${res.status}: ${text.slice(0, 500)}` };
+      const serverRetryAfterMs = retryAfterMs(res) ?? undefined;
+      yield {
+        kind: "error",
+        message: `Gemini ${res.status}: ${text.slice(0, 500)}`,
+        ...(serverRetryAfterMs !== undefined ? { retryAfterMs: serverRetryAfterMs } : {}),
+      };
       return;
     }
 
@@ -260,11 +307,14 @@ export function toGeminiContents(messages: ProviderMessage[]): unknown[] {
       } else if (c.type === "image") {
         parts.push({ inlineData: { mimeType: c.mediaType, data: c.base64 } });
       } else if (c.type === "tool_use") {
-        parts.push({ functionCall: { name: c.name, args: c.input ?? {} } });
+        parts.push({ functionCall: { id: c.id, name: c.name, args: c.input ?? {} } });
       } else if (c.type === "tool_result") {
         parts.push({
           functionResponse: {
-            name: c.toolCallId,
+            // Gemini keys the response by function NAME (with the optional id
+            // pairing it to the call) — not by toolCallId.
+            id: c.toolCallId,
+            name: c.name ?? c.toolCallId,
             response: { result: c.content === "" ? "(no output)" : c.content },
           },
         });

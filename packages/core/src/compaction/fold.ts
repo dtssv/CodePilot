@@ -1,6 +1,8 @@
 // Local tool-result folding (no LLM).
 
 import type { Event } from "../types.js";
+import { estimateEventTokens } from "./geometry.js";
+import { estimateTokens as defaultTokenEstimator } from "./tokens.js";
 
 export interface CompactionResult {
   events: Event[];
@@ -10,7 +12,14 @@ export interface CompactionResult {
 }
 
 export interface FoldOptions {
+  /** Message floor of the verbatim tail. Default 8 in count-only mode, or
+   * {@link MIN_KEEP_RECENT_MESSAGES} once `keepRecentTokens` is set. */
   keepRecentMessages?: number;
+  /** Token budget of the verbatim tail (primary criterion when set). Unset →
+   * legacy message-count cutoff. See {@link findCutoff}. */
+  keepRecentTokens?: number;
+  /** Estimator for `keepRecentTokens` (defaults to the shared heuristic). */
+  estimateTokens?: (text: string) => number;
   minChars?: number;
  /** Rolling tool-output window. When set, fold old tool_results once the
  * still-unfolded count exceeds this — regardless of size or token budget
@@ -34,19 +43,47 @@ export const FOLD_DEFER_TOOLS: ReadonlySet<string> = new Set(["read_file", "read
  * mid-history every turn and pins cache hits near ~60%. */
 export const DEFAULT_MAX_TOOL_RESULTS_IN_CONTEXT = 6;
 
+/** Default verbatim tail kept after a cut, as a fraction of the window so
+ * the retained context scales with the model instead of being fixed. */
+export const KEEP_RECENT_TOKENS_RATIO = 0.15;
+/** Floor for the default token tail: on small windows the ratio alone would
+ * keep too little of the active exchange. */
+export const MIN_KEEP_RECENT_TOKENS = 8_000;
+/** Message floor once tokens drive the cut, so a few huge recent messages
+ * cannot shrink the tail to nothing. */
+export const MIN_KEEP_RECENT_MESSAGES = 5;
+
+/** Default `keepRecentTokens` for a window: 15% of it, never below 8k. */
+export function defaultKeepRecentTokens(window: number): number {
+  if (!Number.isFinite(window) || window <= 0) return MIN_KEEP_RECENT_TOKENS;
+  return Math.max(MIN_KEEP_RECENT_TOKENS, Math.floor(window * KEEP_RECENT_TOKENS_RATIO));
+}
+
+/** Token criterion for {@link findCutoff}. */
+export interface CutoffOptions {
+  /** Keep at least ~this many tokens verbatim at the tail. */
+  keepRecentTokens?: number;
+  estimateTokens?: (text: string) => number;
+}
+
 /** Pure pass that folds old tool_result content into a short stub + summary. */
 export function foldToolResults(
   events: Event[],
   options: FoldOptions = {}
 ): { events: Event[]; foldedCount: number } {
-  const keep = options.keepRecentMessages ?? 8;
+  const keep =
+    options.keepRecentMessages ??
+    (options.keepRecentTokens !== undefined ? MIN_KEEP_RECENT_MESSAGES : 8);
  // 1200 chars ≈ a short file read (~30 numbered lines). Anything smaller is
  // almost certainly still useful verbatim; folding it saves little and costs
  // a re-read. The fold-for-budget escalation path lowers this when needed.
   const minChars = options.minChars ?? 1200;
   const defer = options.deferTools ?? FOLD_DEFER_TOOLS;
   const stubMemo = options.stubMemo;
-  const cutoff = findCutoff(events, keep);
+  const cutoff = findCutoff(events, keep, {
+    keepRecentTokens: options.keepRecentTokens,
+    estimateTokens: options.estimateTokens,
+  });
   let folded = 0;
  // Pass 1: fold everything except deferred tools. Pass 2 (only when nothing
  // else qualified): fold deferred tools too. This keeps read_file bodies
@@ -156,10 +193,18 @@ function provenanceTag(toolName: string, isError: boolean): string {
   }
 }
 
-export function findCutoff(events: Event[], keep: number): number {
- // Find the index such that everything before it may be folded.
- // We count "messages" (not events) — i.e. message/tool_call/tool_result triples
- // for a single assistant turn count as 1.
+/**
+ * Index such that everything before it may be folded / dropped.
+ *
+ * `keep` counts user/assistant messages (a message + its tool_call/tool_result
+ * events count as 1). With `opts.keepRecentTokens`, tokens are the primary
+ * criterion: walk back from the newest event summing
+ * estimated tokens, and cut at the first message boundary at/after the point
+ * where the sum reaches the budget. `keep` then acts as a floor — the cut is
+ * whichever of the two keeps MORE. Either way the cut is finally pulled back so
+ * no kept tool_result loses its tool_use ({@link snapCutoffToToolPairs}).
+ */
+export function findCutoff(events: Event[], keep: number, opts: CutoffOptions = {}): number {
   const messageIdx: number[] = [];
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
@@ -167,12 +212,71 @@ export function findCutoff(events: Event[], keep: number): number {
     else if (e.type === "message" && e.role === "assistant") messageIdx.push(i);
   }
   if (messageIdx.length <= keep) return 0; // nothing to fold
-  const cutMessageIdx = messageIdx[messageIdx.length - keep - 1]!;
+  let cut = messageIdx[messageIdx.length - keep - 1]!;
+  const keepTokens = opts.keepRecentTokens;
+  if (keepTokens !== undefined && keepTokens > 0) {
+    cut = Math.min(
+      cut,
+      tokenCutoff(events, messageIdx, keepTokens, opts.estimateTokens ?? defaultTokenEstimator),
+    );
+  }
  // Results after the last assistant message have not been shown to the
  // model yet; folding them would tell it "you already saw this" when it
  // never did.
   const lastAssistant = lastAssistantIndex(events);
-  return lastAssistant >= 0 ? Math.min(cutMessageIdx, lastAssistant) : cutMessageIdx;
+  if (lastAssistant >= 0) cut = Math.min(cut, lastAssistant);
+  return snapCutoffToToolPairs(events, cut);
+}
+
+/** Token-driven cut: the first message boundary at/after the event where the
+ * newest-first running total reaches `keepTokens`, and the boundary is never
+ * a tool_result. If only tool output follows that point, keep its assistant
+ * message. 0 when the whole transcript fits. */
+function tokenCutoff(
+  events: Event[],
+  messageIdx: number[],
+  keepTokens: number,
+  est: (text: string) => number,
+): number {
+  let acc = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    acc += estimateEventTokens([events[i]!], est);
+    if (acc < keepTokens) continue;
+    for (const m of messageIdx) if (m >= i) return m;
+    return messageIdx[messageIdx.length - 1] ?? 0;
+  }
+  return 0;
+}
+
+/**
+ * Pull `cut` earlier until every tool_result at/after it still has its
+ * tool_use in the kept range. A dropped tool_use with a kept tool_result is
+ * a request providers reject.
+ * No-op on a well-ordered log, where results follow their assistant message.
+ */
+export function snapCutoffToToolPairs(events: Event[], cut: number): number {
+  if (cut <= 0 || cut >= events.length) return cut;
+  const needed = new Set<string>();
+  const kept = new Set<string>();
+  for (let i = cut; i < events.length; i++) {
+    const e = events[i]!;
+    if (e.type === "tool_result") needed.add(e.toolCallId);
+    else if (e.type === "message" && e.role === "assistant") {
+      for (const b of e.content) if (b.type === "tool_use") kept.add(b.id);
+    }
+  }
+  for (const id of kept) needed.delete(id);
+  let out = cut;
+  for (let i = cut - 1; i >= 0 && needed.size > 0; i--) {
+    const e = events[i]!;
+    if (e.type !== "message" || e.role !== "assistant") continue;
+    let owns = false;
+    for (const b of e.content) {
+      if (b.type === "tool_use" && needed.delete(b.id)) owns = true;
+    }
+    if (owns) out = i;
+  }
+  return out;
 }
 
 function lastAssistantIndex(events: Event[]): number {

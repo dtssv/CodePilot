@@ -11,7 +11,16 @@ import type { Row, SubagentRun, ToolRow } from "./state.js";
 import { color, formatDuration, glyph } from "./theme.js";
 import { isEscape } from "./keys.js";
 import { truncateToWidth, wrapLine } from "./textWidth.js";
-import { agentType, bashCommand, outputLines, toolLabel, toolSubject } from "./toolDisplay.js";
+import {
+  agentType,
+  bashCommand,
+  conclusionLines,
+  displayLines,
+  harnessResultPreview,
+  outputLines,
+  toolLabel,
+  toolSubject,
+} from "./toolDisplay.js";
 
 export interface ViewLine {
   text: string;
@@ -67,14 +76,15 @@ function runLines(out: ViewLine[], run: SubagentRun, width: number): void {
     const took = duration(step);
     out.push({ text: "" });
     pushWrapped(out, `${mark} ${toolLabel(step)}${subject ? `  ${subject}` : ""}${took ? `  (${took})` : ""}`, width, { color: tone }, "  ");
-    const res = outputLines(step.resultText);
+    const res = displayLines(step);
     for (const l of res.slice(0, 30)) pushWrapped(out, l, width, { color: step.status === "error" ? color.remove : undefined }, "    ");
     if (res.length > 30) out.push({ text: `    … ${res.length - 30} more lines`, color: color.faint });
   }
   if (run.text) {
     out.push({ text: "" });
     out.push({ text: "  Conclusion", bold: true });
-    pushWrapped(out, run.text, width, {}, "  ");
+    // Flattened so a JSON conclusion reads as `key: value`, not raw braces.
+    for (const l of conclusionLines(run.text, 60)) pushWrapped(out, l, width, {}, "  ");
   }
 }
 
@@ -110,9 +120,21 @@ export function detailLines(tool: ToolRow, width: number): ViewLine[] {
   out.push({ text: tool.category === "task" ? "Result returned to the agent" : "Output", bold: true });
   if (tool.status === "running") out.push({ text: "  (still running)", color: color.faint });
   else {
-    const res = outputLines(tool.resultText);
-    if (res.length === 0) out.push({ text: "  (no output)", color: color.faint });
-    for (const l of res) pushWrapped(out, l, width, { color: tool.status === "error" ? color.remove : undefined }, "  ");
+    const harness = harnessResultPreview(tool.resultText);
+    if (harness) {
+      pushWrapped(out, harness.line, width, {
+        color: harness.tone === "error" ? color.remove : color.faint,
+      }, "  ");
+    } else {
+      // A fan-out report interleaves headings with each sub-agent's findings,
+      // which are often a JSON block — flatten it rather than print braces.
+      const res =
+        tool.name === "task" || tool.name === "team"
+          ? conclusionLines(tool.resultText, 60)
+          : displayLines(tool);
+      if (res.length === 0) out.push({ text: "  (no output)", color: color.faint });
+      for (const l of res) pushWrapped(out, l, width, { color: tool.status === "error" ? color.remove : undefined }, "  ");
+    }
   }
   if (tool.artifactRef) {
     out.push({ text: "" });

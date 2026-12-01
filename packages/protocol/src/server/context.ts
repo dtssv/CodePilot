@@ -1,4 +1,4 @@
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import type { FSWatcher } from "node:fs";
 import type { AgentMode, PermissionMode, RemoteGrant, Session } from "@codepilot/core";
 import { normalizeCwd } from "@codepilot/core";
@@ -103,6 +103,7 @@ export function workspacePath(
   ctx: ServerContext,
   input: string | undefined,
   cwd?: string,
+  opts?: { allowOutside?: boolean },
 ): { abs: string; rel: string } {
   // Strip trailing `:line[:col]` (grep / model cites) so open/read never treat
   // `foo.ts:79` as a literal filename.
@@ -114,8 +115,18 @@ export function workspacePath(
   // workspace in multi-workspace setups.
   const root = cwd && cwd.trim() ? resolve(cwd) : resolve(ctx.defaultCwd);
   const abs = resolve(root, rel);
-  if (abs !== root && !abs.startsWith(root + "/")) {
-    throw new RpcError(ErrorCode.InvalidRequest, "workspace path escapes cwd");
+  if (abs !== root && !abs.startsWith(root + sep)) {
+    // Read-only callers (preview / stat / resolve) may point outside the
+    // workspace: the agent can legitimately write to delivery roots or
+    // approved out-of-workspace targets, and a file it wrote must be viewable.
+    // The local token is the boundary — a session can already read anything
+    // via bash — while a scoped remote grant stays confined by the assert
+    // above, so the escape hatch is refused for it.
+    if (!opts?.allowOutside || ctx.remoteGrant) {
+      throw new RpcError(ErrorCode.InvalidRequest, "workspace path escapes cwd");
+    }
+    // Display outside paths as-is rather than a "../.." ladder.
+    return { abs, rel: abs };
   }
   return { abs, rel: relative(root, abs) || "." };
 }

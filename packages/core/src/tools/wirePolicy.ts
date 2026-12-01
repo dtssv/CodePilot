@@ -10,7 +10,8 @@ import type { CodepilotConfig } from "../types.js";
  * is active (default). Everything else is deferred.
  */
 export const DIRECT_WIRE_TOOLS: ReadonlySet<string> = new Set([
-  // Files
+  // Files. Both edit primitives are listed, but per model only one reaches
+  // the wire: `applyEditToolPolicy` (tools/modes.ts) runs before this filter.
   "read_file",
   "write_file",
   "edit_file",

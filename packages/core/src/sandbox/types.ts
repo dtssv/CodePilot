@@ -7,6 +7,8 @@ export type SandboxMode = "off" | "workspace-write" | "read-only";
 
 export interface ResolvedSandbox {
   mode: SandboxMode;
+  /** Seatbelt deny-default read mode (see SandboxConfig.strictReadModel). */
+  strictReadModel?: boolean;
   /** True when the command may use the network at all ("full" or "proxy").
    * False only for "off" — kept as the switch for `--unshare-net`. */
   network: boolean;
@@ -16,16 +18,23 @@ export interface ResolvedSandbox {
     allow: string[];
     allowPorts: number[];
     denyLog: boolean;
+    /** True when `sandbox.network` was not configured and this is the built-in
+     * default: "proxy" with an empty allowlist, or "full" on the Landlock
+     * backend (which cannot restrict egress at all). */
+    defaulted?: boolean;
   };
   writablePaths: string[];
   fallback: "deny" | "allow-unsandboxed";
+  /** Normalized `.git` protection posture used to refresh metadata paths as
+   * repositories appear after the session policy was first resolved. */
+  gitWrite?: "protect" | "protect-metadata" | "allow-git-cli" | "ask";
  /** Absolute paths that file tools may write to (cwd + tmp + extras). */
   writableRoots: string[];
  /** Absolute paths carved out of the writable roots as read-only at the OS
   * layer, even though they sit inside a writable root. Protects repository
-  * metadata (resolved `.git` directories) so an approved bash command cannot
-  * rewrite hooks/config/objects. Empty by default (git CLI works under the
-  * sandbox); populated only when `gitWrite: "protect"` / `protectGit: true`. */
+  * control metadata (hooks, config and gitdir pointers) so an approved bash
+  * command cannot redirect later execution; `gitWrite: "protect"` expands the
+  * carve to the whole resolved `.git` directory. */
   protectedSubpaths: string[];
  /** CodePilot's own control files (settings, trust stores, plugins, the
   * installed binary, daemon credentials), carved out read-only. `~/.codepilot`
@@ -39,7 +48,7 @@ export interface ResolvedSandbox {
  /** How strongly the "proxy" policy is enforced: "enforced" = OS sandbox
   * forces all egress through the proxy; "best-effort" = cooperative only
   * (env vars injected but a raw socket can bypass). Undefined when not "proxy". */
-  proxyEnforcement?: "enforced" | "best-effort";
+  proxyEnforcement?: "enforced" | "best-effort" | "unavailable";
 }
 
 /**
@@ -68,6 +77,14 @@ export interface WrappedCommand {
 }
 
 export type SandboxBackend = WrappedCommand["backend"];
+
+/**
+ * How completely the selected OS backend can enforce the configured policy.
+ * - `full`: filesystem + network jailing available (seatbelt / bwrap±slirp)
+ * - `partial`: filesystem only (Landlock has no network namespace)
+ * - `unavailable`: no backend; bash refused when fallback=deny
+ */
+export type SandboxEnforcement = "full" | "partial" | "unavailable";
 
 /**
  * Structured "no sandbox backend available" descriptor. Carried on a fail-closed

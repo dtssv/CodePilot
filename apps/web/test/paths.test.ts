@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { looksLikeWorkspacePath, parseReference, previewKind } from "../src/state/paths.js";
+import { looksLikeWorkspacePath, parentPath, parseReference, previewKind } from "../src/state/paths.js";
 
 describe("looksLikeWorkspacePath", () => {
   it("accepts relative files with extensions", () => {
@@ -26,6 +26,25 @@ describe("parseReference", () => {
       path: "test/mcpSandbox.test.ts",
       line: 79,
     });
+  });
+});
+
+describe("parentPath", () => {
+  it("walks up a workspace-relative path", () => {
+    expect(parentPath("apps/web/src")).toBe("apps/web");
+    expect(parentPath("src")).toBe(".");
+    expect(parentPath("src/")).toBe(".");
+  });
+
+  it("has no parent at the workspace root", () => {
+    expect(parentPath(".")).toBeNull();
+    expect(parentPath("")).toBeNull();
+    expect(parentPath("/")).toBeNull();
+  });
+
+  it("keeps absolute paths absolute", () => {
+    expect(parentPath("/tmp/notes/a.md")).toBe("/tmp/notes");
+    expect(parentPath("/tmp")).toBe("/");
   });
 });
 

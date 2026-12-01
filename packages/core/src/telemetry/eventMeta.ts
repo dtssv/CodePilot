@@ -1,8 +1,9 @@
 // Helpers for stamping persisted session events with harness-style metadata
 // (cwd, git branch, core version, parent chain).
 
-import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { SESSION_FORMAT_VERSION } from "../session/session-migrate.js";
 import type { Event, EventMeta } from "../types.js";
 
 /** Resolve package.json even when bundled to CJS (import.meta.url may be empty). */
@@ -30,6 +31,8 @@ function readCoreVersion(): string {
 
 /** `@codepilot/core` version embedded on every persisted event. */
 export const CORE_VERSION: string = readCoreVersion();
+
+export const SESSION_SCHEMA_VERSION = SESSION_FORMAT_VERSION;
 
 /** Best-effort current branch; never throws. */
 export function readGitBranch(cwd: string): string | undefined {
@@ -82,8 +85,11 @@ export interface StampContext {
   cwd: string;
   gitBranch?: string;
   parentId?: string;
+  nodeId?: string;
+  treeParent?: string;
   now?: number;
   version?: string;
+  schemaVersion?: number;
 }
 
 /** Attach EventMeta fields without mutating the live in-memory event. */
@@ -91,9 +97,12 @@ export function stampEventMeta(e: Event, ctx: StampContext): Event {
   const meta: EventMeta = {
     ts: e.ts ?? ctx.now ?? Date.now(),
     parentId: e.parentId ?? ctx.parentId,
+    nodeId: e.nodeId ?? ctx.nodeId,
+    treeParent: e.treeParent ?? ctx.treeParent,
     cwd: e.cwd ?? ctx.cwd,
     gitBranch: e.gitBranch ?? ctx.gitBranch,
     version: e.version ?? ctx.version ?? CORE_VERSION,
+    schemaVersion: e.schemaVersion ?? ctx.schemaVersion ?? SESSION_SCHEMA_VERSION,
   };
   return { ...e, ...meta };
 }

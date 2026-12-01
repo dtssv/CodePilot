@@ -74,6 +74,24 @@ describe("sessionIndex (SQLite metadata index)", () => {
     expect(i.list().map((s) => s.id)).toEqual(["real"]);
   });
 
+  it("resolves a forked child's inherited metadata", () => {
+    const i = open();
+    writeSession(dir!, "parent", { user: "inherited question", model: "m-parent" });
+    writeFileSync(
+      join(dir!, "child.jsonl"),
+      JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: "parent" } }) +
+        "\n" +
+        JSON.stringify({ type: "message", id: "c1", role: "user", content: [{ type: "text", text: "child followup" }] }) +
+        "\n",
+      "utf-8",
+    );
+    const child = i.list().find((s) => s.id === "child")!;
+    expect(child.messageCount).toBe(3);
+    expect(child.model).toBe("m-parent");
+    expect(child.title).toBe("inherited question");
+    expect(i.search("inherited").map((s) => s.id)).toContain("child");
+  });
+
   it("suspended() returns only sessions whose last status is in-flight", () => {
     const i = open();
     writeSession(dir!, "running", { user: "crashed mid-run", status: "running" });
@@ -130,6 +148,37 @@ describe("sessionIndex (SQLite metadata index)", () => {
     expect(i.search("").length).toBe(2);
     // limit respected
     expect(i.search("", { limit: 1 }).length).toBe(1);
+  });
+
+  it("FTS5 trigram finds assistant body text and CJK without scanning JSONL again", () => {
+    const i = open();
+    writeSession(dir!, "en", {
+      user: "hello",
+      assistant: "the flugelhorn calibration failed mid-pipeline",
+    });
+    writeSession(dir!, "zh", {
+      user: "你好",
+      assistant: "类型检查器在压缩阶段崩溃了",
+    });
+    writeSession(dir!, "noise", { user: "other", assistant: "nothing relevant" });
+    // English body substring (≥3 chars for trigram)
+    expect(i.search("flugelhorn").map((s) => s.id)).toContain("en");
+    // CJK trigram
+    expect(i.search("压缩阶段").map((s) => s.id)).toContain("zh");
+    expect(i.search("flugelhorn").map((s) => s.id)).not.toContain("noise");
+  });
+
+  it("finds 2-char CJK body queries via the LIKE fallback (no full trigram)", async () => {
+    const i = open();
+    writeSession(dir!, "zh2", {
+      user: "问题",
+      assistant: "登录接口在压缩阶段返回了异常",
+    });
+    writeSession(dir!, "noise2", { user: "other", assistant: "nothing relevant" });
+    // "登录" is 2 chars — no complete trigram, must hit the LIKE fallback.
+    const hits = i.search("登录").map((s) => s.id);
+    expect(hits).toContain("zh2");
+    expect(hits).not.toContain("noise2");
   });
 
   it("title matches rank above body/cwd matches", () => {

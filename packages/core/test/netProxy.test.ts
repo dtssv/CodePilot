@@ -19,10 +19,20 @@ describe("parseAuthority", () => {
 describe("resolveSandbox network normalization", () => {
   const cwd = process.cwd();
 
-  it("maps boolean true/false and undefined to full/off/full", () => {
+  it("maps boolean true/false to full/off; undefined to the proxy default (full on Landlock)", () => {
     expect(resolveSandbox({ network: true }, cwd).networkPolicy.mode).toBe("full");
     expect(resolveSandbox({ network: false }, cwd).networkPolicy.mode).toBe("off");
-    expect(resolveSandbox(undefined, cwd).networkPolicy.mode).toBe("full");
+    // P0-2b: unset → proxy with an empty allowlist; Landlock cannot restrict
+    // egress (it would refuse every command), so it keeps full there.
+    const def = resolveSandbox(undefined, cwd, { backend: "seatbelt" }).networkPolicy;
+    expect(def).toMatchObject({ mode: "proxy", allow: [], defaulted: true });
+    expect(resolveSandbox(undefined, cwd, { backend: "landlock" }).networkPolicy.mode).toBe("full");
+    expect(resolveSandbox({ mode: "off" }, cwd).networkPolicy.mode).toBe("full");
+    // String shorthands.
+    expect(resolveSandbox({ network: "full" }, cwd).networkPolicy.mode).toBe("full");
+    expect(resolveSandbox({ network: "off" }, cwd).networkPolicy.mode).toBe("off");
+    expect(resolveSandbox({ network: "proxy" }, cwd).networkPolicy).toMatchObject({ mode: "proxy", allow: [] });
+    expect(resolveSandbox({ network: "full" }, cwd).networkPolicy.defaulted).toBeUndefined();
     // Legacy `network` boolean field stays in sync (false only for "off").
     expect(resolveSandbox({ network: false }, cwd).network).toBe(false);
     expect(resolveSandbox({ network: true }, cwd).network).toBe(true);

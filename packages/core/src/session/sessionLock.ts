@@ -7,6 +7,7 @@
 import { openSync, writeSync, closeSync, readFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { SESSIONS_DIR } from "./session-utils.js";
+import { assertValidSessionId } from "./sessionPaths.js";
 
 /** Identity recorded in a session lock file. */
 export interface SessionLockOwner {
@@ -50,6 +51,7 @@ export class SessionLockedError extends Error {
 }
 
 export function sessionLockPath(id: string): string {
+  assertValidSessionId(id);
   return join(SESSIONS_DIR, `${id}.lock`);
 }
 
@@ -122,7 +124,8 @@ export function acquireSessionLock(
   for (let attempt = 0; attempt < 5; attempt++) {
     let fd: number;
     try {
-      fd = openSync(path, "wx"); // O_CREAT | O_EXCL | O_WRONLY
+      // 0600: the owner record can carry a daemon auth token.
+      fd = openSync(path, "wx", 0o600); // O_CREAT | O_EXCL | O_WRONLY
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       // Lock exists. Three cases:

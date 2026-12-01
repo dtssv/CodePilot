@@ -3,6 +3,10 @@ import {
   ErrorCode,
   Peer,
   RpcError,
+  PROTOCOL_VERSION,
+  PROTOCOL_VERSION_MIN,
+  PROTOCOL_VERSION_MAX,
+  negotiateProtocolVersion,
   type JsonRpcId,
   type RpcTransport,
 } from "../src/rpc.js";
@@ -237,5 +241,46 @@ describe("rpc / Peer", () => {
     await expect(req).rejects.toMatchObject({ code: ErrorCode.InternalError });
 
     await a.close();
+  });
+});
+describe("negotiateProtocolVersion", () => {
+  it("accepts versions inside [min, max]", () => {
+    for (let v = PROTOCOL_VERSION_MIN; v <= PROTOCOL_VERSION_MAX; v++) {
+      expect(negotiateProtocolVersion(v)).toEqual({ ok: true, version: v });
+    }
+  });
+
+  it("rejects versions outside the range (major mismatch)", () => {
+    expect(negotiateProtocolVersion(PROTOCOL_VERSION_MIN - 1).ok).toBe(false);
+    expect(negotiateProtocolVersion(PROTOCOL_VERSION_MAX + 1)).toMatchObject({
+      ok: false,
+      supported: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION_MAX },
+    });
+    expect(negotiateProtocolVersion(999).ok).toBe(false);
+  });
+
+  it("rejects non-integer / negative / non-number input", () => {
+    expect(negotiateProtocolVersion(1.5).ok).toBe(false);
+    expect(negotiateProtocolVersion(-1).ok).toBe(false);
+    expect(negotiateProtocolVersion("1").ok).toBe(false);
+    expect(negotiateProtocolVersion(undefined).ok).toBe(false);
+  });
+
+  it("current PROTOCOL_VERSION sits inside the advertised range", () => {
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(PROTOCOL_VERSION_MIN);
+    expect(PROTOCOL_VERSION).toBeLessThanOrEqual(PROTOCOL_VERSION_MAX);
+  });
+
+  it("treats the version window as inclusive on both ends", () => {
+    expect(negotiateProtocolVersion(PROTOCOL_VERSION_MIN)).toEqual({
+      ok: true,
+      version: PROTOCOL_VERSION_MIN,
+    });
+    expect(negotiateProtocolVersion(PROTOCOL_VERSION_MAX)).toEqual({
+      ok: true,
+      version: PROTOCOL_VERSION_MAX,
+    });
+    expect(negotiateProtocolVersion(PROTOCOL_VERSION_MIN - 1).ok).toBe(false);
+    expect(negotiateProtocolVersion(PROTOCOL_VERSION_MAX + 1).ok).toBe(false);
   });
 });

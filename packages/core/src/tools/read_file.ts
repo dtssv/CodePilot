@@ -56,14 +56,17 @@ export const FILE_UNCHANGED_STUB =
 export const readFileTool: ToolDef<typeof schema> = {
   name: "read_file",
   description:
-    "Read a text file (`N→line` numbering). Required for source — shell `cat`/`head`/`for…cat` " +
-    "is refused. Discover with `grep`/`glob` first. Same path + `startLine`/`maxLines` while the " +
+    "Read a text file (`N→line` numbering). Prefer this over shell `cat`/`head`/`tail` for " +
+    "source: it numbers lines, windows large files, and records the file so later edits can " +
+    "check it is still unchanged. Use `grep`/`glob` when the path is not yet known; skip rediscovery for paths " +
+    "already resolved earlier in this session. Same path + `startLine`/`maxLines` while the " +
     "file is unchanged returns a short stub (reuse the earlier result). Parallelise independent " +
     "reads in one turn. Window with `startLine`/`maxLines` (negative `startLine` = tail); " +
     "large files stream the window; oversized inline output is capped / spilled (`read_artifact`). " +
     "Over the read-size limit (default 64 MiB) → refuse.",
   inputSchema: schema,
   permission: "read",
+  spillThreshold: SPILL_THRESHOLD,
   async execute(input, ctx) {
     const guard = await guardPath(ctx, input.path, "read");
     if (guard) return guard;
@@ -170,7 +173,7 @@ export const readFileTool: ToolDef<typeof schema> = {
       slice = lines.slice(start, start + max);
       totalLines = lines.length;
       textForHash = buf;
-      if (text.length > SPILL_THRESHOLD) fullTextForArtifact = text;
+      if (text.length > (readFileTool.spillThreshold ?? SPILL_THRESHOLD)) fullTextForArtifact = text;
     }
 
     if (totalLines !== null && start >= totalLines && start > 0) {

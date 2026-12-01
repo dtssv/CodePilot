@@ -2,9 +2,13 @@
 // `compaction.js` import paths keep working.
 
 export type {
+  CacheFriendlySummaryPrefix,
   CompactionOptions,
   CompactionDecision,
   CompactionGeometry,
+  CompactionPolicy,
+  CompactionHardTrigger,
+  SendHardBudget,
 } from "./geometry.js";
 export {
   shouldCompact,
@@ -13,17 +17,28 @@ export {
   PROVIDER_INPUT_COMPACTION_RATIO,
   HARD_TRIM_RATIO,
   FORCED_SHRINK_RATIO,
+  ESTIMATOR_CALIBRATION_RATIO,
+  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
   compactionGeometry,
+  resolveCompactionPolicy,
+  asCompactionHardTrigger,
+  asSendHardBudget,
   estimateEventTokens,
   usageSignalsCompact,
   midRunCompactPressure,
 } from "./geometry.js";
 
-export type { CompactionResult, FoldOptions } from "./fold.js";
+export type { CompactionResult, FoldOptions, CutoffOptions } from "./fold.js";
 export {
   FOLD_DEFER_TOOLS,
   DEFAULT_MAX_TOOL_RESULTS_IN_CONTEXT,
+  KEEP_RECENT_TOKENS_RATIO,
+  MIN_KEEP_RECENT_TOKENS,
+  MIN_KEEP_RECENT_MESSAGES,
+  defaultKeepRecentTokens,
   foldToolResults,
+  findCutoff,
+  snapCutoffToToolPairs,
   buildToolResultStub,
 } from "./fold.js";
 
@@ -52,6 +67,8 @@ export {
   extractPlan,
   serializeForSummary,
   serializeEventsForSummary,
+  serializeEventsForSummaryWithinBudget,
+  hasSummaryStructure,
 } from "./summarize.js";
 
 export {
@@ -62,4 +79,11 @@ export {
   truncateToolCallInput,
   spillToolCallInputForContext,
 } from "./toolInput.js";
+
+export {
+  extractFileLedger,
+  formatFileLedger,
+  mergeFileLedgers,
+  type FileLedger,
+} from "./fileLedger.js";
 export type { SpillToolCallInputResult } from "./toolInput.js";

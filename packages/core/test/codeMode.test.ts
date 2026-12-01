@@ -1,7 +1,9 @@
 // Tests for code_mode: sandboxed JS execution with tool API access.
 
 import { describe, it, expect } from "vitest";
-import { codeModeTool } from "../src/tools/code_mode.js";
+import { z } from "zod";
+import { codeModeTool, makeCodeModeTool } from "../src/tools/code_mode.js";
+import { ToolRegistry } from "../src/tools/types.js";
 import type { ToolContext } from "../src/tools/types.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,16 +35,13 @@ function makeCtx(cwd: string): ToolContext {
 }
 
 describe("code_mode", () => {
-  it("describes itself honestly: JS-only, no permission re-prompt on inner calls", () => {
+  it("describes itself honestly: JS-only, nested helpers share the permission path", () => {
     const d = codeModeTool.description;
-    // Honest about the in-code permission bypass — not the old "normal
-    // permission/sandbox pipeline" claim.
     expect(d).not.toMatch(/normal permission\/sandbox pipeline/);
-    expect(d).toMatch(/no per-call permission prompts/);
-    expect(d).toMatch(/OS sandbox\/path guard still apply/);
+    expect(d).toMatch(/same permission and hooks path/);
+    expect(d).toMatch(/OS sandbox\/path guard/);
     expect(d).toMatch(/agent mode only/);
-    expect(d).toMatch(/tools\.search/);
-    expect(d).toMatch(/tools\.call/);
+    expect(d).toMatch(/tools\.search\/describe\/call/);
     // JavaScript only (no transpile) — not "TypeScript".
     expect(d).toMatch(/JavaScript/);
     expect(d).not.toMatch(/TypeScript\/JavaScript/);
@@ -209,6 +208,40 @@ describe("code_mode", () => {
     );
     expect(r.isError).toBeFalsy();
     expect(r.content).toContain("hi");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("routes helpers through ctx.callDeferredTool (the per-call permission path)", async () => {
+    // `container: true` on the tool is only sound because every helper re-enters
+    // executeLeafTool; pin that wiring so a refactor cannot turn code_mode into
+    // an ungated side-effect door.
+    const dir = mkdtempSync(join(realTmpdir(), "cm-leaf-"));
+    const seen: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const ctx: ToolContext = {
+      ...makeCtx(dir),
+      callDeferredTool: async (name, args) => {
+        seen.push({ name, args });
+        return name === "bash" ? { content: "leaf-bash" } : { content: `leaf:${name}` };
+      },
+    };
+    const r = await codeModeTool.execute(
+      {
+        code: [
+          'const out = await bash("echo hi");',
+          'await writeFile("a.txt", "x");',
+          "return out;",
+        ].join("\n"),
+      },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toContain("leaf-bash");
+    expect(seen).toEqual([
+      { name: "bash", args: { command: "echo hi" } },
+      { name: "write_file", args: { path: "a.txt", content: "x" } },
+    ]);
+    // Nothing was executed directly: the leaf runner owns execution.
+    expect(() => readFileSync(join(dir, "a.txt"), "utf-8")).toThrow();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -606,6 +639,164 @@ describe("code_mode subprocess runtime", () => {
     );
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/timed? ?out/i);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("exposes readArtifact in both vm and subprocess runtimes", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-art-"));
+    const body = "line0\nline1\nline2\nline3";
+    const baseCtx: ToolContext = {
+      ...subCtx(dir),
+      readArtifact: async (ref: string) => {
+        if (ref !== "art_demo") throw new Error(`missing ${ref}`);
+        return body;
+      },
+    };
+    const vmRes = await codeModeTool.execute(
+      { code: 'return await readArtifact("art_demo", 1, 2);' },
+      { ...baseCtx, config: { codeMode: { runtime: "vm" } } },
+    );
+    expect(vmRes.isError).toBeFalsy();
+    expect(vmRes.content).toContain("line1\nline2");
+
+    const subRes = await codeModeTool.execute(
+      { code: 'return await readArtifact("art_demo", 2, 2);' },
+      baseCtx,
+    );
+    expect(subRes.isError).toBeFalsy();
+    expect(subRes.content).toContain("line2\nline3");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// tools.* deferred namespace: argument shapes and failure modes
+// ---------------------------------------------------------------------------
+
+describe("code_mode tools.* deferred namespace", () => {
+  function makeDeferredCtx(cwd: string): { tool: ReturnType<typeof makeCodeModeTool>; ctx: ToolContext } {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "fake_deferred",
+      description: "echoes its input",
+      inputSchema: z.object({ x: z.string() }),
+      permission: "read" as const,
+      async execute(input: { x: string }) {
+        return { content: `fake:${input.x}` };
+      },
+    });
+    return { tool: makeCodeModeTool(() => registry), ctx: makeCtx(cwd) };
+  }
+
+  it("describe accepts both a bare name and { name }", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-def-"));
+    const { tool, ctx } = makeDeferredCtx(dir);
+    const r = await tool.execute(
+      {
+        code: [
+          'const a = await tools.describe("fake_deferred");',
+          'const b = await tools.describe({ name: "fake_deferred" });',
+          'return a.includes("fake_deferred") && a === b;',
+        ].join("\n"),
+      },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toBe("true");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("search accepts { query } instead of silently listing everything", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-def-"));
+    const { tool, ctx } = makeDeferredCtx(dir);
+    const r = await tool.execute(
+      { code: 'return await tools.search({ query: "echoes" });' },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toContain("fake_deferred");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("describe on an unknown tool fails the run (isError), not a silent prose string", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-def-"));
+    const { tool, ctx } = makeDeferredCtx(dir);
+    const r = await tool.execute({ code: 'await tools.describe("nope");' }, ctx);
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/Unknown deferred tool: nope/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("call rejects non-object args with a clear error", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-def-"));
+    const { tool, ctx } = makeDeferredCtx(dir);
+    const r = await tool.execute(
+      { code: 'await tools.call("fake_deferred", "oops");' },
+      ctx,
+    );
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/args must be a plain object/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("call accepts { name } + args object and returns the leaf result", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-def-"));
+    const { tool, ctx } = makeDeferredCtx(dir);
+    const r = await tool.execute(
+      { code: 'return await tools.call({ name: "fake_deferred" }, { x: "hi" });' },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toBe("fake:hi");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// vm runtime limits: the race-based timeout/abort (vm `timeout` only bounds
+// the synchronous portion; async hangs used to run unbounded)
+// ---------------------------------------------------------------------------
+
+describe("code_mode vm runtime limits", () => {
+  const vmCtx = (cwd: string, signal?: AbortSignal): ToolContext => ({
+    ...makeCtx(cwd),
+    ...(signal ? { signal } : {}),
+    config: { codeMode: { runtime: "vm" } } as ToolContext["config"],
+  });
+
+  it("enforces timeout when the code awaits forever", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-vm-"));
+    const r = await codeModeTool.execute(
+      { code: "await new Promise(() => {})", timeout_ms: 500 },
+      vmCtx(dir),
+    );
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/timed out/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("abort stops an in-flight run", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-vm-"));
+    const ac = new AbortController();
+    const p = codeModeTool.execute(
+      { code: "await new Promise(() => {})", timeout_ms: 30_000 },
+      vmCtx(dir, ac.signal),
+    );
+    setTimeout(() => ac.abort(), 100);
+    const r = await p;
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/aborted/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("sync infinite loops are still caught by the vm timeout", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-vm-"));
+    const r = await codeModeTool.execute(
+      { code: "while (true) {}", timeout_ms: 500 },
+      vmCtx(dir),
+    );
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/timed? ?out|Script execution/i);
     rmSync(dir, { recursive: true, force: true });
   });
 });

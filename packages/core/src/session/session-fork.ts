@@ -4,8 +4,9 @@ import { stat } from "node:fs/promises";
 import type {
   CodepilotConfig,
   Event,
-  PermissionResolution,
+  ForkOrigin,
   PermissionRequest,
+  PermissionResolution,
   SessionOptions,
   SessionSummary,
 } from "../types.js";
@@ -13,8 +14,8 @@ import {
   countMessages,
   generateSessionId,
   loadTitleFromDisk,
-  sessionPath,
   type RichSessionSummary,
+  sessionPath,
 } from "./session-utils.js";
 
 export type ForkHost = {
@@ -30,10 +31,7 @@ export type ForkHost = {
   persisted: Event[];
   events: Event[];
   title: string | null;
-  seedForkChild(
-    child: import("./session.js").Session,
-    slice: Event[],
-  ): Promise<void>;
+  seedForkChild(child: import("./session.js").Session): Promise<void>;
 };
 
 /** Returns a short summary of this session for list/search use. */
@@ -71,19 +69,16 @@ export async function getRichSessionSummary(
 }
 
 /**
- * Create a new session seeded with this session's history.
+ * Create a new session that **references** this session's history instead of
+ * copying it: the child file stores only its own new events, and its format
+ * header records `{sessionId, atEventIndex, fullHistory}`. At load time the
+ * parent prefix is merged in memory (codex-style fork metadata + shared
+ * history, like cc's fork-inherited transcript). This keeps forks cheap and
+ * lets several children branch from the same parent without duplicating lines.
  *
- * By default the fork copies `host.events` — the MODEL-FACING view, which
- * after a compaction starts at the latest summary and omits the archived
- * pre-compaction turns. That is the right default: the fork continues from
- * the same context the parent currently has, not re-inflated history the
- * parent itself already dropped.
- *
- * Pass `{ fullHistory: true }` to instead copy `host.persisted` — the
- * complete append-only log, including everything before the last compaction.
- * Use this when the fork must be able to replay the full original trajectory
- * (e.g. audit / branch-from-arbitrary-point). `atEventIndex` slices whichever
- * source is selected.
+ * The default source is the parent's model-facing live transcript; pass
+ * `{ fullHistory: true }` to inherit the complete append-only log instead.
+ * `atEventIndex` is an exclusive cutoff in that source.
  */
 export async function forkSession(
   host: ForkHost,
@@ -92,6 +87,11 @@ export async function forkSession(
 ): Promise<import("./session.js").Session> {
   const newId = generateSessionId();
   const { Session } = await import("./session.js");
+  const forkedFrom: ForkOrigin = {
+    sessionId: host.id,
+    ...(atEventIndex !== undefined ? { atEventIndex } : {}),
+    ...(opts?.fullHistory ? { fullHistory: true } : {}),
+  };
   const forked = new Session(newId, {
     cwd: host.cwd,
     config: host.config,
@@ -99,11 +99,13 @@ export async function forkSession(
     systemPromptExtra: host.systemPromptExtra,
     agentMode: host.mode,
     onPermissionRequest: host.onPermissionRequest,
+    forkedFrom,
   });
   await forked.init();
-  const source = opts?.fullHistory ? host.persisted : host.events;
-  const slice =
-    atEventIndex === undefined ? source : source.slice(0, atEventIndex);
-  await host.seedForkChild(forked, slice);
+  // A fork with no events yet must still persist its parent reference; the
+  // reload then merges the inherited prefix into the new child's view.
+  await forked.ensureFormatHeader();
+  await forked.reloadFromDisk();
+  await host.seedForkChild(forked);
   return forked;
 }

@@ -10,6 +10,7 @@ import {
   type ThemeName,
 } from "../surface.js";
 import { savePermissionMode } from "../prefs.js";
+import { sandboxStatusWarning } from "../sandboxStatus.js";
 import type { Codepilot } from "./useCodepilot.js";
 
 /** Mirror of core `PERMISSION_PRESETS` — keep local so the web bundle does not
@@ -361,7 +362,8 @@ export async function interpretSlash(
     if (sessionId) {
       try {
         const out = await cp.client.setPreset(sessionId, preset);
-        ui.setNotice?.(`Preset ${out.preset}: ${out.permissionMode} · sandbox ${out.sandbox.mode}`);
+        const warning = sandboxStatusWarning(out.sandbox);
+        ui.setNotice?.(`Preset ${out.preset}: ${out.permissionMode} · sandbox ${out.sandbox.mode}${warning ? `\n${warning}` : ""}`);
         return { handled: true };
       } catch (err) {
         ui.setNotice?.(`Preset failed: ${err instanceof Error ? err.message : String(err)}`);

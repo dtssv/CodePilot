@@ -161,6 +161,37 @@ describe("AnthropicProvider extended thinking", () => {
     expect(body?.thinking).toEqual({ type: "enabled", budget_tokens: 24_000 });
   });
 
+  it("prefers a per-model catalog budget over the shared table", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: {} } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]);
+    });
+
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    await collect(
+      p.stream({
+        model: "claude-opus-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        reasoningEffort: "high",
+        // Opus thinks in a bigger range than the shared default (24k).
+        reasoningWire: {
+          kind: "budget",
+          field: "thinking.budget_tokens",
+          min: 1024,
+          answerHeadroom: 4096,
+          budgets: { high: 32_000 },
+        },
+      }),
+    );
+
+    expect(body?.thinking).toEqual({ type: "enabled", budget_tokens: 32_000 });
+    expect(body?.max_tokens as number).toBeGreaterThan(32_000);
+  });
+
   it("lifts runtime_context into an uncached system tail (not into the user turn)", async () => {
     let body: Record<string, unknown> | undefined;
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
@@ -236,5 +267,193 @@ describe("AnthropicProvider extended thinking", () => {
       expect(JSON.stringify(m.content)).not.toContain("<runtime_context>");
       expect(JSON.stringify(m.content)).not.toContain("new question");
     }
+  });
+});
+
+describe("AnthropicProvider thinking signatures", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+    const out: StreamEvent[] = [];
+    for await (const ev of stream) out.push(ev);
+    return out;
+  }
+
+  it("accumulates signature_delta and seals the block as thinking_block", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: { input_tokens: 1 } } }),
+        frame("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking" } }),
+        frame("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Reason." } }),
+        frame("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig-part-1" } }),
+        frame("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "-part-2" } }),
+        frame("content_block_stop", { type: "content_block_stop", index: 0 }),
+        frame("message_delta", { type: "message_delta", usage: { output_tokens: 2 }, delta: { stop_reason: "end_turn" } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]),
+    );
+
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    const events = await collect(
+      p.stream({
+        model: "claude-sonnet-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        thinkingBudget: 8000,
+      }),
+    );
+
+    const seal = events.find((e) => e.kind === "thinking_block") as
+      | { kind: "thinking_block"; signature?: string }
+      | undefined;
+    expect(seal?.signature).toBe("sig-part-1-part-2");
+  });
+
+  it("replays signed reasoning as a thinking block; unsigned stays off the wire", async () => {
+    let captured: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      captured = JSON.parse(init.body as string) as Record<string, unknown>;
+      return sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: { input_tokens: 1 } } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]);
+    });
+
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    await collect(
+      p.stream({
+        model: "claude-sonnet-4-5",
+        thinkingBudget: 8000,
+        messages: [
+          { role: "user", content: [{ type: "text", text: "hi" }] },
+          {
+            role: "assistant",
+            content: [
+              { type: "reasoning", text: "signed chain", signature: "abc123" },
+              { type: "reasoning", text: "unsigned chain" },
+              { type: "text", text: "Answer." },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const msgs = captured?.messages as Array<{ role: string; content: unknown[] }>;
+    const assistant = msgs.find((m) => m.role === "assistant")!;
+    const thinkingBlocks = (assistant.content as Array<{ type: string; thinking?: string; signature?: string }>)
+      .filter((c) => c.type === "thinking");
+    expect(thinkingBlocks).toEqual([
+      { type: "thinking", thinking: "signed chain", signature: "abc123" },
+    ]);
+  });
+
+  it("reports a truncated stream when message_stop is missing", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: { input_tokens: 1 } } }),
+        frame("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        frame("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Answer." },
+        }),
+        frame("content_block_stop", { type: "content_block_stop", index: 0 }),
+      ]),
+    );
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    const events = await collect(
+      p.stream({
+        model: "claude-sonnet-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+    );
+    expect(
+      events.some((e) => e.kind === "error" && /no message_stop/.test(e.message)),
+    ).toBe(true);
+    expect(events.some((e) => e.kind === "done")).toBe(false);
+  });
+
+  it("re-issues the request when the body dies before any event", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls += 1;
+      if (calls === 1) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error("socket reset"));
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      return sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: { input_tokens: 1 } } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]);
+    });
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    const events = await collect(
+      p.stream({
+        model: "claude-sonnet-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+    );
+    expect(calls).toBe(2);
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
+  });
+
+  it("ends cleanly (no truncation error) when the caller aborts mid-stream", async () => {
+    const ac = new AbortController();
+    const enc = new TextEncoder();
+    let i = 0;
+    const frames = [
+      frame("content_block_start", {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      }),
+      frame("content_block_delta", {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Answer." },
+      }),
+    ];
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (i < frames.length) {
+          controller.enqueue(enc.encode(frames[i]!));
+          i++;
+        }
+        // else: never close — park the read so the caller can abort.
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+    );
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    const events: StreamEvent[] = [];
+    for await (const ev of p.stream({
+      model: "claude-sonnet-4-5",
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      signal: ac.signal,
+    })) {
+      events.push(ev);
+      if (ev.kind === "text_delta") ac.abort();
+    }
+    expect(events.some((e) => e.kind === "error")).toBe(false);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
   });
 });

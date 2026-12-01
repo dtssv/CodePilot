@@ -20,11 +20,12 @@ export function subagentConclusionShape(profile?: SubagentProfile): string {
   return "### Findings / ### Key references / ### Recommendations, or ### Blocker";
 }
 
-/** Soft convergence ceiling: when neither maxTurns nor config.convergenceCap is
- * set, the loop winds down after this many turns and disables tool calls for
- * the final turn. Backstop against semantic looping the exact-signature
- * DoomLoopDetector can't catch. */
-export const DEFAULT_CONVERGENCE_CAP = 60;
+/** Soft convergence ceiling fallback when neither maxTurns nor
+ * config.convergenceCap is set. **0 = off** (
+ * default: unbounded until the model stops or the user aborts). Set
+ * `convergence.cap` / `convergenceCap` explicitly when a backstop is wanted
+ * (e.g. unattended CI). DoomLoopDetector still catches exact-signature spins. */
+export const DEFAULT_CONVERGENCE_CAP = 0;
 /** Turns of slack between where wind-down starts (tools disabled + synthesis
  * urge) and the absolute hard break. Gives the model room to actually write its
  * answer after tools are locked, while still guaranteeing termination if a
@@ -36,21 +37,26 @@ export const DEFAULT_REMAINING_NUDGE_AT = 2;
 
 /** Progress-gated stall ladder. Catches models calling read-only/variant tools
  * turn after turn without changing durable state (textually different, so the
- * doom loop / plan-stall don't fire). Escalate: soft nudge → stronger nudge →
- * wind-down path. A later turn with real progress resets the streak. */
-export const NO_PROGRESS_SOFT_TURNS = 8;
-export const NO_PROGRESS_STRONG_TURNS = 12;
-export const NO_PROGRESS_LOCK_TURNS = 16;
+ * doom loop / plan-stall don't fire). Default is **nudge-only** (soft → strong);
+ * lock (toolChoice:"none") is opt-in via `convergence.noProgressLock` — peers
+ * leave the loop unbounded until the model stops. A later turn with real
+ * progress resets the streak. */
+/** Soft/strong fire earlier than before so read-only spin gets steered sooner;
+ * lock stays opt-in (0) so peers' "leave the loop unbounded" default holds. */
+export const NO_PROGRESS_SOFT_TURNS = 5;
+export const NO_PROGRESS_STRONG_TURNS = 8;
+/** 0 = off (default). Set `convergence.noProgressLock` to enable a soft land. */
+export const NO_PROGRESS_LOCK_TURNS = 0;
 
 /** Exploration-stall ladder — the read-only analogue of the no-progress ladder,
  * for investigations (debugging, code reading) that legitimately never write.
- * Deliberately wider than the write ladder because reading toward a root cause
- * takes more turns than editing, but still terminates: a turn that surfaces no
- * NEW evidence (only re-reads the same ground) extends the streak, and the lock
- * tier reuses the same wind-down backstop as the write ladder. */
-export const NO_EXPLORATION_SOFT_TURNS = 12;
-export const NO_EXPLORATION_STRONG_TURNS = 18;
-export const NO_EXPLORATION_LOCK_TURNS = 24;
+ * Soft/strong nudges urge synthesis / one deliverable; lock is opt-in
+ * (`convergence.noExplorationLock`, default 0) so a long investigation is not
+ * force-stopped the way peers leave it running. */
+export const NO_EXPLORATION_SOFT_TURNS = 8;
+export const NO_EXPLORATION_STRONG_TURNS = 12;
+/** 0 = off (default). Set `convergence.noExplorationLock` to enable a soft land. */
+export const NO_EXPLORATION_LOCK_TURNS = 0;
 
 /** Consecutive all-error turns before the failure notice fires. Orthogonal to
  * the progress ladders: it catches a run whose attempts keep erroring (not a
@@ -59,6 +65,65 @@ export const NO_EXPLORATION_LOCK_TURNS = 24;
  * blocker" heuristic; it nudges rather than locks, since a different operation
  * may still succeed. */
 export const CONSECUTIVE_FAILURE_NOTICE_TURNS = 3;
+
+/** Stall tier returned by {@link evaluateStallLadder}. */
+export type StallTier = "none" | "soft" | "strong" | "lock";
+
+/** What resets a stall streak. */
+export type StallResetOn =
+  | "durable_progress"
+  | "new_evidence"
+  | "any_success";
+
+/**
+ * Declarative stall ladder. Thresholds of `0` disable that tier (lock defaults
+ * stay off). Soft/strong copy is tier-stable (no embedded streak count) so
+ * same-tier turns share a cacheable prompt tail.
+ */
+export interface StallLadderDef {
+  name: "no_progress" | "no_exploration";
+  soft: number;
+  strong: number;
+  /** 0 = lock disabled (default for progress/exploration). */
+  lock: number;
+  resetOn: StallResetOn;
+}
+
+/** Built-in soft→strong→(opt-in)lock ladders. Consecutive tool-error streaks
+ * are a separate notice (see {@link shouldEmitConsecutiveFailureNotice}), not
+ * a third ladder with fake strong/lock tiers. */
+export const STALL_LADDERS: readonly StallLadderDef[] = [
+  {
+    name: "no_progress",
+    soft: NO_PROGRESS_SOFT_TURNS,
+    strong: NO_PROGRESS_STRONG_TURNS,
+    lock: NO_PROGRESS_LOCK_TURNS,
+    resetOn: "durable_progress",
+  },
+  {
+    name: "no_exploration",
+    soft: NO_EXPLORATION_SOFT_TURNS,
+    strong: NO_EXPLORATION_STRONG_TURNS,
+    lock: NO_EXPLORATION_LOCK_TURNS,
+    resetOn: "new_evidence",
+  },
+] as const;
+
+/** True when a streak of all-error turns should surface a change-approach notice. */
+export function shouldEmitConsecutiveFailureNotice(streak: number): boolean {
+  return streak >= CONSECUTIVE_FAILURE_NOTICE_TURNS;
+}
+
+/** Pick the highest applicable tier for a streak. Lock requires `lock > 0`. */
+export function evaluateStallLadder(
+  streak: number,
+  ladder: Pick<StallLadderDef, "soft" | "strong" | "lock">,
+): StallTier {
+  if (ladder.lock > 0 && streak >= ladder.lock) return "lock";
+  if (Number.isFinite(ladder.strong) && streak >= ladder.strong) return "strong";
+  if (streak >= ladder.soft) return "soft";
+  return "none";
+}
 
 /** Read-only tools whose repeated calls are evaluated for "new evidence". A
  * fresh read / first-seen grep hit / not-before-run command resets the
@@ -74,11 +139,6 @@ export const EXPLORATION_READ_TOOLS = new Set([
   "lsp_navigate",
 ]);
 
-/** Tools (by name) whose successful call counts as durable progress even though
- * their permission is "read": `task` delivers a sub-agent conclusion and
- * `memory_write` commits durable knowledge. Write-permission tools (write_file,
- * edit_file, apply_patch, notebook_edit, …) are detected by permission, not
- * name, so this list stays small. */
 export const DURABLE_PROGRESS_TOOLS = new Set(["task", "memory_write"]);
 
 /**
@@ -120,28 +180,69 @@ export function isNewReadEvidence(
   return true;
 }
 
-/** Reminder surfaced (via runtime_context, not the transcript) when the plan
- * hasn't advanced for several tool-calling turns. */
 const PLAN_STALL_NOTICE = `<plan_stall>
-You've called tools for several turns without advancing your plan. You likely have enough information — stop exploring and move on: mark the current plan step complete, start the next one, or produce the synthesis/output the task asks for. If you're stuck, summarize what you've learned so far and say what's blocking you.
+You've called tools for several turns without advancing your plan. Check whether the current step's deliverable already exists — if so, mark it completed via \`plan\` now; otherwise finish only that step or report the blocker instead of looping on minor tweaks.
 </plan_stall>`;
 
 const LEDGER_MAX_LINES = 40;
 
 /**
+ * Recent user turns whose tool activity stays in the progress ledger.
+ * Caps how far back a follow-up can see without letting a long session drown
+ * the block (line cap still applies inside {@link buildProgressLedger}).
+ */
+export const LEDGER_USER_TURN_WINDOW = 3;
+
+const ENGINE_NOTICE_PREFIXES = [
+  "<undo_notice>",
+  "<redo_notice>",
+  "<system_notice>",
+  "<stop_hook_continue",
+] as const;
+
+/**
+ * Slice `events` to the last {@link LEDGER_USER_TURN_WINDOW} real user turns
+ * (plus everything after that start). Engine-injected user bubbles do not
+ * open a new window.
+ */
+export function windowEventsForProgressLedger(
+  events: Event[],
+  turnWindow: number = LEDGER_USER_TURN_WINDOW,
+): Event[] {
+  if (turnWindow <= 0 || events.length === 0) return events;
+  const userAt: number[] = [];
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    if (e.type !== "message" || e.role !== "user") continue;
+    const text = e.content
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join("");
+    if (ENGINE_NOTICE_PREFIXES.some((p) => text.startsWith(p))) continue;
+    userAt.push(i);
+  }
+  if (userAt.length <= turnWindow) return events;
+  return events.slice(userAt[userAt.length - turnWindow]!);
+}
+
+/**
  * Per-turn context the model needs fresh every turn: the CURRENT plan and a
  * ledger of calls already made (old tool output gets folded away during long
  * runs). `systemNotices` are engine-generated, out-of-band, never spoofable.
+ *
+ * `all` should already include this-run `produced` events. The ledger is
+ * session-windowed (recent user turns), not this-run-only — otherwise a
+ * follow-up question starts with an empty "do not repeat" signal while the
+ * static evidence rule still demands cites.
  */
 export function buildLiveContext(
   all: Event[],
-  produced: Event[],
+  _produced: Event[],
   opts: { planStalled?: boolean; systemNotices?: string[]; relevantMemories?: string } = {},
 ): string {
   const parts: string[] = [];
   const planBlock = renderPlanBlock(extractPlan(all));
   if (planBlock) parts.push(planBlock);
-  const ledger = buildProgressLedger(produced);
+  const ledger = buildProgressLedger(windowEventsForProgressLedger(all));
   if (ledger) parts.push(ledger);
   if (opts.planStalled) parts.push(PLAN_STALL_NOTICE);
   if (opts.relevantMemories && opts.relevantMemories.trim().length > 0) {
@@ -178,7 +279,7 @@ export function buildProgressLedger(events: Event[]): string {
   });
   const omitted = rows.size > LEDGER_MAX_LINES ? `\n(${rows.size - LEDGER_MAX_LINES} earlier calls omitted)` : "";
   return `<progress>
-Tool calls you already made for the current request; their results are in the conversation above (possibly folded). Do not repeat one unless its inputs or the files it depends on changed since — build on the results instead.${omitted}
+Tool calls already made in this session (recent turns); their results are in the conversation above (possibly folded). Prefer building on them. Re-run a call only when its inputs or the files it depends on may have changed.${omitted}
 ${lines.join("\n")}
 </progress>`;
 }

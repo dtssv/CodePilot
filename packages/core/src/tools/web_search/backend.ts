@@ -86,6 +86,66 @@ export function isRetriableSearchError(err: unknown): boolean {
   return /\b(401|403|429|500|502|503|504)\b|rate.?limit|unauthorized|forbidden|quota/i.test(msg);
 }
 
+/** Default endpoint host(s) of each built-in provider (see providers/*.ts).
+ * The DuckDuckGo provider falls back to Bing's HTML page, so both may see the query. */
+const PROVIDER_HOSTS: Record<Exclude<WebSearchProvider, "custom">, readonly string[]> = {
+  brave: ["api.search.brave.com"],
+  serper: ["google.serper.dev"],
+  google: ["www.googleapis.com"],
+  duckduckgo: ["html.duckduckgo.com", "www.bing.com"],
+};
+
+function httpHost(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
+    return u.hostname.toLowerCase() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Hosts one backend sends the query to (an `endpoint` override wins). For a
+ * custom template only the URL authority matters: `${ENV}` there is filled
+ * from env / `webSearch.env`; an unresolved or still-templated authority
+ * yields [] (→ ask without a domain grant). */
+export function searchBackendHosts(
+  backend: ResolvedSearchBackend,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (backend.provider === "custom") {
+    const tpl = backend.custom?.url ?? backend.endpoint ?? "";
+    const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(tpl);
+    if (!m) return [];
+    let unresolved = false;
+    const authority = m[2]!.replace(/\$\{([A-Z0-9_]+)\}/gi, (_m, n: string) => {
+      const v = env[n] ?? backend.env?.[n];
+      if (!v) unresolved = true;
+      return v ?? "";
+    });
+    if (unresolved || /[{}]/.test(authority)) return [];
+    const host = httpHost(`${m[1]}${authority}/`);
+    return host ? [host] : [];
+  }
+  const override = httpHost(backend.endpoint);
+  if (override) return [override];
+  return [...PROVIDER_HOSTS[backend.provider]];
+}
+
+/** Every host a `web_search` call may send the query to: the primary
+ * provider first, then the auto-mode fallbacks, deduplicated. */
+export function webSearchHosts(
+  cfg: WebSearchConfig | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const out: string[] = [];
+  for (const b of listAutoSearchBackends(cfg, env)) {
+    for (const h of searchBackendHosts(b, env)) if (!out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
 /**
  * Decide the effective locale for a query, with a three-tier priority:
  *   per-call `overrides` (tool input) > `webSearch` config > script auto-detect.

@@ -1,14 +1,52 @@
 /** Per-model reasoning/extended-thinking effort levels.
  *
- * No static vendor catalog: choices come from optional per-model config
- * (`modelCapabilities.reasoningEffortChoices`) first, then version-agnostic
- * id heuristics (+ provider hint). New providers/models do not require a
- * core table edit. */
+ * Levels are an open, forward-compatible set: vendors keep adding tiers
+ * (`minimal`, `xhigh`, `max`), so a hard three-value enum would silently drop
+ * them. Choices resolve in this order:
+ *
+ * 1. explicit per-model config (`modelCapabilities.reasoningEffortChoices`),
+ * 2. the remote `model-reasoning` catalog (GitHub, daily refresh) — see
+ *    `modelReasoning.ts`; an entry with empty `levels` is an explicit opt-out,
+ * 3. version-agnostic id heuristics (+ provider hint) as the offline fallback.
+ */
 
-export type ReasoningEffort = "low" | "medium" | "high";
+import { lookupModelReasoning, wireForEntry } from "./modelReasoning.js";
+
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** Every level, ascending. Used by budget tables and UI pickers. */
+export const REASONING_EFFORTS: readonly ReasoningEffort[] = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
 
 /** UI levels: `off` clears effort; others map 1:1 to {@link ReasoningEffort}. */
 export type ReasoningEffortChoice = "off" | ReasoningEffort;
+
+/** `off` + every level. The tuple form is what `z.enum` needs. */
+export const REASONING_EFFORT_CHOICES = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly ReasoningEffortChoice[];
+
+/** Levels only (no `off`), as a `z.enum`-friendly tuple. */
+export const REASONING_EFFORTS_NO_OFF = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const satisfies readonly ReasoningEffort[];
 
 const ALL_WITH_OFF: ReasoningEffortChoice[] = ["off", "low", "medium", "high"];
 const OPENAI_STYLE: ReasoningEffortChoice[] = ["low", "medium", "high"];
@@ -58,7 +96,7 @@ function geminiVersion(id: string): number | undefined {
  * Which thinking-intensity choices make sense for this model.
  * Empty → the model does not expose a controllable effort knob in the UI.
  *
- * Precedence: explicit caps override → id / provider heuristics.
+ * Precedence: explicit caps → remote catalog → id / provider heuristics.
  */
 export function reasoningEffortChoicesForModel(
   model: string,
@@ -71,10 +109,23 @@ export function reasoningEffortChoicesForModel(
 
   const m = model.trim().toLowerCase();
   if (!m) return [];
+
+  // Remote/bundled catalog: a matching row is authoritative, including an
+  // empty `levels` (models that expose no controllable effort).
+  const entry = lookupModelReasoning(m);
+  if (entry) {
+    if (entry.levels.length === 0) return [];
+    // `off` only where it disables a thing that is otherwise on (thinking
+    // budget / toggle). For a plain effort field, omitting the level already
+    // means "provider default", so a second `off` would be a no-op — and the
+    // id heuristics return the same shape for models with no catalog row.
+    const wire = wireForEntry(entry);
+    return wire && wire.kind !== "effort" ? ["off", ...entry.levels] : [...entry.levels];
+  }
   const bare = bareModelId(m);
   const p = (provider ?? "").trim().toLowerCase();
 
-  // OpenAI o-series / Codex.
+  // OpenAI o-series reasoning models (o1/o3/o4 and the -codex- variants).
   if (
     /(?:^|[/_.-])o[1-9]\b/.test(m) ||
     bare.includes("o1-") ||
@@ -103,6 +154,24 @@ export function reasoningEffortChoicesForModel(
     bare.includes("reasoner") ||
     m.includes("reasoner") ||
     /(?:^|[^a-z])r1(?:[^a-z]|$)/.test(bare)
+  ) {
+    return OPENAI_STYLE;
+  }
+
+  // Reasoning-first families served through OpenAI-compatible gateways. These
+  // take an `reasoning_effort` passthrough (the aggregator normalises it); the
+  // match stays version-agnostic so new releases need no table edit. A model
+  // that does NOT accept the knob must opt out via
+  // `modelCapabilities.reasoningEffortChoices` (e.g. `[]`).
+  if (
+    /\bdeepseek[-_]v/i.test(bare) || // deepseek-v4.1-flash
+    /\bglm[-_]?\d/i.test(bare) || // glm-5.3, glm-4.6
+    /\bkimi[-_]?k/i.test(bare) || // kimi-k2.6 / kimi-k3
+    /\bminimax[-_]?m/i.test(bare) || // minimax-m3
+    /\bmimo[-_]?v/i.test(bare) || // mimo-v2.6
+    /\bnemotron/i.test(bare) || // nemotron-3-ultra
+    /\bqwen[-_]?[3-9]/i.test(bare) || // qwen3.8-flash-next
+    /\bgrok[-_]?[3-9]/i.test(bare) // grok-4
   ) {
     return OPENAI_STYLE;
   }

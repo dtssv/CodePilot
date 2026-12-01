@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 
 import {
   waitForLiveServeInfo,
@@ -13,10 +13,22 @@ import {
 import { clearServeInfo, writeServeInfo } from "../src/serve-info.js";
 
 describe("engineConnect / serve discovery", () => {
-  const dir = join(homedir(), ".codepilot");
+  // Isolate serve.json / server.json in a temp directory so tests never touch ~/.codepilot.
+  const dir = mkdtempSync(join(tmpdir(), "codepilot-serve-test-"));
+  const prevHome = process.env.CODEPILOT_HOME;
+
+  beforeEach(() => {
+    process.env.CODEPILOT_HOME = dir;
+  });
 
   afterEach(async () => {
     await clearServeInfo();
+  });
+
+  afterAll(() => {
+    if (prevHome === undefined) delete process.env.CODEPILOT_HOME;
+    else process.env.CODEPILOT_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("waitForLiveServeInfo returns null when nothing is advertised", async () => {

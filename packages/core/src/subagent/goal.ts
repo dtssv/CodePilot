@@ -5,7 +5,12 @@
 
 import { createSession, type Session } from "../session/session.js";
 import type { GoalRunOptions, GoalRunResult, Event } from "../types.js";
-import { appendCheckpointRound, checkpointPath } from "../session/checkpoints.js";
+import {
+  appendCheckpointRound,
+  checkpointPath,
+  lastCheckpointRound,
+  readCheckpoint,
+} from "../session/checkpoints.js";
 import { killAllJobs } from "../tools/bashJobs.js";
 import { listSpecFeatures } from "../workspace/specs.js";
 import { DEFAULT_MODEL_GOAL_ROUNDS } from "../tools/goal.js";
@@ -123,6 +128,12 @@ export async function driveGoalRounds(
   const sessionId = session.id;
   const cwd = session.cwd;
   const checkpoint = checkpointPath(cwd, sessionId);
+  // A previous goal run on this session may have been interrupted: continue
+  // its round numbering (and stay inside the same total budget) instead of
+  // replaying rounds 1..N into the same checkpoint file.
+  const priorRound = await readCheckpoint(cwd, sessionId)
+    .then((t) => (t ? lastCheckpointRound(t) : 0))
+    .catch(() => 0);
   // Lazy spec awareness: only when this project actually has spec artifacts do
   // we bind the goal loop's "done" to acceptance criteria. No specs → [] → the
   // extra clause is never injected, so non-spec projects are unaffected.
@@ -161,7 +172,7 @@ export async function driveGoalRounds(
     }
   };
 
-  for (round = 1; round <= maxRounds; round++) {
+  for (round = priorRound + 1; round <= maxRounds; round++) {
     opts.onRound?.(round, "running");
     await fireCheckpoint(round, "running");
     // Watermark the transcript so we can judge THIS round's progress from only

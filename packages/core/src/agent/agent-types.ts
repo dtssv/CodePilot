@@ -102,6 +102,12 @@ export interface AgentDeps {
  /** Permission request handler. May return a plain decision or a
   * decline-with-feedback object (see PermissionResolution). */
   onPermissionRequest?: (req: PermissionRequest) => Promise<PermissionResolution>;
+  /**
+   * Fired when the user picks Always / Always (project) on a `suggest_mode`
+   * permission card. Session should set auto-accept (+ persist when
+   * `persist` is true).
+   */
+  onModeSuggestionAlways?: (persist: boolean) => void;
  /** Background classifier for the `auto` permission mode. When set and the
   * mode is `auto`, a soft (non-floor) ask is adjudicated by this classifier
   * before any prompt: allow → run; deny → refuse with the reason; uncertain →
@@ -109,11 +115,9 @@ export interface AgentDeps {
   permissionClassifier?: import("../permissions/permissionClassifier.js").PermissionClassifier;
  /** Maximum number of assistant turns per prompt. */
   maxTurns?: number;
- /** Soft convergence ceiling applied even when maxTurns is unlimited. After
-  * this many turns the loop winds down and hard-disables tool calls for the
-  * final turn so the model must answer from what it has rather than looping
-  * forever. Unset → config.convergenceCap → DEFAULT_CONVERGENCE_CAP; 0 =
-  * disabled. */
+ /** Soft convergence ceiling (opt-in). After this many turns the loop winds
+  * down and disables tools for an honest handoff. Unset → config →
+  * DEFAULT_CONVERGENCE_CAP. Set explicitly for unattended runs. */
   convergenceCap?: number;
  /** True when this run is a sub-agent (driven by the `task` tool). Turn caps
  * soft-land with a synthesis urge instead of a hard error (the user can't
@@ -182,6 +186,13 @@ export interface AgentDeps {
   * mid-stream steer. Distinct from `signal` (user Stop): a steer abort keeps
   * partial text and does NOT mark the run cancelled. */
   getSteerSignal?: () => AbortSignal | undefined;
+  /**
+   * Persist durable-claim progress (phase / lastSeq) so crash recovery knows
+   * whether the process died mid-sample or mid-tools.
+   */
+  onClaimProgress?: (update: {
+    phase: "sampling" | "tools";
+  }) => void | Promise<void>;
  /**
  * Collaboration mode. Filters the tool table sent to the
  * provider. Defaults to "agent" (no filtering).
@@ -207,6 +218,8 @@ export interface AgentDeps {
    * freshness before mutating. Omitted in tests/sub-agents.
    */
   fileObservations?: import("../workspace/fsObservation.js").FileObservationStore;
+  /** Paths whose prior reads were dropped by compaction (cleared on re-read). */
+  compactedDroppedPaths?: Set<string>;
   /** Post-write formatting + diagnostics for the file-writing tools. */
   postWrite?: import("../workspace/postWrite.js").PostWrite;
   /**

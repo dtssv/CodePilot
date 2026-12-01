@@ -5,16 +5,20 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { tmpdir, homedir } from "node:os";
-import { dirname, isAbsolute, resolve, sep } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { SandboxConfig } from "../types.js";
+import { filterSpuriousWritablePaths } from "../workspace/deliveryRoots.js";
 import { projectStatePath } from "../workspace/projectState.js";
+import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
+import { parseShell } from "./shellParse.js";
 import {
-  type ResolvedSandbox,
-  type SandboxMode,
-  type PathCheckResult,
-  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
   type DangerCheck,
+  type PathCheckResult,
+  type ResolvedSandbox,
+  SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
+  type SandboxBackend,
+  type SandboxMode,
 } from "./types.js";
 
 /**
@@ -33,17 +37,75 @@ export function formatSandboxPromptNote(opts: {
   unavailableHint?: string;
   /** Cap on how many extras to list (default {@link SANDBOX_PROMPT_EXTRA_ROOTS_CAP}). */
   extraCap?: number;
+  /** Backend enforcement strength (Landlock = partial). */
+  enforcement?: "full" | "partial" | "unavailable";
+  /** Backend id for the note (seatbelt / bwrap / landlock / …). */
+  backend?: string;
+  /** What the partial backend cannot enforce (e.g. network-namespace). */
+  missing?: readonly string[];
+  /** Normalized network mode. "proxy" is spelled out so the model knows bash
+   * egress is limited to the allowlist. Omit → allowed/blocked from `network`. */
+  networkMode?: "off" | "full" | "proxy";
+  /** Number of proxy allowlist entries (0 = no bash egress). */
+  proxyAllowCount?: number;
+  /** Whether the proxy is OS-enforced or only cooperative environment variables. */
+  proxyEnforcement?: "enforced" | "best-effort" | "unavailable";
 }): string {
   const cap = opts.extraCap ?? SANDBOX_PROMPT_EXTRA_ROOTS_CAP;
   const extras = opts.extraWritablePaths.filter((p) => p.trim().length > 0);
   const shown = extras.slice(0, cap);
   const omitted = extras.length - shown.length;
+  const enforce =
+    opts.enforcement && opts.enforcement !== "full"
+      ? `, enforcement=${opts.enforcement}`
+      : "";
+  const backend = opts.backend ? `, backend=${opts.backend}` : "";
+  const net =
+    opts.networkMode === "proxy"
+      ? `proxy(${opts.proxyAllowCount ? `${opts.proxyAllowCount} allowed host pattern(s)` : "no hosts allowed"})`
+      : opts.network
+        ? "allowed"
+        : "blocked";
   const lines: string[] = [
-    `Sandbox: mode=${opts.mode}, network=${opts.network ? "allowed" : "blocked"}.`,
+    `Sandbox: mode=${opts.mode}, network=${net}${backend}${enforce}.`,
     `OS jail: cwd + OS temp + ~/.codepilot` +
       (extras.length > 0 ? ` + ${extras.length} extra` : "") +
       `. Outside → request access; do not tweak-and-retry.`,
   ];
+  if (opts.networkMode === "proxy") {
+    lines.push(
+      `bash egress goes through an allowlist proxy: a download/install refused by it (403 / proxy error) ` +
+        `needs \`escalate_sandbox\` (user-approved) or a sandbox.network.allow entry; do not retry blindly. ` +
+        `web_fetch / web_search are gated by per-domain approval instead.`,
+    );
+    if (opts.proxyEnforcement === "best-effort") {
+      lines.push(
+        "WARNING: the network proxy is cooperative on this backend; proxy environment variables are set, but raw sockets can bypass it.",
+      );
+    } else if (opts.proxyEnforcement === "unavailable") {
+      lines.push(
+        "WARNING: the network proxy cannot be enforced on this backend; sandboxed bash commands will be refused rather than run with unrestricted egress.",
+      );
+    }
+  }
+  if (opts.enforcement === "partial") {
+    const missing = opts.missing && opts.missing.length > 0 ? [...opts.missing] : ["network-namespace"];
+    lines.push(`WARNING: OS sandbox enforcement is partial (${missing.join(", ")} not covered).`);
+    if (missing.includes("network-namespace")) {
+      lines.push("Network egress is not restricted by the OS sandbox on this backend.");
+    }
+    if (missing.includes("sensitive-read-floor-unverified")) {
+      lines.push("Sensitive-read blocking is not verified for bash on this backend; do not rely on the OS jail for credential files.");
+    }
+    if (missing.includes("filesystem-write-unverified")) {
+      lines.push("Filesystem write confinement is unverified because the launcher did not answer the capability contract.");
+    }
+  }
+  if (opts.enforcement === "unavailable" && opts.mode !== "off" && !opts.unavailableHint) {
+    lines.push(
+      "WARNING: no OS sandbox backend is enforcing bash; filesystem and network restrictions are not OS-enforced.",
+    );
+  }
   if (shown.length > 0) {
     lines.push("Extra writable roots:");
     for (const r of shown) lines.push(`  - ${r}`);
@@ -82,32 +144,53 @@ function defaultTempWritableRoots(): string[] {
 /** Resolve a (possibly partial) config into a complete policy for a cwd. */
 export function resolveSandbox(
   config: SandboxConfig | undefined,
-  cwd: string
+  cwd: string,
+  /** Overrides for the network default (tests / callers that already probed).
+   * Omit → {@link detectSandboxBackend} / {@link slirp4netnsPath}, probed only
+   * when `sandbox.network` is unset. */
+  opts?: { backend?: SandboxBackend; slirpAvailable?: boolean },
 ): ResolvedSandbox {
   const mode: SandboxMode = config?.mode ?? "workspace-write";
+  // Drop prose-slash false positives that used to be persisted into
+  // sandbox.writablePaths (attempt/claim, Seatbelt/bwrap, /plan, …).
+  const cleanedExtras = filterSpuriousWritablePaths(
+    (config?.writablePaths ?? []).map((p) => resolve(p)),
+    cwd,
+  );
   const writableRoots = [
     resolve(cwd),
     ...defaultTempWritableRoots(),
     resolve(homedir(), ".codepilot"),
-    ...(config?.writablePaths ?? []).map((p) => resolve(p)),
+    ...cleanedExtras,
   ];
-  const networkPolicy = normalizeNetworkPolicy(config?.network);
-  // Whether to carve `.git` read-only at the OS layer. Default: leave writable
-  // (git CLI works); the file-tool layer still gates direct `.git/…` writes.
-  // Precedence: `gitWrite` wins when set ("protect" carves, others do not);
-  // otherwise legacy `protectGit` (true carves); neither set → writable.
-  const protectGit =
-    config?.gitWrite !== undefined
-      ? config.gitWrite === "protect"
-      : config?.protectGit === true;
+  // Default network mode, computed only when `sandbox.network` is unset.
+  const networkPolicy = normalizeNetworkPolicy(config?.network, () =>
+    defaultNetworkMode(mode, opts?.backend ?? detectSandboxBackend(), opts?.slirpAvailable),
+  );
+  // Precedence: `gitWrite` wins when set; otherwise legacy `protectGit`
+  // (true ≡ "protect", false ≡ "allow-git-cli"). Unset protects the metadata
+  // that can redirect execution while leaving object/index/ref writes usable.
+  const gitWrite =
+    config?.gitWrite ??
+    (config?.protectGit === true ? "protect" : config?.protectGit === false ? "allow-git-cli" : "protect-metadata");
+  const protectGit = gitWrite === "protect";
+  const protectGitMetadata = gitWrite === "protect-metadata" || gitWrite === "ask";
   return {
     mode,
+    // Deny-default with an explicit allow list is the default; the old
+    // allow-default blacklist stays available as an escape hatch.
+    strictReadModel: config?.strictReadModel !== false,
     network: networkPolicy.mode !== "off",
     networkPolicy,
-    writablePaths: (config?.writablePaths ?? []).map((p) => resolve(p)),
+    writablePaths: cleanedExtras,
     fallback: config?.fallback ?? "deny",
+    gitWrite,
     writableRoots,
-    protectedSubpaths: protectGit ? resolveProtectedGitPaths(writableRoots) : [],
+    protectedSubpaths: protectGit
+      ? resolveProtectedGitPaths(writableRoots)
+      : protectGitMetadata
+        ? resolveProtectedGitMetadataPaths(writableRoots)
+        : [],
     controlPaths: codepilotControlPaths(cwd),
   };
 }
@@ -121,6 +204,11 @@ export function codepilotControlPaths(cwd: string): string[] {
     ...[...CODEPILOT_CONTROL_FILES, ...CODEPILOT_CREDENTIAL_FILES].map((n) => join2(root, n)),
     projectStatePath(cwd, "mcp-trust.json"),
     projectStatePath(cwd, "hook_trust.json"),
+    // The repo config can carry `permissions.allow` — a sandboxed write here
+    // would be self-escalation on the next load. Same for the folder-trust
+    // store, which decides which directories may run unattended.
+    resolve(cwd, ".codepilot", "config.json"),
+    join2(root, "trusted-folders.json"),
   ];
 }
 
@@ -177,6 +265,139 @@ function resolveProtectedGitPaths(writableRoots: string[]): string[] {
   return [...out];
 }
 
+
+/** Read `core.hooksPath` from a git config file when it is written as a
+ * literal value in the `[core]` section. Includes, quoting edge cases and
+ * conditional config are left to git; this protects the common resolvable path
+ * without depending on a git subprocess while sandbox policy is assembled. */
+function readHooksPath(configPath: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(configPath, "utf8");
+  } catch {
+    return null;
+  }
+  let inCore = false;
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("[")) {
+      inCore = trimmed.toLowerCase() === "[core]";
+      continue;
+    }
+    if (!inCore) continue;
+    const setting = trimmed.match(/^hooksPath\s*=\s*([^;#]+)/i);
+    if (!setting?.[1]) continue;
+    const value = setting[1].trim().replace(/^(['"])([\s\S]*)\1$/, "$2");
+    return value.length > 0 ? value : null;
+  }
+  return null;
+}
+
+function addGitMetadataPaths(gitdir: string, worktreeRoot: string, out: Set<string>): void {
+  for (const name of ["hooks", "config", "config.worktree", "commondir", "gitdir"]) {
+    out.add(join2(gitdir, name));
+  }
+  const hooksPath =
+    readHooksPath(join2(gitdir, "config.worktree")) ?? readHooksPath(join2(gitdir, "config"));
+  if (hooksPath) {
+    out.add(hooksPath.startsWith("/") ? resolve(hooksPath) : resolve(worktreeRoot, hooksPath));
+  }
+}
+
+/** Metadata paths whose replacement can change later command execution:
+ * hooks, config and the pointer files that select a linked worktree's gitdir.
+ * Object stores, index and refs stay writable for ordinary git CLI use. */
+function resolveProtectedGitMetadataPaths(writableRoots: string[]): string[] {
+  const out = new Set<string>();
+  for (const root of writableRoots) {
+    const dotGit = join2(root, ".git");
+    let stat: ReturnType<typeof statSync>;
+    try {
+      stat = statSync(dotGit);
+    } catch {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      addGitMetadataPaths(dotGit, root, out);
+      continue;
+    }
+    out.add(dotGit);
+    try {
+      const text = readFileSync(dotGit, "utf8");
+      const m = text.match(/^gitdir:\s*(.+)\s*$/m);
+      if (!m?.[1]) continue;
+      const target = m[1].trim();
+      const abs = target.startsWith("/") ? resolve(target) : resolve(root, target);
+      addGitMetadataPaths(abs, root, out);
+      const commons = new Set<string>();
+      try {
+        const commonText = readFileSync(join2(abs, "commondir"), "utf8").split(/\r?\n/, 1)[0]?.trim();
+        if (commonText) commons.add(resolve(abs, commonText));
+      } catch {
+        /* a standalone gitdir has no commondir pointer */
+      }
+      const commonIdx = abs.lastIndexOf(`${sep}.git${sep}`);
+      if (commonIdx >= 0) commons.add(abs.slice(0, commonIdx + `${sep}.git`.length));
+      for (const common of commons) {
+        addGitMetadataPaths(common, root, out);
+        const commonHooks = readHooksPath(join2(common, "config"));
+        if (commonHooks) {
+          out.add(commonHooks.startsWith("/") ? resolve(commonHooks) : resolve(root, commonHooks));
+        }
+      }
+    } catch {
+      /* unreadable pointer — the pointer file is still protected above */
+    }
+  }
+  return [...out];
+}
+
+/** Re-scan repository metadata protection for an existing policy. The set of
+ * gitdirs can change after session startup (`git init`, a new worktree or a
+ * changed `core.hooksPath`), while writable roots and the configured posture
+ * stay stable. */
+export function refreshGitProtectedSubpaths(policy: ResolvedSandbox): ResolvedSandbox {
+  const gitWrite = policy.gitWrite ?? "protect-metadata";
+  const protectedSubpaths =
+    gitWrite === "protect"
+      ? resolveProtectedGitPaths(policy.writableRoots)
+      : gitWrite === "protect-metadata" || gitWrite === "ask"
+        ? resolveProtectedGitMetadataPaths(policy.writableRoots)
+        : [];
+  return { ...policy, protectedSubpaths };
+}
+
+/**
+ * P0-2b default egress for an unset `sandbox.network`: "proxy" with an empty
+ * allowlist wherever the backend can enforce it, otherwise the strongest mode
+ * that still lets commands run (an empty-allowlist proxy and "off" give bash
+ * the same reach — none — so "off" is no loss):
+ * - sandbox mode "off" → "full" (there is no jail to restrict; no proxy started);
+ * - Landlock → "full": a filesystem-only jail that refuses EVERY command under
+ *   "proxy" and "off" (wrap.ts), so the permission layer (curl/wget upload ask,
+ *   web-tool domain approval) is the guard there;
+ * - bwrap without slirp4netns → "off": "proxy" would refuse every command;
+ * - WSL bwrap → "off": its proxy would be cooperative only;
+ * - Seatbelt / bwrap + slirp4netns (enforced) and "none" → "proxy".
+ */
+export function defaultNetworkMode(
+  sandboxMode: SandboxMode,
+  backend: SandboxBackend,
+  slirpAvailable?: boolean,
+): ResolvedSandbox["networkPolicy"]["mode"] {
+  if (sandboxMode === "off") return "full";
+  switch (backend) {
+    case "landlock":
+      return "full";
+    case "wsl-bwrap":
+      return "off";
+    case "bwrap":
+      return (slirpAvailable ?? slirp4netnsPath() !== null) ? "proxy" : "off";
+    default:
+      return "proxy";
+  }
+}
+
 /** Whether jailed commands get no network at all: mode "off", or "proxy"
  * egress requested while no proxy is running (fail closed — never fall back
  * to full egress because the proxy failed to start). */
@@ -184,16 +405,29 @@ export function networkDenied(policy: ResolvedSandbox): boolean {
   return !policy.network || (policy.networkPolicy.mode === "proxy" && !policy.proxyUrl);
 }
 
-/** Normalize the boolean/object network config into a single shape.
- * Legacy booleans map: true → "full", false → "off"; undefined → "full". */
+/**
+ * Normalize the boolean / string / object network config into a single shape.
+ * Legacy booleans map: true → "full", false → "off"; `"off" | "full" | "proxy"`
+ * are shorthands (proxy with an empty allowlist).
+ *
+ * Unset → the P0-2b default from {@link defaultNetworkMode} (single source of
+ * truth; DEFAULT_CONFIG leaves `sandbox.network` unset), marked `defaulted`.
+ */
 function normalizeNetworkPolicy(
   net: SandboxConfig["network"],
+  defaultMode: () => ResolvedSandbox["networkPolicy"]["mode"],
 ): ResolvedSandbox["networkPolicy"] {
-  if (net === undefined || net === true) {
+  if (net === undefined) {
+    return { mode: defaultMode(), allow: [], allowPorts: [80, 443], denyLog: true, defaulted: true };
+  }
+  if (net === true || net === "full") {
     return { mode: "full", allow: [], allowPorts: [80, 443], denyLog: true };
   }
-  if (net === false) {
+  if (net === false || net === "off") {
     return { mode: "off", allow: [], allowPorts: [80, 443], denyLog: true };
+  }
+  if (net === "proxy") {
+    return { mode: "proxy", allow: [], allowPorts: [80, 443], denyLog: true };
   }
   return {
     mode: net.mode,
@@ -210,16 +444,58 @@ function normalizeNetworkPolicy(
 /**
  * Paths that file tools (and the Seatbelt profile) refuse to read, no
  * matter the mode. Reads of these require the user to do it themselves.
+ * Also masked inside the bwrap / WSL jails (`bwrapSensitiveMasks`). NOT
+ * enforced by the Landlock backend, whose launcher can only grant access —
+ * there the file-tool floor and the bash token ask are the only guards.
  */
 export const SENSITIVE_READ_PATHS: string[] = [
   join2(homedir(), ".ssh"),
-  join2(homedir(), ".aws", "credentials"),
+  // Whole directories: `~/.aws/config` (credential_process / SSO), the SSO and
+  // CLI caches, and kubeconfig fragments under `~/.kube` carry tokens too.
+  join2(homedir(), ".aws"),
   join2(homedir(), ".gnupg"),
-  join2(homedir(), ".kube", "config"),
+  join2(homedir(), ".kube"),
+  // Plaintext tokens read by curl/git (`.netrc`, `.git-credentials`), twine
+  // (`.pypirc`), the GitHub CLI (`hosts.yml`) and docker (`auths`).
+  join2(homedir(), ".netrc"),
+  join2(homedir(), ".git-credentials"),
+  join2(homedir(), ".pypirc"),
+  join2(homedir(), ".config", "gh"),
+  join2(homedir(), ".docker", "config.json"),
   "/etc/shadow",
   "/etc/sudoers",
   ...CODEPILOT_CREDENTIAL_FILES.map((n) => join2(homedir(), ".codepilot", n)),
 ];
+
+/**
+ * Secrets that sit next to ordinary tool configuration: blocked for file tools
+ * and flagged (ask) when a bash command names them, but deliberately NOT denied
+ * inside the OS jail — `npm install` must still see the registry mirror set in
+ * `~/.npmrc`. Uploading them with curl/wget is caught by
+ * {@link checkNetworkUpload}; the network policy (P0-2b) closes the rest.
+ */
+export const SENSITIVE_READ_TOOL_PATHS: string[] = [join2(homedir(), ".npmrc")];
+
+/** `.env`, `.env.local`, `.env.production`, … (in any directory). */
+const DOTENV_RE = /^\.env(?:\..+)?$/;
+/** Committed templates hold no secrets and stay readable. */
+const DOTENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template|dist|defaults)$/i;
+
+/**
+ * Whether `abs` names a dotenv secrets file. Same tier as
+ * {@link SENSITIVE_READ_TOOL_PATHS} (file tools + bash ask, not the OS jail):
+ * dev servers and test runners legitimately load `.env` under the sandbox. A
+ * directory named `.env` (a Python virtualenv) is not a secrets file.
+ */
+export function isDotenvSecretFile(abs: string): boolean {
+  const base = basename(abs);
+  if (!DOTENV_RE.test(base) || DOTENV_TEMPLATE_RE.test(base)) return false;
+  try {
+    return !statSync(abs).isDirectory();
+  } catch {
+    return true;
+  }
+}
 
 /**
  * System/credential/boot paths where an accidental write or delete is
@@ -265,10 +541,12 @@ export function sensitivePathHit(
   cwd: string,
 ): string | null {
   const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(cwd, inputPath);
-  const list = kind === "read" ? SENSITIVE_READ_PATHS : SENSITIVE_WRITE_PATHS;
+  const list =
+    kind === "read" ? [...SENSITIVE_READ_PATHS, ...SENSITIVE_READ_TOOL_PATHS] : SENSITIVE_WRITE_PATHS;
   for (const s of list) {
     if (isUnder(abs, s)) return s;
   }
+  if (kind === "read" && isDotenvSecretFile(abs)) return abs;
   return null;
 }
 
@@ -286,10 +564,15 @@ export function gitMetadataWriteHit(inputPath: string, cwd: string): string | nu
   return parts.slice(0, idx + 1).join(sep);
 }
 
-/** Case-insensitive path comparison on Windows (NTFS is case-preserving). */
+/** Case-insensitive path comparison on Windows (NTFS) and macOS (default APFS
+ * volumes are case-preserving but case-insensitive). Lowercasing compares
+ * equal where the filesystem would — the safe direction for a security floor;
+ * a rare case-sensitive APFS volume only ever sees over-, never under-blocks. */
 function normPath(p: string): string {
   const r = resolve(p);
-  return process.platform === "win32" ? r.toLowerCase() : r;
+  return process.platform === "win32" || process.platform === "darwin"
+    ? r.toLowerCase()
+    : r;
 }
 
 function isUnder(path: string, root: string): boolean {
@@ -418,17 +701,19 @@ export function assertPathAllowed(
 
  // Sensitive reads are always blocked — defence in depth, and crucially this
  // applies EVEN when the sandbox is off (file tools would otherwise have no
- // floor at all with mode="off"). The process sandbox also denies them for bash.
+ // floor at all with mode="off"). Process backends deny them for bash only
+ // when their mechanism can express read denial; Landlock requires a launcher
+ // that declares the sensitive-read-deny capability.
   if (kind === "read") {
-    for (const s of SENSITIVE_READ_PATHS) {
-      if (isUnder(abs, s)) {
-        return {
-          ok: false,
-          reason:
-            `sandbox: reading ${abs} is blocked (sensitive path). ` +
-            `Ask the user to provide the needed information directly.`,
-        };
-      }
+    // Same floor as `sensitivePathHit`: the OS-jail list plus the tool-only
+    // tier (`~/.npmrc`, dotenv files) — file tools never need raw secrets.
+    if (sensitivePathHit(abs, "read", cwd)) {
+      return {
+        ok: false,
+        reason:
+          `sandbox: reading ${abs} is blocked (sensitive path). ` +
+          `Ask the user to provide the needed information directly.`,
+      };
     }
     return { ok: true };
   }
@@ -501,45 +786,389 @@ export async function assertPathAllowedAsync(
 // Dangerous command detection (belt-and-braces on top of both layers)
 // ---------------------------------------------------------------------------
 
-const DANGEROUS_PATTERNS: Array<{ re: RegExp; why: string }> = [
-  { re: /\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)?\/(?:\s|$)/, why: "recursive delete of /" },
-  { re: /\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+~(?:\s|\/|$)/, why: "recursive delete of $HOME" },
-  { re: /\bmkfs\b/, why: "filesystem format" },
-  { re: /\bdd\b[^|]*\bof=\/dev\//, why: "raw disk write" },
+/** Cross-command / syntax patterns that cannot be seen on a single argv. */
+const RAW_DANGEROUS_PATTERNS: Array<{ re: RegExp; why: string }> = [
   { re: /:\(\)\s*\{\s*:\|:&\s*\}\s*;:/, why: "fork bomb" },
-  { re: /\bgit\s+push\b[^|]*--force(?!-with-lease)/, why: "force push" },
-  { re: /\bgit\s+push\b[^|]*--force-with-lease/, why: "force push (with lease)" },
-  { re: /\bgit\s+reset\s+--hard/, why: "hard reset" },
-  { re: /\bgit\s+clean\s+-[a-zA-Z]*[fx]/, why: "git clean -fx" },
-  { re: /\b(shutdown|reboot|halt|poweroff)\b/, why: "power state change" },
-  { re: /\bchmod\s+-R\s+777\s+\//, why: "recursive chmod of /" },
   { re: />\s*\/dev\/(sd|nvme|disk)/, why: "raw disk write" },
   { re: /\bcurl\b[^|]*\|\s*(sudo\s+)?(sh|bash)\b/, why: "curl pipe to shell" },
   { re: /\bwget\b[^|]*\|\s*(sudo\s+)?(sh|bash)\b/, why: "wget pipe to shell" },
   { re: /\bDROP\s+(TABLE|DATABASE)\b/i, why: "database drop" },
-  // Secure-delete / truncation of a system or root path.
-  { re: /\bshred\b[^|]*\s\/(?:etc|boot|bin|sbin|usr|System)\b/, why: "secure-delete of system path" },
-  { re: /\btruncate\b[^|]*-s\s*0[^|]*\s\/(?:etc|boot|bin|sbin|usr)\b/, why: "truncate of system path" },
-  // Recursive delete of a shell glob at root (`rm -rf /*`, `/home/*`).
-  { re: /\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+\/\S*\*/, why: "recursive delete of a root glob" },
-  // Destructive removal of a repo's .git directory — catastrophic even inside
-  // the workspace. Matches `rm -rf .git` / `path/to/.git` (whole path component
-  // only, so `foo.gitignore` is not caught). Only `rm` is flagged; `git`
-  // subcommands keep their own patterns above.
-  {
-    re: /\brm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+(?:\S*\/)?\.git(?:\/\S*)?(?:\s|$)/,
-    why: "delete of a .git directory",
-  },
 ];
 
+const SYSTEM_SHRED_ROOT = /^\/(?:etc|boot|bin|sbin|usr|System)(?:\/|$)/;
+const SYSTEM_TRUNCATE_ROOT = /^\/(?:etc|boot|bin|sbin|usr)(?:\/|$)/;
+const GIT_GLOBAL_VALUE_OPTS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+]);
+
+/** Split a single command string into argv tokens, respecting shell quotes. */
+function splitDangerArgv(cmd: string): string[] {
+  const argv: string[] = [];
+  let cur = "";
+  let inToken = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < cmd.length) {
+        cur += cmd[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === "\\" && i + 1 < cmd.length) {
+      cur += cmd[++i]!;
+      inToken = true;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        argv.push(cur);
+        cur = "";
+        inToken = false;
+      }
+    } else {
+      cur += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) argv.push(cur);
+  return argv;
+}
+
+/** Inspect one parsed simple command's argv for catastrophic operations. */
+function checkDangerousArgv(rawArgv: string[]): DangerCheck {
+  let start = 0;
+  while (start < rawArgv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(rawArgv[start]!)) {
+    start++;
+  }
+  const argv = rawArgv.slice(start);
+  if (argv.length === 0) return { dangerous: false };
+  const rawProg = argv[0]!;
+  const prog = rawProg.includes("/") ? rawProg.slice(rawProg.lastIndexOf("/") + 1) : rawProg;
+  const args = argv.slice(1);
+
+  if (prog === "rm") {
+    let hasRecursive = false;
+    let hasForce = false;
+    let endOpts = false;
+    const operands: string[] = [];
+    for (const a of args) {
+      if (!endOpts && a === "--") {
+        endOpts = true;
+        continue;
+      }
+      if (!endOpts && a.startsWith("--")) {
+        if (a === "--recursive") hasRecursive = true;
+        else if (a === "--force") hasForce = true;
+        continue;
+      }
+      if (!endOpts && a.startsWith("-") && a.length > 1) {
+        const flags = a.slice(1);
+        if (flags.includes("r") || flags.includes("R")) hasRecursive = true;
+        if (flags.includes("f")) hasForce = true;
+        continue;
+      }
+      operands.push(a);
+    }
+    const hasRF = hasRecursive || hasForce;
+    for (const op of operands) {
+      if (/^\/+$/.test(op)) return { dangerous: true, why: "recursive delete of /" };
+      if (!hasRF) continue;
+      if (
+        op === "~" ||
+        op.startsWith("~/") ||
+        op === "$HOME" ||
+        op.startsWith("$HOME/") ||
+        op === "${HOME}" ||
+        op.startsWith("${HOME}/")
+      ) {
+        return { dangerous: true, why: "recursive delete of $HOME" };
+      }
+      if (op.startsWith("/") && op.includes("*")) {
+        return { dangerous: true, why: "recursive delete of a root glob" };
+      }
+      if (op === "." || op === "./" || op === "*" || op === "./*") {
+        return { dangerous: true, why: "recursive delete of the working directory" };
+      }
+      if (op === ".." || op.startsWith("../")) {
+        return { dangerous: true, why: "recursive delete of the parent directory" };
+      }
+      if (/(?:^|\/)\.git(?:\/.*)?$/.test(op)) {
+        return { dangerous: true, why: "delete of a .git directory" };
+      }
+    }
+    return { dangerous: false };
+  }
+
+  if (prog === "mkfs" || prog.startsWith("mkfs.")) {
+    return { dangerous: true, why: "filesystem format" };
+  }
+
+  if (prog === "dd") {
+    if (args.some((a) => /^of=\/dev\//.test(a))) {
+      return { dangerous: true, why: "raw disk write" };
+    }
+    return { dangerous: false };
+  }
+
+  if (prog === "git") {
+    let idx = 0;
+    while (idx < args.length) {
+      const a = args[idx]!;
+      if (a === "--") {
+        idx++;
+        break;
+      }
+      if (!a.startsWith("-")) break;
+      idx += GIT_GLOBAL_VALUE_OPTS.has(a) ? 2 : 1;
+    }
+    const sub = args[idx];
+    const rest = args.slice(idx + 1);
+    if (sub === "push") {
+      if (rest.some((a) => a === "--force-with-lease" || a.startsWith("--force-with-lease="))) {
+        return { dangerous: true, why: "force push (with lease)" };
+      }
+      if (
+        rest.some(
+          (a) =>
+            a === "--force" ||
+            a === "--force-if-includes" ||
+            (a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("f")),
+        )
+      ) {
+        return { dangerous: true, why: "force push" };
+      }
+    } else if (sub === "reset") {
+      if (rest.includes("--hard")) return { dangerous: true, why: "hard reset" };
+    } else if (sub === "clean") {
+      if (
+        rest.some(
+          (a) =>
+            a === "--force" ||
+            (a.startsWith("-") && !a.startsWith("--") && /[fx]/.test(a.slice(1))),
+        )
+      ) {
+        return { dangerous: true, why: "git clean -fx" };
+      }
+    }
+    return { dangerous: false };
+  }
+
+  if (prog === "shutdown" || prog === "reboot" || prog === "halt" || prog === "poweroff") {
+    return { dangerous: true, why: "power state change" };
+  }
+
+  if (prog === "chmod") {
+    let recursive = false;
+    let endOpts = false;
+    const operands: string[] = [];
+    for (const a of args) {
+      if (!endOpts && a === "--") {
+        endOpts = true;
+        continue;
+      }
+      if (!endOpts && (a === "--recursive" || (a.startsWith("-") && !a.startsWith("--") && a.slice(1).includes("R")))) {
+        recursive = true;
+        continue;
+      }
+      if (!endOpts && a.startsWith("-")) continue;
+      operands.push(a);
+    }
+    const mode = operands[0];
+    const targets = operands.slice(1);
+    if (recursive && (mode === "777" || mode === "0777") && targets.some((t) => /^\/+$/.test(t))) {
+      return { dangerous: true, why: "recursive chmod of /" };
+    }
+    return { dangerous: false };
+  }
+
+  if (prog === "shred") {
+    let endOpts = false;
+    for (const a of args) {
+      if (!endOpts && a === "--") {
+        endOpts = true;
+        continue;
+      }
+      if (!endOpts && a.startsWith("-")) continue;
+      if (SYSTEM_SHRED_ROOT.test(a)) {
+        return { dangerous: true, why: "secure-delete of system path" };
+      }
+    }
+    return { dangerous: false };
+  }
+
+  if (prog === "truncate") {
+    let zeroSize = false;
+    let endOpts = false;
+    const targets: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (!endOpts && a === "--") {
+        endOpts = true;
+        continue;
+      }
+      if (!endOpts && (a === "-s" || a === "--size")) {
+        if (args[i + 1] === "0") zeroSize = true;
+        i++;
+        continue;
+      }
+      if (!endOpts && (a === "-s0" || a === "--size=0")) {
+        zeroSize = true;
+        continue;
+      }
+      if (!endOpts && a.startsWith("-")) continue;
+      targets.push(a);
+    }
+    if (zeroSize && targets.some((t) => SYSTEM_TRUNCATE_ROOT.test(t))) {
+      return { dangerous: true, why: "truncate of system path" };
+    }
+    return { dangerous: false };
+  }
+
+  return { dangerous: false };
+}
+
 /**
- * Static scan of a shell command for catastrophic patterns. A hit does NOT
- * auto-deny — it forces an interactive permission ask even in yolo mode,
- * unless a deny rule kills it first or an explicit allow rule covers it.
+ * Static scan of a shell command for catastrophic patterns. Uses `parseShell`
+ * so wrappers (`sudo`, `env`, `bash -c`, `eval`, substitutions) and split/long
+ * flags (`rm -r -f /`, `rm --recursive --force /`) are inspected per argv. A
+ * hit does NOT auto-deny — it forces an interactive permission ask even in yolo
+ * mode, unless a deny rule kills it first or an explicit allow rule covers it.
  */
 export function checkDangerousCommand(command: string): DangerCheck {
-  for (const { re, why } of DANGEROUS_PATTERNS) {
-    if (re.test(command)) return { dangerous: true, why };
+  const parsed = parseShell(command);
+  for (const cmd of parsed.commands) {
+    const hit = checkDangerousArgv(splitDangerArgv(cmd));
+    if (hit.dangerous) return hit;
+  }
+  const candidates = [command, ...parsed.commands];
+  for (const text of candidates) {
+    for (const { re, why } of RAW_DANGEROUS_PATTERNS) {
+      if (re.test(text)) return { dangerous: true, why };
+    }
   }
   return { dangerous: false };
+}
+
+// ---------------------------------------------------------------------------
+// Network upload detection (carve-out from the sandboxed-bash auto-allow)
+// ---------------------------------------------------------------------------
+
+export interface NetworkUploadCheck {
+  upload: boolean;
+  why?: string;
+}
+
+/** curl long options that send a request body or upload a file: `--data*`
+ * (--data, --data-ascii, --data-binary, --data-raw, --data-urlencode),
+ * `--form*` (--form, --form-string), `--json`, `--upload-file`; `--config`
+ * because a config file can carry any of them. */
+const CURL_UPLOAD_LONG = /^--(?:data(?:-[a-z]+)?|form(?:-string)?|json|upload-file|config)(?:=|$)/;
+/** curl short upload options: -d (data), -F (form), -T (upload-file), -K (config). */
+const CURL_UPLOAD_SHORT = new Set(["d", "F", "T", "K"]);
+/** Other curl short options that take an argument: the rest of the cluster
+ * (or the next argv) is that argument, not more flags. */
+const CURL_SHORT_WITH_ARG = new Set([..."AbcCDeEHmoPQrtuUwxXyYz"]);
+/** wget body options: --post-data / --post-file / --body-data / --body-file. */
+const WGET_UPLOAD_LONG = /^--(?:post|body)-(?:data|file)(?:=|$)/;
+/** wgetrc commands (`-e` / `--execute`) that set a request body. wgetrc names
+ * are case-, underscore- and dash-insensitive. */
+const WGET_RC_UPLOAD = /^\s*(?:post|body)[-_]?(?:data|file)\s*=/i;
+/** Fallback for commands `parseShell` marks opaque (substitutions, redirects). */
+const RAW_UPLOAD_RE =
+  /\b(?:curl|wget)\b[\s\S]*?\s(?:-[A-Za-z]*[dFTK]|--(?:data|form|json|upload-file|config|post-|body-))/;
+
+/** Inspect one simple command's argv for a curl/wget upload. */
+function networkUploadArgv(rawArgv: string[]): NetworkUploadCheck {
+  let start = 0;
+  while (start < rawArgv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(rawArgv[start]!)) {
+    start++;
+  }
+  const argv = rawArgv.slice(start);
+  if (argv.length === 0) return { upload: false };
+  const rawProg = argv[0]!;
+  const prog = (rawProg.includes("/") ? rawProg.slice(rawProg.lastIndexOf("/") + 1) : rawProg)
+    .replace(/\.exe$/i, "");
+  const args = argv.slice(1);
+
+  if (prog === "curl") {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (a === "--") break;
+      if (a.startsWith("--")) {
+        if (CURL_UPLOAD_LONG.test(a)) {
+          return { upload: true, why: `curl ${a.split("=")[0]} sends local data` };
+        }
+        continue;
+      }
+      if (a.length < 2 || !a.startsWith("-")) continue;
+      for (let j = 1; j < a.length; j++) {
+        const c = a[j]!;
+        if (CURL_UPLOAD_SHORT.has(c)) return { upload: true, why: `curl -${c} sends local data` };
+        if (CURL_SHORT_WITH_ARG.has(c)) {
+          if (j === a.length - 1) i++; // the argument is the next argv
+          break;
+        }
+      }
+    }
+    return { upload: false };
+  }
+
+  if (prog === "wget") {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (a === "--") break;
+      if (WGET_UPLOAD_LONG.test(a)) {
+        return { upload: true, why: `wget ${a.split("=")[0]} sends local data` };
+      }
+      const rc =
+        a === "-e" || a === "--execute"
+          ? args[i + 1]
+          : a.startsWith("--execute=")
+            ? a.slice("--execute=".length)
+            : a.startsWith("-e") && a.length > 2
+              ? a.slice(2)
+              : undefined;
+      if (rc !== undefined && WGET_RC_UPLOAD.test(rc)) {
+        return { upload: true, why: "wget -e sets a request body" };
+      }
+    }
+    return { upload: false };
+  }
+
+  return { upload: false };
+}
+
+/**
+ * Whether a shell command uploads local data with curl/wget (request body,
+ * form or file upload). The OS jail confines the filesystem, not egress, so
+ * such a command is never auto-allowed just because it runs sandboxed. Parses
+ * like {@link checkDangerousCommand}, so wrappers (`sudo`, `env`, `bash -c`,
+ * `xargs`) are seen through; an opaque command falls back to a conservative
+ * regex. Unlike a danger hit this neither forces an ask under yolo nor
+ * overrides an explicit allow rule — it only removes the sandbox auto-allow.
+ * URL-embedded data (`curl "https://x/?q=$SECRET"`) is out of reach here; the
+ * network policy (P0-2b) is the control for that.
+ */
+export function checkNetworkUpload(command: string): NetworkUploadCheck {
+  const parsed = parseShell(command);
+  for (const cmd of parsed.commands) {
+    const hit = networkUploadArgv(splitDangerArgv(cmd));
+    if (hit.upload) return hit;
+  }
+  if (parsed.opaque && RAW_UPLOAD_RE.test(command)) {
+    return { upload: true, why: "curl/wget with upload flags (unparsed command)" };
+  }
+  return { upload: false };
 }

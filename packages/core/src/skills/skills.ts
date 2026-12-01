@@ -1,7 +1,7 @@
 // Skill system: discovers SKILL.md folders (frontmatter + markdown body),
 // advertises name + description in the system prompt, and loads the full body
 // on demand via the `skill` tool (progressive disclosure). Source priority:
-// project, user, ecosystem-compat (.claude/.agents/.opencode), extra, built-in.
+// project, user, ecosystem-compat (.Claude/.Agents/.Codex), extra, built-in.
 // `config.skills.enabled:false` disables all; `disabled` omits named skills.
 
 import { readdir, readFile, stat } from "node:fs/promises";

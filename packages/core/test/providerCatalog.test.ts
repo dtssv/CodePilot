@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  BUNDLED_PROVIDER_TEMPLATES,
   applyProviderAndModel,
   clampContextWindow,
   listSelectableModels,
@@ -229,6 +233,24 @@ describe("model capabilities from /models", () => {
 });
 
 describe("templates", () => {
+  it("keeps the bundled seed equal to catalog/provider-templates.json", () => {
+    // The JSON ships to GitHub; the TS constant is what a compiled binary lists
+    // (it has no catalog/ directory). Drift would give offline users other vendors.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const onDisk = JSON.parse(
+      readFileSync(join(here, "..", "catalog", "provider-templates.json"), "utf-8"),
+    ) as { templates: unknown[] };
+    expect(onDisk.templates).toEqual([...BUNDLED_PROVIDER_TEMPLATES]);
+  });
+
+  it("ships no hardcoded model catalog in provider templates", () => {
+    // Model ids come from each vendor's live list endpoint; templates only
+    // carry endpoints/descriptions so they cannot go stale.
+    for (const template of PROVIDER_TEMPLATES) {
+      expect(template.models ?? []).toEqual([]);
+    }
+  });
+
   it("includes common vendors", () => {
     const ids = PROVIDER_TEMPLATES.map((t) => t.id);
     expect(ids).toEqual(
@@ -250,6 +272,15 @@ describe("templates", () => {
     const anthropicCustom = PROVIDER_TEMPLATES.find((t) => t.id === "custom-anthropic")!;
     expect(anthropicCustom.provider).toBe("anthropic");
     expect(anthropicCustom.requiresBaseURL).toBe(true);
+
+    const bedrock = PROVIDER_TEMPLATES.find((t) => t.id === "amazon-bedrock-openai")!;
+    expect(bedrock.provider).toBe("openai");
+    expect(bedrock.requiresBaseURL).toBe(true);
+    expect(bedrock.description).toContain("bedrock-runtime");
+    const vertex = PROVIDER_TEMPLATES.find((t) => t.id === "google-vertex-openai")!;
+    expect(vertex.provider).toBe("openai");
+    expect(vertex.requiresBaseURL).toBe(true);
+    expect(vertex.description).toContain("aiplatform.googleapis.com");
   });
 
   it("allocates unique endpoint ids for multiple keys", () => {

@@ -4,6 +4,7 @@ export type {
   ResolvedSandbox,
   WrappedCommand,
   SandboxBackend,
+  SandboxEnforcement,
   SandboxUnavailable,
   ShellEnvOptions,
   PathCheckResult,
@@ -14,11 +15,15 @@ export { SANDBOX_PROMPT_EXTRA_ROOTS_CAP } from "./types.js";
 export {
   formatSandboxPromptNote,
   resolveSandbox,
+  refreshGitProtectedSubpaths,
   codepilotControlPaths,
   networkDenied,
+  defaultNetworkMode,
   SENSITIVE_READ_PATHS,
+  SENSITIVE_READ_TOOL_PATHS,
   SENSITIVE_WRITE_PATHS,
   sensitivePathHit,
+  isDotenvSecretFile,
   gitMetadataWriteHit,
   writableRootForTarget,
   isWriteOutsideSandbox,
@@ -30,16 +35,22 @@ export {
   assertPathAllowed,
   assertPathAllowedAsync,
   checkDangerousCommand,
+  checkNetworkUpload,
 } from "./policy.js";
+export type { NetworkUploadCheck } from "./policy.js";
 
 export {
   sandboxUnavailableHint,
   buildSandboxUnavailable,
+  landlockLauncherCapabilities,
   landlockLauncherPath,
   detectSandboxBackend,
+  detectSandboxEnforcement,
   resetSandboxBackendCache,
   slirp4netnsPath,
+  proxyNetworkEnforcement,
 } from "./backend.js";
+export type { LandlockLauncherCapabilityReport } from "./backend.js";
 
 export {
   shellQuote,

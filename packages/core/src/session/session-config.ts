@@ -10,6 +10,7 @@ import {
   useProvider,
 } from "../config/config.js";
 import { applyProviderAndModel } from "../config/providerCatalog.js";
+import type { ReasoningEffort } from "../config/reasoningEffort.js";
 
 type SystemPromptCache = {
   staticPrefix: string;
@@ -188,7 +189,7 @@ export async function setModel(
  */
 export function setReasoningEffort(
   host: ConfigHost,
-  effort: "low" | "medium" | "high" | undefined,
+  effort: ReasoningEffort | undefined,
 ): void {
   if (host.disposed) throw new Error("session disposed");
   host.config = {
@@ -200,7 +201,7 @@ export function setReasoningEffort(
 
 export function getReasoningEffort(
   host: ConfigHost,
-): "low" | "medium" | "high" | undefined {
+): ReasoningEffort | undefined {
   return host.config.reasoningEffort;
 }
 

@@ -18,6 +18,7 @@ export type SettingsExtraSection =
   | "skills"
   | "remote"
   | "schedule"
+  | "gateway"
   | "general";
 
 export type ConnectorStatus = {

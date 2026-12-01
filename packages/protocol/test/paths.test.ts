@@ -35,6 +35,29 @@ describe("parseReference", () => {
   it("trims surrounding whitespace", () => {
     expect(parseReference("  src/foo.ts:42  ")).toEqual({ path: "src/foo.ts", line: 42 });
   });
+
+  it("splits a comma-separated line list", () => {
+    expect(parseReference("packages/core/src/config/modelReasoning.ts:4,19")).toEqual({
+      path: "packages/core/src/config/modelReasoning.ts",
+      line: 4,
+      endLine: 19,
+    });
+  });
+
+  it("splits a hyphen line range", () => {
+    expect(parseReference("src/foo.ts:4-19")).toEqual({ path: "src/foo.ts", line: 4, endLine: 19 });
+    expect(parseReference("src/foo.ts:4-19,42")).toEqual({
+      path: "src/foo.ts",
+      line: 4,
+      endLine: 42,
+    });
+  });
+
+  it("keeps a name ending in digits when it has no extension", () => {
+    // `logs/report-2024` must not become `logs/report` + line 2024.
+    expect(parseReference("logs/report-2024")).toEqual({ path: "logs/report-2024" });
+    expect(parseReference("logs/report:2024,2025")).toEqual({ path: "logs/report:2024,2025" });
+  });
 });
 
 describe("looksLikeWorkspacePath", () => {

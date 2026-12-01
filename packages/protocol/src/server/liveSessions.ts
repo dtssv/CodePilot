@@ -341,6 +341,7 @@ export async function requestPermissionFromClient(
     ...(req.sandboxExpand ? { sandboxExpand: req.sandboxExpand } : {}),
     ...(req.sandboxEscalation ? { sandboxEscalation: true as const } : {}),
     ...(req.preview ? { preview: req.preview } : {}),
+    ...(req.networkDomain ? { networkDomain: req.networkDomain } : {}),
   };
   return new Promise<PermissionResolution>((settle) => {
     const p: PendingPrompt = { kind: "permission", params, settle, declined: new Set() };

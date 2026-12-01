@@ -1,10 +1,13 @@
+import type { ProviderName } from "@codepilot/core";
 import type {
   ClientRpcHost,
   ConfigProviderPreset,
   ConfigProviderRedacted,
   ConfigSnapshot,
+  CopilotAuthSnapshot,
   CustomSearchTemplateInfo,
   RemoteModelInfo,
+  SandboxStatusInfo,
 } from "./clientTypes.js";
 
 export async function getConfig(host: ClientRpcHost, cwd?: string): Promise<ConfigSnapshot> {
@@ -68,12 +71,7 @@ export async function setSandbox(
     sessionId?: string;
   },
 ): Promise<{
-  sandbox: {
-    mode: "off" | "workspace-write" | "read-only";
-    unavailable: boolean;
-    backend: string;
-    reason?: { backend: string; platform: string; hint: string };
-  };
+  sandbox: SandboxStatusInfo;
 }> {
   return host.call("config/setSandbox", patch);
 }
@@ -116,7 +114,7 @@ export async function listRemoteModels(
   host: ClientRpcHost,
   opts: {
     providerId?: string;
-    provider?: "anthropic" | "openai" | "copilot" | "gemini" | "azure";
+    provider?: ProviderName;
     baseURL?: string;
     apiKey?: string;
     headers?: Record<string, string>;
@@ -127,4 +125,25 @@ export async function listRemoteModels(
     opts,
   );
   return models;
+}
+/**
+ * Begin the GitHub Copilot device flow. Returns the user code to display; the
+ * daemon keeps polling GitHub in the background, so follow up with
+ * {@link copilotAuthStatus} until it leaves the `pending` state.
+ */
+export async function startCopilotAuth(
+  host: ClientRpcHost,
+  opts?: { providerId?: string; clientId?: string },
+): Promise<CopilotAuthSnapshot> {
+  return host.call("provider/copilotAuth-start", opts ?? {});
+}
+
+/** Poll the in-flight device flow (token is persisted by the daemon on success). */
+export async function copilotAuthStatus(host: ClientRpcHost): Promise<CopilotAuthSnapshot> {
+  return host.call("provider/copilotAuth-status", {});
+}
+
+/** Abort a pending device flow — safe to call when nothing is running. */
+export async function cancelCopilotAuth(host: ClientRpcHost): Promise<CopilotAuthSnapshot> {
+  return host.call("provider/copilotAuth-cancel", {});
 }

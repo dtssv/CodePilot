@@ -18,3 +18,9 @@ export {
 } from "./bashRules.js";
 
 export { persistRule, removePersistedRule, listPersistedRules } from "./persist.js";
+export {
+  evaluatePermissionPolicy,
+  type PolicyDecisionInput,
+  type PolicyDecisionResult,
+  type PolicyDecisionRules,
+} from "./policyDecision.js";

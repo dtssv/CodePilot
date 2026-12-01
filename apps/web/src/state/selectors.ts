@@ -6,154 +6,21 @@ import type { PlanStep } from "@codepilot/core";
 import type { MessageRow, Row, ToolRow } from "./rows.js";
 import { hasVisibleAssistantContent } from "./stripThinking.js";
 
-export type ToolCategory =
-  | "read"
-  | "list"
-  | "search"
-  | "edit"
-  | "write"
-  | "bash"
-  | "web"
-  | "task"
-  | "memory"
-  | "plan"
-  | "ask"
-  | "other";
-
-const CATEGORY_BY_NAME: Record<string, ToolCategory> = {
-  read_file: "read",
-  read: "read",
-  read_artifact: "read",
-  view: "read",
-  list_dir: "list",
-  ls: "list",
-  glob: "search",
-  grep: "search",
-  search: "search",
-  code_search: "search",
-  semantic_search: "search",
-  edit_file: "edit",
-  edit: "edit",
-  multi_edit: "edit",
-  apply_patch: "edit",
-  str_replace: "edit",
-  write_file: "write",
-  write: "write",
-  create_file: "write",
-  bash: "bash",
-  bash_output: "bash",
-  bash_kill: "bash",
-  write_stdin: "bash",
-  read_image: "read",
-  notebook_edit: "edit",
-  skill: "task",
-  shell: "bash",
-  run_command: "bash",
-  web_fetch: "web",
-  fetch: "web",
-  web_search: "web",
-  task: "task",
-  spawn_agent: "task",
-  team: "task",
-  memory_write: "memory",
-  remember: "memory",
-  memory: "memory",
-  plan: "plan",
-  todo_write: "plan",
-  update_plan: "plan",
-  ask_user_question: "ask",
-  goal: "task",
-};
-
-export function toolCategory(name: string): ToolCategory {
-  const direct = CATEGORY_BY_NAME[name];
-  if (direct) return direct;
-  const n = name.toLowerCase();
-  if (n.includes("read")) return "read";
-  if (n.includes("search") || n.includes("grep") || n.includes("find")) return "search";
-  if (n.includes("edit") || n.includes("patch") || n.includes("replace")) return "edit";
-  if (n.includes("write") || n.includes("create")) return "write";
-  if (n.includes("bash") || n.includes("shell") || n.includes("exec")) return "bash";
-  if (n.includes("web") || n.includes("fetch") || n.includes("http")) return "web";
-  if (n.includes("memory")) return "memory";
-  if (n.includes("agent") || n.includes("task")) return "task";
-  return "other";
-}
-
-/** Short English verb for a step header; the UI translates it. */
-export const CATEGORY_VERB: Record<ToolCategory, string> = {
-  read: "Read",
-  list: "Listed",
-  search: "Searched",
-  edit: "Edited",
-  write: "Wrote",
-  bash: "Ran command",
-  web: "Fetched",
-  task: "Delegated",
-  memory: "Saved memory",
-  plan: "Updated plan",
-  ask: "Asked you",
-  other: "Called",
-};
-
-export type PatchTouch = { op: "add" | "update" | "delete"; path: string };
-
-/** File ops declared in an apply_patch body (headers only — no full parse). */
-export function patchTouches(patch: string): PatchTouch[] {
-  const out: PatchTouch[] = [];
-  for (const line of patch.split(/\r?\n/)) {
-    for (const [prefix, op] of [
-      ["*** Add File: ", "add"],
-      ["*** Update File: ", "update"],
-      ["*** Delete File: ", "delete"],
-    ] as const) {
-      if (line.startsWith(prefix)) {
-        const path = line.slice(prefix.length).trim();
-        if (path) out.push({ op, path });
-        break;
-      }
-    }
-  }
-  return out;
-}
-
-/** Paths a tool call touches (single-file fields or apply_patch headers). */
-export function toolFilePaths(input: unknown): string[] {
-  if (input === undefined || input === null || typeof input !== "object") return [];
-  const o = input as Record<string, unknown>;
-  for (const key of ["path", "file_path", "filePath", "notebook_path"]) {
-    const v = o[key];
-    if (typeof v === "string" && v.trim() !== "") return [v.trim()];
-  }
-  if (typeof o.patch === "string") return patchTouches(o.patch).map((t) => t.path);
-  return [];
-}
-
-/**
- * Action verb for a tool step. Prefer what happened (Wrote / Edited / Read…)
- * over the tool's internal name — apply_patch Add-only reads as Wrote.
- */
-export function toolVerb(name: string, input?: unknown): string {
-  const cat = toolCategory(name);
-  if (input && typeof input === "object") {
-    const o = input as Record<string, unknown>;
-    const patch = o.patch;
-    if (typeof patch === "string") {
-      const touches = patchTouches(patch);
-      if (touches.length > 0 && touches.every((t) => t.op === "add")) return CATEGORY_VERB.write;
-      if (touches.length > 0 && touches.every((t) => t.op === "delete")) return "Deleted";
-    }
-    // `task` control actions are not "Delegated" — label by the action.
-    if (name === "task" && typeof o.action === "string") {
-      if (o.action === "wait") return "Waited for subtask";
-      if (o.action === "interrupt") return "Interrupted subtask";
-      if (o.action === "list") return "Listed subtasks";
-    }
-    if (name === "plan" && o.action === "done") return "Plan ready";
-  }
-  if (cat === "other") return name;
-  return CATEGORY_VERB[cat];
-}
+// Tool category/verb labels are shared with the TUI and CLI renderers so the
+// three surfaces cannot drift; see toolMeta in @codepilot/protocol.
+import { patchTouches, toolCategory, toolFilePaths } from "@codepilot/protocol/tool-meta";
+export {
+  CATEGORY_ACTIVE,
+  CATEGORY_VERB,
+  patchTouches,
+  taskFamilyVerb,
+  toolActiveVerb,
+  toolCategory,
+  toolFilePaths,
+  toolVerb,
+  type PatchTouch,
+  type ToolCategory,
+} from "@codepilot/protocol/tool-meta";
 
 /** One-line subject: files (with +/− marks for patch ops), command, pattern… */
 export function toolTarget(input: unknown, toolName?: string): string {
@@ -168,6 +35,20 @@ export function toolTarget(input: unknown, toolName?: string): string {
     o.session_id.trim()
   ) {
     return oneLine(o.session_id, 160);
+  }
+  // goal: start shows the objective, status shows why the loop ended.
+  if (toolName === "goal") {
+    for (const key of ["objective", "reason", "status"]) {
+      const v = o[key];
+      if (typeof v === "string" && v.trim() !== "") return oneLine(v, 160);
+    }
+  }
+  // board: the task title (or id) is what changed, not the tool name.
+  if (toolName === "task_board") {
+    for (const key of ["title", "id"]) {
+      const v = o[key];
+      if (typeof v === "string" && v.trim() !== "") return oneLine(v, 160);
+    }
   }
   // grep's subject is the pattern; `path` is only a search root and hid the
   // failing regex when both were present (trajectory showed only the cwd).
@@ -295,6 +176,8 @@ export interface TouchedFile {
   kind: "written" | "edited";
  /** How many successful mutations touched it. */
   edits: number;
+ /** Lines this run put in the file (whole-file count when a full write is
+  * known, otherwise the accumulated edit blocks). */
   added: number;
   removed: number;
   lastAt: number;
@@ -302,7 +185,12 @@ export interface TouchedFile {
 
 /** Files the agent created or edited, most recent first. */
 export function touchedFiles(rows: Row[]): TouchedFile[] {
-  const byPath = new Map<string, TouchedFile>();
+  // A path can be mutated repeatedly in one run (write → edit → edit …).
+  // Summing each call's raw block counts inflates the stat: a full write
+  // already describes the whole file, and an edit reports its whole
+  // search/replace blocks. Keep one accumulator per path — a full write sets
+  // the line count, later edits move it by their net delta.
+  const byPath = new Map<string, Accumulator>();
   for (const r of rows) {
     if (r.kind !== "tool" || !r.tool.change || r.tool.status === "error") continue;
     const c = r.tool.change;
@@ -312,26 +200,61 @@ export function touchedFiles(rows: Row[]): TouchedFile[] {
     const list = paths.length > 0 ? paths : [c.path];
     const perFileAdded = list.length > 0 ? Math.round(c.added / list.length) : c.added;
     const perFileRemoved = list.length > 0 ? Math.round(c.removed / list.length) : c.removed;
+    // An append carries only the appended body, so it is not a whole-file
+    // snapshot even though the tool reports the write operation.
+    const wholeFile = c.operation === "write" && !isAppendWrite(r.tool.input);
+    const netDelta = perFileAdded - perFileRemoved;
     for (const path of list) {
       const prev = byPath.get(path);
-      if (prev) {
-        prev.edits += 1;
-        prev.added += perFileAdded;
-        prev.removed += perFileRemoved;
-        prev.lastAt = r.at;
+      const acc: Accumulator = prev ?? {
+        path,
+        kind: wholeFile ? "written" : "edited",
+        edits: 0,
+        added: 0,
+        removed: 0,
+        lastAt: 0,
+        wholeFile: false,
+      };
+      acc.edits += 1;
+      acc.lastAt = r.at;
+      if (wholeFile) {
+        acc.kind = "written";
+        acc.wholeFile = true;
+        acc.added = perFileAdded;
+        acc.removed = 0;
+      } else if (acc.wholeFile) {
+        // File size is known: report its current line count, not a second
+        // copy of the edited blocks.
+        acc.added = Math.max(0, acc.added + netDelta);
       } else {
-        byPath.set(path, {
-          path,
-          kind: c.operation === "write" ? "written" : "edited",
-          edits: 1,
-          added: perFileAdded,
-          removed: perFileRemoved,
-          lastAt: r.at,
-        });
+        acc.added += perFileAdded;
+        acc.removed += perFileRemoved;
       }
+      if (!prev) byPath.set(path, acc);
     }
   }
-  return [...byPath.values()].sort((a, b) => b.lastAt - a.lastAt);
+  return [...byPath.values()]
+    .sort((a, b) => b.lastAt - a.lastAt)
+    .map(({ path, kind, edits, added, removed, lastAt }) => ({
+      path,
+      kind,
+      edits,
+      added,
+      removed,
+      lastAt,
+    }));
+}
+
+/** Touched file plus the "whole content is known" flag (internal only). */
+type Accumulator = TouchedFile & { wholeFile: boolean };
+
+/** `write_file` with `append: true` adds lines instead of defining the body. */
+function isAppendWrite(input: unknown): boolean {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    (input as Record<string, unknown>).append === true
+  );
 }
 
 /** Text of the most recent user prompt — what "Retry" resends. */
@@ -368,6 +291,28 @@ export function endsInError(rows: Row[]): boolean {
     return r.kind === "error";
   }
   return false;
+}
+
+/**
+ * TTFT for one assistant message, measured from ITS provider request — not
+ * from the turn's user prompt. In a multi-turn run (reply → tools → reply) the
+ * second reply would otherwise include every tool call in its "first token"
+ * time.
+ *
+ * Precedence:
+ *  1. `requestTiming.ttftMs` from the core `request` event — authoritative, and
+ *     the only source that survives replay (stream deltas are not persisted).
+ *  2. live `firstTokenAt − requestStartedAt` while streaming.
+ *  3. `undefined` — never fall back to the turn total; a missing measurement is
+ *     better than a wrong one.
+ */
+export function assistantTtftMs(msg: MessageRow): number | undefined {
+  const recorded = msg.requestTiming?.ttftMs;
+  if (recorded !== undefined && Number.isFinite(recorded)) return Math.max(0, recorded);
+  if (msg.firstTokenAt !== undefined && msg.requestStartedAt !== undefined) {
+    return Math.max(0, msg.firstTokenAt - msg.requestStartedAt);
+  }
+  return undefined;
 }
 
 export function formatDuration(ms: number): string {

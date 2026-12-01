@@ -2,27 +2,56 @@
 // related heuristics used when a provider turn ends incompletely.
 
 import type { ToolUseBlock } from "../types.js";
+import type { ToolExecResult } from "./agent-tools.js";
+import type { ToolCallSnapshot } from "./toolScheduler.js";
 
 export const MAX_TRUNCATION_RESUMES = 3;
 /** Max consecutive mid-stream interrupts resumed by continuation before we
  * give up on continuing and fall back to regenerating the turn. */
 export const MAX_INTERRUPT_RESUMES = 3;
 export const MAX_EMPTY_STOP_RESUMES = 2;
-export const MAX_PLAN_SOFT_RESUMES = 1;
+/** Soft-continues when the model yields text while plan steps remain open:
+ * unfinished work should not end the turn. Bounded so a model that refuses to
+ * call tools cannot loop forever. */
+export const MAX_PLAN_SOFT_RESUMES = 3;
 /** The model wrote a tool call as text markup instead of a real call. Nudge it
  * back to the structured channel a bounded number of times, then stop so a
  * model that simply cannot emit structured calls can't loop forever. */
 export const MAX_PSEUDO_TOOL_RESUMES = 2;
-/** Proportional send-budget shrink steps applied on successive context-overflow
- * errors: first compact, then shrink to these fractions of the computed hard
- * budget. Bounded so overflow can't loop. */
-export const OVERFLOW_SHRINK_STEPS = [0.6, 0.4, 0.25];
 
-/** Payload-too-large (byte/size) recovery shrink the SEND budget harder and
- * drop inline images / fold every tool result. Distinct from the token-overflow
- * ladder: a size rejection is not fixed by compacting the transcript's tokens,
- * only by shrinking the request body. Bounded so it can't loop. */
-export const PAYLOAD_SHRINK_STEPS = [0.5, 0.3, 0.2];
+/** Cause of a "request too large" recovery — drives {@link shrinkStepsFor}. */
+export type ShrinkCause = "overflow" | "payload";
+
+/**
+ * Declarative resume / shrink caps. One table so the loop does not scatter
+ * magic numbers; {@link shrinkStepsFor} parameterises the size ladders.
+ */
+export const RESUME_LIMITS = {
+  truncation: MAX_TRUNCATION_RESUMES,
+  interrupt: MAX_INTERRUPT_RESUMES,
+  emptyStop: MAX_EMPTY_STOP_RESUMES,
+  planSoft: MAX_PLAN_SOFT_RESUMES,
+  pseudoTool: MAX_PSEUDO_TOOL_RESUMES,
+} as const;
+
+/** Proportional send-budget shrink steps by rejection cause. */
+const SHRINK_STEPS: Record<ShrinkCause, readonly number[]> = {
+  /** Token context-overflow: compact first, then tighten the send budget. */
+  overflow: [0.6, 0.4, 0.25],
+  /** Byte/size rejection: shrink body harder; compaction alone will not help. */
+  payload: [0.5, 0.3, 0.2],
+};
+
+/** Shrink ladder for a given rejection cause. */
+export function shrinkStepsFor(cause: ShrinkCause): readonly number[] {
+  return SHRINK_STEPS[cause];
+}
+
+/** @deprecated Prefer {@link shrinkStepsFor}("overflow"). */
+export const OVERFLOW_SHRINK_STEPS = [...SHRINK_STEPS.overflow];
+
+/** @deprecated Prefer {@link shrinkStepsFor}("payload"). */
+export const PAYLOAD_SHRINK_STEPS = [...SHRINK_STEPS.payload];
 
 export const TRUNCATION_RESUME =
   "[system] Your previous reply was cut off by the output-token limit. Continue exactly where it " +
@@ -40,9 +69,19 @@ export const EMPTY_STOP_RESUME =
   "tools if you still have autonomous work, otherwise write a short status or answer for the user.";
 
 export const PLAN_SOFT_RESUME =
-  "[system] Your plan still has unfinished steps, and your last reply looked incomplete. " +
-  "Resume at the first unfinished step — do not repeat completed work. Keep calling tools until " +
-  "the step's deliverable is done, or ask the user a clear question if you are blocked.";
+  "[system] Your plan still has unfinished steps. A text-only reply does not finish them. " +
+  "Resume ONLY the first unfinished step — call tools until that step's deliverable exists, " +
+  "mark it completed via plan update, then move to the next. Do not re-investigate every open " +
+  "step in this turn, and do not summarize as done and stop. Ask the user a clear question " +
+  "only if you are blocked.";
+
+/** Handoff when a configured turn/convergence budget forces
+ * tool lock — honest remaining work, never pretend the plan is complete. */
+export const BUDGET_HANDOFF_RESUME =
+  "You have reached the configured turn budget for this task. Do NOT call any more tools. " +
+  "Respond with text only: (1) state that the step budget was reached, (2) summarize what " +
+  "was accomplished, (3) list remaining unfinished plan steps / work, (4) recommend what " +
+  "should be done next. Do not mark unfinished plan steps completed.";
 
 export const PSEUDO_TOOL_CALL_RESUME =
   "[system] Your last reply wrote a tool call as text markup (e.g. <tool_call> / <invoke> / " +
@@ -51,10 +90,103 @@ export const PSEUDO_TOOL_CALL_RESUME =
   "issue the tool call through the function/tool interface, never by writing XML/markup in your " +
   "reply. Re-issue the call now.";
 
+// Truncation copy is split by the call's state when the output-token limit hit
+// (see ToolCallState). Only a call that never started is told to re-issue; one
+// that already ran keeps its real result, and one cut mid-run is UNKNOWN.
+
+/** Truncated call that never started (its arguments may be incomplete). */
 export const TRUNCATED_CALL =
-  "This tool call was cut off by the output-token limit before its arguments were complete, so it " +
-  "was NOT executed. Re-issue it with smaller arguments — e.g. write a large file in several parts " +
-  "(write_file for the first part, then edit_file / apply_patch to append the rest).";
+  "This tool call was cut off by the output-token limit before its arguments were complete. It " +
+  "never started, so it was NOT executed and had no effect. Re-issue it with smaller arguments — " +
+  "e.g. write a large file in several parts (write_file for the first part, then edit_file / " +
+  "apply_patch to append the rest).";
+
+/** Appended to the REAL result of a call that finished before the truncation. */
+export const TRUNCATED_AFTER_RUN_NOTE =
+  "\n\n[note: this call had already finished before the output-token limit cut the rest of the " +
+  "response off. The result above is real — do not re-issue it.]";
+
+/** Replaces the result of a call that was still running when the truncation hit. */
+export const TRUNCATED_WHILE_RUNNING =
+  "[interrupted: the output-token limit cut the response off while this tool was still running. " +
+  "It was sent an abort, so it may have completed, stopped partway, or had no effect — its outcome " +
+  "is UNKNOWN. Inspect the current state (files, git status, processes) before running it again.]";
+
+/** Stub for a call that had not started when the provider stream failed. */
+export const STREAM_INTERRUPTED_CALL =
+  "[interrupted: the response stream failed before this tool started, so it had no effect. " +
+  "It is safe to re-issue the call if still needed.]";
+
+/**
+ * Final tool_result for one call of a truncated batch, given its slot snapshot
+ * taken when the truncation was detected (before the batch was discarded).
+ * Pending calls already carry TRUNCATED_CALL from discard() and pass through.
+ */
+export function sealTruncatedResult(
+  result: ToolExecResult,
+  atTruncation: ToolCallSnapshot | undefined,
+): ToolExecResult {
+  if (atTruncation?.state === "settled" && atTruncation.ran) {
+    return { ...result, content: result.content + TRUNCATED_AFTER_RUN_NOTE };
+  }
+  if (atTruncation?.state === "running") {
+    const partial = result.content.trim();
+    return {
+      ...result,
+      content: partial
+        ? `${TRUNCATED_WHILE_RUNNING}\n\n[output captured from the aborted run]\n${partial}`
+        : TRUNCATED_WHILE_RUNNING,
+      isError: true,
+    };
+  }
+  return result;
+}
+
+// User stop / mid-stream steer copy (M2). Same three-way split as truncation:
+// a call that never started is safe to re-issue, a finished one keeps its REAL
+// result untouched, and one still running when the stop landed is UNKNOWN.
+// Every string starts with "[interrupted:" so the UI classifier
+// (apps/web/src/state/toolResultDisplay.ts classifyInterruptedResult) files it
+// under not_started / steer_skipped / outcome_unknown.
+
+/** Stub for a call that had not started when the user stopped the turn. */
+export const USER_INTERRUPTED_CALL =
+  "[interrupted: the user stopped the turn before this tool started, so it had no effect. " +
+  "Re-issue it only if the user still wants it.]";
+
+/** Replaces the result of a call that was still running when the user stopped the turn. */
+export const USER_INTERRUPTED_WHILE_RUNNING =
+  "[interrupted: the user stopped the turn while this tool was still running. It was sent an " +
+  "abort, so it may have completed, stopped partway, or had no effect — its outcome is UNKNOWN. " +
+  "Inspect the current state (files, git status, processes) before running it again.]";
+
+/** Stub for a call that had not started when a mid-stream user steer cut the response. */
+export const STEERED_BEFORE_START_CALL =
+  "[interrupted: a user message was injected before this tool started, so it had no effect. " +
+  "It is safe to re-issue the call if still needed.]";
+
+/**
+ * Final tool_result for one call of a batch the user stopped mid-stream, given
+ * its slot snapshot taken when the stop was observed (before discard()).
+ * Settled calls keep their real result; pending ones already carry
+ * USER_INTERRUPTED_CALL from discard() and pass through.
+ */
+export function sealUserInterruptedResult(
+  result: ToolExecResult,
+  atStop: ToolCallSnapshot | undefined,
+): ToolExecResult {
+  if (atStop?.state === "running") {
+    const partial = result.content.trim();
+    return {
+      ...result,
+      content: partial
+        ? `${USER_INTERRUPTED_WHILE_RUNNING}\n\n[output captured from the aborted run]\n${partial}`
+        : USER_INTERRUPTED_WHILE_RUNNING,
+      isError: true,
+    };
+  }
+  return result;
+}
 
 export const PLAN_ONLY_TURN =
   "\n\nNote: this response contained only a plan update, which cost a full extra request. Next " +
@@ -70,23 +202,8 @@ export function hasUnparsedInput(tc: ToolUseBlock): boolean {
   return !!input && typeof input === "object" && "__raw" in input && Object.keys(input).length === 1;
 }
 
-/**
- * Detect when the model wrote a tool call as markup into its reply text instead
- * of a real structured call. We (bounded) nudge it back to the tool channel; we
- * do NOT parse and run the markup. Targets invocation markup specifically.
- */
-export function looksLikePseudoToolCall(text: string): boolean {
-  const t = text.trim();
-  if (!t) return false;
-  return (
-    /<\s*tool_call\b/i.test(t) ||
-    /<\s*function_calls\b/i.test(t) ||
-    /<\s*invoke\b[^>]*\bname\s*=/i.test(t) ||
-    /<\s*arg_key\s*>/i.test(t) ||
-    /<\s*parameter\b[^>]*\bname\s*=/i.test(t) ||
-    /<\s*antml:/i.test(t)
-  );
-}
+/** Re-export — implementation lives with the other degeneration modes. */
+export { looksLikePseudoToolCall } from "../compaction/textDegeneration.js";
 
 /** Whether a provider error means "the prompt is too long for the context
  * window" — recoverable by compacting and retrying, unlike a transient

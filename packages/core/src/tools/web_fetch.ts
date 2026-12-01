@@ -18,6 +18,7 @@ import { projectStatePath } from "../workspace/projectState.js";
 import { ARTIFACT_THRESHOLD } from "./_shared.js";
 import { sanitizeUntrustedMcpText } from "../mcp/mcpResultSanitize.js";
 import { isBlockedDestinationIp, isLiteralIpHost } from "./privateIp.js";
+import { resolveNetworkApproval, urlHost } from "../permissions/networkDomains.js";
 
 const schema = z.object({
   url: z.string().url().describe("http(s) URL to fetch."),
@@ -180,9 +181,20 @@ export const webFetchTool: ToolDef<typeof schema> = {
     "Cached ~15m unless `no_cache`; blocked domains refused.",
   inputSchema: schema,
   permission: "network",
+  spillThreshold: 20_000,
+  // Approval is per host (permissions/networkDomains.ts): a GET of a
+  // pre-approved docs / registry host runs, any other host asks once.
+  networkTarget(input) {
+    const host = urlHost(input.url);
+    if (!host) return undefined;
+    return { hosts: [host], kind: "fetch", method: "GET", pathname: new URL(input.url).pathname };
+  },
   async execute(input, ctx) {
     const format: FetchFormat = input.format ?? "markdown";
     const cfg = ctx.config?.webFetch;
+    // Under domain approval a redirect must not carry the fetch to a host the
+    // user never approved; only the legacy "full" mode follows cross-host hops.
+    const sameHostRedirects = resolveNetworkApproval(ctx.config) === "ask";
     // 1. Per-domain gate.
     const blocked = domainGate(input.url, cfg);
     if (blocked) {
@@ -207,10 +219,13 @@ export const webFetchTool: ToolDef<typeof schema> = {
       else ctx.signal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      let fetched = await fetchWithRedirectGate(input.url, cfg, controller.signal, format, DEFAULT_UA);
+      let fetched = await fetchWithRedirectGate(input.url, cfg, controller.signal, format, DEFAULT_UA, {
+        sameHostRedirects,
+      });
       if ("error" in fetched) {
         return { content: `web_fetch refused: ${fetched.error}`, isError: true };
       }
+      if ("redirect" in fetched) return crossHostRedirectNotice(fetched.redirect);
       // Cloudflare cf-mitigated challenge → retry with a browser UA.
       if (
         fetched.res.status === 403 &&
@@ -221,10 +236,13 @@ export const webFetchTool: ToolDef<typeof schema> = {
         } catch {
           /* ignore */
         }
-        fetched = await fetchWithRedirectGate(input.url, cfg, controller.signal, format, BROWSER_UA);
+        fetched = await fetchWithRedirectGate(input.url, cfg, controller.signal, format, BROWSER_UA, {
+          sameHostRedirects,
+        });
         if ("error" in fetched) {
           return { content: `web_fetch refused: ${fetched.error}`, isError: true };
         }
+        if ("redirect" in fetched) return crossHostRedirectNotice(fetched.redirect);
       }
       const { res, finalUrl } = fetched;
       const reader = res.body?.getReader();
@@ -336,14 +354,50 @@ async function privateNetGate(url: string, cfg?: WebFetchConfig): Promise<string
   return null;
 }
 
-/** Follow redirects manually, gating each Location against domain + private-IP policy. */
+/** Same protocol, port and host (adding / dropping a leading "www." is fine),
+ * no credentials — the only redirects followed under domain approval: a
+ * cross-host hop would silently send the approved site's URL (and query) to a
+ * server the user never approved. */
+function isSameHostRedirect(from: string, next: URL): boolean {
+  try {
+    const a = new URL(from);
+    if (next.protocol !== a.protocol || next.port !== a.port) return false;
+    if (next.username || next.password) return false;
+    const strip = (h: string): string => h.toLowerCase().replace(/^www\./, "");
+    return strip(a.hostname) === strip(next.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Tool result for a redirect that was not followed because it changes host. */
+function crossHostRedirectNotice(r: { from: string; to: string; status: number }): {
+  content: string;
+  isError: boolean;
+} {
+  return {
+    content:
+      `[HTTP ${r.status}] ${r.from} redirects to a different host: ${r.to}\n` +
+      `Not followed — each host is approved separately. To read it, call web_fetch again with url "${r.to}".`,
+    isError: false,
+  };
+}
+
+/** Follow redirects manually, gating each Location against domain + private-IP
+ * policy. With `sameHostRedirects`, a hop to another host is returned as
+ * `redirect` instead of being followed. */
 async function fetchWithRedirectGate(
   startUrl: string,
   cfg: WebFetchConfig | undefined,
   signal: AbortSignal,
   format: FetchFormat = "markdown",
   userAgent: string = DEFAULT_UA,
-): Promise<{ res: Response; finalUrl: string } | { error: string }> {
+  opts?: { sameHostRedirects?: boolean },
+): Promise<
+  | { res: Response; finalUrl: string }
+  | { error: string }
+  | { redirect: { from: string; to: string; status: number } }
+> {
   let url = startUrl;
   const headers = {
     "user-agent": userAgent,
@@ -372,6 +426,18 @@ async function fetchWithRedirectGate(
     if (next.protocol !== "http:" && next.protocol !== "https:") {
       return { error: `refusing redirect to ${next.protocol}//${next.host}` };
     }
+    if (opts?.sameHostRedirects && !isSameHostRedirect(url, next)) {
+      // A configured block still reports as a refusal; otherwise hand the
+      // Location back so the next hop gets its own permission check.
+      const blocked = domainGate(next.toString(), cfg);
+      if (blocked) return { error: blocked };
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* ignore */
+      }
+      return { redirect: { from: url, to: next.toString(), status: res.status } };
+    }
     // Drain/cancel body of redirect responses so sockets aren't held.
     try {
       await res.body?.cancel();
@@ -398,7 +464,7 @@ async function renderResult(
   maxChars?: number
 ): Promise<{ content: string; isError: boolean; artifactRef?: string }> {
   text = sanitizeUntrustedMcpText(text);
-  const cap = maxChars ?? 20_000;
+  const cap = maxChars ?? webFetchTool.spillThreshold ?? 20_000;
   let content: string;
   let artifactRef: string | undefined;
   // Spill when the body exceeds the inline budget OR the shared artifact

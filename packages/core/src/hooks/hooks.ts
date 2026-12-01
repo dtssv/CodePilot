@@ -7,6 +7,7 @@ import type { HooksConfig, HookEntryConfig } from "../types.js";
 import { HookTrustStore, hashCommand, trustSubject } from "./hooks-trust.js";
 import {
   dispatchHook,
+  extractJson,
   interpretDecision,
   matchDiscriminator,
   type HookResolvers,
@@ -36,23 +37,41 @@ export type {
 export type HookEvent =
   | "PreToolUse"
   | "PostToolUse"
+  | "PostToolUseFailure"
+  | "PermissionRequest"
+  | "PermissionDenied"
+  | "PostPermissionDecision"
   | "UserPromptSubmit"
   | "PreCompact"
   | "PostCompact"
   | "SessionStart"
+  | "Setup"
+  | "SubagentStart"
   | "SubagentStop"
+  | "FileChanged"
+  | "CwdChanged"
+  | "WorktreeCreate"
   | "Notification"
   | "Stop";
 
 /** All events the engine knows about, in a stable order for iteration. */
 export const ALL_HOOK_EVENTS: HookEvent[] = [
   "SessionStart",
+  "Setup",
   "UserPromptSubmit",
   "PreToolUse",
   "PostToolUse",
+  "PostToolUseFailure",
+  "PermissionRequest",
+  "PermissionDenied",
+  "PostPermissionDecision",
   "PreCompact",
   "PostCompact",
+  "SubagentStart",
   "SubagentStop",
+  "FileChanged",
+  "CwdChanged",
+  "WorktreeCreate",
   "Notification",
   "Stop",
 ];
@@ -110,10 +129,16 @@ export interface SimpleHookResult {
 const DEFAULT_MATCH_FIELD: Partial<Record<HookEvent, string>> = {
   PreToolUse: "tool",
   PostToolUse: "tool",
+  PostToolUseFailure: "tool",
+  PermissionRequest: "tool",
+  PermissionDenied: "tool",
+  PostPermissionDecision: "tool",
   SessionStart: "source",
   PreCompact: "trigger",
   PostCompact: "trigger",
+  SubagentStart: "agent_type",
   SubagentStop: "agent_type",
+  FileChanged: "path",
 };
 
 export class HookEngine {
@@ -136,12 +161,21 @@ export class HookEngine {
   ) {
     this.hooks = {
       SessionStart: config?.SessionStart ?? [],
+      Setup: config?.Setup ?? [],
       UserPromptSubmit: config?.UserPromptSubmit ?? [],
       PreToolUse: config?.PreToolUse ?? [],
       PostToolUse: config?.PostToolUse ?? [],
+      PostToolUseFailure: config?.PostToolUseFailure ?? [],
+      PermissionRequest: config?.PermissionRequest ?? [],
+      PermissionDenied: config?.PermissionDenied ?? [],
+      PostPermissionDecision: config?.PostPermissionDecision ?? [],
       PreCompact: config?.PreCompact ?? [],
       PostCompact: config?.PostCompact ?? [],
+      SubagentStart: config?.SubagentStart ?? [],
       SubagentStop: config?.SubagentStop ?? [],
+      FileChanged: config?.FileChanged ?? [],
+      CwdChanged: config?.CwdChanged ?? [],
+      WorktreeCreate: config?.WorktreeCreate ?? [],
       Notification: config?.Notification ?? [],
       Stop: config?.Stop ?? [],
     };
@@ -232,6 +266,27 @@ export class HookEngine {
           warnings,
         };
       }
+      // fail-closed: a hook that crashed, timed out, was not trusted, or
+      // emitted non-empty invalid JSON must block instead of silently
+      // allowing the tool. Empty stdout is a normal "no opinion" allow.
+      const invalidJson = r.stdout.trim().length > 0 && extractJson(r.stdout) === null;
+      const failed =
+        r.timedOut ||
+        (r.code !== null && r.code !== 0) ||
+        r.untrusted === true ||
+        invalidJson;
+      if (h.failClosed === true && failed) {
+        const detail = r.timedOut
+          ? "timed out"
+          : r.untrusted === true
+            ? "not trusted"
+            : r.code !== null && r.code !== 0
+              ? `exited ${r.code}`
+              : "returned invalid JSON";
+        const reason = `PreToolUse hook "${h.command ?? h.http ?? "hook"}" ${detail} (failClosed)`;
+        warnings.push(reason);
+        return { action: "block", reason, warnings };
+      }
       if (decision.updatedInput !== undefined && updated === undefined) {
         updated = decision.updatedInput;
         current = updated;
@@ -289,6 +344,157 @@ export class HookEngine {
         warnings.push(`PostToolUse hook "${h.command}" timed out`);
     }
     return { feedback: feedback.join("\n") || undefined, updatedResult, warnings };
+  }
+
+  /**
+   * Fires after a tool finishes with an error (failed result or thrown).
+   * Matcher: tool name. Observational; hooks may append feedback or replace
+   * the error text shown to the model (first `updatedResult` wins).
+   */
+  async runPostToolUseFailure(
+    toolName: string,
+    input: unknown,
+    result: string,
+  ): Promise<PostHookResult> {
+    const warnings: string[] = [];
+    const feedback: string[] = [];
+    let current = result;
+    let updatedResult: string | undefined;
+    for (const h of this.matching("PostToolUseFailure", toolName, {
+      tool: toolName,
+    })) {
+      const r = await this.runHook(h, {
+        event: "PostToolUseFailure",
+        tool: toolName,
+        input,
+        result: current.slice(0, 50_000),
+        isError: true,
+        cwd: this.cwd,
+      });
+      const decision = interpretDecision(r);
+      if (decision.updatedResult !== undefined && updatedResult === undefined) {
+        updatedResult = decision.updatedResult.slice(0, 50_000);
+        current = updatedResult;
+      }
+      if (decision.feedback) feedback.push(decision.feedback);
+      else if (r.stdout.trim() && decision.updatedResult === undefined) {
+        feedback.push(r.stdout.trim());
+      }
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `PostToolUseFailure hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) {
+        warnings.push(`PostToolUseFailure hook "${h.command}" timed out`);
+      }
+    }
+    return { feedback: feedback.join("\n") || undefined, updatedResult, warnings };
+  }
+
+  /**
+   * Fires when the agent is about to block on an interactive permission prompt.
+   * Matcher: tool name. Observational only.
+   */
+  async runPermissionRequest(payload: {
+    tool: string;
+    input?: unknown;
+    requestId: string;
+    reason?: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("PermissionRequest", payload.tool, {
+      tool: payload.tool,
+    })) {
+      const r = await this.runHook(h, {
+        event: "PermissionRequest",
+        tool: payload.tool,
+        input: payload.input,
+        request_id: payload.requestId,
+        reason: payload.reason,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `PermissionRequest hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) {
+        warnings.push(`PermissionRequest hook "${h.command}" timed out`);
+      }
+    }
+    return { warnings };
+  }
+
+  /**
+   * Fires when a permission check resolves to deny (rule, user, or headless).
+   * Matcher: tool name. Observational only — complements PostPermissionDecision.
+   */
+  async runPermissionDenied(payload: {
+    tool: string;
+    input?: unknown;
+    reason?: string;
+    scope: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("PermissionDenied", payload.tool, {
+      tool: payload.tool,
+    })) {
+      const r = await this.runHook(h, {
+        event: "PermissionDenied",
+        tool: payload.tool,
+        input: payload.input,
+        reason: payload.reason,
+        scope: payload.scope,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `PermissionDenied hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) {
+        warnings.push(`PermissionDenied hook "${h.command}" timed out`);
+      }
+    }
+    return { warnings };
+  }
+
+ /**
+   * Fire after a permission decision is finalized (allow/deny/always*).
+   * Observational only — cannot block. Payload carries decision / reason /
+   * scope so auditors do not depend on telemetry.
+   */
+  async runPostPermissionDecision(payload: {
+    tool: string;
+    decision: string;
+    reason?: string;
+    scope: string;
+    input?: unknown;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("PostPermissionDecision", payload.tool, {
+      tool: payload.tool,
+    })) {
+      const r = await this.runHook(h, {
+        event: "PostPermissionDecision",
+        tool: payload.tool,
+        decision: payload.decision,
+        reason: payload.reason,
+        scope: payload.scope,
+        input: payload.input,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `PostPermissionDecision hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) {
+        warnings.push(`PostPermissionDecision hook "${h.command}" timed out`);
+      }
+    }
+    return { warnings };
   }
 
  /**
@@ -460,6 +666,147 @@ export class HookEngine {
       if (r.timedOut) warnings.push(`SubagentStop hook timed out`);
     }
     return { action: "allow", warnings };
+  }
+
+  /**
+   * Fires once per session after built-ins are wired (MCP, skills, prompts)
+   * and before SessionStart. Matcher: "*" (no discriminator field).
+   */
+  async runSetup(payload: {
+    resumed: boolean;
+    sessionId?: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("Setup", "*", payload)) {
+      const r = await this.runHook(h, {
+        event: "Setup",
+        resumed: payload.resumed,
+        session_id: payload.sessionId,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `Setup hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) warnings.push(`Setup hook "${h.command}" timed out`);
+    }
+    return { warnings };
+  }
+
+  /**
+   * Fires when a sub-agent run begins (tools narrowed, cwd resolved).
+   * Matcher: agent_type (explore|plan|worker|custom name).
+   */
+  async runSubagentStart(
+    agentType: string,
+    payload: Record<string, unknown>,
+  ): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("SubagentStart", agentType, {
+      agent_type: agentType,
+      ...payload,
+    })) {
+      const r = await this.runHook(h, {
+        event: "SubagentStart",
+        agent_type: agentType,
+        cwd: this.cwd,
+        ...payload,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `SubagentStart hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) warnings.push(`SubagentStart hook timed out`);
+    }
+    return { warnings };
+  }
+
+  /**
+   * Fires when a file was written or edited by a tool. Matcher: file path
+   * (regex or exact). Intended for callers after successful writes.
+   */
+  async runFileChanged(payload: {
+    path: string;
+    change: "create" | "modify" | "delete";
+    tool?: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("FileChanged", payload.path, {
+      path: payload.path,
+    })) {
+      const r = await this.runHook(h, {
+        event: "FileChanged",
+        path: payload.path,
+        change: payload.change,
+        tool: payload.tool,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `FileChanged hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) warnings.push(`FileChanged hook timed out`);
+    }
+    return { warnings };
+  }
+
+  /**
+   * Fires when the session working directory changes. Matcher: "*" unless
+   * matchField is set on the hook entry.
+   */
+  async runCwdChanged(payload: {
+    previous: string;
+    next: string;
+    reason?: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("CwdChanged", "*", payload)) {
+      const r = await this.runHook(h, {
+        event: "CwdChanged",
+        previous: payload.previous,
+        next: payload.next,
+        reason: payload.reason,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `CwdChanged hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) warnings.push(`CwdChanged hook timed out`);
+    }
+    return { warnings };
+  }
+
+  /**
+   * Fires when a linked git worktree is created for isolation. Matcher: "*"
+   * or regex on branch name when matchField is `branch`.
+   */
+  async runWorktreeCreate(payload: {
+    path: string;
+    branch: string;
+    baseRef: string;
+    repoRoot: string;
+    label?: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.matching("WorktreeCreate", payload.branch, payload)) {
+      const r = await this.runHook(h, {
+        event: "WorktreeCreate",
+        ...payload,
+        cwd: this.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(
+          `WorktreeCreate hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+        );
+      }
+      if (r.timedOut) warnings.push(`WorktreeCreate hook timed out`);
+    }
+    return { warnings };
   }
 
  /** Fire-and-forget notification hooks (legacy). Prefer {@link runStop} for Stop. */

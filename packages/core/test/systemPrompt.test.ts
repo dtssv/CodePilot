@@ -3,6 +3,9 @@ import {
   buildSystemPrompt,
   refreshVolatileSystemPrompt,
   assembleSections,
+  assembleSectionsDetailed,
+  assertStaticPrefixBudget,
+  STATIC_PREFIX_TARGET_TOKENS,
   type StaticSection,
 } from "../src/systemPrompt/index.js";
 import type { EnvironmentProvider, EnvironmentSnapshot } from "../src/config/env.js";
@@ -168,6 +171,7 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.staticPrefix).toMatch(/Evidence and Honesty/);
     expect(out.staticPrefix).toMatch(/Evidence before synthesis/);
     expect(out.staticPrefix).toMatch(/Never infer this repo lacks X/);
+    expect(out.staticPrefix).toMatch(/Code beats comments/);
     expect(out.staticPrefix).not.toMatch(/Comparisons are two-sided/);
     expect(out.staticPrefix).toMatch(/Obey named paths\/commands exactly/);
     expect(out.staticPrefix).toMatch(/prefer "unverified" over guessing/);
@@ -824,6 +828,8 @@ describe("buildSystemPrompt C4 contracts", () => {
     const planEnd = out.staticPrefix.indexOf("\n## ", planStart + 1);
     const planBlock = out.staticPrefix.slice(planStart, planEnd);
     expect(planBlock).not.toMatch(/non-trivial task/);
+    expect(planBlock).toMatch(/Serialise multi-issue/);
+    expect(planBlock).toMatch(/Exactly one `in_progress`/);
   });
 
   // Re-read-when-gone / unread-after-compaction lives once in Tool-Use Policy.
@@ -899,6 +905,37 @@ describe("buildSystemPrompt result composition", () => {
  // dynamicSuffix should come after staticPrefix.
     expect(out.full.indexOf(out.dynamicSuffix)).toBeGreaterThan(
       out.full.indexOf(out.staticPrefix)
+    );
+  });
+
+  it("returns per-section token attribution for the static prefix", async () => {
+    const out = await buildSystemPrompt(baseCtx);
+    expect(out.sections?.length).toBeGreaterThan(0);
+    const total = out.sections!.reduce((n, s) => n + s.tokens, 0);
+    expect(total).toBeGreaterThan(0);
+    expect(out.sections!.every((s) => s.name && s.text.length > 0 && s.tokens > 0)).toBe(true);
+    // Soft budget holds for the current parent profile.
+    expect(() => assertStaticPrefixBudget(total)).not.toThrow();
+    expect(total).toBeLessThanOrEqual(STATIC_PREFIX_TARGET_TOKENS);
+  });
+});
+
+describe("STATIC_PREFIX_TARGET_TOKENS budget", () => {
+  it("assertStaticPrefixBudget throws when over the soft target", () => {
+    expect(() => assertStaticPrefixBudget(STATIC_PREFIX_TARGET_TOKENS)).not.toThrow();
+    expect(() => assertStaticPrefixBudget(STATIC_PREFIX_TARGET_TOKENS + 1)).toThrow(/over budget/);
+  });
+
+  it("assembleSectionsDetailed attributes tokens per section", () => {
+    const detailed = assembleSectionsDetailed([
+      { name: "a", order: 0, text: "hello world ".repeat(20) },
+      { name: "b", order: 1, text: "x" },
+    ]);
+    expect(detailed.sections).toHaveLength(2);
+    expect(detailed.sections[0]!.name).toBe("a");
+    expect(detailed.sections[0]!.tokens).toBeGreaterThan(detailed.sections[1]!.tokens);
+    expect(detailed.totalTokens).toBe(
+      detailed.sections[0]!.tokens + detailed.sections[1]!.tokens,
     );
   });
 });

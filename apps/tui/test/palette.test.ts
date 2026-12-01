@@ -44,6 +44,22 @@ describe("command palette fuzzy matching", () => {
     expect(out.map((c) => c.name)).toContain("mode");
   });
 
+  it("hides description-only hits when some command matched by name", () => {
+    // /connect is described as "add a model provider", so a description hit
+    // used to rank right under /model and Enter ran the wrong command.
+    const out = filterCommands(cmds, "model", 12);
+    expect(out[0]!.name).toBe("model");
+    expect(out.map((c) => c.name)).not.toContain("connect");
+  });
+
+  it("still falls back to description hits when no name matches", () => {
+    // "permission" appears only in descriptions (/mode, /preset); the palette
+    // must stay useful instead of going empty.
+    const out = filterCommands(cmds, "permission");
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.map((c) => c.name)).toContain("mode");
+  });
+
   it("lists everything for an empty query", () => {
     expect(filterCommands(cmds, "", 100)).toHaveLength(cmds.length);
   });

@@ -161,6 +161,96 @@ describe("driveGoalRounds — busy session does not spin / pile up round prompts
   });
 });
 
+describe("driveGoalRounds — resumes round numbering from the checkpoint", () => {
+  let workDir: string;
+  beforeEach(() => {
+    workDir = mkdtempSync(join(tempHome, "goal-resume-"));
+  });
+  afterEach(() => {
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it("continues after the last recorded round instead of replaying 1..N", async () => {
+    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { appendCheckpointRound, lastCheckpointRound } = await import(
+      "../src/session/checkpoints.js"
+    );
+    const sessionId = "resume-goal-session";
+    await writeCheckpoint(workDir, sessionId, []);
+    await appendCheckpointRound(workDir, sessionId, 1, "running");
+    await appendCheckpointRound(workDir, sessionId, 2, "running");
+    await appendCheckpointRound(workDir, sessionId, 3, "round_limit");
+    const before = await readCheckpoint(workDir, sessionId);
+    expect(lastCheckpointRound(before!)).toBe(3);
+
+    const roundNumbers: number[] = [];
+    const fakeSession = {
+      id: sessionId,
+      cwd: workDir,
+      getConfig: () => ({}) as never,
+      prompt: async () => "started" as const,
+      waitUntilIdle: async () => undefined,
+      getEvents: () => [
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "text", text: "<goal_status>completed</goal_status>" }],
+        },
+      ],
+    } as unknown as import("../src/session/session.js").Session;
+
+    const result = await driveGoalRounds(fakeSession, {
+      objective: "carry on",
+      maxRounds: 10,
+      onRound: (n) => roundNumbers.push(n),
+    });
+    expect(result.status).toBe("completed");
+    // Only round 4 ran — the prior 3 are not replayed.
+    expect(roundNumbers).toEqual([4]);
+    const after = await readCheckpoint(workDir, sessionId);
+    expect(after).toContain("### Round 4 — completed");
+    expect(after).toContain("### Round 3 — round_limit");
+  });
+
+  it("counts legacy round headers glued onto the previous timestamp", async () => {
+    const { lastCheckpointRound } = await import("../src/session/checkpoints.js");
+    const text =
+      "## Active intent\n\nx\n" +
+      "### Round 1 — running @ 2026-11-29T00:00:00.000Z" +
+      "### Round 2 — round_limit @ 2026-11-29T00:01:00.000Z";
+    expect(lastCheckpointRound(text)).toBe(2);
+  });
+
+  it("stays inside the total budget: no new round when prior rounds hit the cap", async () => {
+    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { appendCheckpointRound } = await import("../src/session/checkpoints.js");
+    const sessionId = "exhausted-goal-session";
+    await writeCheckpoint(workDir, sessionId, []);
+    await appendCheckpointRound(workDir, sessionId, 1, "running");
+    await appendCheckpointRound(workDir, sessionId, 2, "round_limit");
+
+    let prompts = 0;
+    const fakeSession = {
+      id: sessionId,
+      cwd: workDir,
+      getConfig: () => ({}) as never,
+      prompt: async () => {
+        prompts++;
+        return "started" as const;
+      },
+      waitUntilIdle: async () => undefined,
+      getEvents: () => [],
+    } as unknown as import("../src/session/session.js").Session;
+
+    const result = await driveGoalRounds(fakeSession, {
+      objective: "carry on",
+      maxRounds: 2,
+    });
+    expect(result.status).toBe("round_limit");
+    expect(prompts).toBe(0);
+  });
+});
+
 describe("driveGoalRounds — harness-level stall detection", () => {
   let workDir: string;
   beforeEach(() => {

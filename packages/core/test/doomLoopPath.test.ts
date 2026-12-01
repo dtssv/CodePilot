@@ -316,4 +316,18 @@ describe("shared DedupCache across prompts", () => {
  // Cache survives reset (persistent across prompts); counters are cleared.
     expect(d.cachedResult("read_file", { path: "k.ts" })?.content).toContain("v");
   });
+
+  it("evicts oldest exact entries when the entry cap is exceeded", () => {
+    const cache = new DedupCache();
+    for (let i = 0; i < 80; i++) {
+      cache.recordResult(
+        "read_file",
+        { path: `f${i}.ts` },
+        { content: `hit-${i}` },
+      );
+    }
+    // Cap is 64 across both maps — earliest reads should be gone.
+    expect(cache.cachedResult("read_file", { path: "f0.ts" })).toBeUndefined();
+    expect(cache.cachedResult("read_file", { path: "f79.ts" })?.content).toBe("hit-79");
+  });
 });

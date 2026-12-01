@@ -1,8 +1,9 @@
 // code_mode: run model-generated plain JavaScript (no transpile, so TS-only
 // syntax fails) against a curated tool API (readFile/writeFile/editFile/bash/
-// grep/glob/ls). Each delegated call still enforces the OS sandbox + path
-// guard, but bypasses the permission engine and hooks — that is why the tool
-// is execute-tier and only available in `agent` mode.
+// grep/glob/ls/readArtifact). Nested helper calls use the same permission +
+// hooks path as the agent loop (via ToolContext.callDeferredTool →
+// executeLeafTool). OS sandbox and path guards still apply. Execute-tier /
+// agent-mode only.
 
 import { z } from "zod";
 import vm from "node:vm";
@@ -17,9 +18,10 @@ import { bashTool } from "./bash.js";
 import { grepTool } from "./grep.js";
 import { globTool } from "./glob.js";
 import { lsTool } from "./ls.js";
+import { readArtifactTool } from "./read_artifact.js";
 import { isDeferredWireTool } from "./wirePolicy.js";
 import { filterToolsByMode } from "./modes.js";
-import { resolveSandbox, wrapCommand, modelShellEnv } from "../sandbox/sandbox.js";
+import { resolveSandbox, refreshGitProtectedSubpaths, wrapCommand, modelShellEnv } from "../sandbox/sandbox.js";
 
 /** Cap on `tools.search` output so huge MCP catalogs can't flood the turn. */
 const TOOLS_SEARCH_CHAR_BUDGET = 4000;
@@ -66,8 +68,9 @@ function formatValue(v: unknown): string {
   }
 }
 
-/** Curated helpers + optional deferred `tools` namespace. Helpers skip
- * permission prompts; `tools.call` uses the permissioned leaf path. */
+/** Curated helpers + optional deferred `tools` namespace. Helpers and
+ * `tools.call` share the permissioned leaf path when the agent loop wires
+ * `callDeferredTool`. */
 type CodeModeApi = {
   readFile(path: string): Promise<string>;
   writeFile(path: string, content: string): Promise<string>;
@@ -76,12 +79,47 @@ type CodeModeApi = {
   grep(pattern: string, path?: string): Promise<string>;
   glob(pattern: string): Promise<string>;
   ls(path?: string): Promise<string>;
+  readArtifact(ref: string, startLine?: number, maxLines?: number): Promise<string>;
   tools?: {
-    search(query?: string): Promise<string>;
-    describe(name: string): Promise<string>;
-    call(name: string, args?: Record<string, unknown>): Promise<string>;
+    search(query?: string | { query?: string }): Promise<string>;
+    describe(name: string | { name: string }): Promise<string>;
+    call(name: string | { name: string }, args?: Record<string, unknown>): Promise<string>;
   };
 };
+
+/** Map a helper name to the registered leaf tool + input shape. */
+type HelperSpec = {
+  tool: string;
+  input: Record<string, unknown>;
+  leaf: ToolDef;
+};
+
+function helperResultOrThrow(r: ToolResult): string {
+  if (r.isError) throw new Error(r.content);
+  return r.content;
+}
+
+/**
+ * Run a curated helper through the nested leaf path when available.
+ * The agent loop always wires `callDeferredTool` (permission + hooks) — that is
+ * what makes `container: true` on the tool sound. Without it (minimal /
+ * unit-test contexts), execute the leaf directly after a mode check; the leaf's
+ * own sandbox/path guards still apply.
+ */
+async function runHelper(ctx: ToolContext, spec: HelperSpec): Promise<string> {
+  if (ctx.callDeferredTool) {
+    return helperResultOrThrow(
+      await ctx.callDeferredTool(spec.tool, spec.input),
+    );
+  }
+  const mode = ctx.agentMode ?? "agent";
+  if (filterToolsByMode([spec.leaf], mode).length === 0) {
+    throw new Error(`tool ${spec.tool} is not allowed in ${mode} mode`);
+  }
+  return helperResultOrThrow(
+    await spec.leaf.execute(spec.input as never, ctx),
+  );
+}
 
 function rankDeferred(
   tools: Array<{ name: string; description: string }>,
@@ -107,6 +145,22 @@ function rankDeferred(
     .map((x) => x.t);
 }
 
+/**
+ * Models habitually pass an options object (`{ name }` / `{ query }`) where a
+ * bare string is expected — accept both. Anything else is a clear error
+ * instead of a silently mangled "[object Object]" call.
+ */
+function namedStringArg(v: unknown, key: "name" | "query", sig: string): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "string") return v;
+  if (typeof v === "object") {
+    const inner = (v as Record<string, unknown>)[key];
+    if (inner === undefined || inner === null) return undefined;
+    if (typeof inner === "string") return inner;
+  }
+  throw new Error(`${sig} expects a string or an object { ${key}: string }`);
+}
+
 function buildDeferredToolsApi(
   ctx: ToolContext,
   getRegistry: () => ToolRegistry,
@@ -114,7 +168,8 @@ function buildDeferredToolsApi(
   const deferred = () => getRegistry().all().filter(isDeferredWireTool);
 
   return {
-    async search(query?: string) {
+    async search(query?: string | { query?: string }) {
+      const q = namedStringArg(query, "query", "tools.search(query?)");
       const tools = deferred();
       if (tools.length === 0) return "No deferred tools are available.";
       const ranked = rankDeferred(
@@ -122,10 +177,10 @@ function buildDeferredToolsApi(
           name: t.name,
           description: t.description.replace(/^\[mcp:[^\]]+\]\s*/, ""),
         })),
-        query,
+        q,
       );
       if (ranked.length === 0) {
-        return `No deferred tools match "${query}". Omit the query to list all.`;
+        return `No deferred tools match "${q}". Omit the query to list all.`;
       }
       const out: string[] = [];
       let used = 0;
@@ -138,8 +193,8 @@ function buildDeferredToolsApi(
         shown += 1;
       }
       const omitted = ranked.length - shown;
-      const header = query
-        ? `Deferred tools matching "${query}" (${ranked.length}):`
+      const header = q
+        ? `Deferred tools matching "${q}" (${ranked.length}):`
         : `Deferred tools (${tools.length}):`;
       const footer =
         omitted > 0
@@ -147,10 +202,18 @@ function buildDeferredToolsApi(
           : "";
       return `${header}\n${out.join("\n")}${footer}`;
     },
-    async describe(name: string) {
-      const tool = deferred().find((t) => t.name === name);
+    async describe(name: string | { name: string }) {
+      const n = namedStringArg(name, "name", "tools.describe(name)");
+      if (!n) {
+        throw new Error(
+          "tools.describe(name) requires a tool name — call tools.search() first to list deferred tools.",
+        );
+      }
+      const tool = deferred().find((t) => t.name === n);
       if (!tool) {
-        return `Unknown deferred tool: ${name}. Use tools.search() first.`;
+        // Throw (not a return string) so the failure surfaces as isError —
+        // a model can't tell "Unknown tool" prose from a real description.
+        throw new Error(`Unknown deferred tool: ${n}. Use tools.search() first.`);
       }
       const raw =
         tool.mcpMeta?.jsonSchema && typeof tool.mcpMeta.jsonSchema === "object"
@@ -163,21 +226,36 @@ function buildDeferredToolsApi(
         "\n```"
       );
     },
-    async call(name: string, args?: Record<string, unknown>) {
-      const tool = deferred().find((t) => t.name === name);
+    async call(name: string | { name: string }, args?: Record<string, unknown>) {
+      const n = namedStringArg(name, "name", "tools.call(name, args)");
+      if (!n) {
+        throw new Error(
+          "tools.call(name, args) requires a tool name — call tools.search() first to list deferred tools.",
+        );
+      }
+      // The IPC round-trip turns an omitted second argument into null.
+      if (
+        args != null &&
+        (typeof args !== "object" || Array.isArray(args))
+      ) {
+        throw new Error(
+          "tools.call(name, args) — args must be a plain object matching the tool's input schema.",
+        );
+      }
+      const tool = deferred().find((t) => t.name === n);
       if (!tool) {
         throw new Error(
-          `Unknown deferred tool: ${name}. Use tools.search() / tools.describe() first.`,
+          `Unknown deferred tool: ${n}. Use tools.search() / tools.describe() first.`,
         );
       }
       let r: ToolResult;
       if (ctx.callDeferredTool) {
-        r = await ctx.callDeferredTool(name, args ?? {});
+        r = await ctx.callDeferredTool(n, args ?? {});
       } else {
         // Minimal / test contexts: mode gate + direct execute (no permission UI).
         const mode = ctx.agentMode ?? "agent";
         if (filterToolsByMode([tool], mode).length === 0) {
-          throw new Error(`tool ${name} is not allowed in ${mode} mode`);
+          throw new Error(`tool ${n} is not allowed in ${mode} mode`);
         }
         r = await tool.execute((args ?? {}) as never, ctx);
       }
@@ -193,51 +271,69 @@ function buildApi(
 ): CodeModeApi {
   const api: CodeModeApi = {
     async readFile(path: string) {
-      const r = await readFileTool.execute({ path }, ctx);
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+      return runHelper(ctx, {
+        tool: "read_file",
+        input: { path },
+        leaf: readFileTool,
+      });
     },
     async writeFile(path: string, content: string) {
-      const r = await writeFileTool.execute({ path, content }, ctx);
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+      return runHelper(ctx, {
+        tool: "write_file",
+        input: { path, content },
+        leaf: writeFileTool,
+      });
     },
     async editFile(path: string, oldStr: string, newStr: string) {
-      const r = await editFileTool.execute(
-        { path, search: oldStr, replace: newStr },
-        ctx
-      );
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+      return runHelper(ctx, {
+        tool: "edit_file",
+        input: { path, search: oldStr, replace: newStr },
+        leaf: editFileTool,
+      });
     },
     async bash(command: string, bashTimeout?: number) {
-      const r = await bashTool.execute(
-        {
+      return runHelper(ctx, {
+        tool: "bash",
+        input: {
           command,
           ...(bashTimeout !== undefined ? { timeout: bashTimeout } : {}),
         },
-        ctx
-      );
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+        leaf: bashTool,
+      });
     },
     async grep(pattern: string, path?: string) {
-      const r = await grepTool.execute(
-        { pattern, ...(path !== undefined ? { cwd: path } : {}) },
-        ctx
-      );
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+      return runHelper(ctx, {
+        tool: "grep",
+        input: { pattern, ...(path !== undefined ? { cwd: path } : {}) },
+        leaf: grepTool,
+      });
     },
     async glob(pattern: string) {
-      const r = await globTool.execute({ pattern }, ctx);
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+      return runHelper(ctx, {
+        tool: "glob",
+        input: { pattern },
+        leaf: globTool,
+      });
     },
     async ls(path?: string) {
-      const r = await lsTool.execute(path !== undefined ? { path } : {}, ctx);
-      if (r.isError) throw new Error(r.content);
-      return r.content;
+      return runHelper(ctx, {
+        tool: "ls",
+        input: path !== undefined ? { path } : {},
+        leaf: lsTool,
+      });
+    },
+    // Expose artifact slicing inside code_mode so scripts can inspect spilled
+    // outputs directly instead of failing on the top-level `read_artifact` name.
+    async readArtifact(ref: string, startLine?: number, maxLines?: number) {
+      return runHelper(ctx, {
+        tool: "read_artifact",
+        input: {
+          ref,
+          ...(startLine !== undefined ? { startLine } : {}),
+          ...(maxLines !== undefined ? { maxLines } : {}),
+        },
+        leaf: readArtifactTool,
+      });
     },
   };
   if (getRegistry) {
@@ -255,6 +351,7 @@ const API_METHODS = [
   "grep",
   "glob",
   "ls",
+  "readArtifact",
 ] as const satisfies ReadonlyArray<keyof CodeModeApi>;
 
 
@@ -269,20 +366,39 @@ interface RunOutcome {
 }
 
 // ---------------------------------------------------------------------------
-// Runtime: in-process vm (default)
+// Runtime: in-process vm (opt-in)
 // ---------------------------------------------------------------------------
 
 async function runInVm(
   code: string,
   timeout: number,
   api: CodeModeApi,
+  signal?: AbortSignal,
 ): Promise<RunOutcome> {
   const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
 
+  // An in-process run cannot be killed: a CPU-bound loop wedges the event
+  // loop no matter what (that is what the subprocess runtime is for). The
+  // guard + race below cover the realistic hang — awaiting forever: past the
+  // deadline (or an abort) every helper rejects and the run returns.
+  let expired: string | undefined;
+  const guard =
+    (fn: (...a: never[]) => Promise<unknown>) =>
+    async (...a: unknown[]): Promise<unknown> => {
+      if (expired) throw new Error(expired);
+      return fn(...(a as never[]));
+    };
+
   const sandbox = Object.create(null) as Record<string, unknown>;
-  for (const name of API_METHODS) sandbox[name] = api[name];
-  if (api.tools) sandbox.tools = api.tools;
+  for (const name of API_METHODS) sandbox[name] = guard(api[name]);
+  if (api.tools) {
+    sandbox.tools = {
+      search: guard(api.tools.search),
+      describe: guard(api.tools.describe),
+      call: guard(api.tools.call),
+    };
+  }
   sandbox.console = {
     log(...args: unknown[]) {
       stdoutLines.push(args.map(String).join(" "));
@@ -305,21 +421,52 @@ async function runInVm(
 
   let result: unknown;
   let error: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let rejectRace: ((err: Error) => void) | undefined;
+  const onAbort = (): void => {
+    expired = "aborted";
+    rejectRace?.(new Error("aborted"));
+  };
   try {
     const script = new vm.Script(wrapped, { filename: "code_mode.js" });
+    // The vm `timeout` option bounds only the synchronous portion (which, for
+    // an async IIFE without a sync infinite loop, is just promise creation).
+    // The race below is what bounds async execution.
     const promise: Promise<unknown> = script.runInContext(vmCtx, {
       timeout,
       breakOnSigint: false,
     });
-    result = await promise;
+    // Silence the loser's late settlement so a post-timeout rejection does not
+    // surface as an unhandled rejection.
+    promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    result = await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        rejectRace = reject;
+        timer = setTimeout(() => {
+          expired = `code_mode timed out after ${timeout}ms`;
+          reject(new Error(expired));
+        }, timeout);
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
   }
   return { result, stdoutLines, stderrLines, ...(error !== undefined ? { error } : {}) };
 }
 
 // ---------------------------------------------------------------------------
-// Runtime: subprocess (opt-in, OS-sandboxed)
+// Runtime: subprocess (default, OS-sandboxed)
 // ---------------------------------------------------------------------------
 
 // The runner executed inside the child Node process. It reads the user code
@@ -391,12 +538,13 @@ if (HAS_TOOLS) {
 }
 
 (async () => {
-  const names = Object.keys(sandbox);
-  const vals = names.map((n) => sandbox[n]);
+  const vm = require("node:vm");
+  const ctx = vm.createContext(Object.assign(Object.create(null), sandbox), {
+    codeGeneration: { strings: false, wasm: false },
+  });
   try {
-    const body = "return (async () => {\\n" + userCode + "\\n})();";
-    const runner = new Function(...names, body);
-    const result = await runner(...vals);
+    const wrapped = "(async () => {\\n" + userCode + "\\n})()";
+    const result = await vm.runInContext(wrapped, ctx, { filename: "code_mode.js" });
     let json;
     try { json = result === undefined ? undefined : JSON.parse(JSON.stringify(result)); }
     catch { json = String(result); }
@@ -406,6 +554,9 @@ if (HAS_TOOLS) {
   }
 })();
 `;
+
+/** Hidden CLI subcommand used when running code_mode subprocesses from a compiled binary. */
+export const CODE_MODE_RUNNER_SUBCOMMAND = "__code-mode-runner";
 
 async function runInSubprocess(
   code: string,
@@ -431,8 +582,14 @@ async function runInSubprocess(
 
   const nodeBin = process.execPath;
   const hasTools = api.tools ? "1" : "0";
-  const inner = `${shellQuoteArg(nodeBin)} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools}`;
-  const policy = ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd);
+  const execBase = path.basename(nodeBin).toLowerCase();
+  // Compiled binaries point process.execPath at the app itself, so dispatch via the hidden runner subcommand.
+  const isJsRuntime =
+    execBase === "node" || execBase === "node.exe" || execBase === "bun" || execBase === "bun.exe";
+  const inner = isJsRuntime
+    ? `${shellQuoteArg(nodeBin)} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools}`
+    : `${shellQuoteArg(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools}`;
+  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
   const wrapped = wrapCommand(inner, policy);
 
   const isWin = process.platform === "win32";
@@ -494,15 +651,18 @@ async function runInSubprocess(
               ...a: unknown[]
             ) => Promise<unknown>)(...args);
           } else if (fn === "tools_search" && api.tools) {
+            // Pass the raw argument through — the VM-side API accepts both a
+            // bare string and the { query } / { name } object form, and
+            // reports anything else as a clear error.
             value = await api.tools.search(
-              typeof args[0] === "string" ? args[0] : undefined,
+              args[0] as string | { query?: string } | undefined,
             );
           } else if (fn === "tools_describe" && api.tools) {
-            value = await api.tools.describe(String(args[0] ?? ""));
+            value = await api.tools.describe(args[0] as string | { name: string });
           } else if (fn === "tools_call" && api.tools) {
             value = await api.tools.call(
-              String(args[0] ?? ""),
-              (args[1] as Record<string, unknown> | undefined) ?? {},
+              args[0] as string | { name: string },
+              args[1] as Record<string, unknown> | undefined,
             );
           } else {
             reply({ t: "reply", id, ok: false, error: `unknown API ${fn}` });
@@ -616,12 +776,17 @@ function shellQuoteArg(s: string): string {
 
 const CODE_MODE_DESCRIPTION =
   "Run plain JavaScript (no TypeScript) in a sandbox with async helpers: " +
-  "readFile, writeFile, editFile, bash, grep, glob, ls, and tools.search/describe/call " +
-  "for deferred (off-wire) tools such as MCP. " +
-  "OS sandbox/path guard still apply; curated helpers have no per-call permission prompts " +
-  "(agent mode only); tools.call uses the normal permission path. " +
+  "readFile(path), writeFile(path, content), editFile(path, oldStr, newStr), " +
+  "bash(command, timeoutMs?), grep(pattern, path?), glob(pattern), ls(path?), " +
+  "readArtifact(ref, startLine?, maxLines?), plus tools.search/describe/call " +
+  "for deferred (off-wire) tools such as MCP: search(query?) and describe(name) " +
+  "take a bare string or { query } / { name }; call(name, argsObject) invokes " +
+  "with an args object matching the tool's input schema. " +
+  "Nested helper calls use the same permission and hooks path as top-level tools; " +
+  "OS sandbox/path guards still apply (agent mode only). " +
   "Use for multi-step control flow; prefer dedicated tools for a single direct call. " +
-  "Large output spills to an artifact (read_artifact).";
+  "Large output spills to an artifact — read slices with readArtifact " +
+  "(not the top-level read_artifact tool).";
 
 function assembleCodeModeResult(
   outcome: RunOutcome,
@@ -663,14 +828,22 @@ export function makeCodeModeTool(
     description: CODE_MODE_DESCRIPTION,
     inputSchema: schema,
     permission: "execute",
+    // Container: this call has no side effect of its own — every helper /
+    // tools.call goes through `ctx.callDeferredTool` → `executeLeafTool`, which
+    // re-runs mode → permission → hooks for the nested call. The permission
+    // engine therefore does not prompt for the wrapper (asking stacked a
+    // contentless approval on top of the real one). Only sound while the agent
+    // loop wires the nested runner, which it always does; a bare ctx in tests
+    // falls back to direct execute under the mode check in `runHelper`.
+    container: true,
     async execute(input, ctx) {
       const timeout = Math.min(input.timeout_ms ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
       const api = buildApi(ctx, getRegistry);
-      const runtime = ctx.config?.codeMode?.runtime ?? "vm";
+      const runtime = ctx.config?.codeMode?.runtime ?? "subprocess";
       const outcome =
-        runtime === "subprocess"
-          ? await runInSubprocess(input.code, timeout, api, ctx)
-          : await runInVm(input.code, timeout, api);
+        runtime === "vm"
+          ? await runInVm(input.code, timeout, api, ctx.signal)
+          : await runInSubprocess(input.code, timeout, api, ctx);
       return assembleCodeModeResult(outcome, input.code.slice(0, 80), ctx);
     },
   };

@@ -3,34 +3,34 @@
 // `@codepilot/core` imports are `import type` (build-time erased) so no Node
 // code reaches the bundle; runtime import is the dep-free `@codepilot/protocol/rpc`.
 
-import { Peer, RpcError, PROTOCOL_VERSION } from "@codepilot/protocol/rpc";
 import type {
   AgentMode,
   Event,
   ImageAttachment,
-  PromptFile,
   PermissionDecision,
   PermissionMode,
   PluginCapabilityReport,
+  PromptFile,
+  ProviderName,
   QuestionAnswers,
+  ReasoningEffort,
   SessionSummary,
 } from "@codepilot/core";
 import type {
+  DiagnosticsRequestParams,
+  DiagnosticsRequestResult,
   EventParams,
   InitializeResult,
   PermissionRequestParams,
   QuestionRequestParams,
-  DiagnosticsRequestParams,
-  DiagnosticsRequestResult,
   SessionResumeResult,
 } from "@codepilot/protocol";
-
-import { BrowserWebSocketTransport, waitForOpen } from "./transport.js";
-import { buildUrl } from "./clientErrors.js";
+import { Peer, PROTOCOL_VERSION, RpcError } from "@codepilot/protocol/rpc";
 import * as clientConfig from "./clientConfig.js";
+import { buildUrl } from "./clientErrors.js";
+import * as clientGateway from "./clientGateway.js";
 import * as clientPlugins from "./clientPlugins.js";
 import * as clientSession from "./clientSession.js";
-import * as clientWorkspace from "./clientWorkspace.js";
 import type {
   ClientCallbacks,
   ClientRpcHost,
@@ -39,6 +39,7 @@ import type {
   ConfigSnapshot,
   ConnectOptions,
   ContextReport,
+  CopilotAuthSnapshot,
   CustomSearchTemplateInfo,
   OpenedTransport,
   RemoteModelInfo,
@@ -46,13 +47,15 @@ import type {
   TransportOpener,
   WorkspaceChangedParams,
 } from "./clientTypes.js";
+import * as clientWorkspace from "./clientWorkspace.js";
+import { BrowserWebSocketTransport, waitForOpen } from "./transport.js";
 
+export * from "./clientErrors.js";
+export * from "./clientTypes.js";
 // Single source of truth: the protocol version comes from the dependency-free
 // @codepilot/protocol/rpc module (same constant the server advertises), not a
 // local literal that could drift on a version bump. Re-exported for callers.
 export { PROTOCOL_VERSION };
-export * from "./clientTypes.js";
-export * from "./clientErrors.js";
 
 export class CodepilotClient {
   private peer: Peer | null = null;
@@ -118,17 +121,34 @@ export class CodepilotClient {
 
  /** Connect over WebSocket to `codepilot serve --web`. */
   async connect(opts: ConnectOptions): Promise<InitializeResult> {
-    const { url, token } = opts;
-    return this.connectTransport(async () => {
-      const socket = new WebSocket(buildUrl(url, token));
-      await waitForOpen(socket);
-      const transport = new BrowserWebSocketTransport(socket);
-      return {
-        transport,
-        close: () => transport.close(),
-        onClose: (listener) => socket.addEventListener("close", listener),
-      };
-    }, { cwd: opts.cwd, permissionMode: opts.permissionMode });
+    // The opener captures the endpoint, so it has to read a mutable copy: a
+    // restarted daemon mints a new token and `rediscover` swaps it in.
+    const target = { url: opts.url, token: opts.token };
+    return this.connectTransport(
+      async () => {
+        const socket = new WebSocket(buildUrl(target.url, target.token));
+        await waitForOpen(socket);
+        const transport = new BrowserWebSocketTransport(socket);
+        return {
+          transport,
+          close: () => transport.close(),
+          onClose: (listener) => socket.addEventListener("close", listener),
+        };
+      },
+      {
+        cwd: opts.cwd,
+        permissionMode: opts.permissionMode,
+        rediscover: opts.rediscover
+          ? async () => {
+              const next = await opts.rediscover?.();
+              if (!next?.url) return null;
+              target.url = next.url;
+              if (next.token !== undefined) target.token = next.token;
+              return next;
+            }
+          : undefined,
+      },
+    );
   }
 
  /**
@@ -183,6 +203,7 @@ export class CodepilotClient {
           ...(p.sandboxExpand ? { sandboxExpand: p.sandboxExpand } : {}),
           ...(p.sandboxEscalation ? { sandboxEscalation: true as const } : {}),
           ...(p.preview ? { preview: p.preview } : {}),
+          ...(p.networkDomain ? { networkDomain: p.networkDomain } : {}),
         });
  // The server waits for a separate `permission/respond` call, so the
  // reverse request itself is answered immediately.
@@ -271,6 +292,16 @@ export class CodepilotClient {
       this.reconnectAttempt = 0;
       this.callbacks.onReconnected?.(init);
     } catch {
+      // A redial with a stale token fails auth on every attempt. Re-read the
+      // live endpoint first so the next attempt dials with the daemon's
+      // current token instead of looping until the user reloads.
+      if (last.opts.rediscover) {
+        try {
+          await last.opts.rediscover();
+        } catch {
+          /* keep the previous endpoint and retry */
+        }
+      }
       this.scheduleReconnect();
     }
   }
@@ -464,6 +495,10 @@ export class CodepilotClient {
     truncated: boolean;
     encoding?: "utf8" | "base64";
     mediaType?: string;
+    /** `"directory"` when `path` is a folder: `content` is empty and `entries`
+     * holds one level of the listing (the preview renders it as a file list). */
+    kind?: "file" | "directory";
+    entries?: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }>;
   }> {
     return clientWorkspace.readWorkspace(this.rpcHost(), path, cwd);
   }
@@ -694,9 +729,15 @@ export class CodepilotClient {
   ): Promise<{
     preset: import("@codepilot/core").PermissionPresetName;
     permissionMode: import("@codepilot/core").PermissionMode;
-    sandbox: { mode: string; unavailable?: boolean; backend?: string };
+    sandbox: import("./clientTypes.js").SandboxStatusInfo;
   }> {
     return clientSession.setPreset(this.rpcHost(), sessionId, preset);
+  }
+
+  async getSandboxStatus(sessionId: string): Promise<{
+    sandbox: import("./clientTypes.js").SandboxStatusInfo;
+  }> {
+    return clientSession.getSandboxStatus(this.rpcHost(), sessionId);
   }
 
   async describeSessionHooks(sessionId: string): Promise<{ text: string }> {
@@ -1018,13 +1059,21 @@ export class CodepilotClient {
     sessionId: string,
     model: string,
     providerId?: string,
-    reasoningEffort?: "low" | "medium" | "high" | null,
+    reasoningEffort?: ReasoningEffort | null,
   ): Promise<{
     model: string;
     providerId?: string;
-    reasoningEffort?: "low" | "medium" | "high";
+    reasoningEffort?: ReasoningEffort;
   }> {
     return clientSession.setModel(this.rpcHost(), sessionId, model, providerId, reasoningEffort);
+  }
+
+  /** Change thinking intensity only; the model stays put. */
+  async setReasoningEffort(
+    sessionId: string,
+    reasoningEffort: ReasoningEffort | null,
+  ): Promise<{ reasoningEffort?: ReasoningEffort }> {
+    return clientSession.setReasoningEffort(this.rpcHost(), sessionId, reasoningEffort);
   }
 
   async getEndpoint(sessionId: string): Promise<{
@@ -1032,13 +1081,42 @@ export class CodepilotClient {
     providerId?: string;
     provider?: string;
     baseURL?: string;
-    reasoningEffort?: "low" | "medium" | "high";
+    reasoningEffort?: ReasoningEffort;
   }> {
     return clientSession.getEndpoint(this.rpcHost(), sessionId);
   }
 
   async getConfig(cwd?: string): Promise<ConfigSnapshot> {
     return clientConfig.getConfig(this.rpcHost(), cwd);
+  }
+
+  async getGateway(): Promise<clientGateway.GatewayInfo> {
+    return clientGateway.getGateway(this.rpcHost());
+  }
+
+  async setGateway(gateway: clientGateway.GatewayInfo): Promise<clientGateway.GatewayInfo> {
+    return clientGateway.setGateway(this.rpcHost(), gateway);
+  }
+
+  async createGatewayToken(
+    label?: string,
+    expiresInDays?: number,
+  ): Promise<{ token: string; id: string; hint: string; gateway: clientGateway.GatewayInfo }> {
+    return clientGateway.createGatewayToken(this.rpcHost(), label, expiresInDays);
+  }
+
+  async revealGatewayToken(
+    id: string,
+  ): Promise<{ id: string; token: string; hint?: string }> {
+    return clientGateway.revealGatewayToken(this.rpcHost(), id);
+  }
+
+  async revokeGatewayToken(id: string): Promise<clientGateway.GatewayInfo> {
+    return clientGateway.revokeGatewayToken(this.rpcHost(), id);
+  }
+
+  async getGatewayStats(days: number): Promise<clientGateway.GatewayStats> {
+    return clientGateway.getGatewayStats(this.rpcHost(), days);
   }
 
   async setImageGen(patch: {
@@ -1089,12 +1167,7 @@ export class CodepilotClient {
     mode: "off" | "workspace-write" | "read-only";
     sessionId?: string;
   }): Promise<{
-    sandbox: {
-      mode: "off" | "workspace-write" | "read-only";
-      unavailable: boolean;
-      backend: string;
-      reason?: { backend: string; platform: string; hint: string };
-    };
+    sandbox: import("./clientTypes.js").SandboxStatusInfo;
   }> {
     return clientConfig.setSandbox(this.rpcHost(), patch);
   }
@@ -1120,7 +1193,7 @@ export class CodepilotClient {
 
   async listRemoteModels(opts: {
     providerId?: string;
-    provider?: "anthropic" | "openai" | "copilot" | "gemini" | "azure";
+    provider?: ProviderName;
     baseURL?: string;
     apiKey?: string;
     headers?: Record<string, string>;
@@ -1128,8 +1201,35 @@ export class CodepilotClient {
     return clientConfig.listRemoteModels(this.rpcHost(), opts);
   }
 
+  /** Start the GitHub Copilot device flow; returns the code to show the user. */
+  async startCopilotAuth(opts?: {
+    providerId?: string;
+    clientId?: string;
+  }): Promise<CopilotAuthSnapshot> {
+    return clientConfig.startCopilotAuth(this.rpcHost(), opts);
+  }
+
+  /** Poll the device flow the daemon is running on our behalf. */
+  async copilotAuthStatus(): Promise<CopilotAuthSnapshot> {
+    return clientConfig.copilotAuthStatus(this.rpcHost());
+  }
+
+  async cancelCopilotAuth(): Promise<CopilotAuthSnapshot> {
+    return clientConfig.cancelCopilotAuth(this.rpcHost());
+  }
+
   async fork(sessionId: string, atEventIndex?: number): Promise<string> {
     return clientSession.fork(this.rpcHost(), sessionId, atEventIndex);
+  }
+
+  async branch(sessionId: string, nodeId: string): Promise<{ leaf?: string }> {
+    return clientSession.branch(this.rpcHost(), sessionId, nodeId);
+  }
+
+  async branchTree(
+    sessionId: string,
+  ): Promise<{ leaf?: string; nodes: import("./clientSession.js").BranchTreeNode[] }> {
+    return clientSession.branchTree(this.rpcHost(), sessionId);
   }
 
   async respondPermission(

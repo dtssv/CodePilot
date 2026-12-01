@@ -114,8 +114,13 @@ export interface TeamRunDeps {
   emitEvent?: (e: Event) => void | Promise<void>;
  /** Shared concurrency limiter so a team cannot exceed the session's
  * sub-agent budget. */
-  semaphore?: { withPermit<T>(fn: () => Promise<T>): Promise<T> };
- /** Nesting depth of the `task` call that created this team. */
+  semaphore?: {
+    withPermit<T>(
+      fn: () => Promise<T>,
+      opts?: { signal?: AbortSignal; timeoutMs?: number },
+    ): Promise<T>;
+  };
+ /** Nesting depth of the spawned team members (caller depth + 1). */
   depth?: number;
   signal?: AbortSignal;
   /** Project state dir for the shared task_board (team_board seeding). */
@@ -366,6 +371,7 @@ export async function runTeam(
     maxSteps: member.maxSteps,
     depth: deps.depth,
     onEvent,
+    signal: deps.signal,
  // Isolation is a team-level decision (one shared worktree), never
  // per-member: members with separate worktrees could not see each
  // other's work, which defeats the point of a shared goal.
@@ -735,7 +741,7 @@ async function runMember(
   spec: SubagentRunSpec,
 ): Promise<SubagentRunResult> {
   const r = deps.semaphore
-    ? await deps.semaphore.withPermit(() => deps.runner.run(spec))
+    ? await deps.semaphore.withPermit(() => deps.runner.run(spec), { signal: spec.signal })
     : await deps.runner.run(spec);
   // Same rollup as `task`: child tokens stay separate until the member ends.
   emitParentUsage(deps.emitEvent, r.usage);

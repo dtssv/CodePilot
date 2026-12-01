@@ -1,6 +1,19 @@
 // Degeneration detectors for model output. Standalone (no agent/session deps)
 // so both the sub-agent outcome assessment and the live streaming loop can use
 // them without a circular import.
+//
+// Three modes under one facade ({@link detectOutputIssue}):
+//   - unit:        short tiled unit collapse (`}`}` × N)
+//   - phrase:      clause-level runaway repetition in a streaming window
+//   - pseudo_tool: tool-call markup written as plain text instead of structured calls
+
+/** Modes accepted by {@link detectOutputIssue}. */
+export type DegenerationMode = "unit" | "phrase" | "pseudo_tool";
+
+export type DegenerationHit =
+  | { mode: "unit"; unit: string; ratio: number }
+  | { mode: "phrase"; unit: string; repeats: number }
+  | { mode: "pseudo_tool" };
 
 /**
  * Detect a collapsed output made of one short repeating unit (1–4 chars),
@@ -71,4 +84,42 @@ export function detectRunawayRepetition(
     }
   }
   return null;
+}
+
+/**
+ * Detect when the model wrote a tool call as markup into its reply text instead
+ * of a real structured call. We (bounded) nudge it back to the tool channel; we
+ * do NOT parse and run the markup. Targets invocation markup specifically.
+ */
+export function looksLikePseudoToolCall(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  return (
+    /<\s*tool_call\b/i.test(t) ||
+    /<\s*function_calls\b/i.test(t) ||
+    /<\s*invoke\b[^>]*\bname\s*=/i.test(t) ||
+    /<\s*arg_key\s*>/i.test(t) ||
+    /<\s*parameter\b[^>]*\bname\s*=/i.test(t) ||
+    /<\s*antml:/i.test(t)
+  );
+}
+
+/** Unified facade over the three degeneration modes. */
+export function detectOutputIssue(
+  text: string,
+  mode: DegenerationMode,
+  opts?: Parameters<typeof detectRunawayRepetition>[1],
+): DegenerationHit | null {
+  switch (mode) {
+    case "unit": {
+      const hit = detectDegenerateText(text);
+      return hit ? { mode: "unit", ...hit } : null;
+    }
+    case "phrase": {
+      const hit = detectRunawayRepetition(text, opts);
+      return hit ? { mode: "phrase", ...hit } : null;
+    }
+    case "pseudo_tool":
+      return looksLikePseudoToolCall(text) ? { mode: "pseudo_tool" } : null;
+  }
 }

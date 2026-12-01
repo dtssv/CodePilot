@@ -12,6 +12,7 @@ import type { ToolDef } from "./types.js";
 import {
   shouldSkipWalkDir,
   guardPath,
+  rgDefaultDirExcludeArgs,
   rgRuntimeExcludeArgs,
   rgVcsExcludeArgs,
 } from "./_shared.js";
@@ -133,6 +134,7 @@ export const grepTool: ToolDef<typeof schema> = {
     "Parallelise independent greps/reads in one turn. Use `glob` for names only.",
   inputSchema: schema,
   permission: "read",
+  spillThreshold: HEAD_CHARS,
   async execute(input, ctx) {
     const target = input.path ?? input.cwd ?? ".";
     const guard = await guardPath(ctx, target, "read");
@@ -276,9 +278,10 @@ async function spillIfLarge(
 ) {
   // Spill only when the body exceeds the inline head window so `omitted` stays
   // non-negative (a lower shared artifact threshold used to trigger early).
-  if (full.length > HEAD_CHARS) {
+  const threshold = grepTool.spillThreshold ?? HEAD_CHARS;
+  if (full.length > threshold) {
     const artifactRef = await ctx.artifact(full, `grep:${pattern.slice(0, 60)}`);
-    const headLen = HEAD_CHARS;
+    const headLen = Math.min(HEAD_CHARS, threshold);
     const omitted = full.length - headLen;
     const head = full.slice(0, headLen);
     return {
@@ -610,8 +613,10 @@ async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
   args.push("--hidden");
   if (opts.includeIgnored) args.push("--no-ignore");
   // Always exclude VCS metadata and CodePilot runtime dirs. Critical with
-  // `--hidden` / `--no-ignore`.
+  // `--hidden` / `--no-ignore`. When not includeIgnored, also exclude the same
+  // heavy basenames the JS walker skips so both backends see one tree.
   args.push(...rgVcsExcludeArgs(), ...rgRuntimeExcludeArgs());
+  if (!opts.includeIgnored) args.push(...rgDefaultDirExcludeArgs());
   for (const g of include ? expandBraces(include) : []) args.push("--glob", g);
   // Pattern and path behind `--` so a leading-dash value cannot be a flag.
   args.push("--regexp", pattern, "--", target);

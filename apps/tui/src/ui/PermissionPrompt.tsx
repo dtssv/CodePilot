@@ -3,6 +3,7 @@
  * terminal: bash → command + cwd; write → path + content preview; edit → path
  * + before→after diff; else → formatted target line. Keys: 1/y allow once,
  * 2/a always (session), 3/p always + remember in project config, 4/n/Esc deny,
+ * (for a domain-gated web_fetch / web_search, 2 and 3 are scoped to the host),
  * 5/f deny with feedback (model sees the correction), 6/s deny & stop the turn,
  * ↑↓+↵ mouse-free.
  */
@@ -19,21 +20,80 @@ export interface PermissionPromptProps {
   reason: string;
   /** Live-disk before/after preview (preferred over raw search/replace). */
   preview?: string;
+  /** Domain-gated network call: relabels options 2/3 as "this domain". */
+  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
   onDecide: (resolution: PermissionResolution) => void;
 }
 
 type OptionAction = "allow" | "always" | "always-project" | "deny" | "deny-feedback" | "abort";
-const OPTIONS: { label: string; keyHint: string; action: OptionAction; hint: string }[] = [
-  { label: "Allow once", keyHint: "1/y", action: "allow", hint: "Approve this invocation only." },
-  { label: "Always allow", keyHint: "2/a", action: "always", hint: "Approve matching calls (e.g. same command prefix) for this session." },
-  { label: "Always (project)", keyHint: "3/p", action: "always-project", hint: "Also save the rule to this project's config for future sessions." },
-  { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this invocation." },
-  { label: "Deny w/ feedback", keyHint: "5/f", action: "deny-feedback", hint: "Reject and tell the model what to do instead." },
-  { label: "Deny & stop", keyHint: "6/s", action: "abort", hint: "Reject this call and end the whole turn." },
-];
+
+function isModeSwitch(toolName: string, input: unknown): boolean {
+  if (toolName === "suggest_mode") return true;
+  if (toolName !== "plan") return false;
+  return (input as { action?: unknown } | null)?.action === "done";
+}
+
+function optionsFor(
+  toolName: string,
+  input: unknown,
+  net?: PermissionPromptProps["networkDomain"],
+): { label: string; keyHint: string; action: OptionAction; hint: string }[] {
+  const mode = isModeSwitch(toolName, input);
+  if (net && !mode) {
+    return [
+      { label: "Allow once", keyHint: "1/y", action: "allow", hint: "Approve this request only." },
+      {
+        label: "Allow domain",
+        keyHint: "2/a",
+        action: "always",
+        hint: `Allow ${toolName} to reach ${net.host} for the rest of this session.`,
+      },
+      {
+        label: "Domain (project)",
+        keyHint: "3/p",
+        action: "always-project",
+        hint: `Also save ${net.rule} to this project's config for future sessions.`,
+      },
+      { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this request." },
+      { label: "Deny w/ feedback", keyHint: "5/f", action: "deny-feedback", hint: "Reject and tell the model what to do instead." },
+      { label: "Deny & stop", keyHint: "6/s", action: "abort", hint: "Reject this call and end the whole turn." },
+    ];
+  }
+  return [
+    {
+      label: mode ? "Switch once" : "Allow once",
+      keyHint: "1/y",
+      action: "allow",
+      hint: mode ? "Approve this mode switch only." : "Approve this invocation only.",
+    },
+    {
+      label: mode ? "Always switch" : "Always allow",
+      keyHint: "2/a",
+      action: "always",
+      hint: mode
+        ? "Auto-accept future mode suggestions for this session."
+        : "Approve matching calls (e.g. same command prefix) for this session.",
+    },
+    {
+      label: "Always (project)",
+      keyHint: "3/p",
+      action: "always-project",
+      hint: mode
+        ? "Also save auto-accept mode suggestions to your user config."
+        : "Also save the rule to this project's config for future sessions.",
+    },
+    { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this invocation." },
+    { label: "Deny w/ feedback", keyHint: "5/f", action: "deny-feedback", hint: "Reject and tell the model what to do instead." },
+    { label: "Deny & stop", keyHint: "6/s", action: "abort", hint: "Reject this call and end the whole turn." },
+  ];
+}
 
 export function PermissionPrompt(props: PermissionPromptProps): React.ReactElement {
-  const { toolName, input, reason, preview, onDecide } = props;
+  const { toolName, input, reason, preview, networkDomain, onDecide } = props;
+  const OPTIONS = React.useMemo(
+    () => optionsFor(toolName, input, networkDomain),
+    [toolName, input, networkDomain],
+  );
   const [idx, setIdx] = React.useState(0);
   // When true, the prompt switches to a one-line feedback editor; Enter submits
   // the typed correction as a decline-with-feedback, Esc cancels back to the

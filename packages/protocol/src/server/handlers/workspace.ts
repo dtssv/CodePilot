@@ -15,6 +15,8 @@ import {
   expandMcpPromptCommand,
   renderCommandPrompt,
   findSlashCommand,
+  maybeDownsampleImage,
+  mediaTypeForImageBuffer,
   type Session,
   type SlashCommand,
 } from "@codepilot/core";
@@ -60,19 +62,19 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
-export async function handleWorkspaceList(
-  ctx: ServerContext,
-  params: WorkspaceListParams,
-): Promise<WorkspaceListResult> {
-  assertInitialized(ctx);
-  const target = workspacePath(ctx, params.path, params.cwd);
+/** One level of `abs`, with entry paths expressed relative to the workspace
+ * root (`rel` is the directory's own workspace-relative path). Shared by
+ * workspace/list and the directory case of workspace/read so both list a
+ * folder identically. */
+async function readDirEntries(abs: string, rel: string): Promise<WorkspaceEntry[]> {
   const entries: WorkspaceEntry[] = [];
-  for (const name of await readdir(target.abs)) {
-    const abs = join(target.abs, name);
-    const info = await stat(abs);
+  for (const name of await readdir(abs)) {
+    const child = join(abs, name);
+    const info = await stat(child).catch(() => null);
+    if (!info) continue; // dangling symlink / raced removal
     entries.push({
       name,
-      path: join(target.rel, name),
+      path: join(rel, name),
       kind: info.isDirectory() ? "directory" : "file",
       size: info.isFile() ? info.size : undefined,
     });
@@ -82,7 +84,16 @@ export async function handleWorkspaceList(
       Number(b.kind === "directory") - Number(a.kind === "directory") ||
       a.name.localeCompare(b.name),
   );
-  return { path: target.rel, entries };
+  return entries;
+}
+
+export async function handleWorkspaceList(
+  ctx: ServerContext,
+  params: WorkspaceListParams,
+): Promise<WorkspaceListResult> {
+  assertInitialized(ctx);
+  const target = workspacePath(ctx, params.path, params.cwd);
+  return { path: target.rel, entries: await readDirEntries(target.abs, target.rel) };
 }
 
 /** Open a native folder chooser on the machine running `codepilot serve`. */
@@ -188,9 +199,24 @@ export async function handleWorkspaceRead(
   params: WorkspaceReadParams,
 ): Promise<WorkspaceReadResult> {
   assertInitialized(ctx);
-  const target = workspacePath(ctx, params.path, params.cwd);
+  const target = workspacePath(ctx, params.path, params.cwd, { allowOutside: true });
   let abs = target.abs;
   let rel = target.rel;
+  // A folder is a legitimate preview target (transcript links cite directories
+  // like `apps/web/src`). Reading one would throw EISDIR, so answer with its
+  // listing instead and let the client render that.
+  const info = await stat(abs).catch(() => null);
+  if (info?.isDirectory()) {
+    return {
+      path: rel,
+      content: "",
+      size: 0,
+      hash: "",
+      truncated: false,
+      kind: "directory",
+      entries: await readDirEntries(abs, rel),
+    };
+  }
   let data: Buffer;
   try {
     data = await readFile(abs);
@@ -213,6 +239,23 @@ export async function handleWorkspaceRead(
   const ext = rel.includes(".") ? rel.slice(rel.lastIndexOf(".")).toLowerCase() : "";
   const mediaType = IMAGE_EXT_MIME[ext];
   if (mediaType) {
+    // Images over the cap are downscaled, not byte-truncated: a cut base64
+    // payload decodes to a corrupt image, while a resized one still previews.
+    // When no host downsampler is available, fall back to the truncated slice.
+    if (truncated) {
+      const scaled = await maybeDownsampleImage(data, rel, WORKSPACE_MAX_BYTES);
+      if (scaled.downscaled) {
+        return {
+          path: rel,
+          content: scaled.buf.toString("base64"),
+          size: data.byteLength,
+          hash,
+          truncated: false,
+          encoding: "base64",
+          mediaType: mediaTypeForImageBuffer(scaled.buf, mediaType),
+        };
+      }
+    }
     return {
       path: rel,
       content: slice.toString("base64"),
@@ -242,7 +285,7 @@ export async function handleWorkspaceResolve(
 ): Promise<WorkspaceResolveResult> {
   assertInitialized(ctx);
   const root = resolve(params.cwd && params.cwd.trim() ? params.cwd : ctx.defaultCwd);
-  const target = workspacePath(ctx, params.path, params.cwd);
+  const target = workspacePath(ctx, params.path, params.cwd, { allowOutside: true });
   const direct = await stat(target.abs)
     .then(() => true)
     .catch(() => false);
@@ -258,6 +301,37 @@ export async function handleWorkspaceResolve(
   return { path: target.rel, absolute: target.abs, exists: false };
 }
 
+/** Directory names the basename fallback never walks: VCS metadata, package
+ * stores, build output and caches. A root-level `.pnpm-store` alone can hold
+ * more entries than the visit budget, which starved the rest of the tree and
+ * made a valid bare-name preview report ENOENT. Kept in step with the core
+ * search walker (`DEFAULT_IGNORED_DIRS`) so preview and glob agree on noise. */
+const RESOLVE_IGNORED_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+  ".pnpm-store",
+  ".yarn",
+  "dist",
+  "build",
+  "out",
+  "target",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".cache",
+  "coverage",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".idea",
+  ".gradle",
+  ".codepilot",
+]);
+
 /** Best-effort fallback: search the workspace for a file whose path ends with
  * the requested suffix, returning the shallowest unique match. Returns null on
  * no match or ambiguity. Skips noise dirs; stays inside `root`. */
@@ -268,21 +342,26 @@ async function resolveByBasename(root: string, requested: string | undefined): P
   const base = want.split("/").pop() ?? want;
   if (!base) return null;
   // Candidates ranked by: exact relative-suffix match first, then basename;
-  // within a rank, shallowest path. Bounded walk so a huge tree can't hang.
+  // within a rank, shallowest path. Breadth-first and bounded so a huge tree
+  // can't hang — and so running out of budget costs only the deep end, which
+  // is the end the ranking already treats as least likely.
   const suffixMatches: string[] = [];
   const baseMatches: string[] = [];
   let visited = 0;
   const MAX_VISIT = 20_000;
-  async function walk(dir: string): Promise<void> {
-    if (visited > MAX_VISIT) return;
+  const queue: string[] = [root];
+  for (let i = 0; i < queue.length; i++) {
+    if (visited >= MAX_VISIT) break;
+    const dir = queue[i]!;
     let names: string[];
     try {
       names = await readdir(dir);
     } catch {
-      return;
+      continue;
     }
     for (const name of names) {
-      if (name === ".git" || name === "node_modules" || name === ".codepilot" || name === "dist") continue;
+      if (visited >= MAX_VISIT) break;
+      if (RESOLVE_IGNORED_DIRS.has(name)) continue;
       const abs = join(dir, name);
       let info;
       try {
@@ -292,7 +371,7 @@ async function resolveByBasename(root: string, requested: string | undefined): P
       }
       visited++;
       if (info.isDirectory()) {
-        await walk(abs);
+        queue.push(abs);
       } else if (info.isFile()) {
         const relPath = relative(root, abs).replace(/\\/g, "/");
         if (relPath === want || relPath.endsWith("/" + want)) suffixMatches.push(abs);
@@ -300,7 +379,6 @@ async function resolveByBasename(root: string, requested: string | undefined): P
       }
     }
   }
-  await walk(root);
   const pick = (list: string[]): string | null => {
     if (list.length === 0) return null;
     // Shallowest path wins (closest to the workspace root is the likeliest
@@ -783,7 +861,7 @@ export async function handleWorkspaceStat(
   params: WorkspaceStatParams,
 ): Promise<WorkspaceStatResult> {
   assertInitialized(ctx);
-  const target = workspacePath(ctx, params.path, params.cwd);
+  const target = workspacePath(ctx, params.path, params.cwd, { allowOutside: true });
   try {
     const info = await stat(target.abs);
     if (!info.isFile()) return { path: target.rel, exists: false, size: 0, hash: "" };

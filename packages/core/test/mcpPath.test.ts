@@ -50,28 +50,29 @@ describe("mcpChildEnv (stdio server environment)", () => {
     AWS_SECRET_ACCESS_KEY: "aws-secret",
   };
 
-  it("inherits the full parent environment by default", () => {
+  it("passes only the baseline and withholds secrets by default (inheritEnv defaults to false)", () => {
     const env = mcpChildEnv({ env: { API_BASE: "https://x" } }, parent);
-    expect(env.ANTHROPIC_API_KEY).toBe("sk-ant-secret");
-    expect(env.GITHUB_TOKEN).toBe("ghp_secret");
-    expect(env.API_BASE).toBe("https://x");
-    expect(env.PATH?.split(delimiter)[0]).toBe("/usr/bin");
-  });
-
-  it("with inheritEnv: false passes only the baseline and withholds secrets", () => {
-    const env = mcpChildEnv({ inheritEnv: false }, parent);
     expect(env.HOME).toBe("/home/u");
     expect(env.LANG).toBe("en_US.UTF-8");
     expect(env.LC_CTYPE).toBe("UTF-8");
     expect(env.HTTPS_PROXY).toBe("http://proxy:8080");
+    expect(env.API_BASE).toBe("https://x");
     expect(env.PATH?.split(delimiter)[0]).toBe("/usr/bin");
     for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"]) {
       expect(env[k]).toBeUndefined();
     }
   });
 
-  it("adds named passthrough variables and the explicit env map", () => {
-    const env = mcpChildEnv({ inheritEnv: false, envPassthrough: ["github_token"], env: { API_BASE: "https://x" } }, parent);
+  it("with inheritEnv: true opts into the full parent environment", () => {
+    const env = mcpChildEnv({ inheritEnv: true, env: { API_BASE: "https://x" } }, parent);
+    expect(env.ANTHROPIC_API_KEY).toBe("sk-ant-secret");
+    expect(env.GITHUB_TOKEN).toBe("ghp_secret");
+    expect(env.API_BASE).toBe("https://x");
+    expect(env.PATH?.split(delimiter)[0]).toBe("/usr/bin");
+  });
+
+  it("adds named passthrough variables and the explicit env map by default", () => {
+    const env = mcpChildEnv({ envPassthrough: ["github_token"], env: { API_BASE: "https://x" } }, parent);
     expect(env.GITHUB_TOKEN).toBe("ghp_secret");
     expect(env.API_BASE).toBe("https://x");
     expect(env.OPENAI_API_KEY).toBeUndefined();
@@ -79,6 +80,7 @@ describe("mcpChildEnv (stdio server environment)", () => {
 
   it("lets the explicit env map override the baseline", () => {
     expect(mcpChildEnv({ inheritEnv: false, env: { HOME: "/sandbox" } }, parent).HOME).toBe("/sandbox");
+    expect(mcpChildEnv({ inheritEnv: true, env: { HOME: "/sandbox" } }, parent).HOME).toBe("/sandbox");
     expect(mcpChildEnv({ env: { HOME: "/sandbox" } }, parent).HOME).toBe("/sandbox");
   });
 });

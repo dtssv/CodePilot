@@ -79,11 +79,11 @@ describe("buildSubagentToolRegistry", () => {
     expect(names.has("bash")).toBe(false);
   });
 
-  it("narrowSubagentTools falls back to the full pool when every name is out-of-pool", () => {
+  it("narrowSubagentTools returns an empty registry instead of widening when every name is out-of-pool", () => {
     const pool = buildSubagentToolRegistry("explore");
     const { registry, dropped } = narrowSubagentTools(pool, ["bash", "write_file"]);
     expect(dropped).toEqual(["bash", "write_file"]);
-    expect(registry.names().sort()).toEqual(pool.names().sort());
+    expect(registry.names()).toEqual([]);
   });
 
   it("narrowSubagentTools keeps a worker subset when names are in-pool", () => {

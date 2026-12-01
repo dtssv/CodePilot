@@ -1,10 +1,23 @@
 import type { CodepilotConfig } from "../types.js";
 import { AnthropicProvider } from "./anthropic.js";
-import { OpenAIProvider } from "./openai.js";
+import { createAwsSigV4Fetch } from "./awsSigV4.js";
 import { CopilotProvider } from "./copilot.js";
-import { GeminiProvider } from "./gemini.js";
 import { FallbackProvider } from "./fallback.js";
+import { GeminiProvider } from "./gemini.js";
+import { OpenAIProvider } from "./openai.js";
 import type { ChatProvider } from "./types.js";
+
+function bedrockRegion(baseURL: string | undefined): string | undefined {
+  const env = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION;
+  if (!baseURL) return env;
+  try {
+    const host = new URL(baseURL).hostname;
+    const m = /^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/.exec(host);
+    return m?.[1] ?? env;
+  } catch {
+    return env;
+  }
+}
 
 export function buildProvider(config: CodepilotConfig) {
   const primary = buildSingleProvider(config);
@@ -58,9 +71,60 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
       });
     case "copilot":
       return new CopilotProvider({
+        githubToken: config.apiKey,
         defaultModel: config.model,
         smallModel: config.smallModel ?? config.model,
+        maxRetries: config.maxRetries,
+        baseDelayMs: config.baseRetryDelayMs,
+        maxDelayMs: config.maxRetryDelayMs,
+        abortOnDelayMs: config.retryAbortOnDelayMs,
       });
+    case "bedrock": {
+      const region = bedrockRegion(config.baseURL);
+      const baseURL =
+        config.baseURL ??
+        (region ? `https://bedrock-runtime.${region}.amazonaws.com/openai/v1` : undefined);
+      if (!baseURL || !region) {
+        throw new Error(
+          "Bedrock: set baseURL (https://bedrock-runtime.<region>.amazonaws.com/openai/v1) " +
+            "or AWS_REGION/AWS_DEFAULT_REGION.",
+        );
+      }
+      if (config.bedrockApi === "messages") {
+        const runtimeURL =
+          config.baseURL ?? `https://bedrock-runtime.${region}.amazonaws.com`;
+        return new AnthropicProvider({
+          apiKey: config.apiKey,
+          baseURL: runtimeURL,
+          bedrock: { region },
+          fetch: config.apiKey ? undefined : createAwsSigV4Fetch({ region }),
+          defaultModel: config.model,
+          smallModel: config.smallModel ?? config.model,
+          cacheTtl: config.promptCache?.ttl,
+          headers: config.headers,
+          maxRetries: config.maxRetries,
+          baseDelayMs: config.baseRetryDelayMs,
+          maxDelayMs: config.maxRetryDelayMs,
+          abortOnDelayMs: config.retryAbortOnDelayMs,
+        });
+      }
+      return new OpenAIProvider({
+        apiStyle: "openai",
+        // An explicit Bedrock API key uses Bearer auth; otherwise sign with
+        // the standard AWS credential chain.
+        auth: config.apiKey ? "bearer" : "signed",
+        fetch: config.apiKey ? undefined : createAwsSigV4Fetch({ region }),
+        apiKey: config.apiKey ?? "",
+        baseURL,
+        defaultModel: config.model,
+        smallModel: config.smallModel ?? config.model,
+        headers: config.headers,
+        maxRetries: config.maxRetries,
+        baseDelayMs: config.baseRetryDelayMs,
+        maxDelayMs: config.maxRetryDelayMs,
+        abortOnDelayMs: config.retryAbortOnDelayMs,
+      });
+    }
     case "gemini":
       return new GeminiProvider({
         apiKey: config.apiKey,
@@ -68,6 +132,10 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         defaultModel: config.model,
         smallModel: config.smallModel ?? config.model,
         headers: config.headers,
+        maxRetries: config.maxRetries,
+        baseDelayMs: config.baseRetryDelayMs,
+        maxDelayMs: config.maxRetryDelayMs,
+        abortOnDelayMs: config.retryAbortOnDelayMs,
       });
     case "anthropic":
     default:
@@ -78,6 +146,10 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         smallModel: config.smallModel ?? config.model,
         cacheTtl: config.promptCache?.ttl,
         headers: config.headers,
+        maxRetries: config.maxRetries,
+        baseDelayMs: config.baseRetryDelayMs,
+        maxDelayMs: config.maxRetryDelayMs,
+        abortOnDelayMs: config.retryAbortOnDelayMs,
       });
   }
 }

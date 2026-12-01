@@ -29,10 +29,15 @@ function makeTool(name: string, perm: "read" | "write" | "execute" | "network"):
 function engine(
   boundary: "ask" | "deny-write" | "deny-read-write",
   extra?: string[],
+  readBoundary: "allow" | "ask" = "ask",
 ): PermissionEngine {
   const e = new PermissionEngine({
     permissionMode: "yolo", // prove the floor beats even yolo
-    permissions: { workspaceBoundary: boundary, additionalWorkingDirectories: extra },
+    permissions: {
+      workspaceBoundary: boundary,
+      workspaceBoundaryRead: readBoundary,
+      additionalWorkingDirectories: extra,
+    },
   });
   e.setSandbox(resolveSandbox({ mode: "workspace-write" }, CWD), CWD, { osEnforced: true });
   return e;
@@ -46,6 +51,19 @@ describe("workspaceBoundary — default ask", () => {
     // sandbox-expand path), never a boundary deny.
     const d = e.preflight(w, { path: "/opt/outside/x.txt" });
     expect(d).toBe("ask");
+  });
+
+  it("asks on an out-of-boundary read by default", () => {
+    const e = engine("ask");
+    const r = makeTool("read_file", "read");
+    expect(e.preflight(r, { path: "/opt/outside/x.txt" })).toBe("ask");
+  });
+
+  it("allows an in-boundary read without prompting", () => {
+    const e = engine("ask");
+    const r = makeTool("read_file", "read");
+    const d = e.preflight(r, { path: `${CWD}/src/a.ts` });
+    expect(d).toMatchObject({ decision: "allow" });
   });
 });
 
@@ -74,8 +92,16 @@ describe("workspaceBoundary — deny-write", () => {
     expect((d as { decision: string }).decision).toBe("allow");
   });
 
-  it("does NOT deny an out-of-boundary READ under deny-write", () => {
+  it("asks (does not hard-deny) an out-of-boundary READ under deny-write", () => {
+    // deny-write only hard-denies writes; reads default to workspaceBoundaryRead=ask.
     const e = engine("deny-write");
+    const r = makeTool("read_file", "read");
+    const d = e.preflight(r, { path: "/opt/outside/x.txt" });
+    expect(d).toBe("ask");
+  });
+
+  it("allows an out-of-boundary READ when workspaceBoundaryRead=allow", () => {
+    const e = engine("deny-write", undefined, "allow");
     const r = makeTool("read_file", "read");
     const d = e.preflight(r, { path: "/opt/outside/x.txt" });
     expect(d).toMatchObject({ decision: "allow" });

@@ -241,6 +241,17 @@ describe("resolveGeminiThinkingBudget", () => {
     expect(resolveGeminiThinkingBudget(0, "high")).toBe(0);
     expect(resolveGeminiThinkingBudget(-1, "high")).toBe(0);
   });
+
+  it("prefers a per-model catalog budget over the shared table", () => {
+    const wire = {
+      kind: "budget" as const,
+      field: "generationConfig.thinkingConfig.thinkingBudget",
+      budgets: { high: 24_576 },
+    };
+    expect(resolveGeminiThinkingBudget(undefined, "high", wire)).toBe(24_576);
+    // Levels without an override still fall back to the shared table.
+    expect(resolveGeminiThinkingBudget(undefined, "medium", wire)).toBe(10_000);
+  });
 });
 
 describe("toGeminiContents mapping", () => {
@@ -248,14 +259,15 @@ describe("toGeminiContents mapping", () => {
     const messages: ProviderMessage[] = [
       { role: "user", content: [{ type: "text", text: "hi" }] },
       { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "fn", input: { a: 1 } }] },
-      { role: "user", content: [{ type: "tool_result", toolCallId: "t1", content: "result-text" }] },
+      { role: "user", content: [{ type: "tool_result", toolCallId: "t1", content: "result-text", name: "fn" }] },
     ];
     const out = toGeminiContents(messages) as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
     expect(out[0]).toEqual({ role: "user", parts: [{ text: "hi" }] });
     expect(out[1]!.role).toBe("model");
-    expect(out[1]!.parts[0]).toEqual({ functionCall: { name: "fn", args: { a: 1 } } });
+    expect(out[1]!.parts[0]).toEqual({ functionCall: { id: "t1", name: "fn", args: { a: 1 } } });
     expect(out[2]!.role).toBe("user");
-    expect(out[2]!.parts[0]).toMatchObject({ functionResponse: { name: "t1", response: { result: "result-text" } } });
+    // functionResponse.name is the FUNCTION name; id pairs it to the call.
+    expect(out[2]!.parts[0]).toMatchObject({ functionResponse: { id: "t1", name: "fn", response: { result: "result-text" } } });
   });
 
   it("maps images to inlineData and folds stray system text into a user turn", () => {

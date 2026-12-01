@@ -8,6 +8,7 @@ apps/idea/.gradle/
 *.vsix
 *.tgz
 coverage/
+.eval/
 .smoke/
 .gradle-home/
 apps/idea/.intellijPlatform/

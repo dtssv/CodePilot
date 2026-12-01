@@ -4,10 +4,8 @@ import type {
   WebSearchConfig,
 } from "@codepilot/core";
 import {
-  buildSandboxUnavailable,
   collectPluginProviderTemplates,
   deleteUserProvider,
-  detectSandboxBackend,
   findProviderIdForFlat,
   listProviderTemplates,
   listRemoteModels,
@@ -27,21 +25,12 @@ import {
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertInitialized, requireSession, type ServerContext } from "../context.js";
 import { loadConfigSafe } from "../loadConfigSafe.js";
+import { probeSandboxStatusWire, toSandboxStatusWire, type SandboxStatusWire } from "../sandboxWire.js";
 import type {
   ConfigDeleteProviderParams,
   ConfigSetActiveParams,
   ConfigUpsertProviderParams,
 } from "../wireTypes.js";
-
-/** Wire shape of the sandbox availability status returned by
- * `config/setSandbox`. `reason` carries structured, platform-specific install
- * guidance when the active mode has no usable OS backend (fail-closed). */
-type SandboxStatusWire = {
-  mode: "off" | "workspace-write" | "read-only";
-  unavailable: boolean;
-  backend: string;
-  reason?: { backend: string; platform: string; hint: string };
-};
 
 export async function handleConfigGet(
   ctx: ServerContext,
@@ -70,7 +59,7 @@ export async function handleConfigGet(
     env?: Record<string, string>;
     engines: Awaited<ReturnType<typeof listSearchEngines>>;
   };
-  sandbox: { mode: "off" | "workspace-write" | "read-only" };
+  sandbox: SandboxStatusWire;
 }> {
   assertInitialized(ctx);
   const cwd = params?.cwd ?? ctx.defaultCwd;
@@ -131,10 +120,8 @@ export async function handleConfigGet(
       env: config.webSearch?.env,
       engines: searchEngines,
     },
-    sandbox: {
-      // Default mirrors core's resolveSandbox default (workspace-write).
-      mode: config.sandbox?.mode ?? "workspace-write",
-    },
+    // Default mirrors core's resolveSandbox default (workspace-write).
+    sandbox: probeSandboxStatusWire(config.sandbox?.mode ?? "workspace-write", config.sandbox, cwd),
   };
 }
 
@@ -162,23 +149,12 @@ export async function handleConfigSetSandbox(
   await writeUserConfigFile(raw);
   // Hot-apply to the live session when the client names one, so the switch takes
   // effect immediately (from the next bash command) rather than next session.
-  let status: SandboxStatusWire = { mode, unavailable: false, backend: detectSandboxBackend() };
+  let status: SandboxStatusWire;
   if (params.sessionId) {
     const session = requireSession(ctx, params.sessionId);
-    const live = session.setSandboxMode(mode);
-    status = {
-      mode: live.mode,
-      unavailable: live.unavailable,
-      backend: live.backend,
-      reason: live.reason
-        ? { backend: live.reason.backend, platform: live.reason.platform, hint: live.reason.hint }
-        : undefined,
-    };
-  } else if (mode !== "off" && detectSandboxBackend() === "none") {
-    // No live session to probe fallback policy, but the configured mode clearly
-    // has no backend on this host — surface the structured guidance anyway.
-    const reason = buildSandboxUnavailable();
-    status.reason = { backend: reason.backend, platform: reason.platform, hint: reason.hint };
+    status = toSandboxStatusWire(session.setSandboxMode(mode));
+  } else {
+    status = probeSandboxStatusWire(mode, prev, ctx.defaultCwd);
   }
   return { sandbox: status };
 }
@@ -215,6 +191,7 @@ export async function handleConfigUpsertProvider(
       baseURL: preset.baseURL,
       apiKey: preset.apiKey,
       apiStyle: preset.apiStyle,
+      bedrockApi: preset.bedrockApi,
       headers: preset.headers,
       contextWindow: activeModel
         ? preset.modelCapabilities?.[activeModel]?.contextWindow
@@ -481,6 +458,7 @@ export async function handleConfigSetActive(
       baseURL: preset.baseURL,
       apiKey: preset.apiKey,
       apiStyle: preset.apiStyle,
+      bedrockApi: preset.bedrockApi,
       headers: preset.headers,
       contextWindow,
     });

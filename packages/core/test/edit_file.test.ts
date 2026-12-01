@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit } from "../src/tools/edit_file.js";
-import { editFileTool } from "../src/tools/edit_file.js";
+import { applyEdit, applyEditsOnOriginal, editFileTool } from "../src/tools/edit_file.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,8 +93,7 @@ describe("applyEdit", () => {
     expect(r.strategy).toBe("regex");
   });
 
-  it("typographic match: smart quotes in search, straight quotes in source", () => {
-    // Source has straight quotes; the model copied the line with curly quotes.
+  it("typographic match: smart quotes apply with the requested replacement", () => {
     const original = 'const msg = "hello";\n';
     const r = applyEdit(original, {
       search: 'const msg = \u201Chello\u201D;',
@@ -106,8 +104,18 @@ describe("applyEdit", () => {
     expect(r.message).toBe('const msg = "hi";\n');
   });
 
-  it("typographic match: Unicode dash + non-breaking space", () => {
-    // Source uses ASCII hyphen and a normal space; search has an en-dash and NBSP.
+  it("typographic normalization also matches inside a larger line", () => {
+    const original = 'prefix const msg = "hello"; suffix\n';
+    const r = applyEdit(original, {
+      search: 'const msg = \u201Chello\u201D;',
+      replace: 'const msg = "hi";',
+    });
+    expect(r.ok).toBe(true);
+    expect(r.strategy).toBe("typographic");
+    expect(r.message).toBe('prefix const msg = "hi"; suffix\n');
+  });
+
+  it("typographic match: Unicode dash + non-breaking space apply", () => {
     const original = "range: 1-10 items\n";
     const r = applyEdit(original, {
       search: "range: 1\u201310\u00A0items",
@@ -118,25 +126,58 @@ describe("applyEdit", () => {
     expect(r.message).toBe("range: 1-20 items\n");
   });
 
-  it("typographic match: collapses differing inner whitespace", () => {
-    const original = "foo   bar    baz\n";
-    const r = applyEdit(original, { search: "foo bar baz", replace: "done" });
+  it("trailing-whitespace match applies without changing indentation", () => {
+    const original = "  alpha   \n  beta\n";
+    const r = applyEdit(original, {
+      search: "  alpha\n",
+      replace: "  ALPHA\n",
+    });
     expect(r.ok).toBe(true);
-    expect(r.strategy).toBe("typographic");
-    expect(r.message).toBe("done\n");
+    expect(r.strategy).toBe("trailing-whitespace");
+    expect(r.message).toBe("  ALPHA\n  beta\n");
   });
 
-  it("typographic replacement preserves surrounding source bytes", () => {
-    // Only the matched block changes; the original curly quote on line 3 stays.
-    const original = 'a = "x";\nb = \u201Cy\u201D;\nc = "z";\n';
+  it("typographic match: differing inner whitespace returns hint", () => {
+    const original = "foo   bar    baz\n";
+    const r = applyEdit(original, { search: "foo bar baz", replace: "done" });
+    expect(r.ok).toBe(false);
+    expect(r.strategy).toBe("loose-typographic");
+    expect(r.message).toMatch(/line 1/i);
+  });
+
+  it("multi-edit applies trailing-whitespace matches without dropping newlines", () => {
+    const original = "  alpha   \n  beta   \n  gamma\n";
+    const r = applyEditsOnOriginal(original, [
+      { search: "  alpha\n", replace: "  ALPHA\n" },
+      { search: "  beta\n", replace: "  BETA\n" },
+    ]);
+    expect(r.ok).toBe(true);
+    expect(r.result).toBe("  ALPHA\n  BETA\n  gamma\n");
+    expect(r.applied.map((a) => a.strategy)).toEqual([
+      "trailing-whitespace",
+      "trailing-whitespace",
+    ]);
+  });
+
+  it("multi-edit typographic ranges preserve CRLF endings outside the match", () => {
+    const original = 'a = "x";\r\nnext\r\n';
+    const r = applyEditsOnOriginal(original, [
+      { search: "a = \u201Cx\u201D;", replace: "a = 1;" },
+    ]);
+    expect(r.ok).toBe(true);
+    expect(r.result).toBe("a = 1;\r\nnext\r\n");
+  });
+
+  it("typographic match: multiple matches report ambiguity", () => {
+    const original = 'a = "x";\na = "x";\n';
     const r = applyEdit(original, {
       search: 'a = \u201Cx\u201D;',
       replace: "a = 1;",
     });
-    expect(r.ok).toBe(true);
+    expect(r.ok).toBe(false);
     expect(r.strategy).toBe("typographic");
-    // Line 2's real curly quotes are untouched — we only replaced line 1.
-    expect(r.message).toBe('a = 1;\nb = \u201Cy\u201D;\nc = "z";\n');
+    expect(r.occurrences).toBe(2);
+    expect(r.message).toMatch(/ambiguous/i);
   });
 
   it("not found", () => {

@@ -36,7 +36,7 @@
   "codepilot.config.provider": "Default provider name. Synced to ~/.codepilot/config.json.",
   "codepilot.config.systemPromptExtra": "Extra system prompt text appended to every new session.",
   "codepilot.config.autoApprove": "Tool names or bash command regexes that auto-approve.",
-  "codepilot.config.showDiff": "When true, edit_file/write_file tool calls open a vscode.diff tab.",
+  "codepilot.config.showDiff": "When true, clicking an edit_file/write_file step in chat opens a vscode.diff tab (not auto on every edit).",
   "codepilot.config.protocolVersion": "Headless protocol version to negotiate.",
   "codepilot.config.agentMode": "Default collaboration mode for new sessions (Ask / Plan / Agent). Synced to ~/.codepilot/config.json.",
   "codepilot.config.completion.enabled": "Enable inline (Tab) code completion. Requires a lightweight smallModel distinct from chat.",

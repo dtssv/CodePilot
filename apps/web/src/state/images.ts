@@ -20,6 +20,24 @@ export function imageDataUrl(img: ImageAttachment): string {
   return `data:${img.mediaType};base64,${img.base64}`;
 }
 
+/** Decoded byte length of a base64 payload (padding-aware). */
+export function base64Bytes(base64: string): number {
+  const body = base64.replace(/=+$/, "");
+  return Math.floor((body.length * 3) / 4);
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** `image/png` → `PNG`; unknown subtypes stay readable instead of guessed. */
+export function formatImageType(mediaType: string): string {
+  const sub = mediaType.split("/")[1] ?? mediaType;
+  return sub.replace(/^x-/, "").replace(/\+.*$/, "").toUpperCase();
+}
+
 export function imageFilesFrom(list: FileList | null | undefined): File[] {
   return Array.from(list ?? []).filter((f) => ACCEPTED_IMAGE_TYPES.includes(f.type));
 }

@@ -1,10 +1,37 @@
-import type { Event, PermissionMode, QuestionSpec } from "@codepilot/core";
 import type {
+  Event,
+  PermissionMode,
+  ProviderName,
+  QuestionSpec,
+  ReasoningEffortChoice,
+} from "@codepilot/core";
+import type {
+  CopilotAuthSnapshot,
   DiagnosticsRequestParams,
   DiagnosticsRequestResult,
   InitializeResult,
 } from "@codepilot/protocol";
+
+/** Re-exported so settings code can type the poll result without importing the
+ * protocol package directly. */
+export type { CopilotAuthSnapshot };
 import type { RpcTransport } from "@codepilot/protocol/rpc";
+
+/** OS sandbox enforcement status reported by the server. */
+export interface SandboxStatusInfo {
+  mode: "off" | "workspace-write" | "read-only";
+  unavailable: boolean;
+  backend: string;
+  enforcement: "full" | "partial" | "unavailable";
+  missing: string[];
+  network?: {
+    mode: "off" | "full" | "proxy";
+    enforcement?: "enforced" | "best-effort" | "unavailable";
+    defaulted?: boolean;
+    allowCount: number;
+  };
+  reason?: { backend: string; platform: string; hint: string };
+}
 
 export interface PendingPermission {
   requestId: string;
@@ -17,6 +44,9 @@ export interface PendingPermission {
   sandboxEscalation?: true;
   /** Live-disk before/after preview for write/edit/apply_patch. */
   preview?: string;
+  /** Domain-gated network call: "Always" grants `rule` (this host) for the
+   * session, "Always (project)" also saves it to the project config. */
+  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
 }
 
 /** Context-window usage report (mirrors core Session.contextReport). */
@@ -84,7 +114,16 @@ export interface ConnectOptions {
  /** Optional until the user opens a workspace folder. */
   cwd?: string;
   permissionMode?: PermissionMode;
+  /**
+   * Re-read the live endpoint (url + token) when a redial fails. A daemon that
+   * was restarted mints a fresh token, so retrying the old one fails auth
+   * forever; hosts that can read the discovery file (desktop) supply this.
+   */
+  rediscover?: RediscoverEndpoint;
 }
+
+/** Returns the current daemon endpoint, or null when nothing can be re-read. */
+export type RediscoverEndpoint = () => Promise<{ url: string; token?: string } | null>;
 
 export type ModelModality = "text" | "image" | "audio" | "video";
 
@@ -95,7 +134,7 @@ export interface ModelCapabilities {
   modalities: ModelModality[];
   maxOutputTokens?: number;
   /** When set, overrides id heuristics for the thinking-effort UI. */
-  reasoningEffortChoices?: Array<"off" | "low" | "medium" | "high">;
+  reasoningEffortChoices?: ReasoningEffortChoice[];
 }
 
 export interface RemoteModelInfo {
@@ -107,7 +146,7 @@ export interface RemoteModelInfo {
 
 /** Writable provider preset for `config/upsertProvider`. */
 export interface ConfigProviderPreset {
-  provider: "anthropic" | "openai" | "copilot" | "gemini" | "azure";
+  provider: ProviderName;
   displayName?: string;
   baseURL?: string;
   apiKey?: string;
@@ -115,13 +154,14 @@ export interface ConfigProviderPreset {
   smallModel?: string;
   models?: string[];
   apiStyle?: "chat" | "responses";
+  bedrockApi?: "openai" | "messages";
   headers?: Record<string, string>;
   modelCapabilities?: Record<string, ModelCapabilities>;
 }
 
 /** Redacted preset returned by `config/get` (no full apiKey). */
 export interface ConfigProviderRedacted {
-  provider: "anthropic" | "openai" | "copilot" | "gemini" | "azure";
+  provider: ProviderName;
   displayName?: string;
   baseURL?: string;
   hasApiKey: boolean;
@@ -130,6 +170,7 @@ export interface ConfigProviderRedacted {
   smallModel?: string;
   models?: string[];
   apiStyle?: "chat" | "responses";
+  bedrockApi?: "openai" | "messages";
   headers?: Record<string, string>;
   modelCapabilities?: Record<string, ModelCapabilities>;
 }
@@ -145,11 +186,12 @@ export interface SelectableModelInfo {
 export interface ProviderTemplateInfo {
   id: string;
   displayName: string;
-  provider: "anthropic" | "openai" | "copilot" | "gemini" | "azure";
+  provider: ProviderName;
   baseURL?: string;
   models?: string[];
   smallModel?: string;
   apiStyle?: "chat" | "responses";
+  bedrockApi?: "openai" | "messages";
   description?: string;
   requiresBaseURL?: boolean;
 }
@@ -199,7 +241,7 @@ export interface ConfigSnapshot {
     env?: Record<string, string>;
     engines: SearchEngineInfo[];
   };
-  sandbox?: { mode: "off" | "workspace-write" | "read-only" };
+  sandbox?: SandboxStatusInfo;
 }
 
 export interface SessionOptions {
@@ -207,6 +249,8 @@ export interface SessionOptions {
   permissionMode?: PermissionMode;
  /** Reported to the server as `clientInfo.name`. */
   clientName?: string;
+ /** Consulted between failed redials; see {@link ConnectOptions.rediscover}. */
+  rediscover?: RediscoverEndpoint;
 }
 
 /** A live transport plus the hooks the client needs to manage it. */

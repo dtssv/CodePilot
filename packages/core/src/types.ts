@@ -5,6 +5,13 @@
 // renders it); imported for use on CodepilotConfig and re-exported below so the
 // public config type surface stays here.
 import type { StatusLineConfig } from "./config/statusLine.js";
+// Same reason as StatusLineConfig: the gateway schema is owned by config.ts,
+// which renders/validates it. Type-only, so the cycle erases at runtime.
+import type { GatewayConfig } from "./config/config.js";
+// Reasoning levels are owned by config/reasoningEffort.ts (open set, remote
+// catalog + heuristics). Re-used here so `CodepilotConfig` and the providers
+// share one definition. Type-only, erases at runtime.
+import type { ReasoningEffort } from "./config/reasoningEffort.js";
 
 export interface TextBlock {
   type: "text";
@@ -24,6 +31,10 @@ export interface ToolResultBlock {
   content: string;
   isError?: boolean;
   artifactRef?: string;
+  /** Tool (function) name — providers whose wire format keys responses by
+   * function name (e.g. Gemini functionResponse.name) need this, since the
+   * call id alone does not identify the function. */
+  name?: string;
 }
 
 /** Extended-thinking / chain-of-thought text (Anthropic thinking, Gemini
@@ -32,6 +43,12 @@ export interface ToolResultBlock {
 export interface ReasoningBlock {
   type: "reasoning";
   text: string;
+  /** Provider-issued signature over this thinking block (Anthropic). Required
+   * to replay the block on later turns once tool results follow. */
+  signature?: string;
+  /** Provider item id for OpenAI Responses reasoning items; required to replay
+   * encrypted reasoning on later stateless turns. */
+  id?: string;
 }
 
 export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ReasoningBlock;
@@ -46,12 +63,18 @@ export interface EventMeta {
   ts?: number;
   /** Link id of the previous persisted event (`message.id`, `tool_call.id`, …). */
   parentId?: string;
+ /** Unique node id for the in-file branch tree. Absent on legacy events. */
+  nodeId?: string;
+ /** Parent node in the branch tree; absent = root. */
+  treeParent?: string;
   /** Workspace cwd at persist time. */
   cwd?: string;
   /** Current git branch when available. */
   gitBranch?: string;
   /** `@codepilot/core` version that wrote the event. */
   version?: string;
+  /** On-disk JSONL event schema version (independent of software version). */
+  schemaVersion?: number;
 }
 
 /** Plan step progress.
@@ -92,6 +115,27 @@ export type MessageDelta = TextDelta | ReasoningDelta | ToolInputJsonDelta;
 /** Outcome of sealing a crash-interrupted run: which execution was cut off and
  * how many orphaned tool calls were closed. Carried by the `interrupted_run`
  * event and returned by the boot-time recovery sweep. */
+/** Where a durable-execution claim was when the process died. */
+export type ClaimPhase = "sampling" | "tools";
+
+export interface ExecutionClaim {
+  /** Unique id for this execution attempt (one per prompt/turn start). */
+  executionId: string;
+  /** 1-based turn/prompt counter within the session. */
+  turn: number;
+  /** Model id driving the run. */
+  model: string;
+  /** Fingerprint of the history the run started from (event count +
+   * last link id), so a resumer can tell the transcript apart. */
+  fingerprint: string;
+  /** Epoch ms when the claim was taken. */
+  startedAt: number;
+  /** Last persisted event index (0-based) when the claim was written/updated. */
+  lastSeq?: number;
+  /** sampling = provider stream; tools = barrier / tool execution. */
+  phase?: ClaimPhase;
+}
+
 export interface InterruptedRunInfo {
   sessionId: string;
   /** The claim the interrupted run held, when one was recorded. */
@@ -100,9 +144,18 @@ export interface InterruptedRunInfo {
     turn: number;
     model: string;
     startedAt: number;
+    lastSeq?: number;
+    phase?: ClaimPhase;
+    fingerprint?: string;
   };
   /** How many orphaned tool calls were sealed during recovery. */
   sealedToolCalls: number;
+  /**
+   * True when the same fingerprint hit `restartLimit` inside the restart
+   * window — auto-resume is suppressed; the host may still offer a manual
+   * Continue.
+   */
+  restartLimited?: boolean;
 }
 
 type EventBody =
@@ -258,32 +311,34 @@ type EventBody =
       status: "idle" | "running" | "waiting_permission" | "compacting";
       /**
        * Durable-execution claim, attached to the opening `running` status of a
-       * real turn. Its presence in the JSONL tail after an unclean shutdown is
-       * the crash-recovery signal; cleared by the trailing `idle`.
+       * real turn (and optional progress updates with `phase` / `lastSeq`).
+       * Its presence in the JSONL tail after an unclean shutdown is the
+       * crash-recovery signal; cleared by the trailing `idle`.
        */
-      claim?: {
-        /** Unique id for this execution attempt (one per prompt/turn start). */
-        executionId: string;
-        /** 1-based turn/prompt counter within the session. */
-        turn: number;
-        /** Model id driving the run. */
-        model: string;
-        /** Fingerprint of the history the run started from (event count +
-         * last link id), so a resumer can tell the transcript apart. */
-        fingerprint: string;
-        /** Epoch ms when the claim was taken. */
-        startedAt: number;
-      };
+      claim?: ExecutionClaim;
+    }
+  /**
+   * Structured file ledger for compaction: which paths were read vs modified
+   * in a dropped window. Merged across rounds; never sent to the model as a
+   * standalone event (folded into handoff text / volatile notes).
+   */
+  | {
+      type: "file_ledger";
+      read: string[];
+      modified: string[];
     }
   | { type: "error"; message: string; recoverable: boolean }
  /** A prior run was interrupted (crash/kill) and sealed to idle by the
   * crash-recovery sweep. Advisory for the host; NOT persisted and never sent
   * to the model (it gets recovery context via the `<interrupted_run>` block). */
   | ({ type: "interrupted_run" } & InterruptedRunInfo)
- /** Transient failure being retried. Not persisted. When `discardMessageId`
+ /** Provider failure being recovered. Not persisted. When `discardMessageId`
  * is set, the partially streamed assistant message with that id was
  * thrown away and will be regenerated, together with the tool calls in
- * `discardToolCallIds` (streamed but never executed). */
+ * `discardToolCallIds`. That only happens while NO tool of the attempt has
+ * started (retryGate), so the list only ever holds never-started calls. Once
+ * a tool has started the message is sealed instead: the notice carries no
+ * `discardMessageId`, and the started calls keep their real `tool_result`. */
   | {
       type: "retry";
       attempt: number;
@@ -497,12 +552,19 @@ export const PERMISSION_PRESETS: Record<
 export interface SandboxConfig {
   mode?: "off" | "workspace-write" | "read-only";
   /**
-   * Network policy. Boolean legacy form (`true`=full, `false`=none). Object form
-   * enables an allowlist egress proxy: `{ mode, allow, allowPorts }`.
-   * Modes: "off" / "full" / "proxy".
+   * Network policy. Boolean legacy form (`true`=full, `false`=none), a mode
+   * shorthand (`"off"` / `"full"` / `"proxy"`), or the object form that
+   * configures the allowlist egress proxy: `{ mode, allow, allowPorts }`.
+   * Unset → `"proxy"` with an empty allowlist (no egress from `bash`), except
+   * on the Landlock backend, which cannot restrict the network and keeps
+   * `"full"`. An explicit `"full"` (or `true`) is also the compatibility
+   * switch for network-tier tools — see `permissions.network`.
    */
   network?:
     | boolean
+    | "off"
+    | "full"
+    | "proxy"
     | {
         mode: "off" | "full" | "proxy";
         /** Host globs reachable in "proxy" mode (e.g. "*.npmjs.org"). */
@@ -514,19 +576,25 @@ export interface SandboxConfig {
       };
  /** Extra absolute paths that are writable in workspace-write mode. */
   writablePaths?: string[];
+  /** Build the macOS Seatbelt profile from `(deny default)` and allow only
+   * known system/toolchain roots plus the workspace (default). Set `false` to
+   * fall back to the legacy allow-default blacklist if an unusual toolchain
+   * needs reads outside the built-in list. */
+  strictReadModel?: boolean;
   fallback?: "deny" | "allow-unsandboxed";
  /**
-  * Carve the resolved `.git` directory (incl. a linked worktree's gitdir) out
-  * of the writable roots as OS-level read-only, so an approved bash command
-  * cannot rewrite hooks/config/objects. Unset leaves `.git` writable.
+  * Legacy hardening switch: carve the resolved `.git` directory (incl. a linked
+  * worktree's gitdir) out of the writable roots as OS-level read-only.
   */
   protectGit?: boolean;
  /**
   * How `.git` is treated at the OS sandbox layer; wins over `protectGit`.
-  *  "protect": carve read-only. "allow-git-cli" (default): leave writable; risk
-  *  gated at file-tool layer. "ask": same; file-tool ask is the gate.
+  * "protect-metadata" (default) protects hooks and config while keeping object,
+  * index and ref writes available to git. "protect" carves all of `.git`
+  * read-only. "allow-git-cli" leaves `.git` writable. "ask" uses the metadata
+  * posture while direct `.git` file writes still require confirmation.
   */
-  gitWrite?: "protect" | "allow-git-cli" | "ask";
+  gitWrite?: "protect" | "protect-metadata" | "allow-git-cli" | "ask";
 }
 
 /**
@@ -545,10 +613,26 @@ export interface PermissionRules {
    */
   workspaceBoundary?: "ask" | "deny-write" | "deny-read-write";
   /**
+   * Policy for *reads* outside the working set on file read tools
+   * (`read_file` / `grep` / `glob` / `ls` / `read_image`). Default `"ask"`
+   * prompts; set `"allow"` to restore the previous silent-read behaviour.
+   * `workspaceBoundary: "deny-read-write"` still hard-denies regardless.
+   */
+  workspaceBoundaryRead?: "allow" | "ask";
+  /**
    * Extra directories that count as in-boundary alongside cwd. "Allow this
    * directory" grants persist here.
    */
   additionalWorkingDirectories?: string[];
+  /**
+   * Approval of network-tier tools (`web_fetch`, `web_search`).
+   * `"ask"` (default): a GET `web_fetch` of a pre-approved documentation /
+   * registry host runs; any other host (and every search provider) asks once,
+   * with "allow once / allow this domain for the session / save to project".
+   * `"full"`: legacy behaviour — every call is auto-allowed. Unset falls back
+   * to `"full"` only when `sandbox.network` is explicitly full.
+   */
+  network?: "ask" | "full";
 }
 
 export interface PermissionRequest {
@@ -573,6 +657,15 @@ export interface PermissionRequest {
    * diff). UI-only — does not affect rule matching on `input`.
    */
   preview?: string;
+  /**
+   * Set when this ask is a network-tier call gated by domain (`web_fetch`
+   * URL host / `web_search` provider). The three approval choices map onto
+   * the existing decisions: `allow` = this request only; `always` = allow
+   * `rule` (this host) for the rest of the session; `always-project` = also
+   * save `rule` to the project config. `hosts` lists every host the call may
+   * contact (a search may fall back to further providers).
+   */
+  networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
 }
 
 /**
@@ -617,7 +710,14 @@ export type QuestionAnswers = Record<string, string | string[]>;
  * derived from it, and both the config zod enum (`config.ts`) and the
  * protocol's advertised `capabilities.providers` (`server.ts`) consume this
  * same array so the three can never drift apart. */
-export const PROVIDER_NAMES = ["anthropic", "openai", "copilot", "gemini", "azure"] as const;
+export const PROVIDER_NAMES = [
+  "anthropic",
+  "openai",
+  "copilot",
+  "gemini",
+  "azure",
+  "bedrock",
+] as const;
 
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 
@@ -636,11 +736,12 @@ export interface McpServerConfig {
   command?: string;
   args?: string[];
   env?: Record<string, string>;
- /** stdio, with `inheritEnv: false`: parent environment variable names passed
-  * through on top of the baseline allowlist (mcpChildEnv). */
+ /** stdio: parent environment variable names passed through on top of the
+  * baseline allowlist (mcpChildEnv). */
   envPassthrough?: string[];
- /** stdio: `false` limits the inherited environment to a baseline allowlist
-  * plus `envPassthrough` (default true: the full parent environment). */
+ /** stdio: `true` inherits the full parent environment (user/managed servers
+  * only; ignored for project-sourced servers). Default `false`: only the
+  * baseline allowlist plus `envPassthrough` and `env` are passed. */
   inheritEnv?: boolean;
  /** stdio: run the server inside the OS sandbox (default off, or on for all
   * servers via `mcpSandbox`). The object form opts in and adds writable paths
@@ -695,26 +796,72 @@ export interface HookEntryConfig {
  * conclusion text is parsed as JSON decisions. Heavier than `prompt` but can
  * read_file to inspect the repo. Mutually exclusive with `command`/`http`. */
   agent?: string;
+  /** When true, a PreToolUse hook that crashes, times out, is untrusted, or
+   * returns non-empty invalid JSON blocks the tool instead of failing open.
+   * Default false (existing behavior). */
+  failClosed?: boolean;
 }
 
 /** Lifecycle hooks configuration. See hooks.ts. */
 export interface HooksConfig {
  /** Fires when a session begins or resumes. Matcher: source (startup|resume|clear|compact|fork). */
   SessionStart?: HookEntryConfig[];
+  /**
+   * Fires once after session built-ins are wired, before SessionStart.
+   * Matcher: "*".
+   */
+  Setup?: HookEntryConfig[];
  /** Fires when the user submits a prompt, before the model sees it. Can block or rewrite. */
   UserPromptSubmit?: HookEntryConfig[];
   PreToolUse?: HookEntryConfig[];
   PostToolUse?: HookEntryConfig[];
+  /**
+   * Fires after a tool returns an error or throws. Matcher: tool name.
+   * May append feedback or replace error text (PostHookResult).
+   */
+  PostToolUseFailure?: HookEntryConfig[];
+  /**
+   * Fires immediately before an interactive permission prompt. Matcher: tool name.
+   * Observational only.
+   */
+  PermissionRequest?: HookEntryConfig[];
+  /**
+   * Fires when a permission check resolves to deny. Matcher: tool name.
+   * Observational only (PostPermissionDecision still fires for all outcomes).
+   */
+  PermissionDenied?: HookEntryConfig[];
+  /**
+   * Fires after a permission decision is finalized. Matcher: tool name.
+   * Observational (cannot block). Payload: decision / reason / scope.
+   */
+  PostPermissionDecision?: HookEntryConfig[];
  /** Fires before context compaction. Matcher: trigger (manual|auto). Can block. */
   PreCompact?: HookEntryConfig[];
  /** Fires after compaction. Matcher: trigger (manual|auto). Cannot block. */
   PostCompact?: HookEntryConfig[];
- /**
+  /**
+   * Fires when a sub-agent run starts (cwd and tools resolved). Matcher:
+   * agent_type (explore|plan|worker|custom).
+   */
+  SubagentStart?: HookEntryConfig[];
+  /**
    * Fires when a sub-agent finishes. Matcher: agent_type (explore|worker|custom).
    * Exit 2 / `decision: block` continues the sub-agent with feedback (capped
    * by `stopHookBlockCap`), same contract as Stop.
    */
   SubagentStop?: HookEntryConfig[];
+  /**
+   * Fires when a tool writes or edits a file. Matcher: path (regex).
+   * Wired by callers that perform the write.
+   */
+  FileChanged?: HookEntryConfig[];
+  /** Fires when the effective working directory changes. Matcher: "*". */
+  CwdChanged?: HookEntryConfig[];
+  /**
+   * Fires when a linked git worktree is created for isolation. Matcher: "*"
+   * or branch via matchField.
+   */
+  WorktreeCreate?: HookEntryConfig[];
   Notification?: HookEntryConfig[];
   /**
    * Fires when the agent is about to end a turn. Exit 2 / `decision: block`
@@ -731,12 +878,18 @@ export interface ConvergenceConfig {
   cap?: number;
   /** Turns of slack between where wind-down starts and the hard break. */
   hardSlack?: number;
-  /** No-durable-progress turn count that triggers the soft nudge (default 8). */
+  /** No-durable-progress turn count that triggers the soft nudge (default 5). */
   noProgressSoft?: number;
-  /** …the stronger nudge (default 12). */
+  /** …the stronger nudge (default 8). */
   noProgressStrong?: number;
-  /** …the tool lock + synthesis urge (default 16). A soft land, not a failure. */
+  /** …the tool lock + honest handoff (default 0 = off). Opt-in soft land. */
   noProgressLock?: number;
+  /** Exploration soft nudge (default 8). */
+  noExplorationSoft?: number;
+  /** …the stronger exploration nudge (default 12). */
+  noExplorationStrong?: number;
+  /** …exploration tool lock (default 0 = off). Opt-in soft land. */
+  noExplorationLock?: number;
   /** Turns before the ceiling at which the "turns left" nudge fires (default 2). */
   remainingNudgeAt?: number;
 }
@@ -781,6 +934,9 @@ export interface CodepilotConfig {
  * reasoning stream as named events). Only consulted when `provider` is
  * `openai`; other providers ignore it. */
   apiStyle?: "chat" | "responses";
+ /** Bedrock wire: "openai" (default; Bedrock's OpenAI-compatible endpoint) or
+  * "messages" (native Anthropic Messages API with event-stream responses). */
+  bedrockApi?: "openai" | "messages";
   /** Extra HTTP headers merged into provider requests (gateway requirements
    * such as OpenRouter). Auth headers still win on key collision. */
   headers?: Record<string, string>;
@@ -856,10 +1012,28 @@ export interface CodepilotConfig {
     * streak). 0 disables the total cap. Default 10. */
    maxTotalDenials?: number;
   };
+ /**
+  * When true, a mid-tools user steer skips not-yet-started tool calls (Cursor
+  * "next tool call" boundary). Default false: finish the planned batch, then
+  * drain the steer at the next turn top.
+  */
+  steerLandsAtToolBoundary?: boolean;
  /** For `dont-ask` mode: when true, a denied soft ask carries a short standard
   * feedback note to the model ("configured to run without prompts — add an
   * allow rule to enable this") instead of a bare "permission denied". Default
   * true. */
+  /**
+   * When true, after crash-recovery seals a stale `running` claim the session
+   * automatically continues the turn (`resumeInterrupted`). Default false —
+   * hosts show Continue and call {@link Session.resumeInterrupted} explicitly.
+   */
+  resumeInterruptedTurns?: boolean;
+  /**
+   * Max auto-resumes for the same history fingerprint inside a 10-minute
+   * window before auto-resume is suppressed (crash-loop guard). Default 3.
+   * Manual Continue still works.
+   */
+  resumeInterruptedRestartLimit?: number;
   dontAskFeedback?: boolean;
  /** Models to treat as HIGH-RISK: when the active model id matches one of these
   * (substring, case-insensitive), persisted allow rules are IGNORED during
@@ -1031,14 +1205,16 @@ export interface CodepilotConfig {
   * for the soft convergence ceiling (0 disables it); the no-progress gradient
   * and wind-down offsets let a long task raise or relax the backstops. */
   convergence?: ConvergenceConfig;
+  /** Model gateway: one endpoint serving every wire dialect (D13). */
+  gateway?: GatewayConfig;
  /** Loop-detection thresholds + exclusions. Every field defaults to a built-in
   * constant, so an unset/empty object changes nothing. `exclude` lists tool
   * names or `tool::glob` patterns that are never counted toward the
   * exact-repetition or rotating-batch layers (dedup replay still applies). */
   doomLoop?: DoomLoopConfig;
- /** code_mode runtime: "vm" (default, in-process Node vm) or "subprocess" (a
-  * child wrapped by the `bash` OS sandbox). Either way tool calls proxy back to
-  * the parent, so the API and path guard are identical.
+ /** code_mode runtime: "subprocess" (default, child wrapped by the OS sandbox)
+  * or "vm" (in-process Node vm without OS isolation). Either way tool calls
+  * proxy back to the parent, so the API and path guard are identical.
   * `deferredWire` (default true): only a small direct allowlist rides the
   * provider `tools[]`; MCP/plugin and other builtins are reached via
   * `code_mode.tools.search/describe/call`. */
@@ -1047,16 +1223,27 @@ export interface CodepilotConfig {
     runtime?: "vm" | "subprocess";
     deferredWire?: boolean;
   };
+  /** Local reasoning-tier overrides evaluated before the bundled/remote catalog. */
+  modelReasoning?: import("./config/modelReasoning.js").ModelReasoningOverrides;
  /** Per-model tool-exposure downgrade. Each rule hides `drop` tools from any
   * model whose id glob-matches an entry in `models`. Applied after mode
   * filtering, so it can only remove tools. Lets a deployment keep the complex
   * tools (e.g. `code_mode`, `apply_patch`) away from models that serialize
   * them poorly, without affecting stronger models. Unset = no downgrade. */
   toolExposure?: { models: string[]; drop: string[] }[];
+ /** Which edit primitive the model sees. `auto` (default): GPT-5+/codex models
+  * get `apply_patch`, every other family gets `edit_file` — never both, so the
+  * schema is smaller and the model cannot mix them. `apply_patch` /
+  * `edit_file` force one for every model; `both` restores the old table.
+  * Applied after `toolExposure`; `write_file` is always kept. */
+  editTool?: "auto" | "apply_patch" | "edit_file" | "both";
  /** How many times a turn whose stream failed transiently (dropped
  * connection, overloaded gateway) is regenerated before giving up.
  * Default 2; 0 disables. */
   turnRetries?: number;
+ /** Max parallel-safe tool calls running concurrently in a single turn
+  * (default 10). Bounds FD/I/O pressure on large read fan-outs. */
+  maxToolConcurrency?: number;
  /** Optional per-sub-agent wall-clock budget in milliseconds. A sub-agent
  * (via the `task` tool) running longer is abandoned so a stuck worker
  * can't starve a parallel fan-out. Unset (default) means no timeout. */
@@ -1181,7 +1368,7 @@ export interface CodepilotConfig {
  * "thinks" before responding. Providers that support it (OpenAI o-series,
  * DeepSeek) pass this through; others ignore it. Default undefined
  * (provider default). */
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: ReasoningEffort;
  /** Extended-thinking token budget (Anthropic). When set and > 0, enables a
   * `thinking` block with this budget; the model's reasoning streams as
   * reasoning deltas. Overrides the budget derived from `reasoningEffort`.
@@ -1359,6 +1546,10 @@ export interface WebSearchConfig {
 export interface ImageAttachment {
   mediaType: string;
   base64: string;
+  /** UI-only image: rendered inline for the user but never sent to the model
+   * (e.g. a generated image — the model can read_image the saved file when it
+   * needs to inspect its own output). */
+  displayOnly?: boolean;
 }
 
 /** A file the user uploaded with a prompt, after it was written to disk. */
@@ -1377,11 +1568,27 @@ export interface PromptFile {
   base64: string;
 }
 
+/** Where a forked session inherits history from. The child file stores only
+ * its own new events; at load time the parent's events are read up to the
+ * exclusive cutoff and merged in memory. */
+export interface ForkOrigin {
+  sessionId: string;
+  /** Exclusive index into the chosen parent view (live transcript by default,
+   * full persisted log when `fullHistory` is true). Omit to inherit all. */
+  atEventIndex?: number;
+  /** Inherit the parent's full append-only log instead of its model-facing
+   * live transcript (which may already start at a compaction summary). */
+  fullHistory?: boolean;
+}
+
 export interface SessionOptions {
   cwd: string;
   config?: CodepilotConfig;
  /** Resume an existing session. */
   sessionId?: string;
+ /** Create this session as a fork of another: history is read from the parent
+  * up to `atEventIndex` (exclusive) instead of being copied into this file. */
+  forkedFrom?: ForkOrigin;
   systemPromptExtra?: string;
   model?: string;
  /** Initial collaboration mode (default: "agent"). Override at runtime via Session.setAgentMode. */

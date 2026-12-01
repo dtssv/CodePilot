@@ -5,7 +5,7 @@ import { t } from "../../i18n.js";
 import { stripThinking } from "../../state/stripThinking.js";
 import { LogoMark } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
-import { InsertCodeContext, OpenPathContext, SubagentContext } from "./contexts.js";
+import { InsertCodeContext, OpenDiffContext, OpenPathContext, SubagentContext } from "./contexts.js";
 import { SubagentStateIcon } from "./icons.js";
 import {
   ActivityRow,
@@ -79,16 +79,19 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
   if (!run) {
     return (
       <OpenPathContext.Provider value={props.onOpenPath}>
-        <InsertCodeContext.Provider value={props.onInsertCode}>
-          <SubagentContext.Provider value={nav}>
-            <MainTranscript {...props} />
-          </SubagentContext.Provider>
-        </InsertCodeContext.Provider>
+        <OpenDiffContext.Provider value={props.onOpenDiff}>
+          <InsertCodeContext.Provider value={props.onInsertCode}>
+            <SubagentContext.Provider value={nav}>
+              <MainTranscript {...props} />
+            </SubagentContext.Provider>
+          </InsertCodeContext.Provider>
+        </OpenDiffContext.Provider>
       </OpenPathContext.Provider>
     );
   }
   return (
     <OpenPathContext.Provider value={props.onOpenPath}>
+      <OpenDiffContext.Provider value={props.onOpenDiff}>
       <div className="flex flex-col gap-3">
         <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
           <button
@@ -117,6 +120,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
           planInline
         />
       </div>
+      </OpenDiffContext.Provider>
     </OpenPathContext.Provider>
   );
 }
@@ -245,7 +249,10 @@ function AssistantTurnView({
       <div className={`min-w-0 flex-1 ${density === "compact" ? "space-y-2" : "space-y-3"}`}>
         {parts.map((p, i) => {
           switch (p.kind) {
-            case "message":
+            case "message": {
+              // Assistant prose always renders in full. Only the reasoning block
+              // above it is collapsible; folding prose by its position in the turn
+              // hides corrections and fresh conclusions behind a one-line preview.
               return (
                 <div key={p.msg.id}>
                   {p.msg.reasoning ? (
@@ -257,6 +264,7 @@ function AssistantTurnView({
                   )}
                 </div>
               );
+            }
             case "steer":
               return <SteerChip key={`steer-${p.msg.id}`} text={p.msg.text} density={density} />;
             case "steps":

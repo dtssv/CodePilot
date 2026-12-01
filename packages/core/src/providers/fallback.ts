@@ -28,36 +28,42 @@ export class FallbackProvider implements ChatProvider {
   readonly name: string;
   readonly defaultModel: string;
   readonly smallModel: string;
+  readonly maxRetries?: number;
   private readonly onQuota: QuotaFailoverPolicy;
 
   constructor(
     private readonly chain: ChatProvider[],
- /** Optional observer notified on each failover (from, to, reason, kind). */
     private readonly onFailover?: (from: string, to: string, reason: string, kind: string) => void,
- /** Whether an exhausted quota cascades to the next provider. Default "fail"
-  * (quota is usually account-wide, so a same-account backup rarely helps). */
     onQuota: QuotaFailoverPolicy = "fail",
   ) {
     if (chain.length === 0) throw new Error("FallbackProvider needs at least one provider");
     this.name = chain.map((p) => p.name).join(">");
     this.defaultModel = chain[0]!.defaultModel;
     this.smallModel = chain[0]!.smallModel;
+    this.maxRetries = chain[0]!.maxRetries;
     this.onQuota = onQuota;
   }
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     let lastError = "no providers configured";
+    let lastRetryAfterMs: number | undefined;
     for (let i = 0; i < this.chain.length; i++) {
       const provider = this.chain[i]!;
       let producedContent = false;
       let failed: string | null = null;
       try {
-        for await (const ev of provider.stream(opts)) {
+        // A failover is usually a different provider family whose models have
+        // different names — re-target the request to that provider's default
+        // model instead of replaying the primary's model id verbatim.
+        const attemptOpts: StreamChatOptions =
+          i === 0 ? opts : { ...opts, model: provider.defaultModel };
+        for await (const ev of provider.stream(attemptOpts)) {
           if (ev.kind === "error") {
             // Only a pre-content error can cascade; once a provider has streamed
             // real content we stay on it (switching mid-stream corrupts framing).
             if (!producedContent && shouldCascadeFailover(classifyFailover(ev.message), this.onQuota)) {
               failed = ev.message;
+              lastRetryAfterMs = ev.retryAfterMs;
               break;
             }
             yield ev;
@@ -96,7 +102,11 @@ export class FallbackProvider implements ChatProvider {
       yield { kind: "provider_failover", from: provider.name, to: next.name, reason: failed, failureKind: kind };
       // Loop continues with the next provider.
     }
-    yield { kind: "error", message: `all providers failed; last error: ${lastError}` };
+    yield {
+      kind: "error",
+      message: `all providers failed; last error: ${lastError}`,
+      ...(lastRetryAfterMs !== undefined ? { retryAfterMs: lastRetryAfterMs } : {}),
+    };
   }
 
   /** Delegate an exact token count to the primary provider when it supports it

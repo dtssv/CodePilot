@@ -4,19 +4,21 @@
 // writing. A session is either live (`.jsonl`) or cold (`.jsonl.br`), never
 // both; a failed op leaves the existing file untouched.
 
-import { readFile, writeFile, unlink, readdir, stat, rename } from "node:fs/promises";
+import { readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createLogger } from "../telemetry/logger.js";
 import type { CodepilotConfig } from "../types.js";
+import { referencedSessionIdsSync } from "./session-fork-chain.js";
 import {
-  getSessionsDir,
-  sessionPath,
   compressedSessionPath,
   compressSessionText,
   decompressSessionBuffer,
-  loadSessionState,
   deleteSession,
+  getSessionsDir,
+  loadSessionState,
+  sessionPath,
 } from "./session-utils.js";
-import { createLogger } from "../telemetry/logger.js";
+import { liveSessionLockOwner } from "./sessionLock.js";
 
 const log = createLogger("session-compress");
 
@@ -172,8 +174,15 @@ export async function sweepSessionRetention(opts: {
   const now = opts.now ?? Date.now();
   const cutoff = now - days * DAY_MS;
   const files = await enumerateSessionFiles(dir);
+  // A fork child reads its prefix from the parent at load time; deleting that
+  // parent would silently truncate the child's history.
+  const referenced = referencedSessionIdsSync(dir);
   for (const f of files) {
     if (f.mtimeMs >= cutoff) {
+      result.kept++;
+      continue;
+    }
+    if (referenced.has(f.id)) {
       result.kept++;
       continue;
     }
@@ -185,6 +194,12 @@ export async function sweepSessionRetention(opts: {
       /* unreadable state → treat as unpinned, still subject to retention */
     }
     if (pinned) {
+      result.kept++;
+      continue;
+    }
+    // A session with a live lock owner is open in another process — force
+    // deleteSession skips that check, so the sweep must not reap it.
+    if (liveSessionLockOwner(f.id)) {
       result.kept++;
       continue;
     }

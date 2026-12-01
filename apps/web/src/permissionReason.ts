@@ -7,6 +7,8 @@ import { t } from "./i18n.js";
 /** Longer / more specific fragments first. */
 const FRAGMENTS: string[] = [
   " SANDBOX ESCALATION: this command will run WITHOUT the OS sandbox (full host access for this one command).",
+  " NETWORK DOMAIN: the search query is sent to ",
+  " NETWORK DOMAIN: ",
   "Write path is outside the sandbox writable roots. Allow once adds “",
   "” for this session; Always allow also saves it to sandbox.writablePaths. ",
   " GIT METADATA: writing under ",
@@ -46,6 +48,53 @@ const TEMPLATES: Array<{ re: RegExp; fill: (m: RegExpMatchArray) => string }> = 
   {
     re: /^Apply patch to (\d+) file\(s\):\n/,
     fill: (m) => `${t("Apply patch to $N file(s):").replaceAll("$N", m[1]!)}\n`,
+  },
+  {
+    re: /^Stop background job (\S+)( \([^)]+\))?: (.+)$/s,
+    fill: (m) =>
+      t("Stop background job $JOB$STATUS: $CMD")
+        .replaceAll("$JOB", m[1]!)
+        .replaceAll("$STATUS", m[2] ?? "")
+        .replaceAll("$CMD", m[3]!),
+  },
+  {
+    re: /^Send stdin to background job (\S+)( \([^)]+\))?: (.+)$/s,
+    fill: (m) =>
+      t("Send stdin to background job $JOB$STATUS: $CMD")
+        .replaceAll("$JOB", m[1]!)
+        .replaceAll("$STATUS", m[2] ?? "")
+        .replaceAll("$CMD", m[3]!),
+  },
+  {
+    re: /^Read output of background job (\S+)( \([^)]+\))?: (.+)$/s,
+    fill: (m) =>
+      t("Read output of background job $JOB$STATUS: $CMD")
+        .replaceAll("$JOB", m[1]!)
+        .replaceAll("$STATUS", m[2] ?? "")
+        .replaceAll("$CMD", m[3]!),
+  },
+  {
+    re: /^Switch collaboration mode to (\S+)\. Allow once = this switch; Always allow = auto-accept future mode suggestions\.(?:\s*(.*))?$/s,
+    fill: (m) => {
+      const base = t(
+        "Switch collaboration mode to $MODE. Allow once = this switch; Always allow = auto-accept future mode suggestions.",
+      ).replaceAll("$MODE", m[1]!);
+      const detail = (m[2] ?? "").trim();
+      return detail ? `${base} ${detail}` : base;
+    },
+  },
+  {
+    re: /^Approve plan and switch to agent mode\.?$/,
+    fill: () => t("Approve plan and switch to agent mode."),
+  },
+  {
+    re: /^Approve plan and switch to agent mode:\n([\s\S]*)$/,
+    fill: (m) =>
+      `${t("Approve plan and switch to agent mode:")}\n${m[1]!}`,
+  },
+  {
+    re: / \(unknown job ([^)]+)\)$/,
+    fill: (m) => t(" (unknown job $ID)").replaceAll("$ID", m[1]!),
   },
 ];
 

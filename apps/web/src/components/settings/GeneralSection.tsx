@@ -1,6 +1,8 @@
 import type { AgentMode, PermissionMode } from "@codepilot/core";
 import type React from "react";
 import type { SearchEngineInfo } from "../../protocol/client.js";
+import type { SandboxStatusInfo } from "../../protocol/clientTypes.js";
+import { sandboxStatusHint } from "../../sandboxStatus.js";
 import { getLocale, t, type Locale } from "../../i18n.js";
 import { saveDefaultAgentMode, savePermissionMode } from "../../prefs.js";
 import {
@@ -36,6 +38,7 @@ export type GeneralSectionProps = {
   lanBusy: boolean;
   toggleLanAccess: (next: boolean) => Promise<void>;
   sandboxMode: "off" | "workspace-write" | "read-only" | null;
+  sandboxStatus: SandboxStatusInfo | null;
   sandboxBusy: boolean;
   changeSandboxMode: (next: "off" | "workspace-write" | "read-only") => Promise<void>;
   updateInfo: { current: string; latest: string | null; available: boolean; canAutoApply: boolean } | null;
@@ -88,6 +91,7 @@ export function GeneralSection({
   lanBusy,
   toggleLanAccess,
   sandboxMode,
+  sandboxStatus,
   sandboxBusy,
   changeSandboxMode,
   updateInfo,
@@ -220,7 +224,7 @@ export function GeneralSection({
               </GeneralRow>
             )}
             {sandboxMode !== null && (
-              <GeneralRow title={t("Tool sandbox")}>
+              <GeneralRow title={t("Tool sandbox")} hint={sandboxStatusHint(sandboxStatus)}>
                 <select
                   className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
                   value={sandboxMode}

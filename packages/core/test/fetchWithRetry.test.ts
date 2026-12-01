@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchWithRetry, shouldRetryHeader } from "../src/providers/retry.js";
+import { streamWithBodyRetry } from "../src/providers/streamRetry.js";
 
 function res(status: number, headers: Record<string, string> = {}): Response {
   return new Response(status === 204 ? null : "body", { status, headers });
@@ -64,5 +65,23 @@ describe("fetchWithRetry — x-should-retry", () => {
     const out = await fetchWithRetry("http://x", {}, { maxRetries: 3, baseDelayMs: 1 });
     expect(out.status).toBe(400);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("streamWithBodyRetry terminal HTTP errors", () => {
+  it("carries Retry-After metadata on the error event", async () => {
+    const events = [];
+    for await (const ev of streamWithBodyRetry(
+      async () => res(429, { "retry-after": "2" }),
+      async function* () {},
+      { label: "OpenAI", isTransient: () => false },
+    )) {
+      events.push(ev);
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "error" });
+    expect(events[0].retryAfterMs).toBeGreaterThan(1_900);
+    expect(events[0].retryAfterMs).toBeLessThanOrEqual(2_000);
   });
 });

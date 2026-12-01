@@ -105,10 +105,13 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(webFetchTool);
   host.toolRegistry.register(webSearchTool);
   // image_gen is opt-in: only register when an image endpoint is configured
-  // (baseURL + apiKey), since not every provider can generate images.
+  // (baseURL + apiKey), since not every provider can generate images. Each
+  // session gets its own copy carrying its own endpoint/key: writing `config`
+  // onto the shared module object let the newest session's image endpoint
+  // serve every session in a multi-session (serve) process.
   if (resolveImageEndpoint(host.config.imageGen)) {
-    imageGenTool.config = host.config.imageGen;
-    host.toolRegistry.register(imageGenTool);
+    const sessionImageGenTool = { ...imageGenTool, config: host.config.imageGen };
+    host.toolRegistry.register(sessionImageGenTool);
   }
   host.toolRegistry.register(readFileTool);
   host.toolRegistry.register(readImageTool);
@@ -146,10 +149,9 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   startNewTask.onStartNewTask = (reason) => host.clearWorkingContext(reason);
   host.toolRegistry.register(startNewTask);
   // suggest_mode: model proposes a collaboration-mode switch; the user
-  // confirms (or auto-accepts). Per-session copy so the wiring is isolated.
+  // approves via PermissionCard (Allow once / Always / Deny).
   const suggestMode = { ...suggestModeTool };
   suggestMode.currentMode = () => host.mode;
-  suggestMode.autoAccept = () => host.autoAcceptModeSuggestions;
   host.toolRegistry.register(suggestMode);
   // goal: escalate into a multi-round loop or report terminal status.
   const goal = { ...goalTool };
@@ -217,6 +219,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
     return pf.path;
   };
   plan.currentPlan = () => extractPlan(host.events);
+  plan.currentMode = () => host.mode;
 
  // Wire the subagent runner so `task` works. "explore" agents are
  // read-only; "worker" agents additionally get write + bash tools.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { HostBridge } from "../protocol/bridge.js";
 import type { Codepilot } from "../state/useCodepilot.js";
@@ -12,6 +12,8 @@ import {
 } from "../components/Chrome.js";
 import { FeatureDialogHost, isFeatureSection } from "../components/FeatureDialog.js";
 import { FeatureOverflowMenu } from "../components/FeatureMenu.js";
+import { FindOverlay } from "../components/FindOverlay.js";
+import { useFindShortcut } from "../components/FindBar.js";
 import { SettingsPanel } from "../components/SettingsPanel.js";
 import {
   AlertIcon,
@@ -45,9 +47,11 @@ export function EmbeddedLayout({
   switchLayout,
   bridge,
   onOpenFile,
+  onOpenDiff,
   onInsertCode,
 }: LayoutProps & {
   bridge: HostBridge | null;
+  onOpenDiff?(toolCallId: string): void;
   onOpenFile(path: string, line?: number): void;
   /** Insert a code block into the IDE editor; returns false when unavailable. */
   onInsertCode(text: string): boolean;
@@ -55,6 +59,16 @@ export function EmbeddedLayout({
   const { state } = cp;
   const [showHistory, setShowHistory] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFind, setShowFind] = useState(false);
+  /** Bumped on every ⌘F so a repeat press refocuses the field. */
+  const [findKey, setFindKey] = useState(0);
+  const findRootRef = useRef<HTMLDivElement>(null);
+  const openFind = useCallback(() => {
+    setShowFind(true);
+    setFindKey((k) => k + 1);
+  }, []);
+  useFindShortcut(openFind, state.rows.length > 0);
+  useEffect(() => setShowFind(false), [state.sessionId]);
   const { setRef: scrollRef, elRef: scrollElRef } = useStickyScroll(
     scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""),
     { sessionKey: state.sessionId, onNearTop: () => void cp.loadOlderHistory() },
@@ -260,7 +274,7 @@ export function EmbeddedLayout({
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-auto"
       >
-        <div className="px-3 py-3">
+        <div ref={findRootRef} className="px-3 py-3">
           {state.rows.length === 0 && !state.permission && !state.question ? (
             <div className="mt-[10vh] flex flex-col items-center px-4 text-center">
               <LogoMark size={36} className="mb-3" />
@@ -290,6 +304,7 @@ export function EmbeddedLayout({
               onAnswer={(a) => void cp.answerQuestion(a)}
               onRetry={() => void cp.retryLast()}
               onOpenPath={onOpenFile}
+              onOpenDiff={onOpenDiff}
               onInsertCode={onInsertCode}
               onAddToChat={(text) => {
                 const quote = text
@@ -303,6 +318,16 @@ export function EmbeddedLayout({
           <EmbeddedFiles cp={cp} onOpenFile={onOpenFile} />
         </div>
       </div>
+
+      {showFind && (
+        <FindOverlay
+          rootRef={findRootRef}
+          onClose={() => setShowFind(false)}
+          placeholder={t("Find in conversation…")}
+          compact
+          focusKey={findKey}
+        />
+      )}
 
       <div data-cp-composer className="shrink-0 px-2 pb-2">
         <ReconnectBanner cp={cp} />

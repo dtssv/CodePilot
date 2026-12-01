@@ -211,6 +211,10 @@ export async function readWorkspace(
   truncated: boolean;
   encoding?: "utf8" | "base64";
   mediaType?: string;
+  /** `"directory"` when `path` is a folder: `content` is empty and `entries`
+   * holds one level of the listing (the preview renders it as a file list). */
+  kind?: "file" | "directory";
+  entries?: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }>;
 }> {
   return host.call("workspace/read", { path, cwd });
 }

@@ -21,9 +21,9 @@ export interface LeafExecuteDeps {
 }
 
 /**
- * Run a registered tool with full permission + hooks. Used by code_mode's
- * `tools.call` so deferred (off-wire) tools do not bypass the safety path
- * that curated helpers intentionally skip.
+ * Run a registered tool with full permission + hooks. Used for every nested
+ * `code_mode` helper and `tools.call` so nested work shares the agent loop's
+ * safety path (mode → permission → PreToolUse → execute → PostToolUse).
  */
 export async function executeLeafTool(
   name: string,
@@ -47,21 +47,37 @@ export async function executeLeafTool(
   let decision: PermissionDecision = "allow";
   let denyFeedback: string | undefined;
   let denyFeedbackIsSystem = false;
+  let permRecorded: string = "allow";
+  let permScope: "once" | "session" | "project" | "auto" | "rule" = "once";
+  let permReason: string | undefined;
 
   if (check === "ask") {
     const permMode = deps.permissions.getMode();
     if (permMode === "dont-ask") {
       decision = "deny";
+      permScope = "auto";
+      permReason = "dont-ask mode";
       denyFeedback =
         `This session is configured to run without permission prompts (dont-ask mode). ` +
         `\`${name}\` has no matching allow rule, so it was refused.`;
       denyFeedbackIsSystem = true;
     } else if (!deps.onPermissionRequest) {
       decision = "deny";
+      permReason = "no permission handler";
     } else {
       const reqId = `perm_${randomUUID()}`;
       const req = deps.permissions.buildRequest(reqId, tool, effectiveInput);
       await deps.permissions.enrichForDisplay(req, deps.ctx.cwd).catch(() => undefined);
+      if (deps.hooks?.hasHooks("PermissionRequest")) {
+        await deps.hooks
+          .runPermissionRequest({
+            tool: name,
+            input: effectiveInput,
+            requestId: reqId,
+            reason: req.reason,
+          })
+          .catch(() => undefined);
+      }
       let rawDecision: PermissionDecision | "abort" = "deny";
       try {
         const resolution = await deps.onPermissionRequest(req);
@@ -79,7 +95,13 @@ export async function executeLeafTool(
       const persistExpand =
         rawDecision === "always" || rawDecision === "always-project";
       if (rawDecision === "always" || rawDecision === "always-project") {
-        const rule = PermissionEngine.suggestRule(tool, effectiveInput);
+        permRecorded = rawDecision;
+        permScope = rawDecision === "always-project" ? "project" : "session";
+        permReason =
+          rawDecision === "always-project"
+            ? "user always-project grant"
+            : "user always (session) grant";
+        const rule = req.networkDomain?.rule ?? PermissionEngine.suggestRule(tool, effectiveInput);
         if (req.sandboxEscalation) {
           deps.permissions.addSessionEscalationRule(rule);
         } else {
@@ -96,8 +118,10 @@ export async function executeLeafTool(
         decision = "allow";
       } else if (rawDecision === "abort") {
         decision = "deny";
+        permReason = "user deny & stop";
       } else {
         decision = rawDecision;
+        permReason = rawDecision === "deny" ? "user deny" : "user allow";
       }
       if (
         decision === "allow" &&
@@ -120,6 +144,33 @@ export async function executeLeafTool(
     }
   } else {
     decision = check.decision;
+    permScope = "rule";
+    permReason = check.reason;
+  }
+
+  if (permRecorded !== "always" && permRecorded !== "always-project") {
+    permRecorded = decision;
+  }
+  if (deps.hooks?.hasHooks("PostPermissionDecision")) {
+    await deps.hooks
+      .runPostPermissionDecision({
+        tool: name,
+        decision: permRecorded,
+        reason: permReason,
+        scope: permScope,
+        input: effectiveInput,
+      })
+      .catch(() => undefined);
+  }
+  if (decision === "deny" && deps.hooks?.hasHooks("PermissionDenied")) {
+    await deps.hooks
+      .runPermissionDenied({
+        tool: name,
+        input: effectiveInput,
+        reason: permReason,
+        scope: permScope,
+      })
+      .catch(() => undefined);
   }
 
   if (decision === "deny") {
@@ -178,10 +229,31 @@ export async function executeLeafTool(
         result = { ...result, content };
       }
     }
+    if (result.isError === true && deps.hooks?.hasHooks("PostToolUseFailure")) {
+      const fail = await deps.hooks
+        .runPostToolUseFailure(name, effectiveInput, result.content)
+        .catch(() => null);
+      if (fail) {
+        let content = result.content;
+        if (fail.updatedResult !== undefined) content = fail.updatedResult;
+        if (fail.feedback) content += `\n\n[hook feedback]\n${fail.feedback}`;
+        result = { ...result, content };
+      }
+    }
     return result;
   } catch (err) {
+    let content = err instanceof Error ? err.message : String(err);
+    if (deps.hooks?.hasHooks("PostToolUseFailure")) {
+      const fail = await deps.hooks
+        .runPostToolUseFailure(name, effectiveInput, content)
+        .catch(() => null);
+      if (fail) {
+        if (fail.updatedResult !== undefined) content = fail.updatedResult;
+        if (fail.feedback) content += `\n\n[hook feedback]\n${fail.feedback}`;
+      }
+    }
     return {
-      content: err instanceof Error ? err.message : String(err),
+      content,
       isError: true,
     };
   }

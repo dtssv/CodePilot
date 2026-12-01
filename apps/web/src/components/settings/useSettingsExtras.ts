@@ -10,6 +10,7 @@ import { describeError } from "../../protocol/client.js";
 import type { SearchEngineInfo } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
 import { loadPermissionMode } from "../../prefs.js";
+import { sandboxStatusWarning } from "../../sandboxStatus.js";
 import { parseHeaderLines, resolveServeUrl } from "./helpers.js";
 import {
   PAGE_SIZE,
@@ -117,6 +118,7 @@ export function useSettingsExtras({
   // `sandbox.mode` config; `null` while loading. Changing it persists to the
   // user config and hot-applies to the active session.
   const [sandboxMode, setSandboxMode] = useState<"off" | "workspace-write" | "read-only" | null>(null);
+  const [sandboxStatus, setSandboxStatus] = useState<import("../../protocol/clientTypes.js").SandboxStatusInfo | null>(null);
   const [sandboxBusy, setSandboxBusy] = useState(false);
   // Workspaces to authorize for the next QR (the phone lists exactly these).
   // Defaults to the active workspace; the user can tick more before minting.
@@ -272,6 +274,7 @@ export function useSettingsExtras({
             });
           }
           setSandboxMode(cfg.sandbox?.mode ?? "workspace-write");
+          setSandboxStatus(cfg.sandbox ?? null);
         })
         .catch(() => {});
     }
@@ -333,24 +336,21 @@ export function useSettingsExtras({
         sessionId: state.sessionId || undefined,
       });
       setSandboxMode(r.sandbox.mode);
+      setSandboxStatus(r.sandbox);
       if (next === "off") {
         setNotice(
           t(
             "Sandbox OFF — tool commands and file writes run WITHOUT OS confinement. Only use on trusted machines.",
           ),
         );
-      } else if (r.sandbox.unavailable) {
-        const base = t(
-          "Sandbox set, but no OS sandbox backend is available on this host — bash will refuse to run (fail-closed). Install the backend or set the sandbox to off.",
-        );
-        // Prefer the server's platform-specific install guidance when present.
-        setNotice(r.sandbox.reason?.hint ? `${base} ${r.sandbox.reason.hint}` : base);
       } else {
-        setNotice(
+        const applied =
           next === "read-only"
             ? t("Sandbox set to read-only — the agent cannot write files or run mutating commands.")
-            : t("Sandbox set to workspace-write — writes are confined to the workspace."),
-        );
+            : t("Sandbox set to workspace-write — writes are confined to the workspace.");
+        const warning = sandboxStatusWarning(r.sandbox);
+        const hint = r.sandbox.reason?.hint;
+        setNotice([applied, warning, hint].filter(Boolean).join(" "));
       }
     } catch (err) {
       setSandboxMode(prev); // revert on failure
@@ -1000,6 +1000,7 @@ export function useSettingsExtras({
     lanBusy,
     toggleLanAccess,
     sandboxMode,
+    sandboxStatus,
     sandboxBusy,
     changeSandboxMode,
     updateInfo,

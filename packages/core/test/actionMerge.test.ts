@@ -58,6 +58,22 @@ describe("plan", () => {
     expect(block?.type).toBe("exit_plan_mode");
     expect(block?.approved).toBe(true);
   });
+
+  it("action=done in agent mode does not emit exit_plan_mode", async () => {
+    const tool = { ...planTool, currentMode: () => "agent" as const };
+    const r = await tool.execute({ action: "done", summary: "ship it" }, ctx());
+    expect(r.blocks).toBeUndefined();
+    expect(r.content).toMatch(/ignored for mode switch/);
+    expect(r.content).toMatch(/already in agent mode/);
+  });
+
+  it("action=done in plan mode still emits exit_plan_mode", async () => {
+    const tool = { ...planTool, currentMode: () => "plan" as const };
+    const r = await tool.execute({ action: "done", summary: "ship it" }, ctx());
+    const block = parseBlock(r.blocks);
+    expect(block?.type).toBe("exit_plan_mode");
+    expect(block?.approved).toBe(true);
+  });
 });
 
 describe("goal", () => {

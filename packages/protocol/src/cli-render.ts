@@ -5,6 +5,7 @@
  */
 
 import { stripThinking, type Event } from "@codepilot/core";
+import { toolActiveVerb, toolVerb } from "./toolMeta.js";
 
 const PALETTE = {
   accent: [139, 124, 255],
@@ -16,21 +17,9 @@ const PALETTE = {
 
 type Tone = keyof typeof PALETTE;
 
-const VERBS: Array<[RegExp, string, string]> = [
-  [/^(read_file|read|view|read_artifact|read_image)$/, "Read", "Reading"],
-  [/^(ls|list_dir)$/, "Listed", "Listing"],
-  [/^(grep|glob|search|code_search|semantic_search)$/, "Searched", "Searching"],
-  [/^(edit_file|edit|multi_edit|apply_patch|str_replace|notebook_edit)$/, "Edited", "Editing"],
-  [/^(write_file|write|create_file)$/, "Wrote", "Writing"],
-  [/^(bash|shell|run_command|bash_output|write_stdin)$/, "Ran", "Running"],
-  [/^(web_fetch|fetch|web_search)$/, "Fetched", "Fetching"],
-  [/^(task|spawn_agent|team|skill)$/, "Delegated", "Delegating"],
-  [/^(memory_write|remember|memory)$/, "Saved memory", "Saving memory"],
-];
-
-function verbs(name: string): [string, string] {
-  for (const [re, done, active] of VERBS) if (re.test(name)) return [done, active];
-  return [name, name];
+/** [done, active] verbs — one shared table with the web/TUI renderers. */
+function verbs(name: string, input?: unknown): [string, string] {
+  return [toolVerb(name, input), toolActiveVerb(name, input)];
 }
 
 function target(input: unknown): string {
@@ -52,7 +41,7 @@ export function prettyOutput(stream: NodeJS.WriteStream, env: NodeJS.ProcessEnv 
 }
 
 export class PrettyRenderer {
-  private calls = new Map<string, { name: string; target: string; at: number }>();
+  private calls = new Map<string, { name: string; input: unknown; target: string; at: number }>();
   private textOpen = new Set<string>();
  /** Raw assistant text per message id (includes think blocks). */
   private textBuf = new Map<string, string>();
@@ -85,8 +74,8 @@ export class PrettyRenderer {
       case "tool_call": {
         if (e.name === "plan") return;
         const t = target(e.input);
-        this.calls.set(e.id, { name: e.name, target: t, at: Date.now() });
-        const [, active] = verbs(e.name);
+        this.calls.set(e.id, { name: e.name, input: e.input, target: t, at: Date.now() });
+        const [, active] = verbs(e.name, e.input);
         this.line(`  ${this.tint("accent", "●")} ${this.tint("faint", active)}${t ? ` ${t}` : ""}`, e.id);
         return;
       }
@@ -94,7 +83,7 @@ export class PrettyRenderer {
         const call = this.calls.get(e.toolCallId);
         if (!call && e.name === "plan") return;
         this.calls.delete(e.toolCallId);
-        const [done] = verbs(call?.name ?? e.name);
+        const [done] = verbs(call?.name ?? e.name, call?.input);
         const took = call ? Date.now() - call.at : 0;
         const time = took >= 100 ? this.tint("faint", ` · ${took < 1000 ? `${took}ms` : `${(took / 1000).toFixed(1)}s`}`) : "";
         const mark = e.isError ? this.tint("remove", "✗") : this.tint("add", "✓");

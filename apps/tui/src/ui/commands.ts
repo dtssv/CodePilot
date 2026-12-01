@@ -3,8 +3,20 @@
  * `/mode`, `/agent`, `/resume`, `/sessions`, `/goal`) open a picker when invoked
  * without args; an explicit argument is a shortcut.
  */
-import type { AgentMode, PermissionMode, PermissionPresetName, SlashCommand } from "@codepilot/core";
-import { resolveSlashCommand, BUILTIN_COMMANDS } from "@codepilot/core";
+import type {
+  AgentMode,
+  PermissionMode,
+  PermissionPresetName,
+  ReasoningEffort,
+  ReasoningEffortChoice,
+  SlashCommand,
+} from "@codepilot/core";
+import {
+  BUILTIN_COMMANDS,
+  REASONING_EFFORT_CHOICES,
+  reasoningEffortFromChoice,
+  resolveSlashCommand,
+} from "@codepilot/core";
 import type { SessionController } from "./controller.js";
 import { THEME_NAMES, type ThemeName } from "./themes.js";
 
@@ -13,6 +25,9 @@ export type CommandResult =
   | { kind: "system"; text: string }
   | { kind: "submit-prompt"; text: string }
   | { kind: "set-model"; model: string; providerId?: string }
+  | { kind: "pick-think" }
+  | { kind: "set-think"; choice: ReasoningEffortChoice | undefined }
+  | { kind: "set-think-default"; effort: ReasoningEffort | undefined }
   | { kind: "set-provider"; providerId: string }
   | { kind: "list-models" }
   | { kind: "pick-provider" }
@@ -43,6 +58,10 @@ export type CommandResult =
   | { kind: "show-agents" }
   | { kind: "show-skills" }
   | { kind: "show-context"; precise?: boolean }
+  | { kind: "show-cost" }
+  | { kind: "show-usage" }
+  | { kind: "show-tree" }
+  | { kind: "branch"; index?: number }
   | { kind: "show-plugins" }
   | { kind: "export"; format: "markdown" | "jsonl"; outPath?: string }
   | { kind: "undo" }
@@ -84,6 +103,7 @@ export interface CommandInfo {
 // listed here falls back to the shared catalog's description.
 const TUI_DESCRIPTIONS: Readonly<Record<string, string>> = {
   model: "Pick a model (↑↓ + Enter)",
+  think: "Pick thinking intensity; /think follow │ /think default <level>",
   chat: "Switch to chat mode (read-only Q&A)",
   plan: "Show the current plan for this session",
   provider: "Pick a provider preset (↑↓ + Enter)",
@@ -111,6 +131,8 @@ export const COMMANDS: readonly CommandInfo[] = BUILTIN_COMMANDS.map((c) => ({
 const AGENT_MODES: readonly AgentMode[] = ["chat", "plan", "agent"];
 const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto-edit", "yolo", "auto", "dont-ask"];
 const PRESET_NAMES: readonly PermissionPresetName[] = ["safe", "standard", "full-access", "supervised-auto"];
+/** Every level core knows; the picker narrows this to the model's own tiers. */
+const THINK_CHOICES: readonly ReasoningEffortChoice[] = REASONING_EFFORT_CHOICES;
 
 // Help sections are the only hand-written part left: they decide grouping and
 // ordering. The commands themselves, their argument hints and descriptions come
@@ -118,10 +140,10 @@ const PRESET_NAMES: readonly PermissionPresetName[] = ["safe", "standard", "full
 // missing there. Anything the catalog gains without a section appears under
 // "Other" rather than silently dropping out of the help.
 const HELP_SECTIONS: readonly { title: string; names: readonly string[] }[] = [
-  { title: "Model & mode", names: ["model", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"] },
+  { title: "Model & mode", names: ["model", "think", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"] },
   { title: "Conversation", names: ["compact", "retry", "rewind", "undo", "redo", "clear"] },
   { title: "Sessions & goals", names: ["sessions", "resume", "goal", "schedule"] },
-  { title: "Project & context", names: ["init", "export", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "plugins"] },
+  { title: "Project & context", names: ["init", "export", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
   { title: "Terminal", names: ["setup", "connect", "web", "remote", "help", "exit"] },
 ];
 
@@ -202,6 +224,29 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       if (rest === "") return { kind: "list-models" };
       return { kind: "set-model", model: rest };
     }
+    case "think": {
+      const words = rest.toLowerCase().split(/\s+/).filter(Boolean);
+      const head = words[0];
+      if (!head) return { kind: "pick-think" };
+      // `/think follow` drops this model's own entry so it tracks the default.
+      if (head === "follow") return { kind: "set-think", choice: undefined };
+      // `/think default [level]` sets the habit every model inherits.
+      if (head === "default") {
+        const level = words[1];
+        if (level === undefined || level === "off") {
+          return { kind: "set-think-default", effort: undefined };
+        }
+        if (!THINK_CHOICES.includes(level as ReasoningEffortChoice)) {
+          return { kind: "pick-think" };
+        }
+        return {
+          kind: "set-think-default",
+          effort: reasoningEffortFromChoice(level as ReasoningEffortChoice),
+        };
+      }
+      if (!THINK_CHOICES.includes(head as ReasoningEffortChoice)) return { kind: "pick-think" };
+      return { kind: "set-think", choice: head as ReasoningEffortChoice };
+    }
     case "provider": {
       if (rest === "") return { kind: "pick-provider" };
       return { kind: "set-provider", providerId: rest };
@@ -265,6 +310,19 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
     case "context": {
       const precise = /(^|\s)(--precise|precise)(\s|$)/.test(rest);
       return { kind: "show-context", precise };
+    }
+    case "cost":
+      return { kind: "show-cost" };
+    case "usage":
+      return { kind: "show-usage" };
+    case "tree":
+      return { kind: "show-tree" };
+    case "branch": {
+      const n = Number(rest);
+      return {
+        kind: "branch",
+        index: rest !== "" && Number.isInteger(n) && n > 0 ? n : undefined,
+      };
     }
     case "plugins":
       return { kind: "show-plugins" };

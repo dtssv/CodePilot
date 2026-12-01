@@ -2,9 +2,12 @@
 // Works with OpenAI, DeepSeek, 通义千问, vLLM, Ollama, etc. — anything that
 // speaks the /v1/chat/completions streaming protocol.
 
-import { parseSse } from "./sse.js";
-import { fetchWithRetry, RateLimitAbortedError, parseRateLimitHeaders } from "./retry.js";
-import { mergeAdjacentRoles } from "./types.js";
+import { isTransientError } from "../agent/transientError.js";
+import type { UsageInfo } from "../types.js";
+import { applyEffortWire, applyToggleWire } from "./reasoningWire.js";
+import { fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
+import { parseSse, StreamReadError, StreamTruncatedError } from "./sse.js";
+import { streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   FimCompletionOptions,
@@ -15,7 +18,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "./types.js";
-import type { UsageInfo } from "../types.js";
+import { mergeAdjacentRoles } from "./types.js";
 
 export interface OpenAIProviderOptions {
   apiKey?: string;
@@ -32,6 +35,14 @@ export interface OpenAIProviderOptions {
   azureApiVersion?: string;
   /** Extra HTTP headers merged into every request (auth headers still win). */
   headers?: Record<string, string>;
+  /** Auth mode. "bearer" (default) sends the API key; "signed" omits auth
+   * headers and expects a signing `fetch` (e.g. AWS SigV4 for Bedrock). */
+  auth?: "bearer" | "signed";
+  /** Override the global fetch (e.g. an AWS SigV4-signing wrapper). */
+  fetch?: typeof fetch;
+ /** Append `/v1` to a baseURL that does not already end with it. Default true.
+  * Set false for an endpoint that serves the API at its root (Copilot). */
+  appendV1?: boolean;
  /** Retry config passed through to fetchWithRetry. When omitted, the
  * provider uses more generous defaults than the bare helper: 8 retries
  * with a 2s base delay, so transient 429s from rate-limited gateways
@@ -55,8 +66,12 @@ export class OpenAIProvider implements ChatProvider {
   private readonly apiStyle: "openai" | "azure" | "responses";
   private readonly azureApiVersion: string;
   private readonly extraHeaders: Record<string, string>;
+  private readonly appendV1: boolean;
+  private readonly auth: "bearer" | "signed";
+  private readonly fetchImpl: typeof fetch;
   readonly defaultModel: string;
   readonly smallModel: string;
+  readonly maxRetries: number;
   private readonly retryOpts: {
     maxRetries: number;
     baseDelayMs: number;
@@ -65,28 +80,29 @@ export class OpenAIProvider implements ChatProvider {
   };
 
   constructor(opts: OpenAIProviderOptions = {}) {
-    const key = opts.apiKey ?? process.env.OPENAI_API_KEY;
-    if (!key) {
+    this.auth = opts.auth ?? "bearer";
+    const key = opts.apiKey ?? (this.auth === "signed" ? "" : process.env.OPENAI_API_KEY);
+    if (!key && this.auth !== "signed") {
       throw new Error(
         "OpenAIProvider: missing API key. Pass `apiKey` or set OPENAI_API_KEY."
       );
     }
-    this.apiKey = key;
+    this.apiKey = key ?? "";
+    this.fetchImpl = opts.fetch ?? fetch;
     this.apiStyle = opts.apiStyle ?? "openai";
     this.azureApiVersion = opts.azureApiVersion ?? DEFAULT_AZURE_API_VERSION;
     this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.extraHeaders = { ...(opts.headers ?? {}) };
+    this.appendV1 = opts.appendV1 ?? true;
     this.defaultModel = opts.defaultModel ?? "gpt-4o-mini";
     this.smallModel = opts.smallModel ?? "gpt-4o-mini";
     this.retryOpts = {
       maxRetries: opts.maxRetries ?? 8,
       baseDelayMs: opts.baseDelayMs ?? 2000,
       maxDelayMs: opts.maxDelayMs ?? 60_000,
- // Fail fast under sustained 429s: once the next backoff would exceed
- // 30s, stop waiting and surface a recoverable error instead of
- // blocking the agent for a minute per retry.
       abortOnDelayMs: opts.abortOnDelayMs ?? 30_000,
     };
+    this.maxRetries = this.retryOpts.maxRetries;
   }
 
   /** Request URL for the active dialect. Azure routes by deployment name
@@ -99,14 +115,21 @@ export class OpenAIProvider implements ChatProvider {
     }
     // Tolerate baseURL with or without a trailing "/v1" (OpenAI SDK convention
     // includes it; many compatible gateways document the bare host).
-    const v1 = this.baseURL.endsWith("/v1") ? "" : "/v1";
+    const v1 = this.versionPath();
     const path = this.apiStyle === "responses" ? "/responses" : "/chat/completions";
     return `${this.baseURL}${v1}${path}`;
+  }
+
+  /** `/v1` to insert, or "" when the endpoint already carries it or opts out. */
+  private versionPath(): string {
+    if (!this.appendV1) return "";
+    return this.baseURL.endsWith("/v1") ? "" : "/v1";
   }
 
   /** Auth headers for the active dialect. Azure uses `api-key`, OpenAI uses a
    * Bearer token. */
   private authHeaders(): Record<string, string> {
+    if (this.auth === "signed") return {};
     return this.apiStyle === "azure"
       ? { "api-key": this.apiKey }
       : { authorization: `Bearer ${this.apiKey}` };
@@ -137,9 +160,8 @@ export class OpenAIProvider implements ChatProvider {
  // includes it; many compatible gateways document the bare host). Azure
  // routes by deployment name and api-version — see requestURL/authHeaders.
     const url = this.requestURL(opts.model);
-    let res: Response;
-    try {
-      res = await fetchWithRetry(url, {
+    const doFetch = (): Promise<Response> =>
+      fetchWithRetry(url, {
         method: "POST",
         headers: this.requestHeaders(),
         body: JSON.stringify(body),
@@ -150,41 +172,61 @@ export class OpenAIProvider implements ChatProvider {
         baseDelayMs: this.retryOpts.baseDelayMs,
         maxDelayMs: this.retryOpts.maxDelayMs,
         abortOnDelayMs: this.retryOpts.abortOnDelayMs,
-        onRetry: (attempt, delayMs, reason) => {
+        fetch: this.fetchImpl,
+        onRetry: (attempt, delayMs, reason, maxAttempts) => {
           if (opts.onRetry) {
-            opts.onRetry({ attempt, delayMs, reason });
+            opts.onRetry({ attempt, maxAttempts, delayMs, reason });
             return;
           }
- // Surface retries on stderr so the user sees we're waiting, not hung.
-          process.stderr.write(`[retry ${attempt}] ${reason} — waiting ${Math.round(delayMs / 1000)}s\n`);
+          process.stderr.write(`[retry ${attempt}/${maxAttempts}] ${reason} — waiting ${Math.round(delayMs / 1000)}s\n`);
         },
       });
-    } catch (err) {
- // Sustained rate-limiting: fetchWithRetry aborted rather than block for
- // a long backoff. Surface as a recoverable error so the agent stops and
- // the host can prompt the user to switch provider/model.
-      if (err instanceof RateLimitAbortedError) {
-        yield { kind: "error", message: err.message };
-        return;
-      }
-      throw err;
-    }
-    if (opts.onRateLimit) {
+    const notifyRateLimit = (res: Response): void => {
+      if (!opts.onRateLimit) return;
       const rl = parseRateLimitHeaders(res);
       if (rl) opts.onRateLimit(rl);
-    }
-    if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => "");
-      yield { kind: "error", message: `OpenAI ${res.status}: ${text.slice(0, 500)}` };
-      return;
-    }
-
+    };
+    // Body-level retry: re-issue the request when the stream dies before any
+    // event was produced (header-level retries in retry.ts cannot see that).
+    const retry = {
+      label: "OpenAI",
+      isTransient: isTransientError,
+      signal: opts.signal,
+      onRetry: opts.onRetry
+        ? (attempt: number, delayMs: number, reason: string, maxAttempts: number) =>
+            opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
+        : undefined,
+    };
     // Both dialects stream onto the same StreamEvent union; the Responses
     // endpoint uses named SSE events, the chat endpoint streams delta chunks.
     if (this.apiStyle === "responses") {
-      yield* streamResponses(res.body, opts.signal);
+      yield* streamWithBodyRetry(
+        doFetch,
+        (res) => {
+          notifyRateLimit(res);
+          return streamResponses(res.body!, opts.signal);
+        },
+        retry,
+      );
       return;
     }
+    yield* streamWithBodyRetry(
+      doFetch,
+      (res) => {
+        notifyRateLimit(res);
+        return this.consumeChatStream(res, opts);
+      },
+      retry,
+    );
+  }
+
+  /** One Chat Completions body. Stream transport failures (read errors, or an
+   * EOF without a terminal marker) are rethrown for streamWithBodyRetry to
+   * retry; provider-sent `error` frames still surface as error events. */
+  private async *consumeChatStream(
+    res: Response,
+    opts: StreamChatOptions,
+  ): AsyncIterable<StreamEvent> {
 
     const messageId = `chatcmpl_${Math.random().toString(36).slice(2, 10)}`;
     interface ToolAccum {
@@ -196,9 +238,12 @@ export class OpenAIProvider implements ChatProvider {
     const tools = new Map<number, ToolAccum>();
     let finishReason = "stop";
     let sawDone = false;
+    // `finishReason` defaults to "stop", so a value check cannot distinguish
+    // "saw a terminal chunk" from "stream died before any terminal signal".
+    let sawFinishReason = false;
 
     try {
-      for await (const frame of parseSse(res.body, opts.signal)) {
+      for await (const frame of parseSse(res.body!, opts.signal)) {
         if (frame.event === "error") {
           let msg = frame.data;
           try {
@@ -268,7 +313,10 @@ export class OpenAIProvider implements ChatProvider {
               }
             }
             const fr = choice.finish_reason as string | null | undefined;
-            if (fr) finishReason = fr;
+            if (fr) {
+              finishReason = fr;
+              sawFinishReason = true;
+            }
           }
         }
         const usage = payload.usage as OpenAIUsagePayload | undefined;
@@ -276,7 +324,20 @@ export class OpenAIProvider implements ChatProvider {
           yield { kind: "usage", usage: mapOpenAIUsage(usage) };
         }
       }
+      // A caller-initiated abort ends the loop without a terminal marker; that
+      // is a clean stop, not a truncation.
+      if (!opts.signal?.aborted && !sawDone && !sawFinishReason) {
+        throw new StreamTruncatedError(
+          "stream ended unexpectedly: no [DONE] and no finish_reason",
+        );
+      }
     } catch (err) {
+      // Stream transport failures must reach streamWithBodyRetry so it can
+      // re-issue the request when nothing was produced yet; anything else is
+      // a bug and still surfaces as an error event.
+      if (err instanceof StreamReadError || err instanceof StreamTruncatedError) {
+        throw err;
+      }
       yield { kind: "error", message: (err as Error).message };
       return;
     }
@@ -300,7 +361,6 @@ export class OpenAIProvider implements ChatProvider {
       };
       t.emitted = true;
     }
-    void sawDone;
     yield { kind: "done", finishReason };
   }
 
@@ -313,7 +373,7 @@ export class OpenAIProvider implements ChatProvider {
     if (this.apiStyle === "azure") {
       throw new Error("FIM is not supported on the Azure dialect");
     }
-    const url = `${this.baseURL}${this.baseURL.endsWith("/v1") ? "" : "/v1"}/completions`;
+    const url = `${this.baseURL}${this.versionPath()}/completions`;
     const body: Record<string, unknown> = {
       model: opts.model,
       prompt: opts.prefix,
@@ -321,7 +381,7 @@ export class OpenAIProvider implements ChatProvider {
       stream: false,
     };
     if (opts.maxTokens) body.max_tokens = opts.maxTokens;
-    const res = await fetch(url, {
+    const res = await this.fetchImpl(url, {
       method: "POST",
       headers: this.requestHeaders(),
       body: JSON.stringify(body),
@@ -526,7 +586,14 @@ function buildChatBody(opts: StreamChatOptions): Record<string, unknown> {
   // non-supporting models ignore unknown fields gracefully on most
   // OpenAI-compatible gateways, but we gate on it to avoid surprises.
   if (opts.reasoningEffort) {
-    body.reasoning_effort = opts.reasoningEffort;
+    // The catalog decides the field name (and whether the model only has a
+    // toggle instead of levels); without a catalog row this stays the
+    // historical `reasoning_effort`.
+    if (!applyEffortWire(body, opts.reasoningWire, opts.reasoningEffort)) {
+      if (!applyToggleWire(body, opts.reasoningWire, true)) {
+        body.reasoning_effort = opts.reasoningEffort;
+      }
+    }
   }
   // Provider-enforced structured output (OpenAI json_schema). The model is
   // constrained to the supplied schema. Non-supporting gateways 400 on this;
@@ -567,9 +634,15 @@ function buildResponsesBody(opts: StreamChatOptions): Record<string, unknown> {
     if (opts.toolChoice === "none") body.tool_choice = "none";
   }
   if (opts.reasoningEffort) {
+    // Keep encrypted reasoning on the client instead of relying on stored
+    // responses, so a later turn can replay the reasoning item statelessly.
+    body.store = false;
+    body.include = ["reasoning.encrypted_content"];
     // Request a reasoning summary so thinking is observable; raw reasoning
     // tokens are not streamed, only the summary is.
-    body.reasoning = { effort: opts.reasoningEffort, summary: "auto" };
+    if (!applyEffortWire(body, opts.reasoningWire, opts.reasoningEffort)) {
+      body.reasoning = { effort: opts.reasoningEffort, summary: "auto" };
+    }
   }
   if (opts.responseFormat) {
     body.text = {
@@ -628,10 +701,20 @@ function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
       continue;
     }
     // assistant
+    const reasoning: unknown[] = [];
     const parts: unknown[] = [];
     const toolCalls: unknown[] = [];
     for (const c of msg.content) {
-      if (c.type === "text") parts.push({ type: "output_text", text: c.text });
+      if (c.type === "reasoning" && c.id && c.signature) {
+        // OpenAI Responses reasoning item for stateless replay. `summary` is a
+        // required key; empty is allowed when no summary text was streamed.
+        reasoning.push({
+          type: "reasoning",
+          id: c.id,
+          summary: c.text ? [{ type: "summary_text", text: c.text }] : [],
+          encrypted_content: c.signature,
+        });
+      } else if (c.type === "text") parts.push({ type: "output_text", text: c.text });
       else if (c.type === "tool_use") {
         toolCalls.push({
           type: "function_call",
@@ -641,6 +724,7 @@ function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
         });
       }
     }
+    out.push(...reasoning);
     if (parts.length > 0) out.push({ role: "assistant", content: parts });
     for (const tc of toolCalls) out.push(tc);
   }
@@ -649,9 +733,9 @@ function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
 
 /** Map the Responses named-SSE stream onto the shared StreamEvent union. The
  * Responses endpoint emits `event: response.<kind>` frames (not delta chunks),
- * so this branches on `frame.event`. There is no `[DONE]` sentinel — the stream
- * ends on `response.completed` / `.incomplete` / `.failed` (or when the body
- * closes). */
+ * so this branches on `frame.event`. There is no `[DONE]` sentinel — a normal
+ * stream ends on `response.completed` / `.incomplete` / `.failed`; a body that
+ * closes without one of those is truncated. */
 async function* streamResponses(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
@@ -662,6 +746,7 @@ async function* streamResponses(
   // separate; insertion order (Map) preserves call order for the final flush.
   const tools = new Map<string, ToolAccum>();
   let finishReason = "stop";
+  let sawTerminal = false;
 
   const flushTool = (acc: ToolAccum): StreamEvent | null => {
     if (acc.emitted) return null;
@@ -735,8 +820,24 @@ async function* streamResponses(
           }
           const ev = flushTool(acc);
           if (ev) yield ev;
+        } else if (item && item.type === "reasoning") {
+          // Stateless replay needs both the provider item id and its encrypted
+          // chain of thought; the summary text already streamed as
+          // thinking_delta. Without ciphertext the block stays transcript-only.
+          const id =
+            typeof item.id === "string"
+              ? item.id
+              : typeof data.item_id === "string"
+                ? data.item_id
+                : "";
+          const encrypted =
+            typeof item.encrypted_content === "string" ? item.encrypted_content : "";
+          if (id && encrypted) {
+            yield { kind: "thinking_block", messageId, id, signature: encrypted };
+          }
         }
       } else if (event === "response.completed" || event === "response.incomplete") {
+        sawTerminal = true;
         const response = data.response as Record<string, unknown> | undefined;
         const usage = response?.usage as OpenAIUsagePayload | undefined;
         if (usage) {
@@ -757,7 +858,19 @@ async function* streamResponses(
         return;
       }
     }
+    // A caller-initiated abort ends the loop without a terminal event; that
+    // is a clean stop, not a truncation.
+    if (!signal?.aborted && !sawTerminal) {
+      throw new StreamTruncatedError(
+        "stream ended unexpectedly: no response.completed/incomplete/failed",
+      );
+    }
   } catch (err) {
+    // Stream transport failures must reach streamWithBodyRetry so it can
+    // re-issue the request when nothing was produced yet.
+    if (err instanceof StreamReadError || err instanceof StreamTruncatedError) {
+      throw err;
+    }
     yield { kind: "error", message: (err as Error).message };
     return;
   }

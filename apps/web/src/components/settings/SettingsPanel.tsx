@@ -4,6 +4,7 @@ import type { Codepilot } from "../../state/useCodepilot.js";
 import type {
   ConfigProviderPreset,
   ConfigSnapshot,
+  CopilotAuthSnapshot,
   ModelCapabilities,
   ModelModality,
   ProviderTemplateInfo,
@@ -11,6 +12,7 @@ import type {
 } from "../../protocol/client.js";
 import { describeError } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
+import { ErrorBoundary } from "../ErrorBoundary.js";
 import { PlusIcon, RefreshIcon, XIcon } from "../Icons.js";
 import type { Locale } from "../../i18n.js";
 import type { Layout, ThemeName, ThemePreference } from "../../surface.js";
@@ -38,6 +40,7 @@ import {
   mergeRemoteCaps,
   nextEndpointId,
   providerFromWire,
+  reconcileRemoteSelection,
   rowsToHeaders,
   templateForEndpoint,
   templateLabel,
@@ -97,6 +100,8 @@ export function SettingsPanel({
   /** Model ids whose context/modality panel is expanded (collapsed by default). */
   const [expandedModels, setExpandedModels] = useState<Set<string>>(() => new Set());
   const [fetching, setFetching] = useState(false);
+  /** GitHub device flow state for the Copilot row (polled while pending). */
+  const [copilotAuth, setCopilotAuth] = useState<CopilotAuthSnapshot | null>(null);
   const [engineUpdate, setEngineUpdate] = useState<EngineUpdateRow | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateMsg, setUpdateMsg] = useState<string | undefined>();
@@ -110,7 +115,12 @@ export function SettingsPanel({
     const onNav = (ev: Event): void => {
       const section = (ev as CustomEvent<{ section?: string }>).detail?.section;
       // Capabilities live in FeatureDialog; Settings only keeps config + plugins.
-      if (section === "general" || section === "models" || section === "plugins") {
+      if (
+        section === "general" ||
+        section === "models" ||
+        section === "plugins" ||
+        section === "gateway"
+      ) {
         setNav(section);
       }
     };
@@ -273,7 +283,59 @@ export function SettingsPanel({
     return () => mq.removeEventListener("change", apply);
   }, [open]);
 
+  // The device flow runs inside the daemon; this just follows it. The token is
+  // written to config server-side, so a reload is the only UI-side work.
+  const copilotState = copilotAuth?.state;
+  useEffect(() => {
+    if (!open || copilotState !== "pending") return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      void client
+        .copilotAuthStatus()
+        .then((next) => {
+          if (stopped) return;
+          setCopilotAuth(next);
+          if (next.state === "authorized") {
+            cp.notify(t("GitHub account connected"));
+            void reload();
+          } else if (next.state === "error") {
+            setError(next.error ?? t("GitHub authorization failed"));
+          }
+        })
+        .catch((err: unknown) => setError(describeError(err)));
+    }, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [open, copilotState, client, reload, cp]);
+
   if (!open) return null;
+
+  /** Kick off the device flow for the endpoint being edited and surface the code. */
+  const beginCopilotAuth = async (): Promise<void> => {
+    const id = (draft?.kind === "add" ? endpointId.trim() : draft?.id)?.trim();
+    setBusy(true);
+    setError(undefined);
+    try {
+      const next = await client.startCopilotAuth(id ? { providerId: id } : undefined);
+      setCopilotAuth(next);
+      if (next.state === "error") setError(next.error ?? t("GitHub authorization failed"));
+      else if (next.verificationUri) window.open(next.verificationUri, "_blank", "noopener");
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopCopilotAuth = async (): Promise<void> => {
+    try {
+      setCopilotAuth(await client.cancelCopilotAuth());
+    } catch (err) {
+      setError(describeError(err));
+    }
+  };
 
   const beginFromTemplate = (tmpl: ProviderTemplateInfo): void => {
     const existing = snap ? Object.keys(snap.providers) : [];
@@ -364,6 +426,10 @@ export function SettingsPanel({
         headers: rowsToHeaders(headerRows),
       });
       setRemote(models);
+      const selection = reconcileRemoteSelection(enabled, defaultModel, smallModel, models);
+      setEnabled(selection.enabled);
+      setDefaultModel(selection.defaultModel);
+      setSmallModel(selection.smallModel);
       setCaps((prev) => mergeRemoteCaps(prev, models));
       if (models.length === 0) {
         setError(t("No models returned — check baseURL / apiKey"));
@@ -537,7 +603,10 @@ export function SettingsPanel({
 
   const catalogIds = (() => {
     const ids = new Set<string>();
-    if (remote) for (const m of remote) ids.add(m.id);
+    if (remote) {
+      for (const m of remote) ids.add(m.id);
+      return [...ids].sort((a, b) => a.localeCompare(b));
+    }
     for (const m of enabled) ids.add(m);
     return [...ids].sort((a, b) => a.localeCompare(b));
   })();
@@ -548,9 +617,9 @@ export function SettingsPanel({
     apiKey.trim().length > 0 ||
     !!editing?.saved.hasApiKey;
 
-  const vendorTemplates = (snap?.templates ?? []).filter(
-    (tmpl) => !tmpl.requiresBaseURL && tmpl.provider !== "copilot",
-  );
+  // Copilot needs no baseURL either; its apiKey is a GitHub token, so it
+  // belongs with the built-in vendors rather than under “Custom”.
+  const vendorTemplates = (snap?.templates ?? []).filter((tmpl) => !tmpl.requiresBaseURL);
   const customTemplates = mergeCustomTemplates(snap?.templates ?? []);
   const fill = layout === "embedded";
   const sheet = fill && !widePane;
@@ -594,6 +663,7 @@ export function SettingsPanel({
             [
               ["general", t("General")],
               ["models", t("Models")],
+              ["gateway", t("Gateway")],
               ["plugins", t("Plugins")],
             ] as const
           ).map(([id, label]) => (
@@ -620,6 +690,7 @@ export function SettingsPanel({
         )}
 
         {nav !== "models" ? (
+          <ErrorBoundary label={t(nav === "gateway" ? "Gateway" : "Settings")}>
           <SettingsExtras
             cp={cp}
             section={nav}
@@ -637,6 +708,7 @@ export function SettingsPanel({
               onClose();
             }}
           />
+          </ErrorBoundary>
         ) : (
         <div className={`flex min-h-0 flex-1 ${sheet ? "flex-col" : ""}`}>
           <div
@@ -804,18 +876,86 @@ export function SettingsPanel({
                   </div>
                 )}
 
-                <Field
-                  label={t("apiKey")}
-                  value={apiKey}
-                  onChange={setApiKey}
-                  type="password"
-                  mono
-                  placeholder={
-                    editing?.saved.hasApiKey
-                      ? `····${editing.saved.apiKeyHint} (${t("leave blank to keep")})`
-                      : t("Paste API key")
-                  }
-                />
+                {protocol === "copilot" ? (
+                  <div className="rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-3 py-2.5">
+                    <div className="cp-eyebrow">{t("GitHub account")}</div>
+                    {copilotAuth?.state === "pending" ? (
+                      <>
+                        <p className="mt-1 text-[11.5px] text-[var(--color-ink-dim)]">
+                          {t("Enter this code on GitHub to authorize:")}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-[var(--color-surface)] px-2 py-0.5 font-mono text-[15px] tracking-[0.18em] text-[var(--color-ink)]">
+                            {copilotAuth.userCode ?? "····"}
+                          </span>
+                          <a
+                            className="text-[11.5px] text-[var(--color-accent)] underline"
+                            href={copilotAuth.verificationUri ?? "https://github.com/login/device"}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                          >
+                            {copilotAuth.verificationUri ?? "github.com/login/device"}
+                          </a>
+                        </div>
+                        <p className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
+                          {t("Waiting for approval…")}
+                        </p>
+                        <button
+                          type="button"
+                          className="cp-btn mt-2 text-[11px]"
+                          onClick={() => void stopCopilotAuth()}
+                        >
+                          {t("Cancel")}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <p className="mt-1 text-[11.5px] text-[var(--color-ink-faint)]">
+                          {editing?.saved.hasApiKey
+                            ? `${t("Connected")} ····${editing.saved.apiKeyHint ?? ""}`
+                            : t("Not connected — sign in with your GitHub account.")}
+                        </p>
+                        <button
+                          type="button"
+                          className="cp-btn mt-2 text-[11px]"
+                          disabled={busy}
+                          onClick={() => void beginCopilotAuth()}
+                        >
+                          {editing?.saved.hasApiKey
+                            ? t("Re-authorize GitHub")
+                            : t("Authorize with GitHub")}
+                        </button>
+                      </>
+                    )}
+                    <p className="mt-1.5 text-[10.5px] text-[var(--color-ink-faint)]">
+                      {t("Or paste a token manually below.")}
+                    </p>
+                    <input
+                      type="password"
+                      className="cp-input mt-1 w-full font-mono text-[12px]"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={
+                        editing?.saved.hasApiKey
+                          ? `····${editing.saved.apiKeyHint} (${t("leave blank to keep")})`
+                          : t("ghp_… or a fine-grained token with Copilot access")
+                      }
+                    />
+                  </div>
+                ) : (
+                  <Field
+                    label={t("apiKey")}
+                    value={apiKey}
+                    onChange={setApiKey}
+                    type="password"
+                    mono
+                    placeholder={
+                      editing?.saved.hasApiKey
+                        ? `····${editing.saved.apiKeyHint} (${t("leave blank to keep")})`
+                        : t("Paste API key")
+                    }
+                  />
+                )}
 
                 {showBaseURL && (
                   <div>

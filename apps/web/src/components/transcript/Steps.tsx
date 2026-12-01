@@ -11,6 +11,10 @@ import {
 } from "../../state/selectors.js";
 import { t } from "../../i18n.js";
 import { looksLikeWorkspacePath } from "../../state/paths.js";
+import {
+  classifyInterruptedResult,
+  formatToolResultForDisplay,
+} from "../../state/toolResultDisplay.js";
 import { DiffBlock } from "../DiffBlock.js";
 import {
   AlertIcon,
@@ -19,13 +23,18 @@ import {
   SpinnerIcon,
   XIcon,
 } from "../Icons.js";
-import { SubagentContext, OpenPathContext } from "./contexts.js";
+import { SubagentContext, OpenDiffContext, OpenPathContext } from "./contexts.js";
 import { CATEGORY_ICON, CategoryIcon, SubagentStateIcon } from "./icons.js";
 import { ImageStrip } from "./MessageViews.js";
 
+function isInterruptedTool(tool: ToolRow): boolean {
+  return tool.status === "error" && classifyInterruptedResult(tool.result) !== null;
+}
+
 export function StepGroup({ tools, live }: { tools: ToolRow[]; live: boolean }): React.ReactElement {
   const running = tools.some((x) => x.status === "running");
-  const failed = tools.filter((x) => x.status === "error").length;
+  const interrupted = tools.filter((x) => isInterruptedTool(x)).length;
+  const failed = tools.filter((x) => x.status === "error" && !isInterruptedTool(x)).length;
   const taskTools = tools.filter((x) => x.name === "task");
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
  // Live groups stay open so progress is visible; finished ones fold to a
@@ -63,6 +72,11 @@ export function StepGroup({ tools, live }: { tools: ToolRow[]; live: boolean }):
         {failed > 0 && (
           <span className="rounded-full bg-[var(--color-warn-dim)] px-1.5 text-[10px] text-[var(--color-warn)]">
             {failed} {t("failed")}
+          </span>
+        )}
+        {interrupted > 0 && (
+          <span className="rounded-full bg-[var(--color-surface-sunken)] px-1.5 text-[10px] text-[var(--color-ink-dim)]">
+            {interrupted} {t("interrupted")}
           </span>
         )}
         <span className="ml-auto flex items-center gap-2 text-[11px] text-[var(--color-ink-faint)]">
@@ -194,25 +208,45 @@ function StepItem({
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? tool.status === "error";
   const onOpenPath = useContext(OpenPathContext);
+  const onOpenDiff = useContext(OpenDiffContext);
   const paths = toolFilePaths(tool.input);
   const target = toolTarget(tool.input, tool.name);
   const verb = toolVerb(tool.name, tool.input);
   const duration =
     tool.startedAt && tool.finishedAt ? formatDuration(tool.finishedAt - tool.startedAt) : undefined;
+  const isFileEdit =
+    tool.name === "edit_file" || tool.name === "write_file" || tool.name === "apply_patch";
+  const display = formatToolResultForDisplay(tool.result, {
+    status: tool.status,
+    translate: t,
+    toolName: tool.name,
+  });
+  const interrupted = display.kind === "interrupted";
+  const resultLabel = t(display.labelKey);
+  const resultText = display.text;
   return (
     <li>
       <button
         type="button"
-        onClick={() => setUserOpen(!open)}
+        onClick={() => {
+          setUserOpen(!open);
+          // IDE: open native before↔after when the user clicks a finished edit.
+          if (onOpenDiff && isFileEdit && tool.status === "ok") onOpenDiff(tool.id);
+        }}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-surface-hover)]"
+        title={
+          onOpenDiff && isFileEdit && tool.status === "ok" ? t("Open diff") : undefined
+        }
       >
         <span
           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
-            tool.status === "error"
-              ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
-              : tool.status === "running"
-                ? "bg-[var(--color-accent-dim)] text-[var(--color-accent)]"
-                : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
+            interrupted
+              ? "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
+              : tool.status === "error"
+                ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
+                : tool.status === "running"
+                  ? "bg-[var(--color-accent-dim)] text-[var(--color-accent)]"
+                  : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
           }`}
         >
           {tool.status === "running" ? (
@@ -243,7 +277,11 @@ function StepItem({
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-2 text-[10.5px] text-[var(--color-ink-faint)]">
-          {tool.status === "error" && <XIcon className="h-3 w-3 text-[var(--color-remove)]" />}
+          {interrupted ? (
+            <span className="text-[var(--color-ink-dim)]">{t("interrupted")}</span>
+          ) : (
+            tool.status === "error" && <XIcon className="h-3 w-3 text-[var(--color-remove)]" />
+          )}
           {duration}
           <ChevronIcon open={open} className="h-3 w-3" />
         </span>
@@ -261,15 +299,17 @@ function StepItem({
             </Labelled>
           )}
           {tool.result !== undefined && (
-            <Labelled label={tool.status === "error" ? t("error") : t("result")}>
+            <Labelled label={resultLabel}>
               <pre
                 className={`max-h-72 overflow-auto rounded-lg p-2 text-[11px] leading-5 whitespace-pre-wrap ${
-                  tool.status === "error"
-                    ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
-                    : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
+                  interrupted
+                    ? "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
+                    : tool.status === "error"
+                      ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
+                      : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
                 }`}
               >
-                {tool.result || "(no output)"}
+                {resultText}
               </pre>
             </Labelled>
           )}
@@ -332,8 +372,43 @@ export function formatInput(input: unknown): string {
       const sid = typeof o.session_id === "string" ? o.session_id : "";
       return sid ? `action: ${o.action}\nsession: ${sid}` : `action: ${o.action}`;
     }
-    if (typeof o.command === "string") return o.command;
-    if (typeof o.path === "string") return o.path;
+    if (typeof o.command === "string") {
+      // Keep the command primary, but surface non-default args (timeout/cwd/…)
+      // so validation / interrupt failures aren't mysterious in the UI.
+      const meta: string[] = [];
+      if (typeof o.timeout === "number") meta.push(`timeout: ${o.timeout}ms`);
+      if (typeof o.cwd === "string" && o.cwd.trim()) meta.push(`cwd: ${o.cwd}`);
+      if (o.run_in_background === true) meta.push("background");
+      if (o.tty === true) meta.push("tty");
+      if (o.escalate_sandbox === true) meta.push("escalate_sandbox");
+      return meta.length > 0 ? `${o.command}\n\n(${meta.join(" · ")})` : o.command;
+    }
+    if (typeof o.path === "string") {
+      const meta: string[] = [];
+      if (typeof o.offset === "number") meta.push(`offset: ${o.offset}`);
+      if (typeof o.limit === "number") meta.push(`limit: ${o.limit}`);
+      if (typeof o.pattern === "string" && o.pattern) meta.push(`pattern: ${o.pattern}`);
+      if (typeof o.glob === "string" && o.glob) meta.push(`glob: ${o.glob}`);
+      if (typeof o.content === "string") meta.push(`content: ${o.content.length} chars`);
+      if (typeof o.old_string === "string" || typeof o.search === "string") {
+        const old = typeof o.old_string === "string" ? o.old_string : String(o.search ?? "");
+        meta.push(`search: ${old.length} chars`);
+      }
+      if (typeof o.new_string === "string" || typeof o.replace === "string") {
+        const neu = typeof o.new_string === "string" ? o.new_string : String(o.replace ?? "");
+        meta.push(`replace: ${neu.length} chars`);
+      }
+      return meta.length > 0 ? `${o.path}\n\n(${meta.join(" · ")})` : o.path;
+    }
+    if (typeof o.url === "string") {
+      const meta: string[] = [];
+      if (typeof o.query === "string" && o.query) meta.push(`query: ${o.query}`);
+      if (typeof o.max_chars === "number") meta.push(`max_chars: ${o.max_chars}`);
+      return meta.length > 0 ? `${o.url}\n\n(${meta.join(" · ")})` : o.url;
+    }
+    if (typeof o.query === "string" && !("command" in o) && !("path" in o)) {
+      return o.query;
+    }
   }
   try {
     return JSON.stringify(input, null, 2) ?? String(input);

@@ -52,7 +52,11 @@ export const memoryWriteTool: ToolDef<typeof schema> & { sink?: MemorySink } = {
     "`scope=user` only for lasting cross-repo preferences. When to write: system Memory section; " +
     "writes ask for confirmation unless yolo.",
   inputSchema: schema,
+  // Read tier is deliberate: plan mode may leave notes, chat mode denies the
+  // tool, and concurrent writes serialize on the memory write lock rather than
+  // the tool barrier. It still mutates files, so a resume must not replay it.
   permission: "read",
+  replay: "never",
   async execute(input, ctx) {
     void ctx;
     if (!this.sink) {

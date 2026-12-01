@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parsePatch, pathsFromApplyPatch, applyHunk, applyPatchTool } from "../src/tools/apply_patch.js";
 import { PermissionEngine } from "../src/permissions/permissions.js";
 import { resolveSandbox } from "../src/sandbox/sandbox.js";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { FileObservationStore } from "../src/workspace/fsObservation.js";
 import { readFileTool } from "../src/tools/read_file.js";
 import type { ToolContext } from "../src/tools/types.js";
+import * as writeBaseline from "../src/tools/writeBaseline.js";
 
 function patchCtx(dir: string, store: FileObservationStore): ToolContext {
   return {
@@ -356,6 +357,41 @@ describe("apply_patch Add File overwrite guard", () => {
     expect(res.content).toMatch(/ambiguous match/);
     expect(readFileSync(join(dir, "dup.ts"), "utf-8")).toContain("  x = 1;");
   });
+
+  it("refuses commit when disk changes after the plan was built", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cp-ap-race-"));
+    const p = join(dir, "u.js");
+    writeFileSync(p, "a\n");
+    const store = new FileObservationStore();
+    const realCapture = writeBaseline.captureWriteBaseline;
+    const spy = vi
+      .spyOn(writeBaseline, "captureWriteBaseline")
+      .mockImplementation(async (abs) => {
+        const baseline = await realCapture(abs);
+        // Land an external edit after the plan baseline is sealed.
+        writeFileSync(abs, "hijacked\n");
+        return baseline;
+      });
+    try {
+      const patch = `*** Begin Patch
+*** Update File: u.js
+@@
+-a
++b
+*** End Patch`;
+      const res = await applyPatchTool.execute({ patch }, patchCtx(dir, store));
+      expect(res.isError).toBe(true);
+      expect(res.content).toMatch(/FILE_UNEXPECTEDLY_MODIFIED/);
+      expect(readFileSync(p, "utf-8")).toBe("hijacked\n");
+      expect(store.has(p)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("applyHunk CRLF / ambiguity unit", () => {

@@ -8,11 +8,17 @@ import {
   extractPlan,
   liveTranscript,
   compactionGeometry,
+  resolveCompactionPolicy,
   midRunCompactPressure,
   serializeEventsForSummary,
+  serializeEventsForSummaryWithinBudget,
+  hasSummaryStructure,
   DEFAULT_COMPACTION_FRACTION,
   SOFT_COMPACTION_RATIO,
   PROVIDER_INPUT_COMPACTION_RATIO,
+  ESTIMATOR_CALIBRATION_RATIO,
+  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
+  HARD_TRIM_RATIO,
 } from "../src/compaction/compaction.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
 import type { ChatProvider } from "../src/providers/types.js";
@@ -354,6 +360,9 @@ describe("compact (without summariser)", () => {
 });
 
 describe("compact (summariser forward-progress gate)", () => {
+  const structured = (text: string): string =>
+    `${text}\n\n## Goals\n- x\n\n## Concepts\n- (none)\n\n## Key files\n- (none)\n\n## Errors\n- (none)\n\n## Done\n- (none)\n\n## Pending\n- (none)\n\n## Current\n- (none)\n\n## Up next\n- (none)\n\n## Critical\n- (none)`;
+
   // A fake summariser that returns a fixed text, regardless of input.
   function fakeSummariser(text: string): ChatProvider {
     return {
@@ -377,7 +386,7 @@ describe("compact (summariser forward-progress gate)", () => {
       contextWindow: 2_000,
       keepRecentMessages: 2,
       estimateTokens: est,
-      summariser: fakeSummariser("tiny handoff summary"),
+      summariser: fakeSummariser(structured("tiny handoff summary")),
       summaryModel: "s",
     });
     // The summary was adopted: the compaction event begins with our text.
@@ -387,7 +396,7 @@ describe("compact (summariser forward-progress gate)", () => {
     const adopted =
       handoff && handoff.type === "compaction" ? handoff.summary : "";
     expect(adopted.startsWith("tiny handoff summary")).toBe(true);
-    expect(r.summary).toBe("tiny handoff summary");
+    expect(r.summary).toBe(structured("tiny handoff summary"));
     const after = estimateEventTokens(r.events, est);
     expect(after).toBeLessThan(before);
   });
@@ -399,7 +408,7 @@ describe("compact (summariser forward-progress gate)", () => {
     // The summary is larger than the dropped history it would replace — a
     // degenerate small model restating/echoing its input. The gate must reject
     // it so compaction is never a no-op or regression.
-    const bloated = "bloat ".repeat(5000);
+    const bloated = structured("bloat ".repeat(5000));
     const r = await compact(events, {
       contextWindow: 2_000,
       keepRecentMessages: 2,
@@ -728,6 +737,26 @@ describe("compactionGeometry", () => {
   });
 });
 
+describe("resolveCompactionPolicy", () => {
+  it("bundles geometry with shared coefficients in one place", () => {
+    const p = resolveCompactionPolicy({ window: 200_000, maxOutputTokens: 8_192 });
+    expect(p.hardTrigger).toBe(p.geometry.hardTrigger);
+    expect(p.softTrigger).toBe(p.geometry.softTrigger);
+    expect(p.calibrationRatio).toBe(ESTIMATOR_CALIBRATION_RATIO);
+    expect(p.providerInputRatio).toBe(PROVIDER_INPUT_COMPACTION_RATIO);
+    expect(p.hardTrimRatio).toBe(HARD_TRIM_RATIO);
+    expect(p.checkpointTokenThreshold).toBe(DEFAULT_CHECKPOINT_TOKEN_THRESHOLD);
+  });
+
+  it("honours an override checkpoint threshold", () => {
+    const p = resolveCompactionPolicy({
+      window: 100_000,
+      checkpointTokenThreshold: 50_000,
+    });
+    expect(p.checkpointTokenThreshold).toBe(50_000);
+  });
+});
+
 describe("midRunCompactPressure", () => {
   const window = 200_000;
   const hardTrigger = compactionGeometry({
@@ -773,7 +802,7 @@ describe("midRunCompactPressure", () => {
 });
 
 describe("serializeEventsForSummary — industry stubs", () => {
-  it("omits successful read_file bodies and keeps the path", () => {
+  it("keeps a bounded head of successful read_file bodies plus the path", () => {
     const code = "export function foo() {\n  return 1;\n}\n".repeat(80);
     const events: Event[] = [
       {
@@ -798,8 +827,11 @@ describe("serializeEventsForSummary — industry stubs", () => {
     ];
     const text = serializeEventsForSummary(events);
     expect(text).toContain('target="packages/core/src/foo.ts"');
-    expect(text).toContain("[body omitted");
-    expect(text).not.toContain("export function foo");
+    // Bounded head survives (the summariser can cite verified content)…
+    expect(text).toContain("export function foo");
+    // …but the full body does not — the cap marks truncation with an ellipsis.
+    expect(text).toContain("…");
+    expect(text.length).toBeLessThan(code.length);
   });
 
   it("keeps a short head for error tool results", () => {
@@ -816,5 +848,58 @@ describe("serializeEventsForSummary — industry stubs", () => {
     expect(text).toContain("RESULT bash (error)");
     expect(text).toContain("ENOENT");
     expect(text.length).toBeLessThan(600);
+  });
+});
+
+
+describe("summariser input budget and structure", () => {
+  it("degrades transcript detail until the serialized input fits the budget", () => {
+    const events: Event[] = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: `need ${"u".repeat(1_000)}` }] },
+      { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: `answer ${"a".repeat(8_000)}` }] },
+      { type: "tool_result", toolCallId: "t1", name: "read_file", content: "x".repeat(8_000) },
+    ];
+    const est = (text: string) => Math.ceil(text.length / 4);
+    const text = serializeEventsForSummaryWithinBudget(events, 600, est);
+    expect(est(text)).toBeLessThanOrEqual(600);
+    expect(text).toContain("USER:");
+    expect(text).not.toContain("ASSISTANT:");
+    expect(text).toContain("RESULT read_file (omitted)");
+
+    const crowded: Event[] = Array.from({ length: 12 }, (_, i) => ({
+      type: "message",
+      id: `u${i}`,
+      role: "user",
+      content: [{ type: "text", text: `u${i} ${"x".repeat(1_000)}` }],
+    }));
+    const suffix = serializeEventsForSummaryWithinBudget(crowded, 700, est);
+    expect(suffix).toContain("oldest events omitted");
+    expect(est(suffix)).toBeLessThanOrEqual(700);
+  });
+
+  it("fails closed when even the most degraded transcript exceeds the budget", () => {
+    const events: Event[] = Array.from({ length: 8 }, (_, i) => ({
+      type: "message",
+      id: `u${i}`,
+      role: "user",
+      content: [{ type: "text", text: "u".repeat(4_000) }],
+    }));
+    const est = (text: string) => Math.ceil(text.length / 4);
+    expect(() => serializeEventsForSummaryWithinBudget(events, 1, est)).toThrow(/token budget/);
+  });
+
+  it("accepts only summaries carrying the fixed handoff structure", () => {
+    expect(hasSummaryStructure("")).toBe(false);
+    expect(hasSummaryStructure("a useful but unstructured handoff")).toBe(false);
+    const structured = [
+      "## Goals",
+      "## Concepts",
+      "## Key files",
+      "## Errors",
+      "## Done",
+      "## Pending",
+      "## Current",
+    ].join("\n- x\n\n");
+    expect(hasSummaryStructure(structured)).toBe(true);
   });
 });

@@ -1,7 +1,10 @@
 import { homedir } from "node:os";
 import { sensitivePathHit } from "../sandbox/sandbox.js";
+import { parseShell } from "../sandbox/shellParse.js";
+import { pathsFromPatchHeaders } from "../tools/patchPaths.js";
 import { isReadOnlySegment, type ParsedCommand } from "./commandSafety.js";
 import type { PermissionLevel } from "../tools/types.js";
+import { hostMatchesDomainPattern, urlHost } from "./networkDomains.js";
 
 // ---------------------------------------------------------------------------
 // Rule matching
@@ -16,68 +19,55 @@ export function stripLeadingCd(command: string): string {
   return normalizeBashPrimary(command);
 }
 
-/** @see stripLeadingCd — kept as the general normaliser name for callers. */
-export function normalizeBashPrimary(command: string): string {
-  let s = command.trim();
-  for (;;) {
-    const cd = s.match(/^cd\s+(?:'[^']*'|"[^"]*"|[^\s;&|]+)\s*(?:&&|;)\s+/);
-    if (cd) {
-      s = s.slice(cd[0].length).trim();
-      continue;
-    }
- // `echo label && <cmd>` — label may be quoted and contain spaces.
-    const echo = s.match(/^echo\s+(?:'[^']*'|"[^"]*"|\S+)\s*&&\s+/);
-    if (echo) {
-      s = s.slice(echo[0].length).trim();
-      continue;
-    }
-    break;
-  }
-  return s;
-}
-
 /**
- * Programs that must never be widened into a prefix grant: they run arbitrary
- * code (shells/`-c`, `eval`), escalate privilege (sudo), or destroy data (rm).
- * An "always allow" on one covers only the exact command line.
+ * Drop only real top-level `cd` / `echo` segments (via the shell parser).
+ * A regex-over-the-source pass would also rewrite `cd` text that lives inside
+ * a heredoc body or a quoted string that happens to sit after a connector
+ * the regex mis-reads — the parser's segment list does not.
  */
-const BANNED_PREFIXES: ReadonlySet<string> = new Set([
-  "rm", "rmdir", "sudo", "doas", "su",
-  "bash", "sh", "zsh", "fish", "dash", "ksh",
-  "eval", "exec", "source", ".",
-  "python", "python3", "python2", "node", "deno", "bun", "ruby", "perl", "php",
-  "env", "xargs", "find", "chmod", "chown", "dd", "mkfs", "kill", "killall",
-]);
+export function normalizeBashPrimary(command: string): string {
+  let rest = command.trim();
+  for (;;) {
+    const parsed = parseShell(rest);
+    const seg = parsed.segments[0];
+    if (!seg) break;
+    if (!isNoisePrefixSegment(seg)) break;
+    const next = dropLeadingSegment(rest, seg);
+    if (next === null || next === rest) break;
+    rest = next.trim();
+  }
+  return rest;
+}
 
-/** Multi-word CLIs where the first subcommand is part of the meaningful
- * prefix (`git status`, `npm run`, not just `git` / `npm`). */
-const SUBCOMMAND_CLIS: ReadonlySet<string> = new Set([
-  "git", "npm", "pnpm", "yarn", "cargo", "go", "docker", "kubectl", "gh",
-  "pip", "pip3", "brew", "apt", "apt-get", "systemctl", "make",
-]);
+/** `cd dir` or `echo …` with no pipe/redir — disposable navigation / labels. */
+function isNoisePrefixSegment(seg: string): boolean {
+  const s = seg.trim();
+  if (/[|<>]/.test(s)) return false;
+  if (/^cd(?:\s+|$)/.test(s)) return true;
+  if (/^echo(?:\s|$)/.test(s)) return true;
+  return false;
+}
 
-/** Shell-word split that keeps quoted spans intact. */
-function shellWords(command: string): string[] {
-  return command.match(/'[^']*'|"(?:\\.|[^"\\])*"|\S+/g) ?? [];
+/** Remove `seg` and one following `&&` / `;` / newline connector from `src`. */
+function dropLeadingSegment(src: string, seg: string): string | null {
+  const idx = src.indexOf(seg);
+  if (idx < 0) return null;
+  let i = idx + seg.length;
+  while (i < src.length && (src[i] === " " || src[i] === "\t")) i++;
+  if (src.startsWith("&&", i)) i += 2;
+  else if (src[i] === ";") i += 1;
+  else if (src[i] === "\n") i += 1;
+  else return null;
+  while (i < src.length && (src[i] === " " || src[i] === "\t")) i++;
+  return src.slice(i);
 }
 
 /**
- * Build the session allow rule for "always allow" on a bash command. Safe
- * programs widen to a prefix glob; banned programs get a wildcard-free exact
- * rule. Input is the already-normalised primary.
+ * Build the session allow rule for "always allow" on a bash command. Input is
+ * the already-normalised primary; the grant covers exactly that command line.
  */
 export function suggestBashRule(primary: string): string {
-  const words = shellWords(primary).map((w) => w.replace(/^(['"])([\s\S]*)\1$/, "$2"));
-  const prog = words[0];
-  // No parseable program, or a program that must not widen: grant exactly this
-  // command line (no wildcard → matches only an identical invocation).
-  if (!prog || /^[A-Za-z_][A-Za-z0-9_]*=/.test(prog) || BANNED_PREFIXES.has(prog)) {
-    return `bash(${primary})`;
-  }
-  const prefixWords = SUBCOMMAND_CLIS.has(prog) && words[1] && !words[1].startsWith("-")
-    ? words.slice(0, 2)
-    : [prog];
-  return `bash(${prefixWords.join(" ")} *)`;
+  return `bash(${primary})`;
 }
 
 /** Whether a bash input requests per-command sandbox escalation (run this one
@@ -101,7 +91,8 @@ export function bashSensitiveReadHit(command: string, cwd: string): string | nul
   const home = homedir();
   for (const raw of command.split(/[\s'"=;|&<>()`]+/)) {
     if (!raw || raw.startsWith("-")) continue;
-    let token = raw;
+    // curl `-d @file` / `-F field=@file` name the file after an `@`.
+    let token = raw.startsWith("@") ? raw.slice(1) : raw;
     if (token === "~" || token.startsWith("~/")) token = home + token.slice(1);
     else if (token.startsWith("${HOME}")) token = home + token.slice(7);
     else if (token.startsWith("$HOME")) token = home + token.slice(5);
@@ -152,22 +143,6 @@ export function extractWritePaths(toolName: string, input: unknown): string[] {
   }
   if (typeof o.path === "string" && o.path) return [o.path];
   return [];
-}
-
-/** Header-only path scan (mirrors apply_patch.pathsFromApplyPatch, inlined
- * to keep permissions free of a hard import cycle at module init). */
-function pathsFromPatchHeaders(patch: string): string[] {
-  const paths: string[] = [];
-  for (const line of patch.split(/\r?\n/)) {
-    for (const prefix of ["*** Add File: ", "*** Update File: ", "*** Delete File: "]) {
-      if (line.startsWith(prefix)) {
-        const p = line.slice(prefix.length).trim();
-        if (p) paths.push(p);
-        break;
-      }
-    }
-  }
-  return paths;
 }
 
 export const READ_ONLY_RULE = "(read-only command)";
@@ -246,6 +221,14 @@ export function matchRule(
     const arg = primary ?? extractPrimaryArg(toolName, input);
     if (arg === undefined) return false;
     const pat = argPattern!.trim();
+    // Domain rule: `web_fetch(domain:docs.foo.dev)` / `web_fetch(domain:*.foo.dev)`
+    // matches the host of a URL primary argument. (A web_search provider host
+    // is not in the input; the policy matches it against the tool's network
+    // target instead — see networkDomains.firstDomainRuleMatch.)
+    if (pat.startsWith("domain:")) {
+      const host = urlHost(arg);
+      return host !== undefined && hostMatchesDomainPattern(host, pat.slice("domain:".length));
+    }
     if (pat.startsWith("/") && pat.endsWith("/") && pat.length > 1) {
       try {
         return new RegExp(pat.slice(1, -1)).test(arg);
@@ -253,9 +236,26 @@ export function matchRule(
         return false;
       }
     }
- // A trailing " *" (prefix rule) also matches the bare prefix itself:
- // "bash(npm test *)" covers both "npm test" and "npm test -- --watch".
-    if (pat.endsWith(" *") && arg === pat.slice(0, -2)) return true;
+    // Structured argv prefix rule: `bash(argv:npm,test)` or `bash(argv:git,status)`
+    // matches parsed shell argv tokens rather than raw text globs.
+    if (toolName === "bash" && pat.startsWith("argv:")) {
+      const prefix = pat
+        .slice("argv:".length)
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      return matchArgvPrefix(prefix, arg);
+    }
+    // A trailing " *" (prefix rule) also matches the bare prefix itself:
+    // "bash(npm test *)" covers both "npm test" and "npm test -- --watch".
+    if (pat.endsWith(" *")) {
+      const base = pat.slice(0, -2);
+      if (toolName === "bash" && !base.includes("*") && !base.includes("?")) {
+        const prefix = tokenizeShellArgv(base);
+        if (prefix.length > 0 && matchArgvPrefix(prefix, arg)) return true;
+      }
+      if (arg === base) return true;
+    }
     return globMatch(pat, arg);
   }
   return matchToolName(rule, toolName);
@@ -283,6 +283,57 @@ function globMatch(pattern: string, value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Tokenize a single shell command segment into argv words (respecting quotes & escapes). */
+export function tokenizeShellArgv(command: string): string[] {
+  const argv: string[] = [];
+  let cur = "";
+  let inToken = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) {
+        cur += command[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      cur += command[++i]!;
+      inToken = true;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        argv.push(cur);
+        cur = "";
+        inToken = false;
+      }
+    } else {
+      cur += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) argv.push(cur);
+  return argv;
+}
+
+/** Structured execpolicy prefix match: every token in `prefix` must equal the
+ * corresponding argv token in `command` (empty prefix never matches). */
+export function matchArgvPrefix(prefix: readonly string[], command: string): boolean {
+  if (prefix.length === 0) return false;
+  const argv = tokenizeShellArgv(command);
+  if (argv.length < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (argv[i] !== prefix[i]) return false;
+  }
+  return true;
 }
 
 function escapeRegex(s: string): string {

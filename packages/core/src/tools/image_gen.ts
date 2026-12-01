@@ -9,15 +9,36 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { ToolDef } from "./types.js";
 import { guardDeliveryWrite, guardPath } from "./_shared.js";
-import type { ImageGenConfig } from "../types.js";
+import {
+  maybeDownsampleImage,
+  mediaTypeForImageBuffer,
+  probeImageDimensions,
+  type ImageDimensions,
+} from "./imageDownsample.js";
+import type { ImageAttachment, ImageGenConfig } from "../types.js";
 import { editImage, generateImage, type ImageGenEndpoint } from "../providers/image.js";
 
 const schema = z.object({
   prompt: z.string().describe("Required. Text description of the image to generate or the edit to apply."),
-  size: z.string().optional().describe('Image size in pixels, e.g. "1024x1024", "1024x1536", "1536x1024".'),
-  quality: z.string().optional().describe("Quality hint: low, medium, high."),
-  style: z.string().optional().describe("Optional style hint."),
-  background: z.string().optional().describe("Background: transparent or opaque."),
+  // Not an enum: the endpoint/model is configurable (`config.imageGen`), and
+  // only `gpt-image-1` is limited to its three presets. Pinning those here
+  // would reject other models' sizes (2048x2048, 1792x1024, …) and force a
+  // second out-of-band resize. Pass `WxH` through as-is and let the provider
+  // reject what it does not support — the tool already surfaces HTTP errors.
+  size: z
+    .string()
+    .regex(/^(auto|\d{1,5}x\d{1,5})$/, "expected `auto` or WIDTHxHEIGHT, e.g. 1024x1024")
+    .optional()
+    .describe(
+      "Image size as `WIDTHxHEIGHT` (e.g. 1024x1024, 2048x2048) or `auto`. Passed to the " +
+        "image endpoint as-is; gpt-image-1 itself only accepts 1024x1024, 1536x1024 and 1024x1536.",
+    ),
+  quality: z.enum(["low", "medium", "high", "auto"]).optional().describe("Quality hint."),
+  style: z
+    .enum(["vivid", "natural"])
+    .optional()
+    .describe("Optional style hint: vivid (hyper-real/dramatic) or natural (more realistic)."),
+  background: z.enum(["transparent", "opaque", "auto"]).optional().describe("Background."),
   output_dir: z
     .string()
     .optional()
@@ -88,6 +109,7 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
     if (guard) return guard;
 
     let result: { base64: string; mediaType: string };
+    const action = inputRefs.length > 0 ? "edit" : "generation";
     try {
       if (inputRefs.length > 0) {
         const images = await Promise.all(inputRefs.map((r) => loadInputImage(r, ctx, ctx.signal)));
@@ -110,7 +132,7 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
         });
       }
     } catch (err) {
-      return { content: `image generation failed: ${(err as Error).message}`, isError: true };
+      return { content: `image ${action} failed: ${(err as Error).message}`, isError: true };
     }
 
     const ext = extForMedia(result.mediaType);
@@ -118,16 +140,43 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
     const abs = resolve(ctx.cwd, fileRel);
     const delivery = await guardDeliveryWrite(ctx, fileRel);
     if (delivery) return delivery;
+    let dims: ImageDimensions | null = null;
+    let buf: Buffer;
     try {
+      buf = Buffer.from(result.base64, "base64");
+      dims = probeImageDimensions(buf);
       await mkdir(dirname(abs), { recursive: true });
-      await writeFile(abs, Buffer.from(result.base64, "base64"));
+      await writeFile(abs, buf);
     } catch (err) {
       return { content: `failed to save generated image: ${(err as Error).message}`, isError: true };
     }
 
-    const action = inputRefs.length > 0 ? "edited" : "generated";
+    // Attach a display copy so the chat UI renders the image inline.
+    // `displayOnly`: the model just created this image and doesn't need it
+    // back in context every turn — read_image the saved path to inspect it.
+    // Downscaled to the standard cap so a multi-MB generation doesn't ride
+    // the event log / wire at full size. Best-effort: never fail the tool
+    // over a preview copy.
+    let images: ImageAttachment[] | undefined;
+    try {
+      const display = await maybeDownsampleImage(buf, fileRel, 512 * 1024);
+      images = [
+        {
+          mediaType: mediaTypeForImageBuffer(display.buf, result.mediaType),
+          base64: display.buf.toString("base64"),
+          displayOnly: true,
+        },
+      ];
+    } catch {
+      /* preview copy is best-effort */
+    }
+
+    // Report the real dimensions so the model doesn't need a second round
+    // (e.g. probing with sips) to learn what size it actually got back.
+    const dimsNote = dims ? ` (${dims.width}x${dims.height})` : "";
     return {
-      content: `Image ${action} and saved to \`${fileRel}\`. Open it in the workspace to preview.`,
+      content: `Image ${action === "edit" ? "edited" : "generated"} and saved to \`${fileRel}\`${dimsNote}. Open it in the workspace to preview.`,
+      ...(images ? { images } : {}),
     };
   },
 };

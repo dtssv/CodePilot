@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ImageAttachment, PromptFile } from "@codepilot/core";
 import { UsageLine } from "../components/Chrome.js";
 import { ModelPicker } from "../components/ModelPicker.js";
+import { ThinkingEffortPicker } from "../components/ThinkingEffortPicker.js";
 import { ContextGauge } from "../components/ContextGauge.js";
 import { interpretSlash } from "../state/slashCommands.js";
 import {
@@ -167,12 +168,7 @@ export function useComposer(cp: Codepilot, draft: string, setDraft: (v: string) 
     followUps: state.followUps,
     pendingSteers: state.pendingSteers,
     onRemoveFollowUp: (id: string) => void cp.removeFollowUp(id),
-    onEditFollowUp: (id: string) => {
-      const fu = state.followUps?.find((x) => x.id === id);
-      if (!fu) return;
-      void cp.removeFollowUp(id);
-      setDraft(fu.text);
-    },
+    onUpdateFollowUp: (id: string, text: string) => void cp.updateFollowUp(id, text),
     onSendFollowUpNow: (id: string) => cp.sendFollowUpNow(id),
     menuProvider: {
       listCommands: async () => {
@@ -196,8 +192,14 @@ export function useComposer(cp: Codepilot, draft: string, setDraft: (v: string) 
         }
       },
     },
-    // Model chip sits by send; usage + context sit on a quieter status strip.
-    footer: <ModelPicker cp={cp} />,
+    // Model first, then intensity: pick the model before tuning how hard it
+    // thinks. Intensity is its own chip so it never switches the model.
+    footer: (
+      <span className="flex min-w-0 items-center gap-1">
+        <ModelPicker cp={cp} />
+        <ThinkingEffortPicker cp={cp} />
+      </span>
+    ),
     statusBar:
       state.sessionId || state.usage.input > 0 || state.usage.output > 0 ? (
         <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">

@@ -11,11 +11,15 @@ import { inboxSidecarPath } from "./sessionPaths.js";
 
 export interface SessionInboxState {
   version: 1;
+  /** Monotonic sequence counter incremented on every inbox write. */
+  inboxSeq?: number;
+  /** Last persisted JSONL link id when this sidecar snapshot was written. */
+  lastEventLinkId?: string;
   steering: SteeringItem[];
   followUps: FollowUpItem[];
 }
 
-const EMPTY: SessionInboxState = { version: 1, steering: [], followUps: [] };
+const EMPTY: SessionInboxState = { version: 1, inboxSeq: 0, steering: [], followUps: [] };
 
 export { inboxSidecarPath };
 
@@ -47,6 +51,8 @@ export async function loadSessionInbox(id: string): Promise<SessionInboxState> {
       : [];
     return {
       version: 1,
+      inboxSeq: typeof parsed.inboxSeq === "number" ? parsed.inboxSeq : 0,
+      ...(typeof parsed.lastEventLinkId === "string" ? { lastEventLinkId: parsed.lastEventLinkId } : {}),
       // System notices are per-turn ephemeral — do not revive after restart.
       steering: steering.filter((i) => i.source === "user"),
       followUps,
@@ -56,10 +62,24 @@ export async function loadSessionInbox(id: string): Promise<SessionInboxState> {
   }
 }
 
+/** Return true when the sidecar snapshot was written against a different JSONL tail link id. */
+export function isInboxOutOfSync(
+  state: SessionInboxState,
+  currentLinkId: string | undefined,
+): boolean {
+  if (!state.lastEventLinkId || !currentLinkId) return false;
+  return state.lastEventLinkId !== currentLinkId;
+}
+
 /** Persist pending user steers + follow-ups. Empty inbox removes the sidecar. */
 export async function saveSessionInbox(
   id: string,
-  state: { steering: SteeringItem[]; followUps: FollowUpItem[] },
+  state: {
+    steering: SteeringItem[];
+    followUps: FollowUpItem[];
+    inboxSeq?: number;
+    lastEventLinkId?: string;
+  },
 ): Promise<void> {
   const path = inboxSidecarPath(id);
   const steering = state.steering.filter((i) => i.source === "user" && i.text.trim().length > 0);
@@ -73,7 +93,13 @@ export async function saveSessionInbox(
     return;
   }
   await mkdir(dirname(path), { recursive: true });
-  const body: SessionInboxState = { version: 1, steering, followUps };
+  const body: SessionInboxState = {
+    version: 1,
+    ...(typeof state.inboxSeq === "number" ? { inboxSeq: state.inboxSeq } : {}),
+    ...(state.lastEventLinkId ? { lastEventLinkId: state.lastEventLinkId } : {}),
+    steering,
+    followUps,
+  };
   await writeFile(path, `${JSON.stringify(body)}\n`, "utf-8");
 }
 

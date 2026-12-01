@@ -11,7 +11,9 @@ import { join } from "node:path";
 
 import { createSubagentRunner, SUBAGENT_PLAN_ROLE_BLOCK } from "../src/subagent/subagent.js";
 import { buildSubagentToolRegistry } from "../src/tools/subagentTools.js";
+import { ToolRegistry } from "../src/tools/types.js";
 import type { CodepilotConfig } from "../src/types.js";
+import { z } from "zod";
 
 const tempHome = process.env.HOME ?? tmpdir();
 
@@ -155,5 +157,105 @@ describe("plan sub-agent type — runner integration", () => {
     // The built-in plan role block is used, not the custom body.
     expect(all).toContain("Plan sub-agent");
     expect(all).not.toContain("CUSTOM_PLAN_BODY");
+  });
+});
+
+describe("subagent depth propagation and cost estimation", () => {
+  it("preserves caller-incremented depth without double-incrementing and estimates costUSD", async () => {
+    let call = 0;
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        call += 1;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const chunk = (payload: object): string => `data: ${JSON.stringify(payload)}\n\n`;
+        if (call === 1) {
+          res.end(
+            chunk({
+              id: "x1",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "tc_1",
+                        type: "function",
+                        function: { name: "probe_depth", arguments: "{}" },
+                      },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }) + "data: [DONE]\n\n",
+          );
+        } else {
+          res.end(
+            chunk({
+              id: "x2",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: { role: "assistant", content: "### Findings\n- ok" }, finish_reason: "stop" }],
+              usage: { prompt_tokens: 1_000, completion_tokens: 500 },
+            }) + "data: [DONE]\n\n",
+          );
+        }
+      });
+    });
+
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+    const { port } = server.address() as { port: number };
+    const dir = mkdtempSync(join(tempHome, "subdepth-"));
+    const seenDepths: number[] = [];
+    try {
+      const config = {
+        sandbox: { mode: "off" },
+        provider: "openai",
+        baseURL: `http://127.0.0.1:${port}/v1`,
+        apiKey: "x",
+        model: "gpt-4o",
+        smallModel: "gpt-4o",
+      } as unknown as CodepilotConfig;
+      const runner = createSubagentRunner({
+        cwd: dir,
+        config,
+        model: "gpt-4o",
+        projectStateDir: () => dir,
+        buildToolRegistry: () => {
+          const r = new ToolRegistry();
+          r.register({
+            name: "probe_depth",
+            description: "record ctx.subagentDepth",
+            inputSchema: z.object({}),
+            permission: "read",
+            async execute(_input, ctx) {
+              seenDepths.push(ctx.subagentDepth ?? -1);
+              return { content: `depth=${ctx.subagentDepth}` };
+            },
+          });
+          return r;
+        },
+      });
+
+      const res = await runner.run({
+        objective: "check depth",
+        cwd: dir,
+        depth: 1,
+        ownerId: "sub_depth_1",
+      });
+      expect(res.ok).toBe(true);
+      expect(seenDepths).toEqual([1]);
+      expect(res.usage?.input).toBe(1_000);
+      expect(res.usage?.output).toBe(500);
+      // gpt-4o pricing: $2.5/1M input + $10/1M output = 0.0025 + 0.005 = 0.0075
+      expect(res.usage?.costUSD).toBeCloseTo(0.0075, 6);
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

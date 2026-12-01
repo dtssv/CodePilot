@@ -11,6 +11,9 @@ export interface RankedCommand {
   score: number;
 }
 
+/** Scores at or above this only matched the description, never the name. */
+const DESCRIPTIONS_ONLY = 60;
+
 export function fuzzyScore(command: CommandInfo, query: string): number | null {
   const q = query.trim().toLowerCase();
   if (q === "") return 100; // empty query: list everything in declared order
@@ -22,7 +25,7 @@ export function fuzzyScore(command: CommandInfo, query: string): number | null {
   if (isSubsequence(q, name)) return 40 + name.length * 0.1;
   const desc = command.description.toLowerCase();
   const dsub = desc.indexOf(q);
-  if (dsub >= 0) return 60 + dsub * 0.1;
+  if (dsub >= 0) return DESCRIPTIONS_ONLY + dsub * 0.1;
   return null;
 }
 
@@ -36,8 +39,13 @@ export function filterCommands(
     const score = fuzzyScore(c, query);
     if (score !== null) ranked.push({ command: c, score });
   }
-  ranked.sort((a, b) => a.score - b.score);
-  return ranked.slice(0, limit).map((r) => r.command);
+  // A description hit is a hint, not a candidate: `/connect` says "add a model
+  // provider", so a bare description match would sit under `/model` and be
+  // picked by Enter. Keep them only when the name matched nothing at all.
+  const nameHits = ranked.filter((r) => r.score < DESCRIPTIONS_ONLY);
+  const pool = nameHits.length > 0 ? nameHits : ranked;
+  pool.sort((a, b) => a.score - b.score);
+  return pool.slice(0, limit).map((r) => r.command);
 }
 
 /** Longest shared prefix of `names` (case-sensitive as given). */

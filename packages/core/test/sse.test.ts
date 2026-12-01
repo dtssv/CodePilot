@@ -74,4 +74,21 @@ describe("parseSse abort handling", () => {
     ]);
     expect(settled).toBe("done");
   });
+
+  it("surfaces a real read error as StreamReadError instead of a clean EOF", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("socket reset"));
+      },
+    });
+    const consume = (async () => {
+      for await (const _f of parseSse(stream)) {
+        /* drain */
+      }
+    })();
+    await expect(consume).rejects.toMatchObject({
+      name: "StreamReadError",
+      message: expect.stringMatching(/stream read failed/),
+    });
+  });
 });

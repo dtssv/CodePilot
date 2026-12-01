@@ -269,12 +269,12 @@ describe("side channels", () => {
     expect((state.rows[0] as Extract<Row, { kind: "team" }>).team.kind).toBe("msg");
   });
 
-  it("surfaces a mode_request as a notice without a row", () => {
+  it("ignores mode_request for UI (mode event carries the toast)", () => {
     const state = drive([
-      { type: "mode_request", mode: "agent", reason: "needs to edit files" },
+      { type: "mode_request", mode: "agent", reason: "plan approved via plan tool" },
     ]);
     expect(state.rows).toHaveLength(0);
-    expect(state.notice).toMatch(/asked for agent mode: needs to edit files/);
+    expect(state.notice).toBeUndefined();
   });
 
   it("records a turn_budget snapshot without a row and clears it on idle", () => {
@@ -604,6 +604,17 @@ describe("follow-up queue events", () => {
     expect(s.followUps?.map((f) => f.text)).toEqual(["next", "after"]);
     s = drive([{ type: "followup", action: "removed", items: [{ id: "fu_2", text: "after", queuedAt: 2 }] }], s);
     expect(s.followUps?.map((f) => f.id)).toEqual(["fu_2"]);
+    s = drive(
+      [
+        {
+          type: "followup",
+          action: "updated",
+          items: [{ id: "fu_2", text: "after (edited)", queuedAt: 2 }],
+        },
+      ],
+      s,
+    );
+    expect(s.followUps?.map((f) => f.text)).toEqual(["after (edited)"]);
   });
 
   it("clears queued follow-ups when switching into another session (no cross-session leak)", () => {

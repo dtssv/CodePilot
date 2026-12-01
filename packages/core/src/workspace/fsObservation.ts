@@ -122,6 +122,11 @@ export class FileObservationStore {
     return this.observations.has(absPath);
   }
 
+  /** Return the latest observation for `absPath`, when one exists. */
+  get(absPath: string): FileObservation | undefined {
+    return this.observations.get(absPath);
+  }
+
   /**
    * Assert a write/edit to `absPath` is safe against a prior observation.
    * New file → allowed. Never observed → allowed unless `requireObserved`

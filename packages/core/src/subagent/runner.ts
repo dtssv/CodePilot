@@ -5,7 +5,9 @@
 
 import { randomUUID } from "node:crypto";
 import { runAgent, type AgentDeps, isTransientError } from "../agent/agent.js";
+import { STREAM_INTERRUPTED_CALL } from "../agent/agent-resume.js";
 import { trimEventsToBudget } from "../compaction/compaction.js";
+import { estimateCostUSD } from "../compaction/tokens.js";
 import type { CodepilotConfig, Event, UsageInfo } from "../types.js";
 import { ToolRegistry } from "../tools/types.js";
 import { ArtifactStore } from "../tools/artifacts.js";
@@ -18,6 +20,7 @@ import { resolveSandbox, cloneSandbox, addWritableRoot } from "../sandbox/sandbo
 import type { SubagentRunner } from "../tools/task.js";
 import { createWorktree, removeWorktree, worktreeDiffStat, attachWorktree } from "../workspace/worktree.js";
 import { projectStatePath } from "../workspace/projectState.js";
+import type { HookEngine } from "../hooks/hooks.js";
 import { SubagentStore } from "./subagentStore.js";
 import {
   assessSubagentOutcome,
@@ -38,6 +41,38 @@ import {
  * parent, or config `subagentPermissions: "independent"`; "inherit" shares the
  * parent engine.
  */
+/** Seal tool_use calls left unanswered by a failed attempt so a retry can
+ * reuse the partial transcript without a provider "tool_use without
+ * tool_result" rejection. The stub says the outcome is unknown; the model
+ * must inspect state before re-issuing. */
+export function sealUnansweredToolCalls(events: Event[]): Event[] {
+  const calls = new Map<string, string>();
+  const answered = new Set<string>();
+  for (const e of events) {
+    if (e.type === "message" && e.role === "assistant") {
+      for (const b of e.content) {
+        if (b.type === "tool_use") calls.set(b.id, b.name);
+      }
+    } else if (e.type === "tool_result") {
+      answered.add(e.toolCallId);
+    }
+  }
+  if (calls.size === 0) return events;
+  const missing = [...calls].filter(([id]) => !answered.has(id));
+  if (missing.length === 0) return events;
+  const out = [...events];
+  for (const [id, name] of missing) {
+    out.push({
+      type: "tool_result",
+      toolCallId: id,
+      name,
+      content: STREAM_INTERRUPTED_CALL,
+      isError: true,
+    });
+  }
+  return out;
+}
+
 export function resolveSubagentPermissions(args: {
   parent?: PermissionEngine;
   customPermissionMode?: import("../types.js").PermissionMode;
@@ -47,11 +82,33 @@ export function resolveSubagentPermissions(args: {
   const { parent, customPermissionMode, policy, autoApprove } = args;
   if (customPermissionMode || !parent || policy === "independent") {
     return new PermissionEngine({
-      permissionMode: customPermissionMode ?? "auto-edit",
+      permissionMode: clampModeToParent(customPermissionMode ?? "auto-edit", parent),
       autoApprove,
     });
   }
   return parent;
+}
+
+// How much each mode runs unattended. A fresh sub-agent engine is clamped to
+// the parent's rank so declaring independence never widens what may run
+// without asking: "dont-ask" auto-denies (never prompts), "ask" prompts,
+// "auto-edit" auto-approves edits, "auto" lets a classifier approve more,
+// "yolo" approves everything.
+const MODE_RANK: Record<import("../types.js").PermissionMode, number> = {
+  "dont-ask": 0,
+  ask: 1,
+  "auto-edit": 2,
+  auto: 3,
+  yolo: 4,
+};
+
+function clampModeToParent(
+  mode: import("../types.js").PermissionMode,
+  parent?: PermissionEngine,
+): import("../types.js").PermissionMode {
+  if (!parent) return mode;
+  const parentMode = parent.getMode();
+  return MODE_RANK[mode] <= MODE_RANK[parentMode] ? mode : parentMode;
 }
 
 /**
@@ -73,8 +130,9 @@ export function resolveWorktreeRoots(args: {
   return { sandbox, deliveryRoots };
 }
 
-/** Sum usage events from a sub-agent transcript (adopted attempt only). */
-function sumUsageFromEvents(events: Event[]): UsageInfo {
+/** Sum usage events from a sub-agent transcript (adopted attempt only).
+ * Falls back to pricing-table estimation when provider usage events omit `costUSD`. */
+function sumUsageFromEvents(events: Event[], model?: string): UsageInfo {
   let usage: UsageInfo = { input: 0, output: 0 };
   for (const e of events) {
     if (e.type !== "usage") continue;
@@ -85,6 +143,10 @@ function sumUsageFromEvents(events: Event[]): UsageInfo {
       cacheWrite: sumOptional(usage.cacheWrite, e.usage.cacheWrite),
       costUSD: sumOptional(usage.costUSD, e.usage.costUSD),
     };
+  }
+  if (usage.costUSD === undefined && model && (usage.input > 0 || usage.output > 0)) {
+    const estimated = estimateCostUSD(model, usage);
+    if (estimated !== undefined) usage = { ...usage, costUSD: estimated };
   }
   return usage;
 }
@@ -128,14 +190,8 @@ export interface SubagentFactoryOptions {
   getParentEvents?: () => Event[];
  /** Build the tool registry for the given agent type. */
   buildToolRegistry: (agentType?: "explore" | "plan" | "worker") => ToolRegistry;
- /** Optional hook engine to fire SubagentStop events (may block + continue). */
-  hooks?: {
-    runSubagentStop: (
-      agentType: string,
-      conclusion: string,
-      extra?: Record<string, unknown>,
-    ) => Promise<{ action: "allow" | "block"; reason?: string; warnings: string[] }>;
-  };
+  /** Parent hook engine (SubagentStart / SubagentStop / WorktreeCreate). */
+  hooks?: HookEngine;
  /**
  * Optional resolver for custom agents (`.codepilot/agents/*.md`). Called for
  * an `agentType` that isn't a built-in; returns undefined for unknown names
@@ -246,6 +302,17 @@ export function createSubagentRunner(
           if (wt.ok) {
             worktreeHandle = wt.worktree;
             effectiveCwd = wt.worktree.path;
+            if (opts.hooks?.hasHooks("WorktreeCreate")) {
+              await opts.hooks
+                .runWorktreeCreate({
+                  path: wt.worktree.path,
+                  branch: wt.worktree.branch,
+                  baseRef: wt.worktree.baseRef,
+                  repoRoot: wt.worktree.repoRoot,
+                  label: custom?.name ?? agentType ?? "subagent",
+                })
+                .catch(() => undefined);
+            }
             const reanchored = resolveWorktreeRoots({
               worktreePath: effectiveCwd,
               baseSandbox: opts.getSandbox?.() ?? resolveSandbox(opts.config.sandbox, cwd),
@@ -502,7 +569,9 @@ export function createSubagentRunner(
         addDeliveryRoot: opts.addDeliveryRoot,
         scratchDir: opts.scratchDir?.(),
         projectStateDir: opts.projectStateDir?.(),
-        subagentDepth: (depth ?? 0) + 1,
+        // `depth` is already this sub-agent's own nesting level (caller incremented it;
+        // direct runner.run() callers without depth default to level 1).
+        subagentDepth: depth ?? 1,
         onEvent: async (e) => {
           if (e.type !== "activity") events.push(e);
           try { onLiveEvent?.(e); } catch { /* a UI listener must not break the run */ }
@@ -512,9 +581,40 @@ export function createSubagentRunner(
         postWrite: opts.postWrite,
       });
 
+      const hookAgentType = custom?.name ?? agentType ?? "explore";
+      if (opts.hooks?.hasHooks("SubagentStart")) {
+        await opts.hooks
+          .runSubagentStart(hookAgentType, {
+            objective,
+            cwd: effectiveCwd,
+            parent_cwd: cwd,
+            depth: depth ?? 1,
+            isolation: isolation ?? "none",
+            session_id: subagentOwnerId,
+            resumed: isResume,
+          })
+          .catch(() => undefined);
+      }
+      if (effectiveCwd !== cwd && opts.hooks?.hasHooks("CwdChanged")) {
+        await opts.hooks
+          .runCwdChanged({
+            previous: cwd,
+            next: effectiveCwd,
+            reason: worktreeHandle ? "worktree" : "shared_worktree",
+          })
+          .catch(() => undefined);
+      }
+
+      const baseHistory = resuming
+        ? [...priorEvents, initial]
+        : forkPrefix.length > 0
+          ? [...forkPrefix, initial]
+          : [initial];
+      let carried: Event[] = [];
       for (let attempt = 0; attempt < maxSubAttempts; attempt++) {
- // Fresh transcript per attempt — a half-finished prior attempt must
- // not leak into the retry's context or its outcome assessment.
+        // First attempt starts clean; a transient retry carries the previous
+        // attempt's partial transcript (with unanswered tool_use sealed) so a
+        // 40-step run that hits one 429 does not pay for all 40 again.
         events = [];
         reachedTurnBudget = false;
         let threw: Error | null = null;
@@ -524,11 +624,7 @@ export function createSubagentRunner(
  // objective). When continuing, seed prior transcript the same way.
           const run = await runAgent(
             {
-              history: resuming
-                ? [...priorEvents, initial]
-                : forkPrefix.length > 0
-                  ? [...forkPrefix, initial]
-                  : [initial],
+              history: attempt === 0 ? baseHistory : [...baseHistory, ...carried],
               userText: initialText,
               userAlreadyEmitted: true,
             },
@@ -546,6 +642,7 @@ export function createSubagentRunner(
         const failureText = threw ? threw.message : outcome.conclusion;
  // Retry only transient failures, and only if we have attempts left.
         if (outcome.ok || lastAttempt || !isTransientError(failureText)) break;
+        carried = sealUnansweredToolCalls(events);
         const delayMs = Math.min(8000, 1500 * 2 ** attempt);
         await new Promise((r) => setTimeout(r, delayMs));
       }
@@ -686,7 +783,7 @@ export function createSubagentRunner(
         conclusion: finalText,
         steps: outcome.steps,
         ok: outcome.ok,
-        usage: sumUsageFromEvents(events),
+        usage: sumUsageFromEvents(events, effectiveModel ?? opts.config.smallModel ?? opts.model),
         sessionId: subagentOwnerId,
         reachedTurnBudget,
       };

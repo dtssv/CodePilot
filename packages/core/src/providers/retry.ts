@@ -2,17 +2,17 @@
 // Retries transient failures (429 rate-limit, 5xx, network errors) with
 // exponential backoff, honoring Retry-After when present.
 
+export const DEFAULT_FETCH_MAX_RETRIES = 5;
+
 export interface RetryOptions {
-  maxRetries?: number; // default 5
-  baseDelayMs?: number; // default 1000
-  maxDelayMs?: number; // default 60_000
- /** When set, abort retrying once the next backoff would exceed this many ms.
- * Used to fail fast under sustained rate-limiting instead of blocking the
- * agent for tens of seconds per retry. The caller then gets an error it can
- * surface ("rate-limited, try another provider/model") rather than hanging. */
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
   abortOnDelayMs?: number;
   signal?: AbortSignal;
-  onRetry?: (attempt: number, delayMs: number, reason: string) => void;
+  onRetry?: (attempt: number, delayMs: number, reason: string, maxAttempts: number) => void;
+  /** Override the global fetch (e.g. an AWS SigV4-signing wrapper). */
+  fetch?: typeof fetch;
 }
 
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
@@ -89,7 +89,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function retryAfterMs(res: Response): number | null {
+export function retryAfterMs(res: Response): number | null {
   const h = res.headers.get("retry-after");
   if (!h) return null;
   const secs = Number(h);
@@ -108,7 +108,7 @@ export async function fetchWithRetry(
   init: RequestInit,
   opts: RetryOptions = {},
 ): Promise<Response> {
-  const maxRetries = opts.maxRetries ?? 5;
+  const maxRetries = opts.maxRetries ?? DEFAULT_FETCH_MAX_RETRIES;
   const base = opts.baseDelayMs ?? 1000;
   const maxDelay = opts.maxDelayMs ?? 60_000;
   const abortOnDelay = opts.abortOnDelayMs;
@@ -116,7 +116,7 @@ export async function fetchWithRetry(
   for (;;) {
     let res: Response;
     try {
-      res = await fetch(url, init);
+      res = await (opts.fetch ?? fetch)(url, init);
     } catch (err) {
       if (opts.signal?.aborted) throw err;
       if (attempt >= maxRetries) throw err;
@@ -127,13 +127,10 @@ export async function fetchWithRetry(
         );
       }
       attempt++;
-      opts.onRetry?.(attempt, delay, err instanceof Error ? err.message : String(err));
+      opts.onRetry?.(attempt, delay, err instanceof Error ? err.message : String(err), maxRetries);
       await sleep(delay, opts.signal);
       continue;
     }
-    // An explicit x-should-retry directive overrides the status heuristic in
-    // both directions: `false` stops immediately (even on a normally-retryable
-    // status), `true` retries an otherwise-non-retryable status.
     const directive = shouldRetryHeader(res);
     const retryable = directive === null ? RETRYABLE_STATUS.has(res.status) : directive;
     if (res.ok || !retryable || attempt >= maxRetries) {
@@ -142,13 +139,10 @@ export async function fetchWithRetry(
     const ra = retryAfterMs(res);
     const delay = Math.min(maxDelay, ra ?? base * 2 ** attempt + Math.random() * 500);
     if (abortOnDelay !== undefined && delay > abortOnDelay) {
- // Return the rate-limited response so the caller can surface a clean
- // error rather than blocking for a long backoff. We've already decided
- // retrying won't help in time.
       return res;
     }
     attempt++;
-    opts.onRetry?.(attempt, delay, `HTTP ${res.status}`);
+    opts.onRetry?.(attempt, delay, `HTTP ${res.status}`, maxRetries);
     await sleep(delay, opts.signal);
   }
 }

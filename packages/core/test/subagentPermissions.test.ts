@@ -32,11 +32,26 @@ describe("resolveSubagentPermissions", () => {
     expect(got.getMode()).toBe("auto-edit");
   });
 
-  it("gives a fresh engine for a custom agent's own permissionMode (always independent)", () => {
+  it("clamps a custom agent's own permissionMode to the parent's rank (never widens)", () => {
     const parent = new PermissionEngine({ permissionMode: "auto-edit" });
     const got = resolveSubagentPermissions({ parent, customPermissionMode: "yolo" });
     expect(got).not.toBe(parent);
-    expect(got.getMode()).toBe("yolo");
+    // yolo would auto-approve far more than the parent's auto-edit — clamped.
+    expect(got.getMode()).toBe("auto-edit");
+  });
+
+  it("clamps the independent default to a stricter parent mode", () => {
+    const parent = new PermissionEngine({ permissionMode: "ask" });
+    const got = resolveSubagentPermissions({ parent, policy: "independent" });
+    expect(got).not.toBe(parent);
+    // Default auto-edit would auto-approve edits the parent prompts for.
+    expect(got.getMode()).toBe("ask");
+  });
+
+  it("keeps a stricter custom mode under a permissive parent (no clamping up)", () => {
+    const parent = new PermissionEngine({ permissionMode: "yolo" });
+    const got = resolveSubagentPermissions({ parent, customPermissionMode: "ask" });
+    expect(got.getMode()).toBe("ask");
   });
 
   it("builds a fresh engine when there is no parent to inherit (minimal harness)", () => {
@@ -45,7 +60,7 @@ describe("resolveSubagentPermissions", () => {
     expect(got.getMode()).toBe("auto-edit");
   });
 
-  it("custom permissionMode wins even when policy says 'inherit'", () => {
+  it("custom permissionMode wins even when policy says 'inherit' (still clamped)", () => {
     const parent = new PermissionEngine({ permissionMode: "ask" });
     const got = resolveSubagentPermissions({
       parent,
@@ -53,7 +68,7 @@ describe("resolveSubagentPermissions", () => {
       policy: "inherit",
     });
     expect(got).not.toBe(parent);
-    expect(got.getMode()).toBe("auto-edit");
+    expect(got.getMode()).toBe("ask");
   });
 });
 

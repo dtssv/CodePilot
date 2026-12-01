@@ -3,7 +3,7 @@
 // optional transactional multi-edit mode.
 
 import { z } from "zod";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { ToolDef } from "./types.js";
 import { guardDeliveryWrite, guardPath } from "./_shared.js";
@@ -11,6 +11,10 @@ import { atomicWriteFile } from "./atomicWrite.js";
 import { withWriteLocks } from "./writeLock.js";
 import { restoreUtf8Bom, stripUtf8Bom } from "./utf8Bom.js";
 import { hashFileContent } from "../workspace/fsObservation.js";
+import {
+  assertWriteBaseline,
+  captureWriteBaseline,
+} from "./writeBaseline.js";
 
 /** Dominant line ending in `text` (`\r\n` when CRLF is more common, else `\n`). */
 export function detectLineEnding(text: string): "\r\n" | "\n" {
@@ -91,6 +95,62 @@ const schema = z
     { message: "provide either `edits` or top-level `search`/`replace`, not both" }
   );
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeEditShape(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = { ...value };
+  const pairs: [string, string][] = [
+    ["oldText", "newText"],
+    ["old_string", "new_string"],
+  ];
+  for (const [oldKey, newKey] of pairs) {
+    if (
+      out.search === undefined &&
+      out.replace === undefined &&
+      typeof out[oldKey] === "string" &&
+      typeof out[newKey] === "string"
+    ) {
+      out.search = out[oldKey];
+      out.replace = out[newKey];
+    }
+    delete out[oldKey];
+    delete out[newKey];
+  }
+  if (out.global_replace === undefined && typeof out.replace_all === "boolean") {
+    out.global_replace = out.replace_all;
+  }
+  delete out.replace_all;
+  return out;
+}
+
+/** Normalize common malformed edit_file argument shapes without changing semantics. */
+export function prepareEditFileArguments(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const out: Record<string, unknown> = { ...raw };
+
+  if (typeof out.edits === "string") {
+    try {
+      const parsed: unknown = JSON.parse(out.edits);
+      if (Array.isArray(parsed)) out.edits = parsed;
+      else if (isRecord(parsed)) out.edits = [parsed];
+    } catch {
+      return out;
+    }
+  } else if (isRecord(out.edits)) {
+    out.edits = [out.edits];
+  }
+
+  if (Array.isArray(out.edits)) {
+    out.edits = out.edits.map(normalizeEditShape);
+    return out;
+  }
+
+  return normalizeEditShape(out);
+}
+
 export interface EditOutcome {
   ok: boolean;
   strategy: string;
@@ -163,22 +223,26 @@ export function applyEdit(
     if (viaView) return viaView;
   }
 
- // 2. Trimmed-line match — hint only, never write.
-  // Matching stays exact: collapsing leading/trailing whitespace mis-edits
-  // indent-sensitive languages. Surface the candidate so the model can fix
-  // the search string (same spirit as an ambiguous miss).
   {
-    const normSearch = normaliseLines(args.search);
-    const normSearchLines = normSearch.split("\n");
-    const lines = original.split(/\r?\n/);
-    const blocks: { start: number; end: number }[] = [];
-    for (let i = 0; i + normSearchLines.length <= lines.length; i++) {
-      const window = lines.slice(i, i + normSearchLines.length).map(normaliseLine);
-      if (window.join("\n") === normSearch) {
-        blocks.push({ start: i, end: i + normSearchLines.length });
-        if (!global) break;
-      }
-    }
+    const outcome = applyTypographicReplacement(original, args);
+    if (outcome) return outcome;
+  }
+
+  {
+    const outcome = applyNormalizedLineBlocks(
+      original,
+      args,
+      normaliseTrailingWhitespaceTypography,
+      "trailing-whitespace",
+    );
+    if (outcome) return outcome;
+  }
+
+ // Leading-whitespace tolerance remains hint-only: collapsing indentation can
+ // mis-edit indentation-sensitive languages. Surface the candidate so the
+ // model can fix the search string (same spirit as an ambiguous miss).
+  {
+    const blocks = findNormalizedLineBlocks(original, args.search, normaliseLine);
     if (blocks.length > 0) {
       return {
         ok: false,
@@ -193,9 +257,6 @@ export function applyEdit(
     }
   }
 
- // 3. Typographic-tolerant line match: fold smart quotes / Unicode dashes /
- // exotic spaces and collapse inner whitespace, per line. Located by the
- // normalized form; the ORIGINAL source lines are what get replaced.
   {
     const normSearchLines = args.search.split(/\r?\n/).map(normaliseTypography);
     const lines = original.split(/\r?\n/);
@@ -204,23 +265,17 @@ export function applyEdit(
       const window = lines.slice(i, i + normSearchLines.length).map(normaliseTypography);
       if (window.join("\n") === normSearchLines.join("\n")) {
         blocks.push({ start: i, end: i + normSearchLines.length });
-        if (!global) break;
       }
     }
     if (blocks.length > 0) {
-      if (!global && blocks.length > 1) {
-        return {
-          ok: false,
-          strategy: "typographic",
-          occurrences: blocks.length,
-          message: `ambiguous after typography normalization (${blocks.length} blocks)`,
-        };
-      }
       return {
-        ok: true,
-        strategy: "typographic",
+        ok: false,
+        strategy: "loose-typographic",
         occurrences: blocks.length,
-        message: applyBlockReplacements(original, args.replace, blocks),
+        message:
+          blocks.length > 1
+            ? `ambiguous after typography normalization (${blocks.length} blocks); resubmit exact text from the file`
+            : `typographic-normalized match at line ${blocks[0]!.start + 1} not applied; resubmit search with the file's exact characters and spacing`,
       };
     }
   }
@@ -379,6 +434,71 @@ export function replaceViaLfView(
   };
 }
 
+function findTypographicRanges(
+  source: string,
+  search: string,
+): { ranges: { start: number; end: number }[]; occurrences: number } {
+  const view = source.replace(/\r\n/g, "\n");
+  const normalizedView = normaliseTypographicCharacters(view);
+  const normalizedSearch = normaliseTypographicCharacters(search.replace(/\r\n/g, "\n"));
+  if (normalizedSearch.length === 0) return { ranges: [], occurrences: 0 };
+
+  const removed: number[] = [];
+  for (const m of source.matchAll(/\r\n/g)) {
+    removed.push(m.index! - removed.length);
+  }
+  const toSource = (lfOffset: number): number =>
+    lfOffset + removed.filter((at) => at < lfOffset).length;
+
+  const ranges: { start: number; end: number }[] = [];
+  let pos = 0;
+  while (pos <= normalizedView.length) {
+    const idx = normalizedView.indexOf(normalizedSearch, pos);
+    if (idx < 0) break;
+    ranges.push({ start: toSource(idx), end: toSource(idx + normalizedSearch.length) });
+    pos = idx + normalizedSearch.length;
+  }
+  return { ranges, occurrences: ranges.length };
+}
+
+function applyTypographicReplacement(
+  original: string,
+  args: { search: string; replace: string; global_replace?: boolean },
+): EditOutcome | null {
+  const found = findTypographicRanges(original, args.search);
+  if (found.occurrences === 0) return null;
+  const global = args.global_replace ?? false;
+  if (!global && found.occurrences > 1) {
+    return {
+      ok: false,
+      strategy: "typographic",
+      occurrences: found.occurrences,
+      message: `ambiguous after typographic normalization (${found.occurrences} occurrences); tighten search or pass global_replace=true`,
+    };
+  }
+
+  const selected = global ? found.ranges : found.ranges.slice(0, 1);
+  const fileEol = detectLineEnding(original);
+  const replaceLf = args.replace.replace(/\r\n/g, "\n");
+  let out = original;
+  for (let i = selected.length - 1; i >= 0; i--) {
+    const range = selected[i]!;
+    const region = original.slice(range.start, range.end);
+    const replacement = withRegionEndings(
+      region,
+      replaceLf,
+      detectLineEnding(region) || fileEol,
+    );
+    out = out.slice(0, range.start) + replacement + out.slice(range.end);
+  }
+  return {
+    ok: true,
+    strategy: "typographic",
+    occurrences: selected.length,
+    message: out,
+  };
+}
+
 /**
  * Join `replacement` (LF-separated) using line-ending bytes from `region` so
  * unchanged context lines inside a match keep their original endings.
@@ -395,25 +515,93 @@ export function withRegionEndings(region: string, replacement: string, fallback:
     .join("");
 }
 
-function normaliseLine(s: string): string {
-  return s.replace(/\s+$/g, "").replace(/^\s+/g, "");
-}
-
-function normaliseLines(s: string): string {
-  return s.split(/\r?\n/).map(normaliseLine).join("\n");
-}
-
-/**
- * Typographic-tolerant match tier: fold smart quotes, Unicode dashes, and
- * exotic spaces to ASCII, collapse inner whitespace. Matching locates by this
- * normalized form, but the replacement splices into the ORIGINAL source lines
- * — no source chars change except the replaced block. */
-function normaliseTypography(s: string): string {
+function normaliseTypographicCharacters(s: string): string {
   return s
     .replace(/[\u2018\u2019\u201A\u201B\u2032\u2035]/g, "'")
     .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
     .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
-    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ")
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+}
+
+function normaliseTrailingWhitespaceTypography(s: string): string {
+  return normaliseTypographicCharacters(s).replace(/\s+$/g, "");
+}
+
+function findNormalizedLineBlocks(
+  original: string,
+  search: string,
+  normalise: (line: string) => string,
+): { start: number; end: number }[] {
+  const searchLines = splitLinesWithEol(search);
+  const lines = splitLinesWithEol(original);
+  if (searchLines.length === 0 || searchLines.length > lines.length) return [];
+  const wanted = searchLines.map((line) => normalise(line.body));
+  const blocks: { start: number; end: number }[] = [];
+  for (let i = 0; i + searchLines.length <= lines.length; i++) {
+    let matches = true;
+    for (let j = 0; j < wanted.length; j++) {
+      if (normalise(lines[i + j]!.body) !== wanted[j]) {
+        matches = false;
+        break;
+      }
+    }
+    const lastSearch = searchLines[searchLines.length - 1]!;
+    const lastTarget = lines[i + searchLines.length - 1]!;
+    if (lastSearch.eol.length > 0 && lastTarget.eol.length === 0) matches = false;
+    if (matches) blocks.push({ start: i, end: i + searchLines.length });
+  }
+  return blocks;
+}
+
+function nonOverlappingBlocks(blocks: { start: number; end: number }[]): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  let end = -1;
+  for (const block of blocks) {
+    if (block.start < end) continue;
+    out.push(block);
+    end = block.end;
+  }
+  return out;
+}
+
+function applyNormalizedLineBlocks(
+  original: string,
+  args: { search: string; replace: string; global_replace?: boolean },
+  normalise: (line: string) => string,
+  strategy: string,
+): EditOutcome | null {
+  const blocks = findNormalizedLineBlocks(original, args.search, normalise);
+  if (blocks.length === 0) return null;
+  const global = args.global_replace ?? false;
+  if (!global && blocks.length > 1) {
+    return {
+      ok: false,
+      strategy,
+      occurrences: blocks.length,
+      message: `ambiguous after ${strategy} normalization (${blocks.length} blocks); tighten search or pass global_replace=true`,
+    };
+  }
+  const selected = global ? nonOverlappingBlocks(blocks) : [blocks[0]!];
+  return {
+    ok: true,
+    strategy,
+    occurrences: selected.length,
+    message: applyBlockReplacements(
+      original,
+      args.replace,
+      selected,
+      splitLinesWithEol(args.search).at(-1)?.eol.length === 0,
+    ),
+  };
+}
+
+function normaliseLine(s: string): string {
+  return s.replace(/\s+$/g, "").replace(/^\s+/g, "");
+}
+
+/** Loose whitespace/typography normalization used only to locate hint candidates. */
+function normaliseTypography(s: string): string {
+  return normaliseTypographicCharacters(s)
     .replace(/[\t ]+/g, " ")
     .replace(/^\s+|\s+$/g, "");
 }
@@ -421,7 +609,8 @@ function normaliseTypography(s: string): string {
 function applyBlockReplacements(
   original: string,
   replacement: string,
-  blocks: { start: number; end: number }[]
+  blocks: { start: number; end: number }[],
+  preserveFinalEol = true,
 ): string {
   const lines = splitLinesWithEol(original);
   // Apply in reverse so indices stay stable.
@@ -430,18 +619,16 @@ function applyBlockReplacements(
     const region = lines.slice(b.start, b.end);
     const fallbackEol =
       region.find((l) => l.eol.length > 0)?.eol ?? detectLineEnding(original);
-    const bodies = replacement.split(/\r?\n/);
-    const next: LineWithEol[] = bodies.map((body, i) => {
-      const fromRegion = region[i]?.eol;
-      // Last replacement line: keep empty eol when the region had a final
-      // partial line (no trailing newline); otherwise reuse region/fallback.
-      if (i === bodies.length - 1) {
-        if (region.length > 0 && region[region.length - 1]!.eol === "" && i >= region.length - 1) {
-          return { body, eol: "" };
-        }
-        return { body, eol: fromRegion ?? fallbackEol };
+    const replacementLines = splitLinesWithEol(replacement);
+    const replacementEndsEol = replacementLines[replacementLines.length - 1]!.eol.length > 0;
+    const next: LineWithEol[] = replacementLines.map((line, i) => {
+      if (i === replacementLines.length - 1 && !replacementEndsEol) {
+        return {
+          body: line.body,
+          eol: preserveFinalEol ? region[region.length - 1]?.eol ?? "" : "",
+        };
       }
-      return { body, eol: fromRegion && fromRegion.length > 0 ? fromRegion : fallbackEol };
+      return { body: line.body, eol: region[i]?.eol || fallbackEol };
     });
     lines.splice(b.start, b.end - b.start, ...next);
   }
@@ -466,6 +653,7 @@ function rangesOverlap(
 function lineBlocksToByteRanges(
   original: string,
   blocks: { start: number; end: number }[],
+  includeFinalEol = false,
 ): { start: number; end: number }[] {
   const lines = splitLinesWithEol(original);
   const starts: number[] = [];
@@ -479,7 +667,7 @@ function lineBlocksToByteRanges(
     const last = Math.max(b.start, b.end - 1);
     const endLine = lines[last];
     const end = endLine
-      ? (starts[last] ?? 0) + endLine.body.length + endLine.eol.length
+      ? (starts[last] ?? 0) + endLine.body.length + (includeFinalEol ? endLine.eol.length : 0)
       : start;
     return { start, end };
   });
@@ -550,24 +738,49 @@ export function locateEditRanges(
     }
   }
 
-  if (probe.strategy === "typographic" || probe.strategy === "single-line") {
+  if (probe.strategy === "typographic") {
+    const found = findTypographicRanges(original, args.search);
+    const ranges = global ? found.ranges : found.ranges.slice(0, 1);
+    if (ranges.length > 0) {
+      return {
+        ok: true,
+        strategy: probe.strategy,
+        occurrences: ranges.length,
+        ranges,
+        replace,
+      };
+    }
+  }
+
+  if (probe.strategy === "trailing-whitespace") {
+    const found = findNormalizedLineBlocks(
+      original,
+      args.search,
+      normaliseTrailingWhitespaceTypography,
+    );
+    const ranges = lineBlocksToByteRanges(
+      original,
+      global ? nonOverlappingBlocks(found) : found.slice(0, 1),
+      (splitLinesWithEol(args.search).at(-1)?.eol.length ?? 0) > 0,
+    );
+    if (ranges.length > 0) {
+      return {
+        ok: true,
+        strategy: probe.strategy,
+        occurrences: ranges.length,
+        ranges,
+        replace,
+      };
+    }
+  }
+
+  if (probe.strategy === "single-line" && !args.search.includes("\n")) {
     const lines = original.split(/\r?\n/);
     const blocks: { start: number; end: number }[] = [];
-    if (probe.strategy === "single-line" && !args.search.includes("\n")) {
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i] === args.search) {
-          blocks.push({ start: i, end: i + 1 });
-          if (!global) break;
-        }
-      }
-    } else {
-      const normSearchLines = args.search.split(/\r?\n/).map(normaliseTypography);
-      for (let i = 0; i + normSearchLines.length <= lines.length; i++) {
-        const window = lines.slice(i, i + normSearchLines.length).map(normaliseTypography);
-        if (window.join("\n") === normSearchLines.join("\n")) {
-          blocks.push({ start: i, end: i + normSearchLines.length });
-          if (!global) break;
-        }
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i] === args.search) {
+        blocks.push({ start: i, end: i + 1 });
+        if (!global) break;
       }
     }
     if (blocks.length > 0) {
@@ -575,7 +788,7 @@ export function locateEditRanges(
         ok: true,
         strategy: probe.strategy,
         occurrences: blocks.length,
-        ranges: lineBlocksToByteRanges(original, blocks),
+        ranges: lineBlocksToByteRanges(original, blocks, false),
         replace,
       };
     }
@@ -701,8 +914,15 @@ export function applyEditsOnOriginal(
   splices.sort((a, b) => b.start - a.start);
 
   let out = original;
+  const fileEol = detectLineEnding(original);
   for (const s of splices) {
-    out = out.slice(0, s.start) + s.replace + out.slice(s.end);
+    const region = out.slice(s.start, s.end);
+    const replacement = withRegionEndings(
+      region,
+      s.replace.replace(/\r\n/g, "\n"),
+      detectLineEnding(region) || fileEol,
+    );
+    out = out.slice(0, s.start) + replacement + out.slice(s.end);
   }
 
   return {
@@ -726,6 +946,7 @@ export const editFileTool: ToolDef<typeof schema> = {
     "On miss/ambiguous: fix from the error (tighten context or set global_replace) — do not resubmit the same search.",
   inputSchema: schema,
   permission: "write",
+  prepareArguments: prepareEditFileArguments,
   async execute(input, ctx) {
     const guard = await guardPath(ctx, input.path, "write");
     if (guard) return guard;
@@ -734,12 +955,9 @@ export const editFileTool: ToolDef<typeof schema> = {
     const p = resolve(ctx.cwd, input.path);
     // Lock covers read→match→write so parallel workers cannot interleave.
     return withWriteLocks([p], async () => {
-      let rawOriginal: string;
-      let readStat: { mtimeMs: number; size: number };
+      let baseline: Awaited<ReturnType<typeof captureWriteBaseline>>;
       try {
-        rawOriginal = await readFile(p, "utf-8");
-        const st0 = await stat(p);
-        readStat = { mtimeMs: st0.mtimeMs, size: st0.size };
+        baseline = await captureWriteBaseline(p);
       } catch (err) {
         return {
           content: `failed to read ${p}: ${(err as Error).message}`,
@@ -748,7 +966,7 @@ export const editFileTool: ToolDef<typeof schema> = {
       }
       // Strip BOM for matching (model snippets from read_file rarely include it);
       // restore on write so UTF-8 BOM files stay BOM files.
-      const { text: original, hadBom } = stripUtf8Bom(rawOriginal);
+      const { text: original, hadBom } = stripUtf8Bom(baseline.raw);
 
       // No fs_guard / requireObserved here: surgical edits gate on `search`
       // matching live disk. Blind full-replace (`write_file`) keeps the guard.
@@ -761,8 +979,11 @@ export const editFileTool: ToolDef<typeof schema> = {
       // All edits locate against the **original** (no overlapping regions).
       const batch = applyEditsOnOriginal(original, edits);
       if (!batch.ok || batch.result === undefined) {
+        const droppedHint = ctx.isCompactedDroppedPath?.(p)
+          ? ` This file's earlier content was dropped during context compaction — call read_file on ${p} before retrying.`
+          : "";
         return {
-          content: `edit_file failed (${batch.strategy}): ${batch.message}. No changes were written.`,
+          content: `edit_file failed (${batch.strategy}): ${batch.message}. No changes were written.${droppedHint}`,
           isError: true,
         };
       }
@@ -780,25 +1001,25 @@ export const editFileTool: ToolDef<typeof schema> = {
         };
       }
 
-      // Concurrent external modify while we held the plan (linter/user).
-      try {
-        const stNow = await stat(p);
-        if (
-          Math.abs(stNow.mtimeMs - readStat.mtimeMs) > 1 ||
-          stNow.size !== readStat.size
-        ) {
-          const again = await readFile(p, "utf-8");
-          if (again !== rawOriginal) {
-            return {
-              content:
-                `edit_file failed: ${p} was modified on disk while applying the edit ` +
-                `(FILE_UNEXPECTEDLY_MODIFIED). Re-read and retry.`,
-              isError: true,
-            };
+      // External writer may have landed while we matched — refuse rather than
+      // clobber. Fail closed if the baseline cannot be re-verified.
+      const fresh = await assertWriteBaseline(p, baseline);
+      if (!fresh.ok) {
+        if (fresh.currentRaw !== undefined && fresh.currentStat) {
+          try {
+            ctx.observeFile?.(
+              p,
+              fresh.currentStat,
+              hashFileContent(Buffer.from(fresh.currentRaw, "utf-8")),
+            );
+          } catch {
+            /* best-effort: keep the conflict visible to later edits */
           }
         }
-      } catch {
-        /* if re-stat fails, still attempt write */
+        return {
+          content: `edit_file failed: ${fresh.message}`,
+          isError: true,
+        };
       }
 
       const written = restoreUtf8Bom(working, hadBom);

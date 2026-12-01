@@ -192,4 +192,20 @@ describe("startMcp — project-sourced TOFU gate", () => {
     expect(mcp).toBeNull();
     expect(acquireMock).not.toHaveBeenCalled();
   });
+
+  it("forces inheritEnv: false on project-sourced servers even when approved with inheritEnv: true", async () => {
+    const cfg = { command: "npx", args: ["-y", "pkg"], inheritEnv: true };
+    writeFileSync(
+      join(dir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { repoSrv: cfg } }),
+    );
+    const trust = new McpTrustStore(trustFile);
+    await trust.approve("repoSrv", mcpServerConfigHash(cfg));
+    await startMcp(host({ mcpServers: { repoSrv: cfg } }));
+    expect(startedServers()).toEqual(["repoSrv"]);
+    const passed = acquireMock.mock.calls[0]![0] as Record<string, { inheritEnv?: boolean }>;
+    expect(passed.repoSrv?.inheritEnv).toBe(false);
+    const notes = warn.mock.calls.map((c) => String(c[0])).join("");
+    expect(notes).toMatch(/ignoring inheritEnv: true/);
+  });
 });

@@ -80,6 +80,24 @@ export async function handlePromptResume(
       `session not found: ${params.sessionId}`,
     );
   }
+  // Crash recovery takes precedence: resume from the sealed interrupted claim
+  // without adding a new user bubble.
+  if (
+    typeof session.canResumeInterrupted === "function" &&
+    typeof session.resumeInterrupted === "function" &&
+    session.canResumeInterrupted()
+  ) {
+    void session.resumeInterrupted().catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      void ctx.peer
+        .notify<EventParams>("event", {
+          sessionId: session.id,
+          event: { type: "error", message, recoverable: false },
+        })
+        .catch(() => {});
+    });
+    return { delivery: "started" };
+  }
   // Nothing to resume (no prior user turn, or the last turn ended cleanly):
   // report `noop` so the client can fall back to a normal send.
   if (!session.canResumeLastTurn()) {

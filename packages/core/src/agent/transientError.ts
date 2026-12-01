@@ -14,7 +14,7 @@ const TRANSIENT_PATTERNS: RegExp[] = [
   /overloaded|temporarily unavailable|try again|server error|bad gateway/i,
   /rate.?limit|too many requests|tokens? limit|访问限制|sustaining heavy rate-limiting/i,
   /\b429\b|\b5\d\d\b/,
-  /stream (ended|closed)|unexpected end/i,
+  /stream (ended|closed)|unexpected end|stream read failed|stream truncated/i,
 ];
 
 /** Client 4xx errors are deterministic and fail fast, except the few that clear
@@ -112,7 +112,7 @@ const QUOTA_PATTERNS: RegExp[] = [
 const TRANSPORT_PATTERNS: RegExp[] = [
   /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EPIPE|EAI_AGAIN|UND_ERR/,
   /network|fetch failed|socket|terminated|aborted by peer|other side closed/i,
-  /timed? ?out|timeout|stream (?:ended|closed)|unexpected end/i,
+  /timed? ?out|timeout|stream (?:ended|closed)|unexpected end|stream read failed|stream truncated/i,
 ];
 
 /**

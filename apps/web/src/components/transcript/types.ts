@@ -26,6 +26,8 @@ export interface TranscriptProps {
    * `line` is honored by the IDE-host path (embedded); the in-app preview
    * ignores it. */
   onOpenPath?: (path: string, line?: number) => void;
+  /** Open a host native before↔after diff for an edit/write tool step (IDE). */
+  onOpenDiff?: (toolCallId: string) => void;
   /** Insert a code block into the IDE editor (embedded only). When set, code
    * blocks show an "Insert" action; returns false if the host declined. */
   onInsertCode?: (text: string) => boolean;

@@ -75,6 +75,7 @@ describe("fileChangeFromToolCall", () => {
     const content = Array.from({ length: 900 }, (_, i) => `line ${i}`).join("\n");
     const change = fileChangeFromToolCall("write_file", { path: "big.txt", content })!;
     expect(change.truncated).toBe(true);
+    expect(change.added).toBe(900);
     const lines = change.hunks[0]!.lines;
     expect(lines.length).toBeLessThan(450);
     expect(lines[lines.length - 1]).toMatchObject({ kind: "meta" });

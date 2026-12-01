@@ -138,6 +138,74 @@ export function filterToolsByModel(
   return tools.filter((t) => !dropped.has(t.name));
 }
 
+/**
+ * Which edit primitive a model sees (`CodepilotConfig.editTool`). `auto`
+ * (default) picks by model family; `both` restores the old behaviour of
+ * advertising `edit_file` and `apply_patch` side by side.
+ */
+export type EditToolPreference = "auto" | "apply_patch" | "edit_file" | "both";
+
+/**
+ * Model family → edit primitive: GPT-5+ and codex models are trained on the
+ * `*** Begin Patch` format, so they get `apply_patch`; every other family
+ * (Claude, Gemini, GLM, Qwen, DeepSeek, gpt-4.x, gpt-oss …) gets
+ * search/replace `edit_file`. A provider prefix
+ * (`openai/`, `azure/` …) is ignored.
+ */
+export function usesPatchEditing(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  const base = id.slice(id.lastIndexOf("/") + 1);
+  if (base.includes("codex")) return true;
+  if (!base.includes("gpt-")) return false;
+  return !base.includes("oss") && !/gpt-(3|4)/.test(base);
+}
+
+/** The single edit primitive `pref` resolves to for `modelId`, or `null`
+ * when both stay (`both`, or `auto` without a model id). */
+export function resolveEditTool(
+  modelId: string | undefined,
+  pref: EditToolPreference = "auto",
+): "apply_patch" | "edit_file" | null {
+  if (pref === "both") return null;
+  if (pref === "apply_patch" || pref === "edit_file") return pref;
+  if (!modelId) return null;
+  return usesPatchEditing(modelId) ? "apply_patch" : "edit_file";
+}
+
+/**
+ * Expose only ONE edit primitive: two overlapping editors split the model's
+ * training signal and invite it to pick the wrong one. Hides the other
+ * built-in only when the chosen one is actually in `tools`, so a mode or
+ * `toolExposure` rule that already removed the chosen tool never leaves the
+ * model without an editor. `write_file` is untouched (creation).
+ * Only removes, never adds.
+ */
+export function applyEditToolPolicy(
+  tools: readonly ToolDef[],
+  modelId: string | undefined,
+  pref: EditToolPreference = "auto",
+): ToolDef[] {
+  const keep = resolveEditTool(modelId, pref);
+  if (!keep) return tools.slice();
+  if (!tools.some((t) => t.name === keep)) return tools.slice();
+  const drop = keep === "apply_patch" ? "edit_file" : "apply_patch";
+  return tools.filter(
+    (t) => !(t.name === drop && t.source !== "mcp" && t.source !== "plugin"),
+  );
+}
+
+/** Per-model wire policy: `toolExposure` downgrade rules, then the single
+ * edit primitive. Shared by the provider tools array, the advertised-name list
+ * and the context gauge so they cannot drift. */
+export function applyModelToolPolicy(
+  tools: readonly ToolDef[],
+  modelId: string | undefined,
+  opts: { toolExposure?: readonly ToolExposureRule[]; editTool?: EditToolPreference } = {},
+): ToolDef[] {
+  const exposed = modelId ? filterToolsByModel(tools, modelId, opts.toolExposure) : tools.slice();
+  return applyEditToolPolicy(exposed, modelId, opts.editTool);
+}
+
 /** Names of tools that would be retained for the given mode. */
 export function filterToolNames(
   tools: readonly ToolDef[],

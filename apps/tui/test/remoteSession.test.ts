@@ -88,6 +88,25 @@ describe("RemoteSession auto-reconnect", () => {
     await b.dispose();
   });
 
+  it("fetches sandbox status and refreshes it when applying a preset", async () => {
+    const remote = await RemoteSession.connect({
+      url: server.url,
+      cwd: process.cwd(),
+      ...noopBridges,
+    });
+
+    const initial = remote.getSandboxStatus();
+    expect(initial).not.toBeNull();
+    expect(initial!.missing).toBeInstanceOf(Array);
+    expect(initial!.network.mode).toMatch(/^(off|full|proxy)$/);
+
+    const out = await remote.setPreset("full-access");
+    expect(out.sandbox.mode).toBe("off");
+    expect(remote.getSandboxStatus()?.mode).toBe("off");
+
+    await remote.dispose();
+  });
+
   it("does not reconnect after an intentional dispose", async () => {
     const states: string[] = [];
     const remote = await RemoteSession.connect({

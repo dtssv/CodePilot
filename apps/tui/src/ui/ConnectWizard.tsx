@@ -2,32 +2,66 @@
  * Interactive `/connect` flow: pick a vendor template,
  * enter key (+ baseURL for custom), optionally fetch models, save preset.
  */
-import React from "react";
-import { Box, Text, useInput } from "ink";
+
 import {
-  PROVIDER_TEMPLATES,
+  CopilotAuthError,
   listRemoteModels,
   nextProviderId,
-  resolveModelCapabilities,
-  upsertUserProvider,
-  setUserActiveEndpoint,
+  PROVIDER_TEMPLATES,
   type ProviderPreset,
   type ProviderTemplate,
+  pollCopilotDeviceFlow,
   type RemoteModelInfo,
+  resolveModelCapabilities,
+  setUserActiveEndpoint,
+  startCopilotDeviceFlow,
+  upsertUserProvider,
 } from "@codepilot/core";
-import { color as palette } from "./theme.js";
+import { Box, Text, useInput } from "ink";
+import React from "react";
+import { copyToClipboard } from "./clipboard.js";
+import {
+  type ConfiguredEndpoint,
+  firstStepFor,
+  hasStoredKey,
+  matchConfiguredEndpoint,
+} from "./connectStep.js";
 import { isEscape } from "./keys.js";
+import { color as palette } from "./theme.js";
 
 export interface ConnectWizardProps {
- /** Existing providers-map ids (for unique id allocation). */
+  /** Existing providers-map ids (for unique id allocation). */
   existingIds: string[];
+  /** Provider presets. A vendor that already has an endpoint is marked in the
+   * list and edited in place instead of being added a second time. */
+  providers?: Record<string, unknown>;
   onDone: (result: { id: string; model: string; cancelled?: boolean }) => void;
 }
 
 type Step =
   | { kind: "pick-vendor" }
-  | { kind: "base-url"; template: ProviderTemplate; id: string }
-  | { kind: "api-key"; template: ProviderTemplate; id: string; baseURL?: string }
+  | { kind: "base-url"; template: ProviderTemplate; id: string; existing?: ConfiguredEndpoint }
+  | {
+      kind: "copilot-auth";
+      template: ProviderTemplate;
+      id: string;
+      existing?: ConfiguredEndpoint;
+    }
+  | {
+      kind: "api-key";
+      template: ProviderTemplate;
+      id: string;
+      baseURL?: string;
+      existing?: ConfiguredEndpoint;
+    }
+  | {
+      kind: "probe";
+      template: ProviderTemplate;
+      id: string;
+      baseURL?: string;
+      apiKey: string;
+      existing?: ConfiguredEndpoint;
+    }
   | {
       kind: "models";
       template: ProviderTemplate;
@@ -35,43 +69,207 @@ type Step =
       baseURL?: string;
       apiKey: string;
       remote: RemoteModelInfo[];
+      existing?: ConfiguredEndpoint;
+    }
+  | {
+      kind: "model-input";
+      template: ProviderTemplate;
+      id: string;
+      baseURL?: string;
+      apiKey: string;
+      existing?: ConfiguredEndpoint;
+      error?: string;
     }
   | { kind: "saving" };
 
+/** Live state of the GitHub device grant shown while we wait for approval. */
+type CopilotAuthState =
+  | { status: "starting" }
+  | { status: "pending"; userCode: string; verificationUri: string }
+  | { status: "error"; error: string };
+
 export function ConnectWizard(props: ConnectWizardProps): React.ReactElement {
-  const { existingIds, onDone } = props;
+  const { existingIds, providers, onDone } = props;
   const [step, setStep] = React.useState<Step>({ kind: "pick-vendor" });
   const [error, setError] = React.useState<string | undefined>();
+  const [copilot, setCopilot] = React.useState<CopilotAuthState>({ status: "starting" });
+  /** Bumped by Enter on an error so the device grant can be retried. */
+  const [retry, setRetry] = React.useState(0);
+  /** Feedback for the `c` (copy code) key on the pending screen. */
+  const [copyState, setCopyState] = React.useState<"idle" | "ok" | "manual">("idle");
+  // `onDone` is rebuilt by the caller on every render; reading it through a ref
+  // keeps the device-flow effect from restarting on each parent re-render.
+  const onDoneRef = React.useRef(onDone);
+  onDoneRef.current = onDone;
 
   useInput((input, key) => {
-    if (isEscape(input, key)) onDone({ id: "", model: "", cancelled: true });
+    if (isEscape(input, key)) {
+      onDone({ id: "", model: "", cancelled: true });
+      return;
+    }
+    if (step.kind === "copilot-auth" && copilot.status === "pending" && input === "c") {
+      const how = copyToClipboard(copilot.userCode);
+      setCopyState(how === "failed" ? "manual" : "ok");
+      return;
+    }
+    if (step.kind === "copilot-auth" && copilot.status === "error" && key.return) {
+      setRetry((n) => n + 1);
+    }
   });
 
   const vendors = [...PROVIDER_TEMPLATES];
+  const copilotStep = step.kind === "copilot-auth" ? step : null;
+  const probeStep = step.kind === "probe" ? step : null;
+
+  // Copilot has no API key: mint a GitHub token with the device grant, then
+  // hand the token to the same probe → model-picker path as the other vendors.
+  React.useEffect(() => {
+    if (!copilotStep) return;
+    const controller = new AbortController();
+    let stale = false;
+    setCopilot({ status: "starting" });
+    setCopyState("idle");
+    void (async () => {
+      try {
+        const code = await startCopilotDeviceFlow();
+        if (stale) return;
+        setCopilot({
+          status: "pending",
+          userCode: code.userCode,
+          verificationUri: code.verificationUri,
+        });
+        const token = await pollCopilotDeviceFlow(code, { signal: controller.signal });
+        if (stale) return;
+        setStep({
+          kind: "probe",
+          template: copilotStep.template,
+          id: copilotStep.id,
+          baseURL: copilotStep.template.baseURL,
+          apiKey: token.accessToken,
+          existing: copilotStep.existing,
+        });
+      } catch (err) {
+        if (stale) return;
+        // A cancel closes the wizard; it is not an error to report.
+        if (err instanceof CopilotAuthError && err.code === "cancelled") return;
+        setCopilot({
+          status: "error",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })();
+    return () => {
+      stale = true;
+      controller.abort();
+    };
+  }, [copilotStep, retry]);
+
+  // One probe decides the next screen: a provider that answers with a model
+  // list gets the picker, one that cannot be listed is saved as configured.
+  React.useEffect(() => {
+    if (!probeStep) return;
+    let stale = false;
+    const { template, id, baseURL, apiKey, existing } = probeStep;
+    void (async () => {
+      let remote: RemoteModelInfo[] = [];
+      try {
+        remote = await listRemoteModels({ provider: template.provider, baseURL, apiKey });
+      } catch (err) {
+        if (stale) return;
+        // A stored Copilot token can expire — authorize again, same endpoint.
+        if (template.provider === "copilot") {
+          setStep({ kind: "copilot-auth", template, id, existing });
+          return;
+        }
+        setError(err instanceof Error ? err.message : String(err));
+        setStep({ kind: "api-key", template, id, baseURL, existing });
+        return;
+      }
+      if (stale) return;
+      if (remote.length === 0) {
+        const models = existing?.models?.length
+          ? existing.models
+          : template.models?.length
+            ? [...template.models]
+            : [];
+        if (models.length === 0) {
+          setStep({
+            kind: "model-input",
+            template,
+            id,
+            baseURL,
+            apiKey,
+            existing,
+            error: "The endpoint returned no model list; enter a model id.",
+          });
+          return;
+        }
+        try {
+          await savePreset(id, template, baseURL, apiKey, models);
+        } catch (err) {
+          if (stale) return;
+          setError(err instanceof Error ? err.message : String(err));
+          setStep({ kind: "api-key", template, id, baseURL, existing });
+          return;
+        }
+        if (stale) return;
+        onDoneRef.current({ id, model: models[0]! });
+        return;
+      }
+      setStep({ kind: "models", template, id, baseURL, apiKey, remote, existing });
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [probeStep]);
 
   if (step.kind === "pick-vendor") {
     return (
       <WizardFrame title="Connect provider" hint="Esc cancel">
         <Text dimColor>Select a vendor (or custom OpenAI / Claude protocol):</Text>
         <OptionList
-          options={vendors.map((t) => ({
-            label: t.displayName,
-            description: t.requiresBaseURL
+          options={vendors.map((t) => {
+            // Custom gateways are never matched: each pick creates a new one.
+            const configured = matchConfiguredEndpoint(t, providers);
+            const detail = t.requiresBaseURL
               ? "needs baseURL"
-              : t.description ?? t.provider,
-            value: t.id,
-          }))}
+              : (t.description ?? t.provider);
+            return {
+              label: t.displayName,
+              description: configured ? `✓ configured · ${detail}` : detail,
+              value: t.id,
+            };
+          })}
           onPick={(id) => {
             const template = vendors.find((t) => t.id === id)!;
-            const endpointId = nextProviderId(template.id, existingIds);
-            if (template.requiresBaseURL) {
-              setStep({ kind: "base-url", template, id: endpointId });
+            const existing = matchConfiguredEndpoint(template, providers);
+            const endpointId = existing?.id ?? nextProviderId(template.id, existingIds);
+            const next = firstStepFor(template);
+            setError(undefined);
+            if (next.kind === "copilot-auth") {
+              // A readable token on the stored endpoint is reused; the model
+              // picker below still allows changing models or re-authorizing.
+              if (existing && hasStoredKey(existing)) {
+                setStep({
+                  kind: "probe",
+                  template,
+                  id: endpointId,
+                  baseURL: existing.baseURL ?? template.baseURL,
+                  apiKey: existing.apiKey!,
+                  existing,
+                });
+              } else {
+                setStep({ kind: "copilot-auth", template, id: endpointId, existing });
+              }
+            } else if (next.kind === "base-url") {
+              setStep({ kind: "base-url", template, id: endpointId, existing });
             } else {
               setStep({
                 kind: "api-key",
                 template,
                 id: endpointId,
                 baseURL: template.baseURL,
+                existing,
               });
             }
           }}
@@ -92,6 +290,7 @@ export function ConnectWizard(props: ConnectWizardProps): React.ReactElement {
               template: step.template,
               id: step.id,
               baseURL,
+              existing: step.existing,
             });
           }}
         />
@@ -99,47 +298,109 @@ export function ConnectWizard(props: ConnectWizardProps): React.ReactElement {
     );
   }
 
+  if (step.kind === "copilot-auth") {
+    return (
+      <WizardFrame title={`Connect · ${step.template.displayName}`} hint="Esc cancel">
+        {step.existing && (
+          <Text dimColor>Re-authorizing replaces the GitHub token of {step.existing.id}.</Text>
+        )}
+        {copilot.status === "starting" && <Text dimColor>Requesting a GitHub code…</Text>}
+        {copilot.status === "error" && (
+          <>
+            <Text color={palette.remove}>{copilot.error}</Text>
+            <Text dimColor>Enter to retry · Esc cancel</Text>
+          </>
+        )}
+        {copilot.status === "pending" && (
+          <>
+            <Text>Open this page and enter the code:</Text>
+            <Text color={palette.accent}>{copilot.verificationUri}</Text>
+            <Box marginY={1}>
+              <Text bold>{copilot.userCode}</Text>
+            </Box>
+            {copyState === "ok" ? (
+              <Text dimColor>Code copied to the clipboard.</Text>
+            ) : copyState === "manual" ? (
+              <Text dimColor>Copy it by hand — no clipboard helper found.</Text>
+            ) : (
+              <Text dimColor>Press c to copy the code</Text>
+            )}
+            <Text dimColor>Waiting for approval… · Esc cancel</Text>
+          </>
+        )}
+      </WizardFrame>
+    );
+  }
+
+  if (step.kind === "probe") {
+    return (
+      <WizardFrame title={`Connect · ${step.template.displayName}`}>
+        <Text dimColor>
+          {step.existing ? `Updating ${step.existing.id}…` : "Checking credentials…"}
+        </Text>
+      </WizardFrame>
+    );
+  }
+
   if (step.kind === "api-key") {
+    const keepsCurrent = hasStoredKey(step.existing);
     return (
       <WizardFrame title={`Connect · ${step.template.displayName}`} hint="Esc cancel">
         {error && <Text color={palette.remove}>{error}</Text>}
-        <Text>API key:</Text>
+        {step.existing && (
+          <Text dimColor>
+            Editing {step.existing.id}
+            {keepsCurrent ? " · the stored key is kept" : ""}
+          </Text>
+        )}
+        <Text>API key{keepsCurrent ? " (Enter keeps the current one)" : ""}:</Text>
         <FreeText
           mask
-          placeholder="sk-…"
-          onSubmit={(apiKey) => {
+          allowEmpty={keepsCurrent}
+          placeholder={keepsCurrent ? "current key kept" : "sk-…"}
+          onSubmit={(input) => {
+            const apiKey = input.trim() !== "" ? input : (step.existing?.apiKey ?? "");
+            if (!apiKey) return;
+            setError(undefined);
+            setStep({
+              kind: "probe",
+              template: step.template,
+              id: step.id,
+              baseURL: step.baseURL,
+              apiKey,
+              existing: step.existing,
+            });
+          }}
+        />
+        <Text dimColor>Enter to fetch models · Esc cancel</Text>
+      </WizardFrame>
+    );
+  }
+
+  if (step.kind === "model-input") {
+    return (
+      <WizardFrame title={`Connect · ${step.template.displayName}`} hint="Esc cancel">
+        {step.error && <Text color={palette.remove}>{step.error}</Text>}
+        <Text>Model id(s), comma-separated:</Text>
+        <FreeText
+          placeholder="model id"
+          onSubmit={(input) => {
+            const models = input.split(/[,\s]+/).filter(Boolean);
+            if (models.length === 0) return;
+            setError(undefined);
+            setStep({ kind: "saving" });
             void (async () => {
-              setError(undefined);
               try {
-                const remote = await listRemoteModels({
-                  provider: step.template.provider,
-                  baseURL: step.baseURL,
-                  apiKey,
-                });
-                if (remote.length === 0) {
- // Save with template defaults / empty models list.
-                  const model = step.template.models?.[0] ?? "default";
-                  await savePreset(step.id, step.template, step.baseURL, apiKey, [
-                    model,
-                  ]);
-                  onDone({ id: step.id, model });
-                  return;
-                }
-                setStep({
-                  kind: "models",
-                  template: step.template,
-                  id: step.id,
-                  baseURL: step.baseURL,
-                  apiKey,
-                  remote,
-                });
+                await savePreset(step.id, step.template, step.baseURL, step.apiKey, models);
+                onDone({ id: step.id, model: models[0]! });
               } catch (err) {
                 setError(err instanceof Error ? err.message : String(err));
+                setStep({ ...step, error: "Could not save the provider." });
               }
             })();
           }}
         />
-        <Text dimColor>Enter to fetch models · Esc cancel</Text>
+        <Text dimColor>Enter to save · Esc cancel</Text>
       </WizardFrame>
     );
   }
@@ -159,12 +420,29 @@ export function ConnectWizard(props: ConnectWizardProps): React.ReactElement {
         value: m.id,
       };
     });
+    const configured = step.existing?.models ?? (step.existing?.model ? [step.existing.model] : []);
+    const canReauthorize = step.template.provider === "copilot";
     return (
-      <WizardFrame title={`Connect · ${step.template.displayName}`} hint="Space toggle · Enter save">
+      <WizardFrame
+        title={`Connect · ${step.template.displayName}`}
+        hint={canReauthorize ? "Space toggle · r re-authorize · Enter save" : "Space toggle · Enter save"}
+      >
         {error && <Text color={palette.remove}>{error}</Text>}
+        {step.existing && <Text dimColor>Editing {step.existing.id}</Text>}
         <Text>Enable models (at least one):</Text>
         <MultiPick
           options={options}
+          initial={configured}
+          onKey={(input) => {
+            if (input !== "r" || !canReauthorize) return false;
+            setStep({
+              kind: "copilot-auth",
+              template: step.template,
+              id: step.id,
+              existing: step.existing,
+            });
+            return true;
+          }}
           onPick={async (picked) => {
             if (picked.length === 0) {
               setError("Select at least one model");
@@ -221,6 +499,7 @@ async function savePreset(
     models,
     modelCapabilities,
     apiStyle: template.apiStyle,
+    bedrockApi: template.bedrockApi,
   };
   await upsertUserProvider(id, preset);
   const primary = models[0]!;
@@ -232,6 +511,7 @@ async function savePreset(
     baseURL: preset.baseURL,
     apiKey: preset.apiKey,
     apiStyle: preset.apiStyle,
+    bedrockApi: preset.bedrockApi,
     headers: preset.headers,
     contextWindow: modelCapabilities[primary]?.contextWindow,
   });
@@ -304,13 +584,24 @@ function OptionList({
 
 function MultiPick({
   options,
+  initial,
   onPick,
+  onKey,
 }: {
   options: Array<{ label: string; value: string }>;
+  initial?: string[];
   onPick(values: string[]): void | Promise<void>;
+  onKey?(input: string): boolean;
 }): React.ReactElement {
   const [cursor, setCursor] = React.useState(0);
-  const [checked, setChecked] = React.useState<Set<number>>(() => new Set([0]));
+  const [checked, setChecked] = React.useState<Set<number>>(() => {
+    const preset = new Set(
+      options
+        .map((o, i) => (initial?.includes(o.value) ? i : -1))
+        .filter((i) => i >= 0),
+    );
+    return preset.size > 0 ? preset : new Set([0]);
+  });
   useInput((input, key) => {
     if (key.upArrow) setCursor((i) => (i - 1 + options.length) % options.length);
     else if (key.downArrow) setCursor((i) => (i + 1) % options.length);
@@ -325,6 +616,8 @@ function MultiPick({
       void onPick(
         options.filter((_, i) => checked.has(i)).map((o) => o.value),
       );
+    } else if (input.length > 0 && onKey?.(input)) {
+      return;
     }
   });
   return (
@@ -344,16 +637,19 @@ function FreeText({
   onSubmit,
   placeholder,
   mask,
+  allowEmpty,
 }: {
   onSubmit(text: string): void;
   placeholder?: string;
   mask?: boolean;
+  /** Let Enter submit an empty value (an existing secret is being kept). */
+  allowEmpty?: boolean;
 }): React.ReactElement {
   const [value, setValue] = React.useState("");
   useInput((input, key) => {
     if (key.return) {
       const text = value.trim();
-      if (!text) return;
+      if (!text && !allowEmpty) return;
       onSubmit(text);
       return;
     }

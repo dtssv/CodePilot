@@ -9,7 +9,14 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { buildProgressLedger, isTransientError, runAgent, type AgentDeps } from "../src/agent/agent.js";
+import {
+  buildLiveContext,
+  buildProgressLedger,
+  isTransientError,
+  runAgent,
+  windowEventsForProgressLedger,
+  type AgentDeps,
+} from "../src/agent/agent.js";
 import { buildProviderMessages, compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
 import { compact } from "../src/compaction/compaction.js";
 import { PermissionEngine } from "../src/permissions/permissions.js";
@@ -308,9 +315,7 @@ describe("turn retry", () => {
       // instead of reporting a spurious "Role mismatch".
       config: { provider: "anthropic", turnRetries: 2, consistencyCheck: "warn" },
     });
-    const t0 = Date.now();
     const r = await runAgent({ history: [], userText: "q" }, d);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(1400);
     // Bug guard: the provider-only resume nudge must not trip the consistency
     // check. No "diverge from the event log" error in the LIVE event stream.
     expect(
@@ -322,6 +327,8 @@ describe("turn retry", () => {
     expect(r.finalText).toBe("half an answer");
     const retry = events.find((e) => e.type === "retry") as Extract<Event, { type: "retry" }> | undefined;
     expect(retry).toMatchObject({ type: "retry", attempt: 1, maxAttempts: 2 });
+    expect(retry!.delayMs).toBeGreaterThanOrEqual(1350);
+    expect(retry!.delayMs).toBeLessThanOrEqual(1650);
     expect(retry!.reason).toMatch(/continuing from the interrupted point/);
     // The partial text is preserved as a persisted assistant message.
     expect(
@@ -341,6 +348,23 @@ describe("turn retry", () => {
     ).toBe(true);
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it("uses server retry advice as the minimum turn retry delay", async () => {
+    const provider = new ScriptedProvider([
+      async function* () {
+        yield { kind: "error", message: "OpenAI 429: rate limited", retryAfterMs: 1_700 };
+      },
+      [{ kind: "text_delta", messageId: "m2", text: "done" }, { kind: "done", finishReason: "stop" }],
+    ]);
+    const { deps: d, events } = deps(provider, {
+      config: { provider: "openai", turnRetries: 2 },
+    });
+    const r = await runAgent({ history: [], userText: "q" }, d);
+    expect(r.finalText).toBe("done");
+    expect(provider.calls.length).toBe(2);
+    const retry = events.find((e) => e.type === "retry") as Extract<Event, { type: "retry" }> | undefined;
+    expect(retry!.delayMs).toBeGreaterThanOrEqual(1_700);
+  }, 10_000);
 
   it("regenerates (not continues) when the stream drops before any text", async () => {
     // No visible text was produced before the drop — there is nothing to
@@ -362,9 +386,9 @@ describe("turn retry", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("regenerates when a tool_call was already streaming at the drop", async () => {
-    // A half-streamed tool_call is ambiguous (did args finish? did it run?), so
-    // we discard and regenerate rather than continue.
+  it("seals and continues when a tool_call was already streaming at the drop", async () => {
+    // An early-started call may already have had side effects: seal it and
+    // continue instead of regenerating over it.
     const provider = new ScriptedProvider([
       async function* () {
         yield { kind: "text_delta", messageId: "m", text: "let me check" };
@@ -378,12 +402,12 @@ describe("turn retry", () => {
     expect(r.finalText).toBe("done");
     const retry = events.find((e) => e.type === "retry") as Extract<Event, { type: "retry" }> | undefined;
     expect(retry!.reason).not.toMatch(/continuing from the interrupted point/);
-    // The discarded partial text is not part of the final transcript.
+    // The sealed attempt's partial text is part of the final transcript.
     expect(
       r.events.some(
         (e) => e.type === "message" && e.role === "assistant" && e.content.some((b) => b.type === "text" && b.text === "let me check"),
       ),
-    ).toBe(false);
+    ).toBe(true);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -405,6 +429,35 @@ describe("turn retry", () => {
 });
 
 describe("live context", () => {
+  it("displayOnly images never reach the provider view; normal tool images do", () => {
+    const base: Event[] = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "make an image" }] },
+      { type: "tool_call", id: "c1", name: "image_gen", input: { prompt: "cat" } },
+    ];
+    const withFlag: Event[] = [
+      ...base,
+      {
+        type: "tool_result",
+        toolCallId: "c1",
+        name: "image_gen",
+        content: "Image generated and saved to `generated-images/x.png`",
+        images: [{ mediaType: "image/png", base64: "AAAABBBB", displayOnly: true }],
+      },
+    ];
+    expect(JSON.stringify(compactTranscriptToProviderMessages(withFlag, ""))).not.toContain("AAAABBBB");
+    const withoutFlag: Event[] = [
+      ...base,
+      {
+        type: "tool_result",
+        toolCallId: "c1",
+        name: "image_gen",
+        content: "Image generated and saved to `generated-images/x.png`",
+        images: [{ mediaType: "image/png", base64: "AAAABBBB" }],
+      },
+    ];
+    expect(JSON.stringify(compactTranscriptToProviderMessages(withoutFlag, ""))).toContain("AAAABBBB");
+  });
+
   it("lists completed calls so the model does not redo them", () => {
     const ledger = buildProgressLedger([
       { type: "tool_call", id: "1", name: "read_file", input: { path: "src/a.ts" } },
@@ -414,8 +467,53 @@ describe("live context", () => {
       { type: "tool_call", id: "3", name: "read_file", input: { path: "src/a.ts" } },
       { type: "tool_result", toolCallId: "3", name: "read_file", content: "x" },
     ]);
+    expect(ledger).toContain("recent turns");
     expect(ledger).toContain("- bash npm test — failed");
     expect(ledger).toContain("- read_file src/a.ts — ok (×2)");
+  });
+
+  it("keeps prior-turn calls in the live ledger so follow-ups see them", () => {
+    const user = (id: string, text: string): Event => ({
+      type: "message",
+      id,
+      role: "user",
+      content: [{ type: "text", text }],
+    });
+    const history: Event[] = [
+      user("u1", "investigate rewind"),
+      { type: "tool_call", id: "1", name: "grep", input: { pattern: "rewindConversation" } },
+      { type: "tool_result", toolCallId: "1", name: "grep", content: "hits" },
+      user("u2", "why did it re-run tools?"),
+    ];
+    const produced: Event[] = [];
+    const all = [...history, ...produced];
+    const windowed = windowEventsForProgressLedger(all, 3);
+    expect(windowed.some((e) => e.type === "tool_call" && e.name === "grep")).toBe(true);
+    const live = buildLiveContext(all, produced);
+    expect(live).toContain("grep");
+    expect(live).toContain("rewindConversation");
+  });
+
+  it("drops tool calls older than the ledger user-turn window", () => {
+    const user = (id: string, text: string): Event => ({
+      type: "message",
+      id,
+      role: "user",
+      content: [{ type: "text", text }],
+    });
+    const events: Event[] = [
+      user("u0", "ancient"),
+      { type: "tool_call", id: "old", name: "bash", input: { command: "echo ancient" } },
+      { type: "tool_result", toolCallId: "old", name: "bash", content: "ok" },
+      user("u1", "one"),
+      user("u2", "two"),
+      user("u3", "three"),
+      { type: "tool_call", id: "new", name: "read_file", input: { path: "a.ts" } },
+      { type: "tool_result", toolCallId: "new", name: "read_file", content: "x" },
+    ];
+    const windowed = windowEventsForProgressLedger(events, 3);
+    expect(windowed.some((e) => e.type === "tool_call" && e.id === "old")).toBe(false);
+    expect(windowed.some((e) => e.type === "tool_call" && e.id === "new")).toBe(true);
   });
 
   it("sends the current plan, not the one frozen at prompt start", async () => {
@@ -526,7 +624,7 @@ describe("compaction", () => {
       defaultModel: "s",
       smallModel: "s",
       async *stream() {
-        yield { kind: "text_delta", messageId: "s", text: "SUMMARY" };
+        yield { kind: "text_delta", messageId: "s", text: "SUMMARY\n\n## Goals\n- x\n\n## Concepts\n- (none)\n\n## Key files\n- (none)\n\n## Errors\n- (none)\n\n## Done\n- (none)\n\n## Pending\n- (none)\n\n## Current\n- (none)\n\n## Up next\n- (none)\n\n## Critical\n- (none)" };
         yield { kind: "done", finishReason: "stop" };
       },
     };
@@ -535,5 +633,120 @@ describe("compaction", () => {
     const head = r.events[0];
     expect(head && head.type === "compaction" ? head.summary : "").toMatch(/SUMMARY/);
     expect(r.events.some((e) => e.type === "plan")).toBe(true);
+  });
+});
+
+describe("tool scheduler discard and truncated batch rejection", () => {
+  it("seals an early-started tool on a transient stream failure instead of aborting and re-running it", async () => {
+    const signals: AbortSignal[] = [];
+    const executed: string[] = [];
+    const provider = new ScriptedProvider([
+      [
+        { kind: "tool_call", toolCall: { type: "tool_use", id: "t1", name: "slow_write", input: { x: "first" } } },
+        { kind: "error", message: "fetch failed: ECONNRESET" },
+      ],
+      [
+        { kind: "tool_call", toolCall: { type: "tool_use", id: "t2", name: "slow_write", input: { x: "second" } } },
+        { kind: "done", finishReason: "tool_use" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "all done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const { deps: d, events, dir } = deps(provider, {
+      config: { provider: "anthropic", turnRetries: 2 },
+    });
+    d.tools.register({
+      name: "slow_write",
+      description: "exclusive write that observes abort",
+      permission: "write",
+      inputSchema: z.object({ x: z.string() }),
+      async execute(input, ctx) {
+        executed.push(input.x);
+        if (ctx.signal) signals.push(ctx.signal);
+        if (input.x === "first") {
+          await new Promise<void>((resolve) => {
+            if (ctx.signal?.aborted) {
+              resolve();
+              return;
+            }
+            ctx.signal?.addEventListener("abort", () => resolve(), { once: true });
+            setTimeout(resolve, 200);
+          });
+        }
+        return { content: `ran:${input.x}` };
+      },
+    });
+    await runAgent({ history: [], userText: "go" }, d);
+    expect(signals.length).toBeGreaterThanOrEqual(2);
+    expect(signals[0]!.aborted).toBe(false);
+    expect(signals[1]!.aborted).toBe(false);
+    expect(executed).toEqual(["first", "second"]);
+    expect(events.some((e) => e.type === "tool_result" && e.content === "ran:second")).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("an unparsed call does not head-of-line block a later parallel-safe call", async () => {
+    let doneEmitted = false;
+    let validStartedBeforeDone = false;
+    const provider = new ScriptedProvider([
+      async function* () {
+        yield {
+          kind: "tool_call",
+          messageId: "m",
+          toolCall: { type: "tool_use", id: "bad", name: "echo", input: { __raw: "{\"x\":" } },
+        };
+        yield call("good", "ok");
+        await new Promise((r) => setTimeout(r, 20));
+        doneEmitted = true;
+        yield { kind: "done", finishReason: "tool_use" };
+      },
+      [
+        { kind: "text_delta", messageId: "m2", text: "done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const { deps: d, dir } = deps(provider);
+    d.tools.register({
+      name: "echo",
+      description: "echo",
+      inputSchema: z.object({ x: z.string() }),
+      permission: "read",
+      async execute(input: { x: string }) {
+        if (input.x === "ok" && !doneEmitted) validStartedBeforeDone = true;
+        return { content: `echo:${input.x}` };
+      },
+    } as never);
+
+    await runAgent({ history: [], userText: "go" }, d);
+    expect(validStartedBeforeDone).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("rejects every tool call in a max_tokens truncated batch", async () => {
+    const provider = new ScriptedProvider([
+      [
+        { kind: "tool_call", toolCall: { type: "tool_use", id: "c1", name: "echo", input: { x: "ok" } } },
+        { kind: "tool_call", toolCall: { type: "tool_use", id: "c2", name: "echo", input: { __raw: "{\"x\":" } } },
+        { kind: "done", finishReason: "max_tokens" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "recovered" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const { deps: d, events, dir } = deps(provider);
+    await runAgent({ history: [], userText: "go" }, d);
+    const results = events.filter((e) => e.type === "tool_result");
+    expect(results).toHaveLength(2);
+    const c1 = results.find((r) => r.type === "tool_result" && r.toolCallId === "c1");
+    const c2 = results.find((r) => r.type === "tool_result" && r.toolCallId === "c2");
+    // The complete call that had already started keeps its real result; only
+    // the unparsed call is rejected.
+    expect(c1?.type === "tool_result" && c1.isError).toBe(false);
+    expect(c2?.type === "tool_result" && c2.isError).toBe(true);
+    expect(c2?.type === "tool_result" && /output-token limit/i.test(c2.content)).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

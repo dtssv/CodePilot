@@ -1,4 +1,3 @@
-import type React from "react";
 /**
  * Slash-command result dispatch (extracted from App doSubmit).
  */
@@ -6,31 +5,45 @@ import { writeFile } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import type {
   AgentMode,
+  Event,
   PermissionMode,
   PermissionPresetName,
+  ReasoningEffort,
+  ReasoningEffortChoice,
   Session,
   SlashCommand,
 } from "@codepilot/core";
 import {
-  describeMcp,
-  formatMcp,
-  describeHooks,
-  formatHooks,
   describeAgents,
-  formatAgents,
+  describeHooks,
+  describeMcp,
   describeSkills,
-  formatSkills,
-  formatContext,
   discoverPlugins,
   exportSession,
+  formatAgents,
+  formatContext,
+  formatHooks,
+  formatMcp,
+  formatSkills,
+  reasoningEffortFromChoice,
+  reasoningEffortToChoice,
 } from "@codepilot/core";
+import type React from "react";
 
 import { isCommand, runCommandWithCustom } from "../commands.js";
 import type { PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
+import { applyReasoningEffort, effortChoicesForModel } from "../modelEffort.js";
+import {
+  loadDefaultReasoningPref,
+  loadReasoningPrefChoice,
+  reasoningChoiceLabel,
+  saveDefaultReasoningPref,
+  saveReasoningPref,
+} from "../reasoningPref.js";
 import type { SelectOption } from "../SelectMenu.js";
 import type { TuiAction, TuiState } from "../state.js";
-import { THEME_LABELS, THEME_NAMES, type ThemeName } from "../themes.js";
 import { activeTheme } from "../theme.js";
+import { THEME_LABELS, THEME_NAMES, type ThemeName } from "../themes.js";
 import { PRESET_OPTIONS } from "./types.js";
 
 export type SlashCommandDone = { kind: "done" };
@@ -51,12 +64,86 @@ export interface TextOverlayState {
   onSubmit: (text: string) => void;
 }
 
+/**
+ * Apply this model's intensity. `undefined` drops its own entry, so the model
+ * follows the global default — and the session is pushed the value now in force
+ * rather than being cleared.
+ */
+async function applyThink(
+  host: SlashCommandHost,
+  choice: ReasoningEffortChoice | undefined,
+): Promise<void> {
+  const model = host.state.model;
+  if (!model) {
+    host.dispatch({ type: "set-notice", text: "No model selected — run /model first" });
+    return;
+  }
+  const effort =
+    choice === undefined ? loadDefaultReasoningPref() : reasoningEffortFromChoice(choice);
+  try {
+    saveReasoningPref(model, host.state.providerId, choice);
+    await applyReasoningEffort(host.session, effort ?? "off");
+    host.dispatch({
+      type: "set-model",
+      model,
+      providerId: host.state.providerId,
+      reasoningEffort: effort,
+    });
+    host.dispatch({
+      type: "set-notice",
+      text:
+        choice === undefined
+          ? `follow default (${reasoningChoiceLabel(effort ?? "off")}) · ${model}`
+          : `${reasoningChoiceLabel(choice)} · ${model}`,
+    });
+  } catch (err: unknown) {
+    host.dispatch({
+      type: "set-notice",
+      text: `Failed to set thinking intensity: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
+}
+
+/** Set the intensity every model without its own entry follows. */
+async function applyThinkDefault(
+  host: SlashCommandHost,
+  effort: ReasoningEffort | undefined,
+): Promise<void> {
+  try {
+    saveDefaultReasoningPref(effort);
+    const model = host.state.model;
+    // A model with its own entry keeps it; only the inheriting ones move.
+    const override = model ? loadReasoningPrefChoice(model, host.state.providerId) : undefined;
+    if (model && override === undefined) {
+      await applyReasoningEffort(host.session, effort ?? "off");
+      host.dispatch({
+        type: "set-model",
+        model,
+        providerId: host.state.providerId,
+        reasoningEffort: effort,
+      });
+    }
+    host.dispatch({
+      type: "set-notice",
+      text: `default thinking intensity: ${effort ?? "provider default"}`,
+    });
+  } catch (err: unknown) {
+    host.dispatch({
+      type: "set-notice",
+      text: `Failed to set default intensity: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
+}
+
 export interface SlashCommandHost {
   session: Session;
   controller: SessionController;
   cwd: string;
   customCommands: SlashCommand[];
-  state: Pick<TuiState, "permissionMode" | "agentMode" | "plan" | "rows" | "busy">;
+  state: Pick<
+    TuiState,
+    "permissionMode" | "agentMode" | "plan" | "rows" | "busy" | "model" | "providerId" | "reasoningEffort"
+  >;
   dispatch: React.Dispatch<TuiAction>;
   permissionBridge: PermissionBridge;
   questionBridge: QuestionBridge;
@@ -75,11 +162,14 @@ export interface SlashCommandHost {
   setSession: React.Dispatch<React.SetStateAction<Session>>;
   applyProvider: (providerId: string) => Promise<void>;
   applyPermissionMode: (mode: PermissionMode) => void;
-  applyPreset: (name: PermissionPresetName) => void;
+  applyPreset: (name: PermissionPresetName) => void | Promise<void>;
   applyAgentMode: (mode: AgentMode) => Promise<void>;
   applyTheme: (name: ThemeName) => void;
   applyVim: (enabled?: boolean) => void;
   openSessionPicker: () => Promise<void>;
+  openTreePicker: () => Promise<void>;
+  /** Re-render the transcript from the session's current branch path. */
+  refreshTranscript: () => void;
   runGoal: (objective: string) => Promise<void>;
   resumeSessionById: (id: string) => Promise<void>;
 }
@@ -215,6 +305,59 @@ export async function executeSlashCommand(
               }
               return { kind: "done" };
             }
+            case "pick-think": {
+              const model = host.state.model;
+              const choices = model
+                ? effortChoicesForModel(host.session, host.state.providerId, model)
+                : [];
+              if (choices.length === 0) {
+                host.dispatch({
+                  type: "set-notice",
+                  text: model
+                    ? `No thinking intensity for ${model}`
+                    : "No model selected — run /model first",
+                });
+                return { kind: "done" };
+              }
+              // `follow` drops this model's entry so the default takes over; the
+              // tiers after it are the model's own.
+              const hasOverride =
+                loadReasoningPrefChoice(model ?? "", host.state.providerId) !== undefined;
+              host.setSelectOverlay({
+                title: "/think  (thinking intensity)",
+                current: hasOverride
+                  ? reasoningEffortToChoice(host.state.reasoningEffort)
+                  : "follow",
+                options: [
+                  {
+                    value: "follow",
+                    label: "follow default",
+                    description: `${reasoningChoiceLabel(
+                      loadDefaultReasoningPref() ?? "off",
+                    )} unless this model is overridden`,
+                  },
+                  ...choices.map((c) => ({
+                    value: c,
+                    label: reasoningChoiceLabel(c),
+                    description: c === "off" ? "provider default" : undefined,
+                  })),
+                ],
+                onPick: (choice) => {
+                  host.setSelectOverlay(null);
+                  void applyThink(
+                    host,
+                    choice === "follow" ? undefined : (choice as ReasoningEffortChoice),
+                  );
+                },
+              });
+              return { kind: "done" };
+            }
+            case "set-think":
+              await applyThink(host, result.choice);
+              return { kind: "done" };
+            case "set-think-default":
+              await applyThinkDefault(host, result.effort);
+              return { kind: "done" };
             case "pick-provider": {
               const providers =
                 (host.session.getConfig() as { providers?: Record<string, { displayName?: string; model?: string }> })
@@ -271,13 +414,13 @@ export async function executeSlashCommand(
                 options: PRESET_OPTIONS,
                 onPick: (name) => {
                   host.setSelectOverlay(null);
-                  host.applyPreset(name as PermissionPresetName);
+                  void host.applyPreset(name as PermissionPresetName);
                 },
               });
               return { kind: "done" };
             }
             case "set-preset":
-              host.applyPreset(result.name);
+              void host.applyPreset(result.name);
               return { kind: "done" };
             case "pick-agent": {
               host.setSelectOverlay({
@@ -362,10 +505,30 @@ export async function executeSlashCommand(
               // when the transcript still ends in an error — that duplicates the
               // user message (same bug the web Retry path had).
               const s = host.session as {
+                canResumeInterrupted?: () => boolean;
+                resumeInterrupted?: () => Promise<"started" | "queued" | "noop">;
                 canResumeLastTurn?: () => boolean;
                 resumeLastTurn?: () => Promise<"started" | "queued" | "noop">;
               };
               const tail = host.state.rows[host.state.rows.length - 1];
+              const canResumeInterrupted =
+                typeof s.resumeInterrupted === "function" &&
+                typeof s.canResumeInterrupted === "function" &&
+                s.canResumeInterrupted();
+              if (canResumeInterrupted) {
+                host.dispatch({ type: "set-busy", busy: true });
+                host.dispatch({ type: "set-status", status: "thinking" });
+                try {
+                  const r = await s.resumeInterrupted!();
+                  if (r !== "noop") return { kind: "done" };
+                } catch {
+                  host.dispatch({
+                    type: "set-notice",
+                    text: "Could not resume the interrupted turn.",
+                  });
+                  return { kind: "done" };
+                }
+              }
               if (
                 typeof s.resumeLastTurn === "function" &&
                 (typeof s.canResumeLastTurn !== "function" || s.canResumeLastTurn())
@@ -491,6 +654,108 @@ export async function executeSlashCommand(
                 host.dispatch({ type: "set-notice", text });
               } catch (err: unknown) {
                 host.dispatch({ type: "set-notice", text: `Failed to query context: ${err instanceof Error ? err.message : String(err)}` });
+              }
+              return { kind: "done" };
+            }
+            case "show-cost": {
+              const u = host.session.getUsage();
+              const cost =
+                u.costUSD === undefined
+                  ? "unknown (model not in the cost catalog)"
+                  : `$${u.costUSD.toFixed(4)}`;
+              host.dispatch({
+                type: "set-notice",
+                text:
+                  `Session cost: ${cost}\n` +
+                  `  input ${u.input.toLocaleString()} · output ${u.output.toLocaleString()} · ` +
+                  `cache read ${u.cacheRead.toLocaleString()} · cache write ${u.cacheWrite.toLocaleString()}`,
+              });
+              return { kind: "done" };
+            }
+            case "show-usage": {
+              const u = host.session.getUsage();
+              const billed = u.input + u.cacheRead + u.cacheWrite;
+              const hitRate = billed > 0 ? (u.cacheRead / billed) * 100 : 0;
+              const waste = host.session.getCacheWaste();
+              const wasteText =
+                waste.wastedTokens > 0
+                  ? `${waste.wastedTokens.toLocaleString()} tokens` +
+                    (waste.wastedCostUSD > 0 ? ` ($${waste.wastedCostUSD.toFixed(4)})` : "")
+                  : "none";
+              host.dispatch({
+                type: "set-notice",
+                text:
+                  `Session token usage:\n` +
+                  `  input ${u.input.toLocaleString()}\n` +
+                  `  output ${u.output.toLocaleString()}\n` +
+                  `  cache read ${u.cacheRead.toLocaleString()}\n` +
+                  `  cache write ${u.cacheWrite.toLocaleString()}\n` +
+                  `  cache hit ${hitRate.toFixed(1)}%\n` +
+                  `  attributed re-bill ${wasteText}`,
+              });
+              return { kind: "done" };
+            }
+            case "show-tree": {
+              await host.openTreePicker();
+              return { kind: "done" };
+            }
+            case "branch": {
+              const s = host.session as {
+                getBranchTree?: () => {
+                  order: string[];
+                  nodes: Map<string, { id: string; event: Event }>;
+                };
+                branchFrom?: (nodeId: string) => Promise<void>;
+              };
+              if (typeof s.getBranchTree !== "function" || typeof s.branchFrom !== "function") {
+                host.dispatch({
+                  type: "set-notice",
+                  text: "In-file branching is only available on a local session.",
+                });
+                return { kind: "done" };
+              }
+              const tree = s.getBranchTree();
+              const preview = (event: Event): string => {
+                if (event.type === "message") {
+                  const text = event.content
+                    .filter((b): b is { type: "text"; text: string } => b.type === "text")
+                    .map((b) => b.text)
+                    .join(" ");
+                  return `${event.role}: ${text.slice(0, 60)}`;
+                }
+                if (event.type === "tool_call") return `tool_call: ${event.name}`;
+                return event.type;
+              };
+              if (result.index === undefined) {
+                const lines = tree.order
+                  .slice(-30)
+                  .map((id, i) => `${i + 1}. ${preview(tree.nodes.get(id)!.event)}`);
+                host.dispatch({
+                  type: "set-notice",
+                  text:
+                    lines.join("\n") +
+                    "\nUse /branch <n> to move the leaf to that node.",
+                });
+                return { kind: "done" };
+              }
+              const recent = tree.order.slice(-30);
+              const nodeId = recent[result.index - 1];
+              if (!nodeId) {
+                host.dispatch({ type: "set-notice", text: "No such branch node." });
+                return { kind: "done" };
+              }
+              try {
+                await s.branchFrom(nodeId);
+                host.refreshTranscript();
+                host.dispatch({
+                  type: "set-notice",
+                  text: `Leaf moved to ${preview(tree.nodes.get(nodeId)!.event)}.`,
+                });
+              } catch (err: unknown) {
+                host.dispatch({
+                  type: "set-notice",
+                  text: `Branch failed: ${err instanceof Error ? err.message : String(err)}`,
+                });
               }
               return { kind: "done" };
             }

@@ -7,7 +7,7 @@
 // (truncation / overflow resume); agent-plan.ts (plan / soft-stop heuristics).
 
 export type { AgentDeps, AgentRunInput, AgentRunResult } from "./agent-types.js";
-export { runAgent } from "./agent-run.js";
+export { runAgent } from "./agent-run/index.js";
 export { isTransientError } from "./transientError.js";
 
 // Re-export public helpers so existing `from "./agent.js"` / test imports keep working.
@@ -24,6 +24,8 @@ export {
 export {
   buildLiveContext,
   buildProgressLedger,
+  windowEventsForProgressLedger,
+  LEDGER_USER_TURN_WINDOW,
 } from "./agent-convergence.js";
 export {
   looksLikePseudoToolCall,

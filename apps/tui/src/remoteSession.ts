@@ -10,7 +10,16 @@
 // routed into the same bridges the in-process session would use, so the UI is
 // identical whether local or remote.
 
-import type { AgentMode, Event, PermissionResolution, QuestionAnswers } from "@codepilot/core";
+import type {
+  AgentMode,
+  Event,
+  PermissionMode,
+  PermissionPresetName,
+  PermissionResolution,
+  QuestionAnswers,
+  ReasoningEffort,
+  SandboxStatus,
+} from "@codepilot/core";
 import { Peer, RpcError } from "@codepilot/protocol/rpc";
 import { WebSocketTransport } from "@codepilot/protocol/ws";
 
@@ -104,6 +113,9 @@ export class RemoteSession {
   private mode: AgentMode;
   private model = "";
   private providerId: string | undefined;
+  /** Session-level thinking intensity, mirrored from the server so the picker
+   * and status bar can show it without another round-trip. */
+  private reasoningEffort: ReasoningEffort | undefined;
   private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0 };
   private disposed = false;
   private cwd = "";
@@ -111,6 +123,7 @@ export class RemoteSession {
  /** Config snapshot fetched from the server (providers / statusLine), used
  * by read-only UI like the model picker and status bar. */
   private configSnapshot: Record<string, unknown> = {};
+  private sandboxStatus: SandboxStatus | null = null;
   private opts!: RemoteSessionOptions;
  /** In-flight reconnect, so overlapping failures await one attempt. */
   private reconnecting: Promise<void> | null = null;
@@ -193,6 +206,12 @@ export class RemoteSession {
  // session or an aliased model shows "no model yet" in the status bar until
  // the first turn streams a `model` event.
     await self.fetchEndpoint();
+    try {
+      const res = await self.rpc<{ sandbox: SandboxStatus }>("session/getSandboxStatus", { sessionId: self.id });
+      self.sandboxStatus = res.sandbox;
+    } catch {
+      self.sandboxStatus = null;
+    }
     self.opts.onConnectionChange?.("connected");
     return self;
   }
@@ -372,12 +391,16 @@ export class RemoteSession {
   private async fetchEndpoint(): Promise<void> {
     if (!this.id) return;
     try {
-      const ep = await this.peer.request<unknown, { model: string; providerId?: string }>(
+      const ep = await this.peer.request<
+        unknown,
+        { model: string; providerId?: string; reasoningEffort?: ReasoningEffort }
+      >(
         "session/getEndpoint",
         { sessionId: this.id },
       );
       if (ep.model) this.model = ep.model;
       if (ep.providerId) this.providerId = ep.providerId;
+      this.reasoningEffort = ep.reasoningEffort;
     } catch {
  /* best-effort; the flat-config snapshot already seeded a fallback */
     }
@@ -549,13 +572,39 @@ export class RemoteSession {
     void this.peer.request("prompt/cancel", { sessionId: this.id }).catch(() => {});
   }
 
-  async setModel(model: string, providerId?: string): Promise<void> {
-    const res = await this.peer.request<unknown, { model: string; providerId?: string }>(
-      "session/setModel",
-      { sessionId: this.id, model, providerId },
-    );
+  async setModel(
+    model: string,
+    providerId?: string,
+    reasoningEffort?: ReasoningEffort | null,
+  ): Promise<void> {
+    const res = await this.peer.request<
+      unknown,
+      { model: string; providerId?: string; reasoningEffort?: ReasoningEffort }
+    >("session/setModel", {
+      sessionId: this.id,
+      model,
+      providerId,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    });
     this.model = res.model ?? model;
     this.providerId = res.providerId ?? providerId;
+    if (res.reasoningEffort !== undefined || reasoningEffort !== undefined) {
+      this.reasoningEffort = res.reasoningEffort;
+    }
+  }
+
+  /** Thinking intensity is a session setting on the server; the only RPC that
+   * carries it needs the model, so re-send the current endpoint. */
+  async setReasoningEffort(effort: ReasoningEffort | undefined): Promise<void> {
+    if (!this.model) {
+      this.reasoningEffort = effort;
+      return;
+    }
+    await this.setModel(this.model, this.providerId, effort ?? null);
+  }
+
+  getReasoningEffort(): ReasoningEffort | undefined {
+    return this.reasoningEffort;
   }
 
   async setAgentMode(mode: AgentMode): Promise<void> {
@@ -594,6 +643,28 @@ export class RemoteSession {
 
   getCwd(): string {
     return this.cwd;
+  }
+
+  /** Last sandbox status fetched from the server, or null when the endpoint is
+   * unavailable (older server). */
+  getSandboxStatus(): SandboxStatus | null {
+    return this.sandboxStatus;
+  }
+
+  /** Apply a permission preset on the server and cache its returned sandbox
+   * posture so follow-up notices describe the live enforcement. */
+  async setPreset(name: PermissionPresetName): Promise<{
+    preset: PermissionPresetName;
+    permissionMode: PermissionMode;
+    sandbox: SandboxStatus;
+  }> {
+    const res = await this.rpc<{
+      preset: PermissionPresetName;
+      permissionMode: PermissionMode;
+      sandbox: SandboxStatus;
+    }>("session/setPreset", { sessionId: this.id, preset: name });
+    this.sandboxStatus = res.sandbox;
+    return res;
   }
 
   async setProvider(providerId: string, model?: string): Promise<void> {

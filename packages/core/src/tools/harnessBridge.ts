@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { spawn } from "node:child_process";
 import type { ToolDef } from "./types.js";
-import { wrapCommand, resolveSandbox } from "../sandbox/sandbox.js";
+import { wrapCommand, resolveSandbox, refreshGitProtectedSubpaths } from "../sandbox/sandbox.js";
 import { runCodexAppServerTurn } from "./harnessCodexProto.js";
 
 /** Hard cap on combined stdout+stderr returned to the model. */
@@ -389,7 +389,7 @@ async function runCliHarness(
 
  // Sandbox parity with bash: wrap the harness command in the session's
  // OS sandbox policy (no persistent shell — one-shot subprocess).
-    const policy = ctx.sandbox ?? resolveSandbox(undefined, cwd);
+    const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
     const wrapped = wrapCommand(built.command, policy);
 
     const r = await runHarnessCommand(wrapped.command, {

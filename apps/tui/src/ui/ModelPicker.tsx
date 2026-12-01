@@ -11,12 +11,15 @@ export interface ModelPickerProps {
   models: readonly SelectableModel[];
   currentModel?: string;
   currentProviderId?: string;
+  /** Saved thinking intensity per `${providerId}::${model}`, shown inline so a
+   * model switch doesn't silently reset what the user picked. */
+  effortByKey?: Readonly<Record<string, string>>;
   onPick: (model: SelectableModel) => void;
   onCancel: () => void;
 }
 
 export function ModelPicker(props: ModelPickerProps): React.ReactElement {
-  const { models, currentModel, currentProviderId, onPick, onCancel } = props;
+  const { models, currentModel, currentProviderId, effortByKey, onPick, onCancel } = props;
 
   const initial = Math.max(
     0,
@@ -106,6 +109,9 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
                 {selected ? "▶ " : "  "}
                 {active ? "* " : "  "}
                 {m.model}
+                {effortByKey?.[`${m.providerId}::${m.model}`]
+                  ? ` · ${effortByKey[`${m.providerId}::${m.model}`]}`
+                  : ""}
               </Text>
             </Box>
           );

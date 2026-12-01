@@ -161,8 +161,8 @@ export interface SubagentRunSpec {
  /** Every sub-agent event as it happens (including failed retry attempts),
  * for live progress UIs. `onEvent` replays only the adopted attempt. */
   onLiveEvent?: (e: Event) => void;
- /** Nesting depth: 0 for a top-level task call, 1 for a sub-agent's
- * task call, etc. The runner refuses to spawn beyond `maxDepth`. */
+ /** Spawned sub-agent's nesting depth: 1 for a top-level task call's child,
+ * 2 for a level-1 sub-agent's child, etc. Defaults to 1 when omitted. */
   depth?: number;
  /** Optional JSON schema the sub-agent's final answer must conform to.
  * When provided, the runner swaps the free-text conclusion format for
@@ -728,7 +728,7 @@ export const taskTool: ToolDef<typeof schema> & {
         const isTransient = isTransientError;
         const runOnce = () =>
           sem.withPermit(
-            () => this.runner!.run({ ...spec, ownerId, onLiveEvent: (event) => progress({ event }) }),
+            () => this.runner!.run({ ...spec, ownerId, signal: ctx.signal, onLiveEvent: (event) => progress({ event }) }),
             { signal: ctx.signal, timeoutMs: this.subagentTimeoutMs },
           );
         try {

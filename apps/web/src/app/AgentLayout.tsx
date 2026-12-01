@@ -1,24 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
-
 import type { ImageAttachment, PromptFile } from "@codepilot/core";
-import type { Codepilot } from "../state/useCodepilot.js";
-import { loadPrefs, sameCwd } from "../prefs.js";
-import type { Surface } from "../surface.js";
-import { t } from "../i18n.js";
-import { Transcript } from "../components/Transcript.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgentHome, FilePreview, TaskPanel } from "../components/AgentView.js";
 import {
   Composer,
   ConnectScreen,
   ThemeToggle,
-  WorkspaceSessionNav,
   useStickyScroll,
+  WorkspaceSessionNav,
 } from "../components/Chrome.js";
-import { AgentHome, FilePreview, TaskPanel } from "../components/AgentView.js";
-import { parseReference } from "../state/paths.js";
-import type { Row } from "../state/rows.js";
 import { FeatureDialogHost } from "../components/FeatureDialog.js";
 import { FeatureMenu } from "../components/FeatureMenu.js";
-import { SettingsPanel } from "../components/SettingsPanel.js";
+import { useFindShortcut } from "../components/FindBar.js";
+import { FindOverlay } from "../components/FindOverlay.js";
 import {
   CodeIcon,
   LogoMark,
@@ -28,11 +21,19 @@ import {
   WrenchIcon,
   XIcon,
 } from "../components/Icons.js";
-import type { LayoutProps } from "./layoutTypes.js";
+import { SettingsPanel } from "../components/SettingsPanel.js";
+import { Transcript } from "../components/Transcript.js";
+import { t } from "../i18n.js";
+import { loadPrefs, sameCwd } from "../prefs.js";
+import { parseReference } from "../state/paths.js";
+import type { Row } from "../state/rows.js";
+import type { Codepilot } from "../state/useCodepilot.js";
+import type { Surface } from "../surface.js";
 import { needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature } from "./helpers.js";
-import { useComposer } from "./useComposer.js";
+import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { TaskStatusChip } from "./TaskStatusChip.js";
+import { useComposer } from "./useComposer.js";
 
 export function AgentLayout({
   cp,
@@ -56,6 +57,15 @@ export function AgentLayout({
   const prefs = useMemo(loadPrefs, []);
   const [preview, setPreview] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFind, setShowFind] = useState(false);
+  /** Bumped on every ⌘F so a repeat press refocuses the field. */
+  const [findKey, setFindKey] = useState(0);
+  /** Transcript content searched by ⌘F; excludes header/composer chrome. */
+  const findRootRef = useRef<HTMLDivElement>(null);
+  const openFind = useCallback(() => {
+    setShowFind(true);
+    setFindKey((k) => k + 1);
+  }, []);
   const remote = surface.remote || cp.client.isRemoteControl();
   const canPickWorkspace = !remote && cp.client.canPickWorkspace();
   const [showNav, setShowNav] = useState(() => !remote);
@@ -65,6 +75,11 @@ export function AgentLayout({
   );
   const connected = state.connection === "connected";
   const inTask = !!state.sessionId;
+  // ⌘F opens the transcript find bar while a task is open; an open file preview
+  // registers a later scope and takes the shortcut over.
+  useFindShortcut(openFind, inTask && state.rows.length > 0);
+  // A session switch invalidates every match in the previous transcript.
+  useEffect(() => setShowFind(false), [state.sessionId]);
 
   // The first-run guide can request the Settings panel via a window event.
   useEffect(() => {
@@ -164,7 +179,10 @@ export function AgentLayout({
         onPinSession={(id, pinned) => void cp.pinSession(id, pinned)}
         onArchiveSession={(id, archived) => void cp.archiveSession(id, archived)}
         canFork={!!state.sessionId}
+        canBranch={!!state.sessionId}
         onFork={() => void cp.forkSession()}
+        onBranchTree={() => cp.getBranchTree()}
+        onBranchTo={(nodeId) => cp.branchTo(nodeId)}
         onRefresh={() => void cp.refreshSessions()}
       />
       <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] px-3 py-2">
@@ -215,7 +233,7 @@ export function AgentLayout({
         </div>
       )}
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="relative flex min-w-0 flex-1 flex-col">
         {window.codepilotDesktop?.platform === "darwin" && !remote && (
           <div className="h-7 shrink-0 [-webkit-app-region:drag]" />
         )}
@@ -250,7 +268,7 @@ export function AgentLayout({
               ref={scrollRef}
               className="min-h-0 flex-1 overflow-auto"
             >
-              <div className="mx-auto w-full max-w-3xl px-4 py-4 sm:px-6 sm:py-6">
+              <div ref={findRootRef} className="mx-auto w-full max-w-3xl px-4 py-4 sm:px-6 sm:py-6">
                 <Transcript
                   rows={state.rows}
                   subagents={state.subagents}
@@ -282,6 +300,14 @@ export function AgentLayout({
                 <Composer {...taskComposer} />
               </div>
             </div>
+            {showFind && (
+              <FindOverlay
+                rootRef={findRootRef}
+                onClose={() => setShowFind(false)}
+                placeholder={t("Find in conversation…")}
+                focusKey={findKey}
+              />
+            )}
           </>
         ) : (
           <div className={`relative min-h-0 flex-1 overflow-auto ${surface.desktop ? "[-webkit-app-region:drag]" : ""}`}>

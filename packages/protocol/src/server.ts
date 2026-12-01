@@ -6,42 +6,61 @@
 import type {
   AgentMode,
   CodepilotConfig,
-  ImageGenConfig,
-  WebSearchConfig,
   CustomSearchTemplate,
+  ImageGenConfig,
   PermissionMode,
+  ReasoningEffort,
   Session,
+  WebSearchConfig,
 } from "@codepilot/core";
 import {
   gcProjectArtifacts,
-  redactProviderPreset,
-  remoteGrantAllows,
   type ProviderName,
   type RemoteGrant,
+  redactProviderPreset,
+  remoteGrantAllows,
+  syncModelCostCatalog,
+  syncModelReasoningCatalog,
 } from "@codepilot/core";
-import { ErrorCode, Peer, RpcError, StdioTransport, PROTOCOL_VERSION } from "./rpc.js";
-import { listTerminalShells, TerminalHost } from "./terminalHost.js";
+import {
+  ErrorCode,
+  negotiateProtocolVersion,
+  Peer,
+  PROTOCOL_VERSION,
+  PROTOCOL_VERSION_MAX,
+  PROTOCOL_VERSION_MIN,
+  RpcError,
+  StdioTransport,
+} from "./rpc.js";
 import {
   assertInitialized,
   requireSession,
   type ServerContext,
 } from "./server/context.js";
-import { liveSessions, type LiveSession } from "./server/liveSessions.js";
-import type { McpOauthState } from "./server/mcpOpenAuth.js";
 import {
-  handleCommandsExpand,
-  handleCommandsList,
-  handleWorkspaceBrowse,
-  handleWorkspaceComplete,
-  handleWorkspaceList,
-  handleWorkspacePickFolder,
-  handleWorkspaceRead,
-  handleWorkspaceResolve,
-  handleWorkspaceSearch,
-  handleWorkspaceStat,
-  handleWorkspaceWatch,
-  handleWorkspaceWrite,
-} from "./server/handlers/workspace.js";
+  handleConfigDeleteProvider,
+  handleConfigGet,
+  handleConfigListRemoteModels,
+  handleConfigSetActive,
+  handleConfigSetImageGen,
+  handleConfigSetOnboarded,
+  handleConfigSetSandbox,
+  handleConfigSetWebSearch,
+  handleConfigUpsertProvider,
+} from "./server/handlers/config.js";
+import {
+  handleCopilotAuthCancel,
+  handleCopilotAuthStart,
+  handleCopilotAuthStatus,
+} from "./server/handlers/copilotAuth.js";
+import {
+  handleGatewayGet,
+  handleGatewaySet,
+  handleGatewayStats,
+  handleGatewayTokenCreate,
+  handleGatewayTokenReveal,
+  handleGatewayTokenRevoke,
+} from "./server/handlers/gateway.js";
 import {
   handleGitBranches,
   handleGitCheckout,
@@ -57,28 +76,20 @@ import {
   handleWorkspaceGitStatus,
 } from "./server/handlers/git.js";
 import {
-  handleConfigDeleteProvider,
-  handleConfigGet,
-  handleConfigListRemoteModels,
-  handleConfigSetActive,
-  handleConfigSetImageGen,
-  handleConfigSetOnboarded,
-  handleConfigSetSandbox,
-  handleConfigSetWebSearch,
-  handleConfigUpsertProvider,
-} from "./server/handlers/config.js";
-import {
   handlePermissionRespond,
   handlePermissionsAdd,
   handlePermissionsList,
   handlePermissionsRemove,
   handleQuestionRespond,
   handleSessionArchive,
+  handleSessionBranch,
+  handleSessionBranchTree,
   handleSessionDescribeAgents,
   handleSessionDescribeHooks,
   handleSessionExport,
   handleSessionFork,
   handleSessionGetEndpoint,
+  handleSessionGetSandboxStatus,
   handleSessionGoal,
   handleSessionHistory,
   handleSessionList,
@@ -90,18 +101,31 @@ import {
   handleSessionSetModel,
   handleSessionSetPermissionMode,
   handleSessionSetPreset,
+  handleSessionSetReasoningEffort,
   handleSessionUndo,
   liveSessionOrThrow,
 } from "./server/handlers/session.js";
-export { sliceHistoryBefore, sliceHistoryTail } from "./server/handlers/session.js";
 import {
-  handlePromptCancel,
-  handlePromptFollowupRemove,
-  handlePromptFollowupSendNow,
-  handlePromptFollowupUpdate,
-  handlePromptResume,
-  handlePromptSend,
-} from "./server/handlers/prompt.js";
+  handleCommandsExpand,
+  handleCommandsList,
+  handleWorkspaceBrowse,
+  handleWorkspaceComplete,
+  handleWorkspaceList,
+  handleWorkspacePickFolder,
+  handleWorkspaceRead,
+  handleWorkspaceResolve,
+  handleWorkspaceSearch,
+  handleWorkspaceStat,
+  handleWorkspaceWatch,
+  handleWorkspaceWrite,
+} from "./server/handlers/workspace.js";
+import { type LiveSession, liveSessions } from "./server/liveSessions.js";
+import type { McpOauthState } from "./server/mcpOpenAuth.js";
+import { METHOD_PARAM_SCHEMAS, SessionIdSchema } from "./server/wireTypes.js";
+import { listTerminalShells, TerminalHost } from "./terminalHost.js";
+
+export { sliceHistoryBefore, sliceHistoryTail } from "./server/handlers/session.js";
+
 import {
   handleCompletionCancel,
   handleInlineCompletion,
@@ -149,6 +173,14 @@ import {
   handlePluginsUninstall,
 } from "./server/handlers/plugins.js";
 import {
+  handlePromptCancel,
+  handlePromptFollowupRemove,
+  handlePromptFollowupSendNow,
+  handlePromptFollowupUpdate,
+  handlePromptResume,
+  handlePromptSend,
+} from "./server/handlers/prompt.js";
+import {
   handleRemotePairMint,
   handleRemotePairRedeem,
   handleRemoteRevokeAll,
@@ -168,6 +200,7 @@ import {
 
 export type { ServerContext } from "./server/context.js";
 export * from "./server/wireTypes.js";
+
 import type {
   CommandsExpandParams,
   CommandsExpandResult,
@@ -177,6 +210,7 @@ import type {
   ConfigDeleteProviderParams,
   ConfigSetActiveParams,
   ConfigUpsertProviderParams,
+  CopilotAuthStartParams,
   GitActionParams,
   GitBranchesResult,
   GitCheckoutParams,
@@ -184,16 +218,16 @@ import type {
   GitCommitParams,
   GitGenericResult,
   GitPushPullParams,
-  InlineCompletionParams,
-  InlineCompletionResult,
   InitializeParams,
   InitializeResult,
+  InlineCompletionParams,
+  InlineCompletionResult,
+  PermissionRespondParams,
   PermissionsAddResult,
   PermissionsEditParams,
   PermissionsListParams,
   PermissionsListResult,
   PermissionsRemoveResult,
-  PermissionRespondParams,
   PromptCancelParams,
   PromptFollowupRemoveParams,
   PromptFollowupSendNowParams,
@@ -203,6 +237,8 @@ import type {
   PromptSendParams,
   PromptSendResult,
   QuestionRespondParams,
+  SessionBranchParams,
+  SessionBranchTreeParams,
   SessionForkParams,
   SessionHistoryParams,
   SessionHistoryResult,
@@ -210,8 +246,9 @@ import type {
   SessionNewParams,
   SessionResumeParams,
   SessionResumeResult,
-  SessionSetModeParams,
   SessionSetModelParams,
+  SessionSetModeParams,
+  SessionSetReasoningEffortParams,
   SystemUpdateApplyResult,
   SystemUpdateCheckResult,
   WorkspaceBrowseParams,
@@ -242,7 +279,12 @@ import type {
 // PROTOCOL_VERSION is defined in the dependency-free rpc module (so browser
 // clients can import the same value); re-exported here (imported above) for
 // existing `from "./server.js"` / barrel callers.
-export { PROTOCOL_VERSION };
+export {
+  negotiateProtocolVersion,
+  PROTOCOL_VERSION,
+  PROTOCOL_VERSION_MAX,
+  PROTOCOL_VERSION_MIN,
+};
 /** All collaboration modes advertised by the server. */
 export const SUPPORTED_MODES: AgentMode[] = ["chat", "plan", "agent"];
 
@@ -289,6 +331,35 @@ export function registerServer(
     }) as typeof peer.onRequest;
   }
 
+  // Trust-boundary validation: handler params are typed at compile time only.
+  // Check them against the wire schema when one is registered, and always
+  // enforce the sessionId file-name invariant — core validates again at the
+  // path builders, but a clean InvalidParams here beats a throw deep in the
+  // session layer.
+  {
+    const orig = peer.onRequest.bind(peer);
+    peer.onRequest = (<P, R>(method: string, handler: (params: P) => R | Promise<R>): void => {
+      orig(method, async (params: P) => {
+        const schema = METHOD_PARAM_SCHEMAS[method];
+        if (schema) {
+          const parsed = schema.safeParse(params);
+          if (!parsed.success) {
+            throw new RpcError(
+              ErrorCode.InvalidParams,
+              `invalid params for ${method}: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
+            );
+          }
+          return handler(parsed.data as P);
+        }
+        const sid = (params as { sessionId?: unknown } | null | undefined)?.sessionId;
+        if (typeof sid === "string" && !SessionIdSchema.safeParse(sid).success) {
+          throw new RpcError(ErrorCode.InvalidParams, `invalid sessionId for ${method}`);
+        }
+        return handler(params);
+      });
+    }) as typeof peer.onRequest;
+  }
+
   peer.onRequest<InitializeParams, InitializeResult>("initialize", (p) =>
     handleInitialize(ctx, p),
   );
@@ -315,6 +386,10 @@ export function registerServer(
     "session/setModel",
     (p) => handleSessionSetModel(ctx, p),
   );
+  peer.onRequest<SessionSetReasoningEffortParams, { reasoningEffort?: ReasoningEffort }>(
+    "session/setReasoningEffort",
+    (p) => handleSessionSetReasoningEffort(ctx, p),
+  );
   peer.onRequest<
     { sessionId: string },
     { model: string; providerId?: string; provider?: string; baseURL?: string }
@@ -339,6 +414,48 @@ export function registerServer(
     { baseURL?: string; apiKey?: string; model?: string; enabled?: boolean },
     { imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean } }
   >("config/setImageGen", (p) => handleConfigSetImageGen(ctx, p));
+  // GitHub Copilot sign-in (RFC 8628 device flow). `start` returns the user code
+  // immediately and finishes the token poll in the background; the UI polls
+  // `-status` until it flips to `authorized` (token already persisted) or `error`.
+  peer.onRequest<CopilotAuthStartParams, Awaited<ReturnType<typeof handleCopilotAuthStart>>>(
+    "provider/copilotAuth-start",
+    (p) => handleCopilotAuthStart(ctx, p),
+  );
+  peer.onRequest<Record<string, never>, ReturnType<typeof handleCopilotAuthStatus>>(
+    "provider/copilotAuth-status",
+    () => handleCopilotAuthStatus(ctx),
+  );
+  peer.onRequest<Record<string, never>, ReturnType<typeof handleCopilotAuthCancel>>(
+    "provider/copilotAuth-cancel",
+    () => handleCopilotAuthCancel(ctx),
+  );
+  peer.onRequest<Record<string, never>, Awaited<ReturnType<typeof handleGatewayGet>>>(
+    "gateway/get",
+    (p) => handleGatewayGet(ctx, p),
+  );
+  peer.onRequest<{ gateway?: unknown }, Awaited<ReturnType<typeof handleGatewaySet>>>(
+    "gateway/set",
+    (p) => handleGatewaySet(ctx, p),
+  );
+  peer.onRequest<
+    { label?: string; expiresInDays?: number },
+    Awaited<ReturnType<typeof handleGatewayTokenCreate>>
+  >(
+    "gateway/tokenCreate",
+    (p) => handleGatewayTokenCreate(ctx, p),
+  );
+  peer.onRequest<{ id: string }, Awaited<ReturnType<typeof handleGatewayTokenReveal>>>(
+    "gateway/tokenReveal",
+    (p) => handleGatewayTokenReveal(ctx, p),
+  );
+  peer.onRequest<{ id: string }, Awaited<ReturnType<typeof handleGatewayTokenRevoke>>>(
+    "gateway/tokenRevoke",
+    (p) => handleGatewayTokenRevoke(ctx, p),
+  );
+  peer.onRequest<
+    { days?: number; now?: number; tzOffsetMinutes?: number },
+    Awaited<ReturnType<typeof handleGatewayStats>>
+  >("gateway/stats", (p) => handleGatewayStats(ctx, p));
   peer.onRequest<
     {
       provider?: WebSearchConfig["provider"];
@@ -633,6 +750,10 @@ export function registerServer(
     Awaited<ReturnType<typeof handleSessionSetPreset>>
   >("session/setPreset", (p) => handleSessionSetPreset(ctx, p));
   peer.onRequest<
+    { sessionId: string },
+    Awaited<ReturnType<typeof handleSessionGetSandboxStatus>>
+  >("session/getSandboxStatus", (p) => handleSessionGetSandboxStatus(ctx, p));
+  peer.onRequest<
     { sessionId: string; format?: "markdown" | "jsonl" },
     Awaited<ReturnType<typeof handleSessionExport>>
   >("session/export", (p) => handleSessionExport(ctx, p));
@@ -807,6 +928,24 @@ export function registerServer(
     "session/fork",
     (p) => handleSessionFork(ctx, p),
   );
+  peer.onRequest<SessionBranchParams, { leaf?: string }>(
+    "session/branch",
+    (p) => handleSessionBranch(ctx, p),
+  );
+  peer.onRequest<
+    SessionBranchTreeParams,
+    {
+      leaf?: string;
+      nodes: Array<{
+        id: string;
+        parentId?: string;
+        index: number;
+        type: string;
+        label: string;
+        current: boolean;
+      }>;
+    }
+  >("session/branchTree", (p) => handleSessionBranchTree(ctx, p));
   peer.onRequest<{}, Record<string, never>>("shutdown", () =>
     handleShutdown(ctx),
   );
@@ -912,9 +1051,15 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "session/new": "follow",
   "session/setMode": "follow",
   "session/setModel": "follow",
+  "session/setReasoningEffort": "follow",
   "session/getEndpoint": "follow",
+  "session/getSandboxStatus": "follow",
   "session/fork": "follow",
+  "session/branch": "follow",
+  "session/branchTree": "follow",
   "config/get": "follow",
+  "gateway/get": "follow",
+  "gateway/stats": "follow",
   "workspace/list": "follow",
   "workspace/read": "follow",
   "workspace/resolve": "follow",
@@ -1018,6 +1163,11 @@ export interface ServerHandle {
 export async function startServer(
   opts: ServerOptions = {},
 ): Promise<ServerHandle> {
+  // Once per calendar day: refresh the per-model reasoning + cost catalogs from
+  // GitHub before serving, so the first model picker already shows current
+  // tiers/prices. A failed fetch keeps the cached (or bundled) data.
+  await syncModelReasoningCatalog().catch(() => undefined);
+  await syncModelCostCatalog().catch(() => undefined);
   const transport = new StdioTransport();
   const peer = new Peer({ transport, debug: false });
   const handle = registerServer(peer, opts);

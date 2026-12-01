@@ -3,22 +3,23 @@
  * Promise-based wrapper around `@codepilot/core`'s `Session`: `prompt`/`stream`,
  * `dispose`, or one-shot `run`. @module @codepilot/sdk
  */
+
+import { randomUUID } from "node:crypto";
 import {
-  Session,
-  loadConfig,
-  type Event,
+  type AgentMode,
   type CodepilotConfig,
-  type PermissionRequest,
+  type DiagnosticsProvider,
+  type Event,
+  type ImageAttachment,
+  loadConfig,
   type PermissionDecision,
   type PermissionMode,
-  type QuestionRequest,
+  type PermissionRequest,
   type QuestionAnswers,
-  type AgentMode,
-  type ImageAttachment,
-  type DiagnosticsProvider,
+  type QuestionRequest,
   ReplayProvider,
+  Session,
 } from "@codepilot/core";
-import { randomUUID } from "node:crypto";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,10 +37,13 @@ export interface AgentCreateOptions {
   sessionId?: string;
  /** Initial collaboration mode (default: "agent"). */
   agentMode?: AgentMode;
- /** Permission handler. When unset, all tool calls are auto-approved (yolo
- * mode — suitable for CI). For interactive use, provide a handler that
- * prompts the user. */
+ /** Permission handler. Required unless `permissionMode` is explicitly
+ * `"yolo"`, in which case every tool call is auto-approved. */
   onPermissionRequest?: (req: PermissionRequest) => Promise<PermissionDecision>;
+  /** @deprecated No longer needed: a handler is always required unless the
+   * caller explicitly opts into `permissionMode: "yolo"`. Accepted for
+   * source compatibility. */
+  requirePermissionHandler?: boolean;
  /** Permission mode (ask / auto-edit / yolo / auto / dont-ask). A first-class
   * shortcut for `config.permissionMode`; the explicit field wins when both are
   * set. Controls what the session does when no `onPermissionRequest` handler is
@@ -127,6 +131,13 @@ export class Agent {
  // First-class shortcuts win over the merged config's equivalents.
     if (opts.permissionMode !== undefined) config = { ...config, permissionMode: opts.permissionMode };
     if (opts.maxTurns !== undefined) config = { ...config, maxTurns: opts.maxTurns };
+    // Fail closed: embedding must opt into auto-approval explicitly.
+    if (!opts.onPermissionRequest && (config.permissionMode ?? "ask") !== "yolo") {
+      throw new Error(
+        "No onPermissionRequest handler supplied. Pass one, or set " +
+          "permissionMode: \"yolo\" explicitly to auto-approve every tool call.",
+      );
+    }
 
  // Build the session.
     const sessionId = opts.sessionId ?? randomUUID();
@@ -141,7 +152,7 @@ export class Agent {
       model,
       agentMode: opts.agentMode,
       hostSurface: "cli",
-      onPermissionRequest: opts.onPermissionRequest ?? defaultPermissionHandler,
+      onPermissionRequest: opts.onPermissionRequest,
       onAskUser: opts.onAskUser,
       diagnosticsProvider: opts.diagnosticsProvider,
       provider: provider,
@@ -313,15 +324,4 @@ export async function run(opts: RunOptions): Promise<AgentResult> {
   } finally {
     await agent.dispose();
   }
-}
-
-// ---------------------------------------------------------------------------
-// Default permission handler (yolo — auto-approve everything for CI)
-// ---------------------------------------------------------------------------
-
-function defaultPermissionHandler(_req: PermissionRequest): Promise<PermissionDecision> {
- // In SDK mode (no handler provided), auto-approve all tool calls.
- // This is the "yolo" default suitable for CI/automation. For interactive
- // use, callers should provide their own onPermissionRequest handler.
-  return Promise.resolve("allow" as PermissionDecision);
 }

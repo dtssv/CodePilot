@@ -65,7 +65,8 @@ export function buildSubagentToolRegistry(
 
 /**
  * Narrow a sub-agent registry to `tools`. Names not in the pool are dropped
- * (never granted). If every name is out-of-pool, fall back to the full pool.
+ * (never granted). If every name is out-of-pool, returns an empty registry
+ * rather than widening back to the full pool.
  */
 export function narrowSubagentTools(
   pool: ToolRegistry,
@@ -81,8 +82,7 @@ export function narrowSubagentTools(
     if (t) registry.register(t);
     else dropped.push(n);
   }
-  if (registry.names().length === 0) {
-    return { registry: pool, dropped };
-  }
+  // Never widen back to the full pool when every requested tool was out-of-pool:
+  // a typo in a narrowing list must not silently grant broader capabilities.
   return { registry, dropped };
 }

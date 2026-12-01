@@ -31,6 +31,15 @@ function readRecords(): AuditRecord[] {
 const flush = () => new Promise((r) => setTimeout(r, 30));
 
 describe("AuditLogger", () => {
+  it("creates a custom directory that does not exist yet", async () => {
+    const nested = join(dir, "a", "b");
+    const log = new AuditLogger("sess-x", { dir: nested });
+    log.onEvent({ type: "tool_call", id: "t1", name: "bash", input: {} });
+    await flush();
+    const files = readdirSync(nested).filter((f) => f.endsWith(".jsonl"));
+    expect(files).toHaveLength(1);
+  });
+
   it("records tool_call with a redaction-safe input summary and correlates the result", async () => {
     const log = new AuditLogger("sess-1", { dir });
     const events: Event[] = [

@@ -51,16 +51,18 @@ const BASELINE_ENV = new Set([
 const BASELINE_PREFIXES = ["LC_", "XDG_"];
 
 /**
- * Environment for a stdio MCP server: the full parent environment plus the
- * explicit `env` map. With `inheritEnv: false` only the baseline allowlist and
- * the variables named in `envPassthrough` are inherited, so provider API keys
- * and tokens stay out of the server unless asked for by name.
+ * Environment for a stdio MCP server: by default (`inheritEnv` omitted or
+ * `false`), only the baseline allowlist ({@link BASELINE_ENV} +
+ * {@link BASELINE_PREFIXES}), the parent variables named in `envPassthrough`,
+ * and the explicit `env` map are passed, so provider API keys and tokens stay
+ * out of third-party servers unless named. Set `inheritEnv: true` (user/managed
+ * servers only) to inherit the full parent environment.
  */
 export function mcpChildEnv(
   config: Pick<McpStdioServerConfig, "env" | "envPassthrough" | "inheritEnv">,
   parent: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  if (config.inheritEnv !== false) {
+  if (config.inheritEnv === true) {
     const env: NodeJS.ProcessEnv = { ...parent };
     const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
     env[pathKey] = augmentedPath(parent[pathKey]);

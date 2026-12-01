@@ -34,6 +34,11 @@ describe("stripLeadingCd / normalizeBashPrimary", () => {
       stripLeadingCd(`cd /tmp && echo "=== TODO ===" && grep -rn TODO packages | head -40`),
     ).toBe("grep -rn TODO packages | head -40");
   });
+
+  it("does not rewrite cd text that lives inside a heredoc body", () => {
+    const cmd = "cat <<'EOF'\ncd /secret && rm -rf /\nEOF";
+    expect(stripLeadingCd(cmd)).toBe(cmd);
+  });
 });
 
 describe("scoped rules", () => {
@@ -101,6 +106,8 @@ describe("evaluation order: deny > ask > allow > mode", () => {
     });
     const t = makeTool("bash", "execute");
     expect(e.preflight(t, { command: "git push origin main" })).toBe("ask");
+    const req = e.buildRequest("r1", t, { command: "git push origin main" });
+    expect(req.reason).toContain('Matched ask rule "bash(git push *)"');
   });
 
   it("dangerous commands force ask even in yolo without an allow rule", () => {
@@ -127,27 +134,25 @@ describe("evaluation order: deny > ask > allow > mode", () => {
 });
 
 describe("session rules (always decisions)", () => {
-  it("always-allow on bash narrows to the command's safe prefix, not the whole tool", () => {
+  it("always-allow on bash grants only the exact command line, not the whole tool", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const t = makeTool("bash", "execute");
     expect(e.preflight(t, { command: "npm test -- --watch" })).toBe("ask");
- // "always allow" → prefix grant `bash(npm test *)`, covering the family…
-    expect(PermissionEngine.suggestRule(t, { command: "npm test -- --watch" })).toBe("bash(npm test *)");
+    expect(PermissionEngine.suggestRule(t, { command: "npm test -- --watch" })).toBe("bash(npm test -- --watch)");
     e.addSessionRule(PermissionEngine.suggestRule(t, { command: "npm test -- --watch" }));
-    expect(e.preflight(t, { command: "npm test" })).toMatchObject({ decision: "allow" });
     expect(e.preflight(t, { command: "npm test -- --watch" })).toMatchObject({ decision: "allow" });
- // …but an unrelated command still prompts.
+    expect(e.preflight(t, { command: "npm test" })).toBe("ask");
     expect(e.preflight(t, { command: "npm run build" })).toBe("ask");
     expect(e.preflight(t, { command: "node build.js" })).toBe("ask");
   });
 
-  it("narrows a git subcommand to that subcommand, not every git call", () => {
+  it("does not widen a git subcommand grant to other arguments", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const t = makeTool("bash", "execute");
-    expect(PermissionEngine.suggestRule(t, { command: "git commit -m x" })).toBe("bash(git commit *)");
+    expect(PermissionEngine.suggestRule(t, { command: "git commit -m x" })).toBe("bash(git commit -m x)");
     e.addSessionRule(PermissionEngine.suggestRule(t, { command: "git commit -m x" }));
-    expect(e.preflight(t, { command: "git commit -m y" })).toMatchObject({ decision: "allow" });
- // A different git subcommand is not covered.
+    expect(e.preflight(t, { command: "git commit -m x" })).toMatchObject({ decision: "allow" });
+    expect(e.preflight(t, { command: "git commit -m y" })).toBe("ask");
     expect(e.preflight(t, { command: "git push origin main" })).toBe("ask");
   });
 
@@ -296,13 +301,13 @@ describe("persistRule", () => {
     const t = makeTool("bash", "execute");
  // What an "always (project)" decision persists: the narrowed rule.
     const rule = PermissionEngine.suggestRule(t, { command: "npm test -- --watch" });
-    expect(rule).toBe("bash(npm test *)");
+    expect(rule).toBe("bash(npm test -- --watch)");
     await persistRule(dir, rule, "allow");
  // A brand-new engine built from that config (i.e. the next session) honours it…
     const json = JSON.parse(await readFile(join(dir, ".codepilot", "config.json"), "utf-8"));
     const next = new PermissionEngine({ permissionMode: "ask", permissions: json.permissions });
-    expect(next.preflight(t, { command: "npm test" })).toMatchObject({ decision: "allow" });
- // …but the grant stayed narrow — an unrelated command still prompts.
+    expect(next.preflight(t, { command: "npm test -- --watch" })).toMatchObject({ decision: "allow" });
+    expect(next.preflight(t, { command: "npm test" })).toBe("ask");
     expect(next.preflight(t, { command: "npm run build" })).toBe("ask");
   });
 });

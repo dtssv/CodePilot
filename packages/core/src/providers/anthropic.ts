@@ -1,9 +1,20 @@
 // Anthropic Messages API + SSE streaming + prompt caching (cache_control breakpoints).
 // No SDK dependency — uses fetch directly.
 
-import { parseSse } from "./sse.js";
-import { fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
-import { mergeAdjacentRoles } from "./types.js";
+import { isTransientError } from "../agent/transientError.js";
+import type { ReasoningWire } from "../config/modelReasoning.js";
+import type { ReasoningEffort } from "../config/reasoningEffort.js";
+import type { UsageInfo } from "../types.js";
+import { parseAwsEventStream } from "./awsEventStream.js";
+import { createAwsSigV4Fetch } from "./awsSigV4.js";
+import { budgetForEffort, headroomFor } from "./reasoningWire.js";
+import {
+  DEFAULT_FETCH_MAX_RETRIES,
+  fetchWithRetry,
+  parseRateLimitHeaders,
+} from "./retry.js";
+import { parseSse, StreamReadError, StreamTruncatedError } from "./sse.js";
+import { streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   CountTokensOptions,
@@ -14,7 +25,8 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "./types.js";
-import type { UsageInfo } from "../types.js";
+import { mergeAdjacentRoles } from "./types.js";
+import { isVertexAnthropicBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
 
 export interface AnthropicProviderOptions {
   apiKey?: string;
@@ -33,12 +45,21 @@ export interface AnthropicProviderOptions {
    * breakpoint and sends the extended-cache-ttl beta header; endpoints that
    * don't support it ignore the field and fall back to 5m. */
   cacheTtl?: "5m" | "1h";
-  /** Extra HTTP headers merged into every request (auth headers still win). */
   headers?: Record<string, string>;
+  /** Bedrock runtime: use the Messages API with SigV4 (no API key) or a
+   * Bedrock API key (Bearer). */
+  bedrock?: { region: string };
+  /** Override the global fetch (usually a SigV4-signing wrapper). */
+  fetch?: typeof fetch;
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  abortOnDelayMs?: number;
 }
 
 const DEFAULT_BASE_URL = "https://api.anthropic.com";
 const API_VERSION = "2023-06-01";
+const VERTEX_API_VERSION = "vertex-2023-10-16";
 const BETA_PROMPT_CACHING = "prompt-caching-2024-07-31";
 // Opt-in one-hour cache lifetime. Sent only when cacheTtl is "1h"; endpoints
 // that do not recognise it ignore the `ttl` field and keep the 5m default.
@@ -47,27 +68,21 @@ const BETA_EXTENDED_CACHE_TTL = "extended-cache-ttl-2025-04-11";
 // response). Required for extended thinking to interleave with tool use.
 const BETA_INTERLEAVED_THINKING = "interleaved-thinking-2025-05-14";
 
-// Map the shared `reasoningEffort` knob onto an Anthropic thinking budget
-// (in tokens) so callers don't have to configure two different things.
-// Explicit `thinkingBudget` always wins over this.
-const EFFORT_BUDGET: Record<"low" | "medium" | "high", number> = {
-  low: 4096,
-  medium: 10_000,
-  high: 24_000,
-};
-
 /**
  * Resolve the effective thinking budget from explicit budget / effort.
- * Returns 0 when thinking should stay off.
+ * Returns 0 when thinking should stay off. The effort → budget table and the
+ * per-model wire (catalog) live in `reasoningWire.ts` so Anthropic and Gemini
+ * share one mapping.
  */
 export function resolveThinkingBudget(
   thinkingBudget: number | undefined,
-  reasoningEffort: "low" | "medium" | "high" | undefined
+  reasoningEffort: ReasoningEffort | undefined,
+  wire?: ReasoningWire,
 ): number {
   if (typeof thinkingBudget === "number") {
     return thinkingBudget > 0 ? Math.floor(thinkingBudget) : 0;
   }
-  if (reasoningEffort) return EFFORT_BUDGET[reasoningEffort];
+  if (reasoningEffort) return budgetForEffort(reasoningEffort, wire);
   return 0;
 }
 
@@ -81,26 +96,46 @@ export class AnthropicProvider implements ChatProvider {
   readonly name = "anthropic";
   private readonly apiKey: string;
   private readonly baseURL: string;
+  /** Vertex publishes Claude via the Anthropic Messages shape at a different
+   * URL and with OAuth instead of x-api-key. */
+  private readonly vertex: boolean;
+  private readonly bedrock?: { region: string };
+  private readonly fetchImpl: typeof fetch;
   readonly defaultModel: string;
   readonly smallModel: string;
+  readonly maxRetries: number;
   private readonly enableCaching: boolean;
   private readonly cacheControlOnTools: boolean;
-  /** The `cache_control` object attached at every breakpoint. Carries `ttl:
-   * "1h"` only when the extended TTL is configured; otherwise the bare
-   * ephemeral form (API default 5m). */
   private readonly cacheControl: { type: "ephemeral"; ttl?: "1h" };
   private readonly extendedTtl: boolean;
   private readonly extraHeaders: Record<string, string>;
+  private readonly retryOpts: {
+    maxRetries: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    abortOnDelayMs?: number;
+  };
 
   constructor(opts: AnthropicProviderOptions = {}) {
-    const key = opts.apiKey ?? process.env.ANTHROPIC_API_KEY;
-    if (!key) {
+    this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.vertex = isVertexAnthropicBaseURL(this.baseURL);
+    this.bedrock = opts.bedrock;
+    // Vertex uses OAuth (explicit token or ADC); Bedrock uses SigV4 or a
+    // Bedrock API key. Never reuse an Anthropic key for either.
+    const key =
+      opts.apiKey ??
+      (this.vertex || this.bedrock ? "" : process.env.ANTHROPIC_API_KEY);
+    if (!key && !this.vertex && !this.bedrock) {
       throw new Error(
         "AnthropicProvider: missing API key. Pass `apiKey` or set ANTHROPIC_API_KEY."
       );
     }
-    this.apiKey = key;
-    this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.apiKey = key ?? "";
+    this.fetchImpl =
+      opts.fetch ??
+      (this.bedrock && !this.apiKey
+        ? createAwsSigV4Fetch({ region: this.bedrock.region })
+        : fetch);
     this.extraHeaders = { ...(opts.headers ?? {}) };
     this.defaultModel = opts.defaultModel ?? "claude-sonnet-4-5";
     this.smallModel = opts.smallModel ?? "claude-haiku-4-5";
@@ -110,22 +145,35 @@ export class AnthropicProvider implements ChatProvider {
     this.cacheControl = this.extendedTtl
       ? { type: "ephemeral", ttl: "1h" }
       : { type: "ephemeral" };
+    this.retryOpts = {
+      maxRetries: opts.maxRetries ?? DEFAULT_FETCH_MAX_RETRIES,
+      baseDelayMs: opts.baseDelayMs,
+      maxDelayMs: opts.maxDelayMs,
+      abortOnDelayMs: opts.abortOnDelayMs,
+    };
+    this.maxRetries = this.retryOpts.maxRetries;
   }
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
-    const budget = resolveThinkingBudget(opts.thinkingBudget, opts.reasoningEffort);
+    const budget = resolveThinkingBudget(
+      opts.thinkingBudget,
+      opts.reasoningEffort,
+      opts.reasoningWire,
+    );
     const thinkingOn = budget >= MIN_THINKING_BUDGET;
     // Thinking requires max_tokens strictly greater than the budget; grow it
     // if the caller's limit (or our 4096 default) would leave no answer room.
     const baseMaxTokens = opts.maxTokens ?? 4096;
     const maxTokens = thinkingOn
-      ? Math.max(baseMaxTokens, budget + ANSWER_HEADROOM)
+      ? Math.max(baseMaxTokens, budget + headroomFor(opts.reasoningWire, ANSWER_HEADROOM))
       : baseMaxTokens;
 
     // Budgeted prompt-cache breakpoint placement: Anthropic allows up to 4
     // `cache_control` breakpoints. Prefer multi-block system (static policy +
     // stable env/memory) so a memory-index change does not invalidate the
-    // policy prefix first (stable). Then last tool, then history.
+    // policy prefix first (stable). Then last tool, then history — but always
+    // reserve one slot for the conversation tail when messages exist, since
+    // caching only system+tools would re-bill every message each turn.
     // Volatile `<runtime_context>` is peeled out of `messages` into an
     // *uncached* trailing system block — promoting it to `user` and merging
     // into the preceding tool_results user turn would rewrite that turn on
@@ -135,9 +183,27 @@ export class AnthropicProvider implements ChatProvider {
       ?? (opts.systemPrompt ? [opts.systemPrompt] : []));
     const { history: historyMessages, runtimeNotes } = peelRuntimeContextMessages(opts.messages);
     const systemCached = systemParts.length > 0 && this.enableCaching;
-    const systemBreakpoints = systemCached ? systemParts.length : 0;
     const toolCached =
       !!opts.tools && opts.tools.length > 0 && this.enableCaching && this.cacheControlOnTools;
+    // Reserve one breakpoint for the conversation tail: caching only system +
+    // tools leaves every message uncached on each turn (peer clients always
+    // keep one message-level marker). Only use the remaining slots for system,
+    // keeping the full-system boundary and the earliest stable prefix.
+    const historyReserve = historyMessages.length > 0 ? 1 : 0;
+    const systemBudget = Math.max(
+      0,
+      BREAKPOINT_CAP - (toolCached ? 1 : 0) - historyReserve,
+    );
+    const systemBreakpoints = systemCached
+      ? Math.min(systemParts.length, systemBudget)
+      : 0;
+    const systemMarks = new Set<number>();
+    if (systemBreakpoints > 0) {
+      systemMarks.add(systemParts.length - 1);
+      for (let i = 0; i < systemParts.length && systemMarks.size < systemBreakpoints; i++) {
+        systemMarks.add(i);
+      }
+    }
     const fixedBreakpoints = systemBreakpoints + (toolCached ? 1 : 0);
     const historyBudget = Math.max(0, BREAKPOINT_CAP - fixedBreakpoints);
 
@@ -161,14 +227,13 @@ export class AnthropicProvider implements ChatProvider {
     }
     const systemBlocks: Array<Record<string, unknown>> = [];
     if (systemParts.length > 0) {
-      if (this.enableCaching) {
-        for (const text of systemParts) {
-          systemBlocks.push({ type: "text", text, cache_control: this.cacheControl });
-        }
-      } else {
-        for (const text of systemParts) {
-          systemBlocks.push({ type: "text", text });
-        }
+      for (let i = 0; i < systemParts.length; i++) {
+        const text = systemParts[i]!;
+        systemBlocks.push(
+          systemMarks.has(i)
+            ? { type: "text", text, cache_control: this.cacheControl }
+            : { type: "text", text },
+        );
       }
     }
     // After the last cached system breakpoint: volatile runtime does not
@@ -196,14 +261,37 @@ export class AnthropicProvider implements ChatProvider {
       if (opts.toolChoice === "none") body.tool_choice = { type: "none" };
     }
 
-    const url = `${this.baseURL}${this.baseURL.endsWith("/v1") ? "" : "/v1"}/messages`;
+    const modelPath = encodeURIComponent(opts.model)
+      .replace(/%40/g, "@")
+      .replace(/%3A/gi, ":");
+    const url = this.vertex
+      ? `${this.baseURL}/${modelPath}:streamRawPredict`
+      : this.bedrock
+        ? `${this.baseURL}/model/${modelPath}/invoke-with-response-stream`
+        : `${this.baseURL}${this.baseURL.endsWith("/v1") ? "" : "/v1"}/messages`;
+    if (this.vertex) {
+      // Vertex takes the model in the URL and the wire version in the body.
+      delete body.model;
+      body.anthropic_version = VERTEX_API_VERSION;
+    } else if (this.bedrock) {
+      // Bedrock selects streaming via the endpoint, not a `stream` field.
+      delete body.model;
+      delete body.stream;
+      body.anthropic_version = "bedrock-2023-05-31";
+    }
     const headers: Record<string, string> = { ...this.extraHeaders };
     for (const k of Object.keys(headers)) {
       if (k.toLowerCase() === "x-api-key") delete headers[k];
     }
     headers["content-type"] = "application/json";
-    headers["anthropic-version"] = API_VERSION;
-    headers["x-api-key"] = this.apiKey;
+    if (this.vertex) {
+      headers["authorization"] = `Bearer ${await resolveVertexAccessToken(this.apiKey || undefined)}`;
+    } else if (this.bedrock) {
+      if (this.apiKey) headers["authorization"] = `Bearer ${this.apiKey}`;
+    } else {
+      headers["anthropic-version"] = API_VERSION;
+      headers["x-api-key"] = this.apiKey;
+    }
     if (this.enableCaching) {
       headers["anthropic-beta"] = BETA_PROMPT_CACHING;
       if (this.extendedTtl) {
@@ -217,37 +305,89 @@ export class AnthropicProvider implements ChatProvider {
         : BETA_INTERLEAVED_THINKING;
     }
 
-    const res = await fetchWithRetry(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: opts.signal,
-    }, {
-      signal: opts.signal,
-      onRetry: opts.onRetry
-        ? (attempt, delayMs, reason) => opts.onRetry!({ attempt, delayMs, reason })
-        : undefined,
-    });
-    if (opts.onRateLimit) {
+    const doFetch = (): Promise<Response> =>
+      fetchWithRetry(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: opts.signal,
+      }, {
+        signal: opts.signal,
+        maxRetries: this.retryOpts.maxRetries,
+        baseDelayMs: this.retryOpts.baseDelayMs,
+        maxDelayMs: this.retryOpts.maxDelayMs,
+        abortOnDelayMs: this.retryOpts.abortOnDelayMs,
+        fetch: this.fetchImpl,
+        onRetry: opts.onRetry
+          ? (attempt, delayMs, reason, maxAttempts) =>
+              opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
+          : undefined,
+      });
+    const notifyRateLimit = (res: Response): void => {
+      if (!opts.onRateLimit) return;
       const rl = parseRateLimitHeaders(res);
       if (rl) opts.onRateLimit(rl);
-    }
-    if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => "");
-      yield {
-        kind: "error",
-        message: `Anthropic ${res.status}: ${text.slice(0, 500)}`,
-      };
-      return;
-    }
+    };
+    // Body-level retry: re-issue the request when the stream dies before any
+    // event was produced (header-level retries in retry.ts cannot see that).
+    yield* streamWithBodyRetry(
+      doFetch,
+      (res) => {
+        notifyRateLimit(res);
+        return this.bedrock
+          ? this.consumeBedrockStream(res, opts, cacheBreakpoints)
+          : this.consumeMessageStream(res, opts, cacheBreakpoints);
+      },
+      {
+        label: "Anthropic",
+        isTransient: isTransientError,
+        signal: opts.signal,
+        onRetry: opts.onRetry
+          ? (attempt, delayMs, reason, maxAttempts) =>
+              opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
+          : undefined,
+      },
+    );
+  }
 
+  /** One Messages body. Stream transport failures (read errors, or an EOF
+   * without `message_stop`) are rethrown for streamWithBodyRetry to retry;
+   * provider-sent `error` frames still surface as error events. */
+  private async *consumeMessageStream(
+    res: Response,
+    opts: StreamChatOptions,
+    cacheBreakpoints: number,
+  ): AsyncIterable<StreamEvent> {
+    yield* this.consumeFrames(parseSse(res.body!, opts.signal), opts, cacheBreakpoints);
+  }
+
+  /** Bedrock wraps the same Anthropic event JSON in a binary event stream. */
+  private async *consumeBedrockStream(
+    res: Response,
+    opts: StreamChatOptions,
+    cacheBreakpoints: number,
+  ): AsyncIterable<StreamEvent> {
+    const frames = (async function* () {
+      for await (const event of parseAwsEventStream(res.body!, opts.signal)) {
+        const type = typeof event.type === "string" ? event.type : "message";
+        yield { event: type, data: JSON.stringify(event) };
+      }
+    })();
+    yield* this.consumeFrames(frames, opts, cacheBreakpoints);
+  }
+
+  private async *consumeFrames(
+    frames: AsyncIterable<{ event: string; data: string }>,
+    opts: StreamChatOptions,
+    cacheBreakpoints: number,
+  ): AsyncIterable<StreamEvent> {
     const messageId = `msg_${Math.random().toString(36).slice(2, 10)}`;
     const accumUsage: UsageInfo = { input: 0, output: 0, cacheBreakpoints };
     let stopReason = "stop";
-    const blocks = new Map<number, { type: string; id?: string; name?: string; inputJson: string; text: string }>();
+    const blocks = new Map<number, { type: string; id?: string; name?: string; inputJson: string; text: string; signature: string }>();
 
     try {
-      for await (const frame of parseSse(res.body, opts.signal)) {
+      for await (const frame of frames) {
         if (frame.event === "error") {
           let msg = frame.data;
           try {
@@ -288,6 +428,7 @@ export class AnthropicProvider implements ChatProvider {
               name: block.name,
               inputJson: "",
               text: block.text ?? "",
+              signature: "",
             });
             if (block.type === "text" && block.text) {
               yield { kind: "text_delta", messageId, text: block.text };
@@ -296,7 +437,7 @@ export class AnthropicProvider implements ChatProvider {
           }
           case "content_block_delta": {
             const idx = payload.index as number;
-            const delta = payload.delta as { type: string; text?: string; thinking?: string; partial_json?: string };
+            const delta = payload.delta as { type: string; text?: string; thinking?: string; partial_json?: string; signature?: string };
             const b = blocks.get(idx);
             if (!b) break;
             if (delta.type === "text_delta" && typeof delta.text === "string") {
@@ -304,6 +445,8 @@ export class AnthropicProvider implements ChatProvider {
               yield { kind: "text_delta", messageId, text: delta.text };
             } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
               yield { kind: "thinking_delta", messageId, text: delta.thinking };
+            } else if (delta.type === "signature_delta" && typeof delta.signature === "string") {
+              b.signature += delta.signature;
             } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
               b.inputJson += delta.partial_json;
               const tcId = b.id ?? `toolu_${idx}`;
@@ -319,6 +462,15 @@ export class AnthropicProvider implements ChatProvider {
           case "content_block_stop": {
             const idx = payload.index as number;
             const b = blocks.get(idx);
+            if (b && b.type === "thinking") {
+              // Seal the reasoning block so the agent loop persists it with
+              // its signature — required to replay thinking on later turns.
+              yield {
+                kind: "thinking_block",
+                messageId,
+                ...(b.signature ? { signature: b.signature } : {}),
+              };
+            }
             if (b && b.type === "tool_use" && b.id && b.name) {
               let input: unknown = {};
               if (b.inputJson.length > 0) {
@@ -358,10 +510,26 @@ export class AnthropicProvider implements ChatProvider {
         }
       }
     } catch (err) {
+      // Stream transport failures must reach streamWithBodyRetry so it can
+      // re-issue the request when nothing was produced yet; anything else is
+      // a bug and still surfaces as an error event.
+      if (err instanceof StreamReadError || err instanceof StreamTruncatedError) {
+        throw err;
+      }
       yield { kind: "error", message: (err as Error).message };
       return;
     }
-    yield { kind: "done", finishReason: "stop" };
+    // The message_stop branch returns, so reaching here means the loop ended
+    // without one. A caller-initiated abort is a clean stop; anything else is
+    // a truncated stream.
+    if (opts.signal?.aborted) {
+      yield { kind: "done", finishReason: stopReason };
+      return;
+    }
+    const truncated = new StreamTruncatedError(
+      "stream ended unexpectedly: no message_stop",
+    );
+    yield { kind: "error", message: truncated.message };
   }
 
   /**
@@ -370,6 +538,9 @@ export class AnthropicProvider implements ChatProvider {
    * cache_control and never drives compaction.
    */
   async countTokens(opts: CountTokensOptions): Promise<CountTokensResult> {
+    if (this.vertex || this.bedrock) {
+      throw new Error("AnthropicProvider: countTokens is not available on Vertex/Bedrock");
+    }
     const body: Record<string, unknown> = {
       model: opts.model,
       messages: mergeConsecutiveRoles(opts.messages.map(toAnthropicMessage)),
@@ -497,6 +668,11 @@ function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> {
         content: c.content,
         is_error: c.isError === true,
       });
+    } else if (c.type === "reasoning" && c.signature && m.role === "assistant") {
+      // Extended-thinking replay: once tool results follow, Anthropic rejects
+      // the turn unless the original thinking blocks come back verbatim with
+      // their signature. Unsigned reasoning is never put on the wire.
+      content.push({ type: "thinking", thinking: c.text, signature: c.signature });
     }
   }
   return { role: m.role, content };

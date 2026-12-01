@@ -1,7 +1,8 @@
 /**
- * Crash/ENOSPC-safe overwrite: write to a same-directory temp file, fsync,
- * then rename into place. Append is not covered — callers
- * keep using `writeFile` with `flag: "a"`.
+ * Crash/ENOSPC-safe overwrite: write to a same-directory temp file, fsync the
+ * file, rename into place, then fsync the parent directory so the directory
+ * entry itself survives a power loss (file fsync alone does not). Append is
+ * not covered — callers keep using `writeFile` with `flag: "a"`.
  *
  * Same-dir temp so rename stays on one filesystem. On Windows, replace an
  * existing destination by unlinking first when rename fails with EEXIST/EPERM.
@@ -43,6 +44,7 @@ export async function atomicWriteFile(
       await unlink(path).catch(() => undefined);
       try {
         await rename(tmp, path);
+        await syncDir(dir);
         return;
       } catch (err2) {
         await unlink(tmp).catch(() => undefined);
@@ -51,5 +53,22 @@ export async function atomicWriteFile(
     }
     await unlink(tmp).catch(() => undefined);
     throw err;
+  }
+  await syncDir(dir);
+}
+
+/** Persist the directory entry created/updated by rename. Best-effort on
+ * platforms that reject directory fds (failure here must not undo a successful
+ * write). */
+async function syncDir(dir: string): Promise<void> {
+  try {
+    const dh = await open(dir, "r");
+    try {
+      await dh.sync();
+    } finally {
+      await dh.close().catch(() => undefined);
+    }
+  } catch {
+    /* Windows / some FS: directory sync unsupported */
   }
 }

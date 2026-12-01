@@ -4,6 +4,8 @@
 // sequentially (adds → updates → deletes) without rollback.
 // Update hunks are context-anchored: unchanged lines locate the position,
 // `-` lines must match verbatim and are replaced by `+` lines.
+// Before commit, each updated path is re-checked against its read baseline so
+// an external writer during the plan window cannot be silently overwritten.
 
 import { z } from "zod";
 import { readFile, mkdir, rm, stat } from "node:fs/promises";
@@ -21,6 +23,12 @@ import {
   splitLinesWithEol,
   type LineWithEol,
 } from "./edit_file.js";
+import {
+  assertWriteBaseline,
+  captureWriteBaseline,
+  type WriteBaseline,
+} from "./writeBaseline.js";
+import { pathsFromPatchHeaders } from "./patchPaths.js";
 
 const schema = z.object({
   patch: z
@@ -80,22 +88,7 @@ function consumeOptionalEndFile(rawLines: string[], i: number, end: number): num
 
 /** Paths touched by an apply_patch body (headers only — no full parse). */
 export function pathsFromApplyPatch(patch: string): string[] {
-  const paths: string[] = [];
-  for (const line of patch.split(/\r?\n/)) {
-    for (const prefix of [
-      "*** Add File: ",
-      "*** Update File: ",
-      "*** Delete File: ",
-      "*** Move to: ",
-    ]) {
-      if (line.startsWith(prefix)) {
-        const p = line.slice(prefix.length).trim();
-        if (p) paths.push(p);
-        break;
-      }
-    }
-  }
-  return paths;
+  return pathsFromPatchHeaders(patch);
 }
 
 /** Parse the apply_patch format into a list of file operations. */
@@ -494,13 +487,18 @@ export const applyPatchTool: ToolDef<typeof schema> = {
 
     return withWriteLocks(lockPaths, async () => {
     // 2. Read all files that will be updated (so we can roll back cleanly).
+    // Capture a write baseline per updated path so commit can refuse if an
+    // external writer lands between plan and write (locks are process-local).
     const originals = new Map<string, string>();
     const originalHadBom = new Map<string, boolean>();
+    const baselines = new Map<string, WriteBaseline>();
     for (const op of ops) {
       if (op.kind === "update") {
+        const abs = resolve(ctx.cwd, op.path);
         try {
-          const raw = await readFile(resolve(ctx.cwd, op.path), "utf-8");
-          const stripped = stripUtf8Bom(raw);
+          const baseline = await captureWriteBaseline(abs);
+          baselines.set(op.path, baseline);
+          const stripped = stripUtf8Bom(baseline.raw);
           originals.set(op.path, stripped.text);
           originalHadBom.set(op.path, stripped.hadBom);
         } catch (err) {
@@ -607,6 +605,54 @@ export const applyPatchTool: ToolDef<typeof schema> = {
       }
     } catch (err) {
       return { content: `apply failed (no files written): ${(err as Error).message}`, isError: true };
+    }
+
+    // 3b. Freshness gate — all-or-nothing before any commit write.
+    // Hunk matching only proves the plan against the bytes we already read;
+    // without this check a mid-flight external edit is silently overwritten.
+    for (const [rel, baseline] of baselines) {
+      const abs = resolve(ctx.cwd, rel);
+      const fresh = await assertWriteBaseline(abs, baseline);
+      if (!fresh.ok) {
+        if (fresh.currentRaw !== undefined && fresh.currentStat) {
+          try {
+            ctx.observeFile?.(
+              abs,
+              fresh.currentStat,
+              hashFileContent(Buffer.from(fresh.currentRaw, "utf-8")),
+            );
+          } catch {
+            /* best-effort */
+          }
+        }
+        return {
+          content: `apply_patch failed (no files written): ${fresh.message}`,
+          isError: true,
+        };
+      }
+    }
+    for (const a of adds) {
+      const abs = resolve(ctx.cwd, a.path);
+      if (existsSync(abs)) {
+        return {
+          content:
+            `apply_patch failed (no files written): "Add File ${a.path}" appeared on disk ` +
+            `after planning (FILE_UNEXPECTEDLY_MODIFIED). Re-check the path.`,
+          isError: true,
+        };
+      }
+    }
+    for (const w of writes) {
+      if (!w.fromPath) continue;
+      const dest = resolve(ctx.cwd, w.path);
+      if (existsSync(dest)) {
+        return {
+          content:
+            `apply_patch failed (no files written): Move destination ${w.path} appeared on disk ` +
+            `after planning (FILE_UNEXPECTEDLY_MODIFIED). Pick another path or remove it first.`,
+          isError: true,
+        };
+      }
     }
 
     // 4. Commit: adds → updates/moves → deletes.

@@ -18,8 +18,7 @@ export function probeImageDimensions(buf: Buffer): ImageDimensions | null {
   // PNG: IHDR after 8-byte signature
   if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-  }
-  // GIF
+  }  // GIF
   if (buf.length >= 10 && buf.toString("ascii", 0, 3) === "GIF") {
     return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
   }
@@ -61,6 +60,19 @@ export function probeImageDimensions(buf: Buffer): ImageDimensions | null {
     }
   }
   return null;
+}
+
+/** Magic-byte sniffing for the four formats probeImageDimensions knows, used
+ * to recover a media type after a host downsampler re-encodes (gif→png etc).
+ * Falls back to the caller's prior type when the bytes are unrecognised. */
+export function mediaTypeForImageBuffer(buf: Buffer, fallback: string): string {
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return "image/png";
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xd8) return "image/jpeg";
+  if (buf.length >= 3 && buf.toString("ascii", 0, 3) === "GIF") return "image/gif";
+  if (buf.length >= 12 && buf.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  return fallback;
 }
 
 function needsDownsample(buf: Buffer, maxBytes: number): {
@@ -134,7 +146,13 @@ export async function maybeDownsampleImage(
     let tool: string | undefined;
     let ok = false;
     if (process.platform === "darwin") {
-      ok = await runHost("sips", ["-Z", String(IMAGE_MAX_DIMENSION), src, "--out", dst]);
+      // sips -Z sets the max dimension to EXACTLY N (it upscales smaller
+      // images — unlike magick's `>` guard), so clamp to the current size:
+      // a resize that grows the pixels would only grow the bytes.
+      const target = dims
+        ? Math.min(IMAGE_MAX_DIMENSION, Math.max(dims.width, dims.height))
+        : IMAGE_MAX_DIMENSION;
+      ok = await runHost("sips", ["-Z", String(target), src, "--out", dst]);
       if (ok) tool = "sips";
     }
     if (!ok) {

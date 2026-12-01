@@ -69,6 +69,20 @@ describe("follow-up queue", () => {
     expect(s.listFollowUps()).toEqual([]);
   });
 
+  it("updateFollowUp edits text in place and rejects empty", async () => {
+    const s = await makeSession();
+    const events: Event[] = [];
+    s.subscribe((e) => events.push(e));
+    const a = s.enqueueFollowUp({ text: "old" });
+    s.enqueueFollowUp({ text: "keep" });
+    expect(s.updateFollowUp(a.id, "  revised message  ")).toBe(true);
+    expect(s.listFollowUps().map((x) => x.text)).toEqual(["revised message", "keep"]);
+    expect(events.some((e) => e.type === "followup" && e.action === "updated")).toBe(true);
+    expect(s.updateFollowUp(a.id, "   ")).toBe(false);
+    expect(s.listFollowUps().map((x) => x.text)).toEqual(["revised message", "keep"]);
+    expect(s.updateFollowUp("missing", "x")).toBe(false);
+  });
+
   it("sendFollowUpNow injects into the current run without cancelling", async () => {
     const s = await makeSession();
     const ac = new AbortController();

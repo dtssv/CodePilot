@@ -23,6 +23,7 @@ export async function loadPluginRuntimes(
   plugins: Map<string, Plugin>,
   registry: RuntimeRegistry = runtimeRegistry,
   trust?: PluginTrustGate,
+  strictPermissions = false,
 ): Promise<PluginRuntimeLoadResult> {
   const registered = new Map<string, string>();
   const errors = new Map<string, string>();
@@ -34,7 +35,7 @@ export async function loadPluginRuntimes(
       errors.set(p.manifest.name, untrustedPluginMessage(p, trust));
       continue;
     }
-    if (!allowsCapability(p.manifest, "runtime")) {
+    if (!allowsCapability(p.manifest, "runtime", strictPermissions)) {
       // Opted into enforcement but didn't declare "runtime": do NOT import
       // the module (importing is itself code execution). Record it so hosts
       // can surface the refusal via /plugins.

@@ -9,6 +9,7 @@ import type { ToolDef } from "./types.js";
 import {
   shouldSkipWalkDir,
   guardPath,
+  rgDefaultDirExcludeArgs,
   rgRuntimeExcludeArgs,
   rgVcsExcludeArgs,
 } from "./_shared.js";
@@ -123,8 +124,10 @@ async function runRgFiles(
   // Match grep: always search hidden non-ignored paths (e.g. `.github/`).
   args.push("--hidden");
   if (includeIgnored) args.push("--no-ignore");
-  // Always exclude VCS + CodePilot runtime dirs.
+  // Always exclude VCS + CodePilot runtime dirs; mirror walker basenames unless
+  // includeIgnored opens them.
   args.push(...rgVcsExcludeArgs(), ...rgRuntimeExcludeArgs());
+  if (!includeIgnored) args.push(...rgDefaultDirExcludeArgs());
   return new Promise((resolveHits) => {
     let child;
     try {

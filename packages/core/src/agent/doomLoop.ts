@@ -204,26 +204,58 @@ export const SEQ_REPEAT = 4;
  * result cached in one prompt replays in the next. Loop-detection counters
  * still reset per run; cached bodies persist across prompts.
  */
+/** Cap how many distinct call signatures we keep (LRU). */
+const DEDUP_MAX_ENTRIES = 64;
+/** Cap total cached body characters across both maps (approx). */
+const DEDUP_MAX_CHARS = 1_500_000;
+/** Skip caching a single body above this — replay would cost as much as re-reading. */
+const DEDUP_MAX_ENTRY_CHARS = 256_000;
+
 export class DedupCache {
- /** Tools whose results are safe to replay when called again with identical
- * input: they observe filesystem state the agent has not written to since.
- * `bash` is deliberately excluded — a repeated command may observe changed
- * state. `read_artifact` is excluded too: it IS the explicit recovery
- * channel for folded content. */
-  private dedupable = new Set(["ls", "glob", "grep", "read_file"]);
+ /** Only `read_file` is replayed: its freshness can be validated against the
+ * file observation store. Directory listings and search results have no cheap
+ * complete freshness check, so they are counted for loop detection but always
+ * re-executed. */
+  private dedupable = new Set(["read_file"]);
   private resultCache = new Map<string, { content: string; artifactRef?: string }>();
  /** Path-keyed cache for read_file: any successful read of a path is
  * replayed for later windowed reads of the same path. */
   private pathResultCache = new Map<string, { content: string; artifactRef?: string }>();
+  /** Insertion/access order for LRU eviction (exact-signature keys). */
+  private resultOrder: string[] = [];
+  private pathOrder: string[] = [];
+  private cachedChars = 0;
+  /** Permission-policy version (`PermissionEngine.policyVersion`) the cached
+   * results were produced under. Results are served only under that same
+   * version: a call with any other version flushes the cache first, so a new
+   * deny rule, a narrower boundary or a mode/model switch can never be
+   * bypassed by a replay. Calls without a version skip the check. */
+  private policyVersion = 0;
+
+  /** Flush the cache when `version` differs from the one it was filled under. */
+  private syncPolicyVersion(version: number | undefined): void {
+    if (version === undefined || version === this.policyVersion) return;
+    this.clear();
+    this.policyVersion = version;
+  }
 
   isDedupable(toolName: string): boolean {
     return this.dedupable.has(toolName);
   }
 
-  cachedResult(toolName: string, input: unknown): { content: string; artifactRef?: string } | undefined {
+  cachedResult(
+    toolName: string,
+    input: unknown,
+    policyVersion?: number,
+  ): { content: string; artifactRef?: string } | undefined {
     if (!this.dedupable.has(toolName)) return undefined;
-    const exact = this.resultCache.get(signature(toolName, input));
-    if (exact) return exact;
+    this.syncPolicyVersion(policyVersion);
+    const sig = signature(toolName, input);
+    const exact = this.resultCache.get(sig);
+    if (exact) {
+      touchOrder(this.resultOrder, sig);
+      return exact;
+    }
     const pk = pathKey(toolName, input);
     if (!pk) return undefined;
     const cached = this.pathResultCache.get(pk);
@@ -232,11 +264,13 @@ export class DedupCache {
  // The cache can't cover the requested window → miss, so the caller re-runs
  // the real read instead of being served the wrong (earlier) window.
     if (sliced === null) return undefined;
+    touchOrder(this.pathOrder, pk);
     return { content: sliced, artifactRef: cached.artifactRef };
   }
 
-  cachedResultKind(toolName: string, input: unknown): "exact" | "path" | null {
+  cachedResultKind(toolName: string, input: unknown, policyVersion?: number): "exact" | "path" | null {
     if (!this.dedupable.has(toolName)) return null;
+    this.syncPolicyVersion(policyVersion);
     if (this.resultCache.has(signature(toolName, input))) return "exact";
     const pk = pathKey(toolName, input);
  // Mirror cachedResult: a path entry that can't cover the requested window
@@ -248,29 +282,96 @@ export class DedupCache {
     return null;
   }
 
-  recordResult(toolName: string, input: unknown, result: { content: string; artifactRef?: string; isError?: boolean }): void {
+  recordResult(
+    toolName: string,
+    input: unknown,
+    result: { content: string; artifactRef?: string; isError?: boolean },
+    policyVersion?: number,
+  ): void {
     if (!this.dedupable.has(toolName)) return;
     if (result.isError) return;
+    // Stamp the entry with the version its permission decision was made under.
+    this.syncPolicyVersion(policyVersion);
  // Never cache compaction fold stubs: replaying one would make the blind
  // spot permanent — the model would keep re-receiving "[folded tool_result]".
     if (result.content.startsWith("[folded tool_result")) return;
-    const entry = { content: result.content, artifactRef: result.artifactRef };
-    this.resultCache.set(signature(toolName, input), entry);
+    // Oversized bodies: keep only an artifact pointer when present, else skip.
+    const storeContent =
+      result.content.length > DEDUP_MAX_ENTRY_CHARS
+        ? result.artifactRef
+          ? `[dedup: body omitted — use read_artifact ${result.artifactRef}]`
+          : null
+        : result.content;
+    if (storeContent === null) return;
+    const entry = { content: storeContent, artifactRef: result.artifactRef };
+    const sig = signature(toolName, input);
+    this.putExact(sig, entry);
     const pk = pathKey(toolName, input);
     if (pk) {
       const prev = this.pathResultCache.get(pk);
  // Prefer the longer body (full file over a small window).
-      if (!prev || result.content.length >= prev.content.length) {
-        this.pathResultCache.set(pk, entry);
+      if (!prev || storeContent.length >= prev.content.length) {
+        this.putPath(pk, entry, prev);
       }
     }
+    this.evictIfNeeded();
   }
 
  /** A tool that can change the workspace ran: cached reads are now stale. */
   clear(): void {
     this.resultCache.clear();
     this.pathResultCache.clear();
+    this.resultOrder = [];
+    this.pathOrder = [];
+    this.cachedChars = 0;
   }
+
+  private putExact(sig: string, entry: { content: string; artifactRef?: string }): void {
+    const prev = this.resultCache.get(sig);
+    if (prev) this.cachedChars -= prev.content.length;
+    this.resultCache.set(sig, entry);
+    this.cachedChars += entry.content.length;
+    touchOrder(this.resultOrder, sig);
+  }
+
+  private putPath(
+    pk: string,
+    entry: { content: string; artifactRef?: string },
+    prev: { content: string; artifactRef?: string } | undefined,
+  ): void {
+    if (prev) this.cachedChars -= prev.content.length;
+    this.pathResultCache.set(pk, entry);
+    this.cachedChars += entry.content.length;
+    touchOrder(this.pathOrder, pk);
+  }
+
+  private evictIfNeeded(): void {
+    while (
+      this.resultOrder.length + this.pathOrder.length > DEDUP_MAX_ENTRIES ||
+      this.cachedChars > DEDUP_MAX_CHARS
+    ) {
+      if (this.resultOrder.length >= this.pathOrder.length && this.resultOrder.length > 0) {
+        const oldest = this.resultOrder.shift()!;
+        const gone = this.resultCache.get(oldest);
+        if (gone) this.cachedChars -= gone.content.length;
+        this.resultCache.delete(oldest);
+      } else if (this.pathOrder.length > 0) {
+        const oldest = this.pathOrder.shift()!;
+        const gone = this.pathResultCache.get(oldest);
+        if (gone) this.cachedChars -= gone.content.length;
+        this.pathResultCache.delete(oldest);
+      } else {
+        break;
+      }
+    }
+    if (this.cachedChars < 0) this.cachedChars = 0;
+  }
+}
+
+function touchOrder(order: string[], key: string): void {
+  const i = order.indexOf(key);
+  if (i >= 0) order.splice(i, 1);
+  order.push(key);
 }
 
 /** Resolved loop-detection knobs (every field present) + an exclude matcher.
@@ -541,19 +642,31 @@ export class DoomLoopDetector {
     return this.cache.isDedupable(toolName);
   }
 
- /** Return a cached successful result for an identical prior call, if any. */
-  cachedResult(toolName: string, input: unknown): { content: string; artifactRef?: string } | undefined {
-    return this.cache.cachedResult(toolName, input);
+ /** Return a cached successful result for an identical prior call, if any.
+ * `policyVersion` (the permission engine's current version) invalidates
+ * results cached under a different permission policy. */
+  cachedResult(
+    toolName: string,
+    input: unknown,
+    policyVersion?: number,
+  ): { content: string; artifactRef?: string } | undefined {
+    return this.cache.cachedResult(toolName, input, policyVersion);
   }
 
  /** Whether the cache hit was path-keyed (different window) vs exact. */
-  cachedResultKind(toolName: string, input: unknown): "exact" | "path" | null {
-    return this.cache.cachedResultKind(toolName, input);
+  cachedResultKind(toolName: string, input: unknown, policyVersion?: number): "exact" | "path" | null {
+    return this.cache.cachedResultKind(toolName, input, policyVersion);
   }
 
- /** Record a successful result so a future identical call can replay it. */
-  recordResult(toolName: string, input: unknown, result: { content: string; artifactRef?: string; isError?: boolean }): void {
-    this.cache.recordResult(toolName, input, result);
+ /** Record a successful result so a future identical call can replay it.
+ * `policyVersion` is the version the call's permission decision was made under. */
+  recordResult(
+    toolName: string,
+    input: unknown,
+    result: { content: string; artifactRef?: string; isError?: boolean },
+    policyVersion?: number,
+  ): void {
+    this.cache.recordResult(toolName, input, result, policyVersion);
   }
 
  /** A tool that can change the workspace ran: cached reads are stale, and

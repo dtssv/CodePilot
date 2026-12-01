@@ -10,51 +10,58 @@
  * - Route input: slash commands → runCommand; otherwise → session.prompt.
  * - Handle Ctrl+C: cancel running prompt or exit.
  */
-import React from "react";
-import { Box, Text, measureElement, useInput, useStdout, type DOMElement } from "ink";
+
 import {
   type AgentMode,
+  discoverSlashCommands,
+  driveGoalRounds,
   type Event,
-  type PermissionResolution,
+  getSessionTree,
+  killAllJobs,
+  listMcpPromptSlashCommands,
   type PermissionMode,
   type PermissionPresetName,
+  type PermissionResolution,
+  type RichSessionSummary,reasoningEffortFromChoice, reasoningEffortToChoice,
+  type SandboxStatus,
   type Session,
+  type SessionTreeEntry,
   type SlashCommand,
-  killAllJobs,
-  discoverSlashCommands,
-  listMcpPromptSlashCommands,
-  sameCwd,
-  driveGoalRounds,
-  type RichSessionSummary,
+  sameCwd
 } from "@codepilot/core";
-import { WelcomeBanner } from "../TranscriptView.js";
-import { TranscriptViewport, entryAtScreenY, viewportLayout } from "../TranscriptViewport.js";
-import { initialInteraction, interactionReducer } from "../interaction.js";
-import { onTermMouse, type TermMouseEvent } from "../mouse.js";
-import { isEscape } from "../keys.js";
-import { AgentDialog, dialogWindow } from "./AgentDialog.js";
-import { buildTranscriptEntries, lastFocusable, nextFocusable, runsForKey, scrollToShow } from "./entries.js";
-import { ToolViewer } from "../ToolViewer.js";
+import { Box, type DOMElement, measureElement, Text, useInput, useStdout } from "ink";
+import React from "react";
 import { onCapturedStderr } from "../../stderrCapture.js";
+import { VERSION } from "../../version.js";
+import { ConnectWizard } from "../ConnectWizard.js";
+import { BUILTIN_COMMAND_NAMES, buildCommandList } from "../commands.js";
+import type { GoalBridge, PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
+import { type EditorMode, loadEditorMode, saveEditorMode } from "../editorMode.js";
+import { HelpPanel } from "../HelpPanel.js";
 import { InputBox } from "../InputBox.js";
+import { initialInteraction, interactionReducer } from "../interaction.js";
+import { isEscape } from "../keys.js";
+import { ModelPicker } from "../ModelPicker.js";
+import { applyReasoningEffort, effortChoicesForModel } from "../modelEffort.js";
+import { onTermMouse, type TermMouseEvent } from "../mouse.js";
 import { PermissionPrompt } from "../PermissionPrompt.js";
 import { QuestionPrompt } from "../QuestionPrompt.js";
-import { ConnectWizard } from "../ConnectWizard.js";
+import { loadReasoningPref, reasoningChoiceLabel } from "../reasoningPref.js";
+import { SelectMenu, type SelectOption, TextPrompt } from "../SelectMenu.js";
 import { SetupWizard } from "../SetupWizard.js";
-import { ModelPicker } from "../ModelPicker.js";
-import { SelectMenu, TextPrompt, type SelectOption } from "../SelectMenu.js";
-import { HelpPanel } from "../HelpPanel.js";
-import { StatusBar } from "../StatusBar.js";
 import { Spinner } from "../Spinner.js";
+import { StatusBar } from "../StatusBar.js";
 import { initialState, nextAgentMode, reducer, rowKeys, settledCount } from "../state.js";
-import { color, glyph, shortPath, setTheme } from "../theme.js";
-import { THEME_LABELS, loadThemePref, saveThemePref, type ThemeName } from "../themes.js";
-import { loadEditorMode, saveEditorMode, type EditorMode } from "../editorMode.js";
-import { buildCommandList, BUILTIN_COMMAND_NAMES } from "../commands.js";
-import { VERSION } from "../../version.js";
-import type { GoalBridge, PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
-import { activityLabel, clipNotice, connectionLabel, type ConnectionInfo } from "./helpers.js";
+import { ToolViewer } from "../ToolViewer.js";
+import { WelcomeBanner } from "../TranscriptView.js";
+import { entryAtScreenY, mergeMeasurements, TranscriptViewport, viewportLayout } from "../TranscriptViewport.js";
+import { color, glyph, setTheme, shortPath } from "../theme.js";
+import { loadThemePref, saveThemePref, THEME_LABELS, type ThemeName } from "../themes.js";
+import { AgentDialog, dialogWindow } from "./AgentDialog.js";
 import { executeSlashCommand } from "./commandHandlers.js";
+import { buildTranscriptEntries, lastFocusable, nextFocusable, runsForKey, scrollToShow } from "./entries.js";
+import { activityLabel, type ConnectionInfo, clipNotice, connectionLabel } from "./helpers.js";
+import { sandboxStatusNotice } from "./sandboxStatus.js";
 import type { AppProps } from "./types.js";
 
 export type { AppProps, ConnectionInfo } from "./types.js";
@@ -104,6 +111,10 @@ export function App(props: AppProps): React.ReactElement {
       model,
       permissionMode,
       agentMode: initialAgentMode,
+      reasoningEffort: (() => {
+        const choice = loadReasoningPref(model ?? "", initialSession.getProviderId());
+        return reasoningEffortFromChoice(choice);
+      })(),
     }),
   );
 
@@ -179,6 +190,16 @@ export function App(props: AppProps): React.ReactElement {
   const [modelPickerRows, setModelPickerRows] = React.useState<
     import("@codepilot/core").SelectableModel[]
   >([]);
+  /** Remembered intensity per `${providerId}::${model}`, shown inline in the
+   * `/model` picker so a switch doesn't look like it reset the choice. */
+  const modelPickerEffort = React.useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const m of modelPickerRows) {
+      const choice = loadReasoningPref(m.model, m.providerId);
+      if (choice !== "off") out[`${m.providerId}::${m.model}`] = choice;
+    }
+    return out;
+  }, [modelPickerRows]);
  /** Generic ↑↓ picker overlay (provider / mode / agent / session). */
   const [selectOverlay, setSelectOverlay] = React.useState<{
     title: string;
@@ -238,6 +259,43 @@ export function App(props: AppProps): React.ReactElement {
   // Run once on mount; re-opening is handled by the `/setup` command.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // One-time notice about the P0-2b network defaults (domain approval for
+  // web tools, proxied bash egress). Skipped when the user already configured
+  // sandbox.network / permissions.network; a marker keeps it to one showing.
+  React.useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { takeNetworkDefaultsNotice } = await import("@codepilot/core");
+        const text = await takeNetworkDefaultsNotice(
+          session.getConfig() as Parameters<typeof takeNetworkDefaultsNotice>[0],
+        );
+        if (text && !cancelled) dispatch({ type: "set-notice", text });
+      } catch {
+        /* best-effort */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  // Once per mount, like the setup guide above.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Surface partial or missing OS enforcement once per session. The sandbox
+  // can still be useful in partial mode, but the user must not mistake it for
+  // full filesystem+network confinement.
+  React.useEffect(() => {
+    try {
+      const status = (session as unknown as { getSandboxStatus?: () => SandboxStatus | null }).getSandboxStatus?.();
+      if (!status) return;
+      const text = sandboxStatusNotice(status);
+      if (text) dispatch({ type: "set-notice", text });
+    } catch {
+      /* status is informational only */
+    }
+  }, [session]);
 
  // Activate a freshly connected provider (reload config, merge, switch model).
  // Shared by the standalone /connect wizard and the first-run setup guide.
@@ -317,6 +375,11 @@ export function App(props: AppProps): React.ReactElement {
     });
   }, [session, maybeStartGoalLoop, historyEpoch]);
 
+  const refreshTranscript = React.useCallback(() => {
+    dispatch({ type: "clear" });
+    setHistoryEpoch((n) => n + 1);
+  }, []);
+
  // 2. Permission bridge: when core calls onPermissionRequest, it pushes
  // a request into the bridge and awaits a decision. The UI side reacts
  // to the bridge's "pending" emitter by setting state.permission.
@@ -330,6 +393,7 @@ export function App(props: AppProps): React.ReactElement {
           input: req.input,
           reason: req.reason,
           ...(req.preview ? { preview: req.preview } : {}),
+          ...(req.networkDomain ? { networkDomain: req.networkDomain } : {}),
         },
       });
     });
@@ -439,14 +503,14 @@ export function App(props: AppProps): React.ReactElement {
   // mode on the live session via Session.setPreset, then sync the UI's local
   // permission-mode state so the status bar and per-prompt posture match.
   const applyPreset = React.useCallback(
-    (name: PermissionPresetName) => {
+    async (name: PermissionPresetName) => {
       try {
-        const out = (session as unknown as { setPreset?: (n: PermissionPresetName) => { permissionMode: PermissionMode; sandbox: { mode: string } } }).setPreset?.(name);
+        const out = await (session as unknown as { setPreset?: (n: PermissionPresetName) => { permissionMode: PermissionMode; sandbox: SandboxStatus } | Promise<{ permissionMode: PermissionMode; sandbox: SandboxStatus }> }).setPreset?.(name);
         if (out) {
           dispatch({ type: "set-mode", mode: out.permissionMode });
           dispatch({
             type: "set-notice",
-            text: `Preset ${name}: ${out.permissionMode} · sandbox ${out.sandbox.mode}`,
+            text: `Preset ${name}: ${out.permissionMode} · sandbox ${out.sandbox.mode}${sandboxStatusNotice(out.sandbox) ? `\n${sandboxStatusNotice(out.sandbox)}` : ""}`,
           });
           return;
         }
@@ -620,6 +684,9 @@ export function App(props: AppProps): React.ReactElement {
           model: next.getModel(),
           permissionMode: state.permissionMode,
           agentMode: next.getAgentMode(),
+          reasoningEffort: reasoningEffortFromChoice(
+            loadReasoningPref(next.getModel(), next.getProviderId()),
+          ),
         });
         dispatch({
           type: "set-notice",
@@ -677,6 +744,41 @@ export function App(props: AppProps): React.ReactElement {
     }
   }, [loadResumeSessions, resumeSessionById, session.id]);
 
+  const openTreePicker = React.useCallback(async () => {
+    try {
+      const tree = await getSessionTree(session.id);
+      const options: Array<{ value: string; label: string; description?: string }> = [];
+      const walk = (node: SessionTreeEntry, depth: number): void => {
+        options.push({
+          value: node.id,
+          label: `${"  ".repeat(depth)}${node.current ? "*" : "-"} ${node.title || node.id.slice(0, 12)}`,
+          description: `${node.id.slice(0, 8)}${node.current ? " · current" : ""}`,
+        });
+        for (const child of node.children) walk(child, depth + 1);
+      };
+      for (const root of tree) walk(root, 0);
+      if (options.length <= 1) {
+        dispatch({ type: "set-notice", text: "No forks yet for this session." });
+        return;
+      }
+      setSelectOverlay({
+        title: "/tree",
+        current: session.id,
+        emptyText: "(no sessions)",
+        options,
+        onPick: (id) => {
+          setSelectOverlay(null);
+          if (id !== session.id) void resumeSessionById(id);
+        },
+      });
+    } catch (err: unknown) {
+      dispatch({
+        type: "set-notice",
+        text: `Failed to load session tree: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }, [resumeSessionById, session.id]);
+
  // 3. Submit handler.
   const doSubmit = React.useCallback(
     async (text: string, delivery: "auto" | "steer" = "auto") => {
@@ -695,6 +797,9 @@ export function App(props: AppProps): React.ReactElement {
           plan: state.plan,
           rows: state.rows,
           busy: state.busy,
+          model: state.model,
+          providerId: state.providerId,
+          reasoningEffort: state.reasoningEffort,
         },
         dispatch,
         permissionBridge,
@@ -718,6 +823,8 @@ export function App(props: AppProps): React.ReactElement {
         applyTheme,
         applyVim,
         openSessionPicker,
+        openTreePicker,
+        refreshTranscript,
         runGoal,
         resumeSessionById,
       });
@@ -786,6 +893,8 @@ export function App(props: AppProps): React.ReactElement {
       applyVim,
       runGoal,
       openSessionPicker,
+      openTreePicker,
+      refreshTranscript,
       resumeSessionById,
     ],
   );
@@ -865,24 +974,10 @@ export function App(props: AppProps): React.ReactElement {
   const [measured, setMeasured] = React.useState<ReadonlyMap<string, number>>(() => new Map());
   const entryKeysRef = React.useRef<ReadonlySet<string>>(new Set());
   // The viewport reports after every render; returning the previous state when
-  // nothing moved keeps that from re-rendering forever.
+  // nothing moved keeps that from re-rendering forever. Heights of rows that
+  // scrolled out are retained — see mergeMeasurements.
   const onMeasure = React.useCallback((next: ReadonlyMap<string, number>) => {
-    setMeasured((prev) => {
-      let changed = false;
-      for (const [key, h] of next) {
-        if (!entryKeysRef.current.has(key)) continue;
-        if (prev.get(key) !== h) {
-          changed = true;
-          break;
-        }
-      }
-      if (!changed) return prev;
-      const merged = new Map<string, number>();
-      for (const [key, h] of next) {
-        if (entryKeysRef.current.has(key)) merged.set(key, h);
-      }
-      return merged;
-    });
+    setMeasured((prev) => mergeMeasurements(prev, next, entryKeysRef.current));
   }, []);
 
   React.useEffect(() => {
@@ -1165,6 +1260,7 @@ export function App(props: AppProps): React.ReactElement {
             input={pendingPerm.input}
             reason={pendingPerm.reason}
             preview={pendingPerm.preview}
+            networkDomain={pendingPerm.networkDomain}
             onDecide={onPermissionDecide}
           />
         </Box>
@@ -1178,6 +1274,9 @@ export function App(props: AppProps): React.ReactElement {
             existingIds={Object.keys(
               (session.getConfig() as { providers?: Record<string, unknown> }).providers ?? {},
             )}
+            providers={
+              (session.getConfig() as { providers?: Record<string, unknown> }).providers ?? {}
+            }
             hasProvider={
               Object.keys(
                 (session.getConfig() as { providers?: Record<string, unknown> }).providers ?? {},
@@ -1202,6 +1301,9 @@ export function App(props: AppProps): React.ReactElement {
             existingIds={Object.keys(
               (session.getConfig() as { providers?: Record<string, unknown> }).providers ?? {},
             )}
+            providers={
+              (session.getConfig() as { providers?: Record<string, unknown> }).providers ?? {}
+            }
             onDone={(result) => {
               setShowConnect(false);
               if (result.cancelled || !result.id) {
@@ -1218,6 +1320,7 @@ export function App(props: AppProps): React.ReactElement {
             models={modelPickerRows}
             currentModel={session.getModel()}
             currentProviderId={session.getProviderId()}
+            effortByKey={modelPickerEffort}
             onCancel={() => {
               setShowModelPicker(false);
               dispatch({ type: "set-notice", text: undefined });
@@ -1226,15 +1329,25 @@ export function App(props: AppProps): React.ReactElement {
               setShowModelPicker(false);
               void (async () => {
                 try {
+                  // Carry the model's remembered intensity into the switch, so
+                  // picking a model also restores (or clears) its effort.
+                  const choice = loadReasoningPref(m.model, m.providerId);
+                  const effort = reasoningEffortFromChoice(choice);
+                  const choices = effortChoicesForModel(session, m.providerId, m.model);
+                  const applicable = choices.includes(choice) ? effort : undefined;
                   await session.setModel(m.model, m.providerId);
+                  await applyReasoningEffort(session, applicable ? effort! : "off");
                   dispatch({
                     type: "set-model",
                     model: session.getModel(),
                     providerId: session.getProviderId() ?? m.providerId,
+                    reasoningEffort: applicable,
                   });
                   dispatch({
                     type: "set-notice",
-                    text: `Model → ${m.providerId}/${m.model}`,
+                    text: choices.length > 0
+                      ? `Model → ${m.providerId}/${m.model} · ${reasoningChoiceLabel(choice)}`
+                      : `Model → ${m.providerId}/${m.model}`,
                   });
                 } catch (err: unknown) {
                   dispatch({

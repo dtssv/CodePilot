@@ -21,6 +21,7 @@ import {
 import { t } from "../../i18n.js";
 import { MentionMenu, mentionMenuHandleKey, detectTrigger, applyPick } from "../MentionMenu.js";
 import { FileIcon, SendIcon, StopIcon, XIcon } from "../Icons.js";
+import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
 import { ModeSwitch } from "./ModeSwitch.js";
 
 export interface ComposerProps {
@@ -56,8 +57,8 @@ export interface ComposerProps {
   statusBar?: React.ReactNode;
   followUps?: FollowUpItem[];
   onRemoveFollowUp?(id: string): void;
-  /** Pull a queued item back into the composer for editing. */
-  onEditFollowUp?(id: string): void;
+  /** In-place update of a queued follow-up (stays in the queue). */
+  onUpdateFollowUp?(id: string, text: string): void | Promise<void>;
   /** Inject this queued item into the current run (steer; does not cancel). */
   onSendFollowUpNow?(id: string): void | Promise<void>;
  /** Injects waiting for the current step to finish. */
@@ -90,7 +91,7 @@ export function Composer({
   statusBar,
   followUps = [],
   onRemoveFollowUp,
-  onEditFollowUp,
+  onUpdateFollowUp,
   onSendFollowUpNow,
   pendingSteers = [],
   menuProvider,
@@ -98,7 +99,13 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const [trigger, setTrigger] = useState<import("../MentionMenu.js").Trigger | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  /** Which queued follow-up is being edited inline (null = none). */
+  const [editingFollowUpId, setEditingFollowUpId] = useState<string | null>(null);
+  const [editingFollowUpText, setEditingFollowUpText] = useState("");
+  const editFollowUpRef = useRef<HTMLTextAreaElement>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  /** Attachment thumbnail opened full-size (click to inspect before sending). */
+  const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const [localRefs, setLocalRefs] = useState<ComposerRef[]>([]);
   const refs = refsProp ?? localRefs;
   const setRefs = onRefsChange ?? setLocalRefs;
@@ -137,6 +144,15 @@ export function Composer({
   useEffect(() => {
     if (autoFocus && !disabled) ref.current?.focus();
   }, [autoFocus, disabled]);
+
+  // Drop inline-edit state if the item left the queue (send-now / remove / drain).
+  useEffect(() => {
+    if (!editingFollowUpId) return;
+    if (!followUps.some((f) => f.id === editingFollowUpId)) {
+      setEditingFollowUpId(null);
+      setEditingFollowUpText("");
+    }
+  }, [followUps, editingFollowUpId]);
 
   const canSend = !disabled && (value.trim() !== "" || attachments.length > 0 || refs.length > 0);
   const send = (delivery: "auto" | "steer" = "auto"): void => {
@@ -211,53 +227,120 @@ export function Composer({
           <div className="px-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
             {t("Queued")} · {followUps.length}
           </div>
-          {followUps.map((fu, i) => (
-            <div
-              key={fu.id}
-              className="group flex items-start gap-1.5 rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-1.5"
-            >
-              <span className="mt-0.5 shrink-0 rounded bg-[var(--color-surface-sunken)] px-1.5 text-[10px] tabular-nums text-[var(--color-ink-faint)]">
-                {i + 1}
-              </span>
-              <button
-                type="button"
-                onClick={() => onEditFollowUp?.(fu.id)}
-                title={t("Edit queued message")}
-                className="min-w-0 flex-1 text-left text-[12px] leading-5 text-[var(--color-ink)] hover:text-[var(--color-accent)]"
+          {followUps.map((fu, i) => {
+            const editing = editingFollowUpId === fu.id;
+            return (
+              <div
+                key={fu.id}
+                className="group flex items-start gap-1.5 rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-1.5"
               >
-                <span className="line-clamp-3 whitespace-pre-wrap break-words">{fu.text}</span>
-              </button>
-              <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
-                {onSendFollowUpNow && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (sendingRef.current) return;
-                      sendingRef.current = true;
-                      void Promise.resolve(onSendFollowUpNow(fu.id)).finally(() => {
-                        sendingRef.current = false;
-                      });
-                    }}
-                    title={t("Send now (inject into current run)")}
-                    aria-label={t("Send now")}
-                    className="rounded-md px-1.5 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
-                  >
-                    {t("Send now")}
-                  </button>
-                )}
-                {onRemoveFollowUp && (
-                  <button
-                    type="button"
-                    aria-label={t("Remove from queue")}
-                    onClick={() => onRemoveFollowUp(fu.id)}
-                    className="rounded-md p-1 hover:bg-[var(--color-edge)]"
-                  >
-                    <XIcon className="h-3 w-3" />
-                  </button>
+                <span className="mt-0.5 shrink-0 rounded bg-[var(--color-surface-sunken)] px-1.5 text-[10px] tabular-nums text-[var(--color-ink-faint)]">
+                  {i + 1}
+                </span>
+                {editing ? (
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <textarea
+                      ref={editFollowUpRef}
+                      value={editingFollowUpText}
+                      onChange={(e) => setEditingFollowUpText(e.target.value)}
+                      rows={Math.min(6, Math.max(2, editingFollowUpText.split("\n").length))}
+                      aria-label={t("Edit queued message")}
+                      className="w-full resize-y rounded-md border border-[var(--color-accent)]/50 bg-[var(--color-surface)] px-2 py-1.5 text-[12px] leading-5 text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditingFollowUpId(null);
+                          setEditingFollowUpText("");
+                          return;
+                        }
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                          e.preventDefault();
+                          const next = editingFollowUpText.trim();
+                          if (!next || !onUpdateFollowUp) return;
+                          void Promise.resolve(onUpdateFollowUp(fu.id, next)).then(() => {
+                            setEditingFollowUpId(null);
+                            setEditingFollowUpText("");
+                          });
+                        }
+                      }}
+                    />
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!editingFollowUpText.trim() || !onUpdateFollowUp}
+                        onClick={() => {
+                          const next = editingFollowUpText.trim();
+                          if (!next || !onUpdateFollowUp) return;
+                          void Promise.resolve(onUpdateFollowUp(fu.id, next)).then(() => {
+                            setEditingFollowUpId(null);
+                            setEditingFollowUpText("");
+                          });
+                        }}
+                        className="rounded-md bg-[var(--color-accent)] px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                      >
+                        {t("Save")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingFollowUpId(null);
+                          setEditingFollowUpText("");
+                        }}
+                        className="rounded-md px-2 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
+                      >
+                        {t("Cancel")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!onUpdateFollowUp) return;
+                        setEditingFollowUpId(fu.id);
+                        setEditingFollowUpText(fu.text);
+                        queueMicrotask(() => editFollowUpRef.current?.focus());
+                      }}
+                      title={t("Edit queued message")}
+                      className="min-w-0 flex-1 text-left text-[12px] leading-5 text-[var(--color-ink)] hover:text-[var(--color-accent)]"
+                    >
+                      <span className="line-clamp-3 whitespace-pre-wrap break-words">{fu.text}</span>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
+                      {onSendFollowUpNow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (sendingRef.current) return;
+                            sendingRef.current = true;
+                            void Promise.resolve(onSendFollowUpNow(fu.id)).finally(() => {
+                              sendingRef.current = false;
+                            });
+                          }}
+                          title={t("Send now (inject into current run)")}
+                          aria-label={t("Send now")}
+                          className="rounded-md px-1.5 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
+                        >
+                          {t("Send now")}
+                        </button>
+                      )}
+                      {onRemoveFollowUp && (
+                        <button
+                          type="button"
+                          aria-label={t("Remove from queue")}
+                          onClick={() => onRemoveFollowUp(fu.id)}
+                          className="rounded-md p-1 hover:bg-[var(--color-edge)]"
+                        >
+                          <XIcon className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     <div
@@ -302,12 +385,19 @@ export function Composer({
           {attachments.map((a) => (
             <div key={a.id} className="group relative">
               {a.kind === "image" ? (
-                <img
-                  src={imageDataUrl(a)}
-                  alt={a.name}
-                  title={a.name}
-                  className="h-16 w-16 rounded-lg border border-[var(--color-edge)] object-cover"
-                />
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage({ name: a.name, mediaType: a.mediaType, base64: a.base64 })}
+                  title={t("Click to preview")}
+                  aria-label={`${t("Preview")}: ${a.name}`}
+                  className="block cursor-zoom-in overflow-hidden rounded-lg border border-[var(--color-edge)] transition-colors hover:border-[var(--color-accent)]"
+                >
+                  <img
+                    src={imageDataUrl(a)}
+                    alt={a.name}
+                    className="h-16 w-16 object-cover"
+                  />
+                </button>
               ) : (
                 <div
                   title={a.name}
@@ -534,6 +624,7 @@ export function Composer({
         </div>
       ) : null}
     </div>
+    {previewImage && <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />}
     </div>
   );
 }

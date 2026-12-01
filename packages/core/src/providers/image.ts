@@ -80,7 +80,8 @@ export async function generateImage(
     { signal: req.signal },
   );
   if (!res.ok) {
-    throw new Error(`image generation failed: HTTP ${res.status}: ${await safeText(res)}`);
+    // No prefix here — the tool layer owns the "image … failed:" wording.
+    throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
   }
   return pickImage(await res.json());
 }
@@ -117,7 +118,7 @@ export async function editImage(
     { signal: req.signal },
   );
   if (!res.ok) {
-    throw new Error(`image edit failed: HTTP ${res.status}: ${await safeText(res)}`);
+    throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
   }
   return pickImage(await res.json());
 }

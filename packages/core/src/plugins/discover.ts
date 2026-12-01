@@ -165,6 +165,8 @@ export function mergePluginConfig(
    * user plugins and unapproved project plugins have their hooks / MCP servers
    * skipped until confirmed. */
   trust?: PluginTrustGate,
+  /** When true, plugins omitting `manifest.permissions` are denied gated capabilities. */
+  strictPermissions = false,
 ): Record<string, unknown> {
   const merged = { ...config };
   const deny = (name: string, cap: PluginPermission): void =>
@@ -188,11 +190,11 @@ export function mergePluginConfig(
   let hooksChanged = false;
   for (const p of plugins.values()) {
     if (!p.manifest.hooks || Object.keys(p.manifest.hooks).length === 0) continue;
-    if (!allowsCapability(p.manifest, "hooks")) {
+    if (!contentTrusted(p)) continue;
+    if (!allowsCapability(p.manifest, "hooks", strictPermissions)) {
       deny(p.manifest.name, "hooks");
       continue;
     }
-    if (!contentTrusted(p)) continue;
     for (const [event, entries] of Object.entries(p.manifest.hooks)) {
       if (Array.isArray(entries)) {
         hooks[event] = [...(hooks[event] ?? []), ...entries];
@@ -210,11 +212,11 @@ export function mergePluginConfig(
   let mcpChanged = false;
   for (const p of plugins.values()) {
     if (!p.manifest.mcpServers || Object.keys(p.manifest.mcpServers).length === 0) continue;
-    if (!allowsCapability(p.manifest, "mcp")) {
+    if (!contentTrusted(p)) continue;
+    if (!allowsCapability(p.manifest, "mcp", strictPermissions)) {
       deny(p.manifest.name, "mcp");
       continue;
     }
-    if (!contentTrusted(p)) continue;
     for (const [name, cfg] of Object.entries(p.manifest.mcpServers)) {
       if (userMcpKeys.has(name)) {
         onWarn(
@@ -233,13 +235,13 @@ export function mergePluginConfig(
  // can neither become the default nor be referenced.
   const runtimeAllowed = new Map<string, Plugin>();
   for (const [key, p] of plugins) {
-    if (p.manifest.runtime !== undefined && !allowsCapability(p.manifest, "runtime")) {
+    // A runtime-bearing plugin whose content drifted is untrusted — check trust
+    // before capability gating so unapproved plugins report trust refusal first.
+    if (p.manifest.runtime !== undefined && !contentTrusted(p)) continue;
+    if (p.manifest.runtime !== undefined && !allowsCapability(p.manifest, "runtime", strictPermissions)) {
       deny(p.manifest.name, "runtime");
       continue;
     }
-    // A runtime-bearing plugin whose content drifted is also untrusted — its
-    // runtime replaces the agent loop, the most sensitive component of all.
-    if (p.manifest.runtime !== undefined && !contentTrusted(p)) continue;
     runtimeAllowed.set(key, p);
   }
   const pluginDefault = pluginDefaultRuntime(runtimeAllowed, merged.runtime as string | undefined);

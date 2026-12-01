@@ -192,18 +192,24 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     expect((results[0] as Extract<Event, { type: "tool_result" }>).content).toBe("done");
   });
 
-  it("does nothing when the session ended cleanly (status idle)", async () => {
+  it("pairs a dangling call in a cleanly-idle session without flagging a crash", async () => {
     dir = mkdtempSync(join(tmpdir(), "seal-clean-"));
     const id = `seal_${Date.now()}_c`;
+    // Pre-M2 user stop: the batch was dropped after bash had started.
     seedSession(id, [
       { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
       {
         type: "message",
         id: "m1",
         role: "assistant",
-        content: [{ type: "tool_use", id: "call_1", name: "bash", input: {} }],
+        content: [
+          { type: "tool_use", id: "call_1", name: "bash", input: {} },
+          { type: "tool_use", id: "call_2", name: "bash", input: {} },
+        ],
       },
       { type: "tool_call", id: "call_1", name: "bash", input: {} },
+      { type: "tool_started", toolCallId: "call_1", name: "bash" },
+      { type: "tool_call", id: "call_2", name: "bash", input: {} },
       { type: "status", status: "idle" },
     ]);
     const before = readPersisted(id).length;
@@ -211,11 +217,27 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     session = makeSession(id);
     await session.init();
 
-    // No seal: a cleanly-idle session is not a crash, even with a dangling call.
     const after = readPersisted(id);
-    const sealed = after.filter((e) => e.type === "tool_result" && e.toolCallId === "call_1");
-    expect(sealed).toHaveLength(0);
-    expect(after.length).toBe(before);
+    const resultOf = (callId: string) =>
+      after.filter((e) => e.type === "tool_result" && e.toolCallId === callId) as Array<
+        Extract<Event, { type: "tool_result" }>
+      >;
+    // Started → outcome UNKNOWN (verify before re-running); never started → safe to retry.
+    expect(resultOf("call_1")).toHaveLength(1);
+    expect(resultOf("call_1")[0]!.isError).toBe(true);
+    expect(resultOf("call_1")[0]!.content).toMatch(/outcome is\s+UNKNOWN/);
+    expect(resultOf("call_2")).toHaveLength(1);
+    expect(resultOf("call_2")[0]!.content).toMatch(/before this tool started/);
+    expect(after.length).toBe(before + 2);
+    // Not a crash: no idle re-appended, no interrupted-run recovery.
+    expect(after.filter((e) => e.type === "status")).toHaveLength(1);
+    expect(session.getInterruptedRecovery()).toBeUndefined();
+
+    // Idempotent: a second load seals nothing more.
+    await session.dispose();
+    session = makeSession(id);
+    await session.init();
+    expect(readPersisted(id)).toHaveLength(after.length);
   });
 
   it("surfaces an interrupted-run recovery (claim + sealed count) via getInterruptedRecovery", async () => {
@@ -256,7 +278,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     expect(recovery).toBeDefined();
     expect(recovery!.sessionId).toBe(id);
     expect(recovery!.sealedToolCalls).toBe(2);
-    expect(recovery!.claim).toEqual({
+    expect(recovery!.claim).toMatchObject({
       executionId: "exec_abc",
       turn: 1,
       model: "mock-model",

@@ -7,98 +7,212 @@
 // session-steer, session-history, session-builtins, session-runtime,
 // session-config, session-fork, session-helpers, session-telemetry, session-utils.
 
-import { appendFile, mkdir, readFile, writeFile, truncate } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, readFile, truncate, writeFile } from "node:fs/promises";
+import { join, resolve as pathResolve, resolve } from "node:path";
 import { type AgentDeps } from "../agent/agent.js";
+import { buildProviderMessages, buildProviderToolDefs, decideLazyMcp, INTERRUPTED_RESULT, listAdvertisedToolNames, NOT_STARTED_RESULT } from "../agent/agent-messages.js";
+import { DedupCache } from "../agent/doomLoop.js";
+import { type AgentRuntime, type PluginToolDef, runtimeRegistry } from "../agent/runtime.js";
+import {
+  buildStopTranscriptHint,
+  effectiveStopVerifyMode,
+  resolveStopVerifyForceContinue,
+  runBuiltinStopVerify,
+  STOP_VERIFY_ADVICE_PREFIX,
+} from "../agent/stopVerify.js";
+import { analyzeCacheWaste, type CacheTurn, type CacheWasteReport } from "../compaction/cacheStats.js";
+import { cacheTtlMs, decideCacheWarm } from "../compaction/cacheWarmer.js";
+import { type CacheFriendlySummaryPrefix, type CompactionOptions, type CompactionResult, compact,
+  DEFAULT_COMPACTION_FRACTION,defaultKeepRecentTokens,
+  estimateEventTokens,
+  extractPlan,
+  FORCED_SHRINK_RATIO,
+  HARD_TRIM_RATIO,liveTranscript,
+  mergeCompactInstructions,
+  PROVIDER_INPUT_COMPACTION_RATIO,renderTranscriptArchive,
+  resolveCompactionPolicy,shouldCompact, visibleHistory, } from "../compaction/compaction.js";
+import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "../compaction/compactionRestore.js";
+import {
+  type CompactHost,
+  clearWorkingContext as clearWorkingContextImpl,
+  contextReport as contextReportImpl,
+  effectiveContextTokens as effectiveContextTokensImpl,
+  pinMessage as pinMessageImpl,
+  pinnedMessageIds as pinnedMessageIdsImpl,
+  preciseContextCount as preciseContextCountImpl,
+  sessionCompact,
+  sessionMaybeCompact as sessionMaybeCompactImpl,
+  sessionMaybePruneToolResults as sessionMaybePruneToolResultsImpl,
+} from "../compaction/sessionBind.js";
+import { estimateCostUSD, estimateTokens, lookupContextWindow } from "../compaction/tokens.js";
+import {
+  type ResolvedCodepilotConfig,
+} from "../config/config.js";
+import { formatClockNow } from "../config/env.js";
+import { setModelReasoningOverrides } from "../config/modelReasoning.js";
+import {
+  findProviderIdForFlat,
+  resolveDefaultModel,
+} from "../config/providerCatalog.js";
+import type { ReasoningEffort } from "../config/reasoningEffort.js";
+import { HookEngine } from "../hooks/hooks.js";
+import type { McpManager } from "../mcp/mcp.js";
+import type { McpServerRequestHandler } from "../mcp/mcp-types.js";
+import { formatInboundNotification, resolveSessionMcpReferences, startMcp as startMcpImpl } from "../mcp/sessionBind.js";
+import { type AutoMemoryConfig, loadAutoMemoryPromptStub } from "../memory/autoMemory.js";
+import { readCompactInstructions, readMemory, readProjectInstructions, summariseMemory } from "../memory/memory.js";
+import {
+  extractSessionMemory,
+  type MemoryConsolidationConfig,
+  maybeConsolidateMemory,
+} from "../memory/memoryConsolidation.js";
+import { recallRelevantMemoriesDetailed } from "../memory/memoryRecall.js";
 import {
   createPromptPermissionClassifier,
   type PermissionClassifier,
 } from "../permissions/permissionClassifier.js";
-import { INTERRUPTED_RESULT, NOT_STARTED_RESULT, decideLazyMcp, buildProviderMessages, buildProviderToolDefs, listAdvertisedToolNames } from "../agent/agent-messages.js";
-import { runtimeRegistry, type AgentRuntime, type PluginToolDef } from "../agent/runtime.js";
-import type { BoundedSinkQueue } from "./sessionSink.js";
+import { PermissionEngine } from "../permissions/permissions.js";
+import { compileRedactionPatterns } from "../permissions/redact.js";
+import {
+  addSavedPermissionRule as addSavedPermissionRuleImpl,
+  getPermissionMode as getPermissionModeImpl,
+  getPermissionRules as getPermissionRulesImpl,
+  isIgnoringPersistedAllows as isIgnoringPersistedAllowsImpl,
+  listSavedPermissionRules as listSavedPermissionRulesImpl,
+  removeSavedPermissionRule as removeSavedPermissionRuleImpl,
+  setPermissionMode as setPermissionModeImpl,
+  setPreset as setPresetImpl,
+} from "../permissions/sessionBind.js";
+import {
+  type PluginHost,
+  registerPluginEventSink as registerPluginEventSinkImpl,
+  registerPluginTool as registerPluginToolImpl,
+  setPluginContextTransform as setPluginContextTransformImpl,
+} from "../plugins/sessionBind.js";
+import { PersistentShell } from "../sandbox/persistentShell.js";
+import {
+  assertPathAllowedAsync,
+  buildSandboxUnavailable,
+  detectSandboxBackend,
+  formatSandboxPromptNote,
+  type ResolvedSandbox,
+  resolveSandbox,
+} from "../sandbox/sandbox.js";
+import {
+  addDeliveryRoot as addDeliveryRootImpl,
+  expandWritablePath as expandWritablePathImpl,
+  getDeliveryRoots as getDeliveryRootsImpl,
+  getSandbox as getSandboxImpl,
+  getSandboxStatus as getSandboxStatusImpl,
+  grantSandboxForMentionedRoots as grantSandboxForMentionedRootsImpl,
+  type SandboxHost,
+  type SandboxStatus,
+  setSandboxMode as setSandboxModeImpl,
+} from "../sandbox/sessionBind.js";
+import { type CustomAgent, discoverCustomAgents, renderCustomAgentsBlock } from "../skills/customAgents.js";
+import { discoverSkills, type Skill } from "../skills/skills.js";
+import { createSubagentRunner } from "../subagent/subagent.js";
+import type { OutputStyle } from "../systemPrompt/index.js";
+import { buildSystemPrompt } from "../systemPrompt/index.js";
+import { AuditLogger } from "../telemetry/audit.js";
+import { CORE_VERSION, linkIdForEvent, readGitBranch, stampEventMeta } from "../telemetry/eventMeta.js";
+import { getTracer } from "../telemetry/telemetry.js";
+import { ArtifactStore } from "../tools/artifacts.js";
+import { onJobCompletion, readJobLog } from "../tools/bashJobs.js";
+import {
+  type BackgroundSubagentMeta,
+  BackgroundSubagentRegistry,
+  filterToolsByModeFromRegistry,
+  filterToolsByModel,
+} from "../tools/index.js";
+import { type SkillToolHandle, StaticSkillStore } from "../tools/skill.js";
+import { type ToolDef, ToolRegistry, zodToJsonSchema } from "../tools/types.js";
+import { resolveDeferredWire } from "../tools/wirePolicy.js";
 import type {
   AgentMode,
   CodepilotConfig,
   Event,
   FollowUpItem,
+  ForkOrigin,
   ImageAttachment,
   InterruptedRunInfo,
   PermissionDecision,
   PermissionMode,
   PermissionPresetName,
-  PermissionResolution,
   PermissionRequest,
+  PermissionResolution,
   PromptFile,
   SessionOptions,
   SessionSummary,
 } from "../types.js";
-import { ToolRegistry, zodToJsonSchema, type ToolDef } from "../tools/types.js";
-import { ArtifactStore } from "../tools/artifacts.js";
-import { PermissionEngine } from "../permissions/permissions.js";
-import { readMemory, readProjectInstructions, readCompactInstructions, summariseMemory } from "../memory/memory.js";
-import { buildSystemPrompt } from "../systemPrompt/index.js";
-import { formatClockNow } from "../config/env.js";
-import { compact, liveTranscript, renderTranscriptArchive, shouldCompact, visibleHistory, type CompactionOptions, type CompactionResult } from "../compaction/compaction.js";
-import { droppedFilePaths, renderRestoredFiles } from "../compaction/compactionRestore.js";
-import { WorkspaceTracker } from "../workspace/workspaceTracker.js";
-
-import {
-  extractPlan,
-  estimateEventTokens,
-  compactionGeometry,
-  mergeCompactInstructions,
-  DEFAULT_COMPACTION_FRACTION,
-  PROVIDER_INPUT_COMPACTION_RATIO,
-  HARD_TRIM_RATIO,
-  FORCED_SHRINK_RATIO,
-} from "../compaction/compaction.js";
-import { createSubagentRunner } from "../subagent/subagent.js";
-import { discoverCustomAgents, renderCustomAgentsBlock, type CustomAgent } from "../skills/customAgents.js";
-import { discoverSkills, type Skill } from "../skills/skills.js";
-import { StaticSkillStore, type SkillToolHandle } from "../tools/skill.js";
-import { LspManager } from "../workspace/lsp.js";
-import { createPostWrite, type PostWrite } from "../workspace/postWrite.js";
-import { loadAutoMemoryPromptStub, type AutoMemoryConfig } from "../memory/autoMemory.js";
-import { recallRelevantMemoriesDetailed } from "../memory/memoryRecall.js";
-import {
-  extractSessionMemory,
-  maybeConsolidateMemory,
-  type MemoryConsolidationConfig,
-} from "../memory/memoryConsolidation.js";
-import { AuditLogger } from "../telemetry/audit.js";
-import { compileRedactionPatterns } from "../permissions/redact.js";
-import { PersistentShell } from "../sandbox/persistentShell.js";
 import {
   extractDeliveryRootsFromText,
   mergeDeliveryRoots,
   normalizeRoot,
 } from "../workspace/deliveryRoots.js";
-import type { McpManager } from "../mcp/mcp.js";
-import { acquireSessionLock, type SessionLease } from "./sessionLock.js";
-import { startMcp as startMcpImpl, resolveSessionMcpReferences, formatInboundNotification } from "../mcp/sessionBind.js";
-import type { McpServerRequestHandler } from "../mcp/mcp-types.js";
-import { startPromptSpan, endPromptSpan, type PromptSpan } from "./session-telemetry.js";
-import { getTracer } from "../telemetry/telemetry.js";
-import { CORE_VERSION, linkIdForEvent, readGitBranch, stampEventMeta } from "../telemetry/eventMeta.js";
+import { FileObservationStore } from "../workspace/fsObservation.js";
+import { resolveImageMentions } from "../workspace/imageMentions.js";
+import { LspManager } from "../workspace/lsp.js";
+import { createPostWrite, type PostWrite } from "../workspace/postWrite.js";
+import { ensureProjectState, projectStatePath, scratchDir } from "../workspace/projectState.js";
+import { materializeUploads } from "../workspace/promptFiles.js";
+import { WorkspaceTracker } from "../workspace/workspaceTracker.js";
 import {
-  type ResolvedCodepilotConfig,
-} from "../config/config.js";
+  buildCheckpointSnapshot,
+  type CheckpointHook,
+  makeCheckpointHook,
+  readCheckpoint,
+  summariseCheckpointForPrompt,
+  writeCheckpointFromSnapshot,
+} from "./checkpoints.js";
+import { type BuiltinHost, registerSessionBuiltins } from "./session-builtins.js";
 import {
-  findProviderIdForFlat,
-  resolveDefaultModel,
-} from "../config/providerCatalog.js";
+  applyHighRiskModelGate as applyHighRiskModelGateImpl,
+  type ConfigHost,
+  clearTurnOverrides as clearTurnOverridesImpl,
+  filterToolRegistry as filterToolRegistryImpl,
+  getAgentMode as getAgentModeImpl,
+  getConfig as getConfigImpl,
+  getHostSurface as getHostSurfaceImpl,
+  getModel as getModelImpl,
+  getOutputStyle as getOutputStyleImpl,
+  getProviderId as getProviderIdImpl,
+  getReasoningEffort as getReasoningEffortImpl,
+  getSystemPrompt as getSystemPromptImpl,
+  getToolNames as getToolNamesImpl,
+  getTurnOverrides as getTurnOverridesImpl,
+  mergeProviders as mergeProvidersImpl,
+  setAgentMode as setAgentModeImpl,
+  setEndpoint as setEndpointImpl,
+  setHostSurface as setHostSurfaceImpl,
+  setModel as setModelImpl,
+  setOutputStyle as setOutputStyleImpl,
+  setProvider as setProviderImpl,
+  setReasoningEffort as setReasoningEffortImpl,
+  setTurnOverrides as setTurnOverridesImpl,
+} from "./session-config.js";
 import {
-  filterToolsByModeFromRegistry,
-  filterToolsByModel,
-  BackgroundSubagentRegistry,
-  type BackgroundSubagentMeta,
-} from "../tools/index.js";
-import { registerSessionBuiltins, type BuiltinHost } from "./session-builtins.js";
+  type ForkHost,
+  forkSession as forkSessionImpl,
+  getRichSessionSummary as getRichSessionSummaryImpl,
+  getSessionSummary as getSessionSummaryImpl,
+} from "./session-fork.js";
+import {
+  CHECKPOINT_BELOW_COMPACTION_RATIO,
+  DEFAULT_AUTOCOMPACT_MAX_FAILURES,
+  DEFAULT_STOP_HOOK_BLOCK_CAP,
+  DEFAULT_STOP_VERIFY_FORCE_CAP,
+  eventHasOffloadedImages,
+  extractSkillsSection,
+  NON_MUTATING_TOOLS,
+  persistAutoAcceptModeSuggestions,
+  slimSubagentEvent,
+  TASK_BOUNDARY_MARKER,
+} from "./session-helpers.js";
 import {
   type HistoryHost,
-  type UndoEntry,
   openWorkspaceTracker,
   persistUndoBoundary,
   rewindConversation as rewindConversationImpl,
@@ -108,185 +222,77 @@ import {
   sessionRewind,
   sessionSnapshot,
   sessionUndo,
+  type UndoEntry,
 } from "./session-history.js";
-import {
-  type SteerHost,
-  type SteeringItem,
-  steer as steerMessage,
-  listFollowUps as listFollowUpsImpl,
-  enqueueFollowUp as enqueueFollowUpImpl,
-  removeFollowUp as removeFollowUpImpl,
-  updateFollowUp as updateFollowUpImpl,
-  sendFollowUpNow as sendFollowUpNowImpl,
-  clearFollowUps as clearFollowUpsImpl,
-  drainFollowUps as drainFollowUpsImpl,
-  steerSystem as steerSystemImpl,
-} from "./session-steer.js";
 import { saveSessionInbox } from "./session-inbox.js";
 import {
-  type PluginHost,
-  setPluginContextTransform as setPluginContextTransformImpl,
-  registerPluginEventSink as registerPluginEventSinkImpl,
-  registerPluginTool as registerPluginToolImpl,
-} from "../plugins/sessionBind.js";
+  type LifecycleHost,
+  sessionDispose as sessionDisposeImpl,
+  sessionInit as sessionInitImpl,
+} from "./session-lifecycle.js";
 import {
-  type ForkHost,
-  forkSession as forkSessionImpl,
-  getSessionSummary as getSessionSummaryImpl,
-  getRichSessionSummary as getRichSessionSummaryImpl,
-} from "./session-fork.js";
-import {
-  type RuntimeHost,
-  startPersistentShell as startPersistentShellImpl,
-  lspDiagnosticsTimeoutMs as lspDiagnosticsTimeoutMsImpl,
-  diagnosticsProviderChain as diagnosticsProviderChainImpl,
-  livePersistentShellHandle as livePersistentShellHandleImpl,
-  deliverBackgroundCompletion as deliverBackgroundCompletionImpl,
-  onPermissionRequestWithBatch as onPermissionRequestWithBatchImpl,
-  wireHookResolvers as wireHookResolversImpl,
-} from "./session-runtime.js";
-import {
-  type CompactHost,
-  effectiveContextTokens as effectiveContextTokensImpl,
-  contextReport as contextReportImpl,
-  preciseContextCount as preciseContextCountImpl,
-  sessionCompact,
-  pinMessage as pinMessageImpl,
-  pinnedMessageIds as pinnedMessageIdsImpl,
-  clearWorkingContext as clearWorkingContextImpl,
-  sessionMaybeCompact as sessionMaybeCompactImpl,
-  sessionMaybePruneToolResults as sessionMaybePruneToolResultsImpl,
-} from "../compaction/sessionBind.js";
-import {
+  ensureSessionFormatHeader,
   type PersistHost,
   sessionLoadFromDisk as sessionLoadFromDiskImpl,
   sessionPersistEvent as sessionPersistEventImpl,
   sessionRebuildSystemPrompt as sessionRebuildSystemPromptImpl,
+  sessionReloadFromDisk as sessionReloadFromDiskImpl,
 } from "./session-persist.js";
 import {
-  type SandboxHost,
-  type SandboxStatus,
-  getSandbox as getSandboxImpl,
-  addDeliveryRoot as addDeliveryRootImpl,
-  getDeliveryRoots as getDeliveryRootsImpl,
-  grantSandboxForMentionedRoots as grantSandboxForMentionedRootsImpl,
-  expandWritablePath as expandWritablePathImpl,
-  setSandboxMode as setSandboxModeImpl,
-  getSandboxStatus as getSandboxStatusImpl,
-} from "../sandbox/sessionBind.js";
-import {
-  setPermissionMode as setPermissionModeImpl,
-  getPermissionMode as getPermissionModeImpl,
-  setPreset as setPresetImpl,
-  getPermissionRules as getPermissionRulesImpl,
-  isIgnoringPersistedAllows as isIgnoringPersistedAllowsImpl,
-  listSavedPermissionRules as listSavedPermissionRulesImpl,
-  addSavedPermissionRule as addSavedPermissionRuleImpl,
-  removeSavedPermissionRule as removeSavedPermissionRuleImpl,
-} from "../permissions/sessionBind.js";
-import {
-  type ConfigHost,
-  applyHighRiskModelGate as applyHighRiskModelGateImpl,
-  setAgentMode as setAgentModeImpl,
-  getAgentMode as getAgentModeImpl,
-  getOutputStyle as getOutputStyleImpl,
-  getModel as getModelImpl,
-  getProviderId as getProviderIdImpl,
-  getConfig as getConfigImpl,
-  getSystemPrompt as getSystemPromptImpl,
-  mergeProviders as mergeProvidersImpl,
-  setModel as setModelImpl,
-  setReasoningEffort as setReasoningEffortImpl,
-  getReasoningEffort as getReasoningEffortImpl,
-  setProvider as setProviderImpl,
-  setEndpoint as setEndpointImpl,
-  setTurnOverrides as setTurnOverridesImpl,
-  clearTurnOverrides as clearTurnOverridesImpl,
-  getTurnOverrides as getTurnOverridesImpl,
-  getToolNames as getToolNamesImpl,
-  filterToolRegistry as filterToolRegistryImpl,
-  setOutputStyle as setOutputStyleImpl,
-  getHostSurface as getHostSurfaceImpl,
-  setHostSurface as setHostSurfaceImpl,
-} from "./session-config.js";
-import {
   type PromptHost,
+  sessionCanResumeInterrupted as sessionCanResumeInterruptedImpl,
   sessionCanResumeLastTurn as sessionCanResumeLastTurnImpl,
   sessionPrompt as sessionPromptImpl,
+  sessionResumeInterrupted as sessionResumeInterruptedImpl,
   sessionResumeLastTurn as sessionResumeLastTurnImpl,
 } from "./session-prompt.js";
 import {
-  type LifecycleHost,
-  sessionInit as sessionInitImpl,
-  sessionDispose as sessionDisposeImpl,
-} from "./session-lifecycle.js";
-import { onJobCompletion, readJobLog } from "../tools/bashJobs.js";
-import type { OutputStyle } from "../systemPrompt/index.js";
+  deliverBackgroundCompletion as deliverBackgroundCompletionImpl,
+  diagnosticsProviderChain as diagnosticsProviderChainImpl,
+  livePersistentShellHandle as livePersistentShellHandleImpl,
+  lspDiagnosticsTimeoutMs as lspDiagnosticsTimeoutMsImpl,
+  onPermissionRequestWithBatch as onPermissionRequestWithBatchImpl,
+  type RuntimeHost,
+  startPersistentShell as startPersistentShellImpl,
+  wireHookResolvers as wireHookResolversImpl,
+} from "./session-runtime.js";
 import {
-  resolveSandbox,
-  detectSandboxBackend,
-  buildSandboxUnavailable,
-  formatSandboxPromptNote,
-  assertPathAllowedAsync,
-  type ResolvedSandbox,
-} from "../sandbox/sandbox.js";
-import { DedupCache } from "../agent/doomLoop.js";
-import { FileObservationStore } from "../workspace/fsObservation.js";
-import { resolveImageMentions } from "../workspace/imageMentions.js";
-import { materializeUploads } from "../workspace/promptFiles.js";
-import { ensureProjectState, projectStatePath, scratchDir } from "../workspace/projectState.js";
-import { HookEngine } from "../hooks/hooks.js";
+  clearFollowUps as clearFollowUpsImpl,
+  drainFollowUps as drainFollowUpsImpl,
+  enqueueFollowUp as enqueueFollowUpImpl,
+  listFollowUps as listFollowUpsImpl,
+  removeFollowUp as removeFollowUpImpl,
+  type SteerHost,
+  type SteeringItem,
+  sendFollowUpNow as sendFollowUpNowImpl,
+  steer as steerMessage,
+  steerSystem as steerSystemImpl,
+  updateFollowUp as updateFollowUpImpl,
+} from "./session-steer.js";
+import { endPromptSpan, type PromptSpan, startPromptSpan } from "./session-telemetry.js";
+import { type BranchTree, buildBranchTree } from "./session-tree-path.js";
 import {
-  buildStopTranscriptHint,
-  effectiveStopVerifyMode,
-  resolveStopVerifyForceContinue,
-  runBuiltinStopVerify,
-  STOP_VERIFY_ADVICE_PREFIX,
-} from "../agent/stopVerify.js";
-import { estimateTokens, estimateCostUSD, lookupContextWindow, resolveCompactionThreshold } from "../compaction/tokens.js";
-import { analyzeCacheWaste, type CacheTurn, type CacheWasteReport } from "../compaction/cacheStats.js";
-import { decideCacheWarm, cacheTtlMs } from "../compaction/cacheWarmer.js";
-import {
-  writeCheckpointFromSnapshot,
-  buildCheckpointSnapshot,
-  readCheckpoint,
-  summariseCheckpointForPrompt,
-  makeCheckpointHook,
-  type CheckpointHook,
-} from "./checkpoints.js";
+  buildProvider,
+  buildSmallProvider,
+  callTitleModel,
+  deriveTitleFromText,
+  historyArchivePath,
+  isWeakTitleSource,
+  persistSessionCwd,
+  type RichSessionSummary,
+  SESSIONS_DIR,
+  sanitizeTitle,
+  titleSidecarPath,
+} from "./session-utils.js";
+import { readColdSessionText, thawSession } from "./sessionCompression.js";
+import { acquireSessionLock, type SessionLease } from "./sessionLock.js";
+import { leafSidecarPath } from "./sessionPaths.js";
+import type { BoundedSinkQueue } from "./sessionSink.js";
 import {
   createSnapshot,
   createSnapshotFromContents,
   readFileOrNull,
 } from "./snapshots.js";
-import { existsSync } from "node:fs";
-import { resolve as pathResolve } from "node:path";
-import { thawSession, readColdSessionText } from "./sessionCompression.js";
-import {
-  SESSIONS_DIR,
-  buildProvider,
-  buildSmallProvider,
-  callTitleModel,
-  deriveTitleFromText,
-  isWeakTitleSource,
-  persistSessionCwd,
-  sanitizeTitle,
-  historyArchivePath,
-  titleSidecarPath,
-  type RichSessionSummary,
-} from "./session-utils.js";
-import {
-  CHECKPOINT_BELOW_COMPACTION_RATIO,
-  DEFAULT_AUTOCOMPACT_MAX_FAILURES,
-  DEFAULT_STOP_HOOK_BLOCK_CAP,
-  DEFAULT_STOP_VERIFY_FORCE_CAP,
-  NON_MUTATING_TOOLS,
-  TASK_BOUNDARY_MARKER,
-  eventHasOffloadedImages,
-  extractSkillsSection,
-  persistAutoAcceptModeSuggestions,
-  slimSubagentEvent,
-} from "./session-helpers.js";
 
 export type { SandboxStatus } from "../sandbox/sessionBind.js";
 
@@ -350,8 +356,16 @@ export class Session {
  /** Append-only mirror of the session JSONL. `events` is the model view
  * (may start at the last compaction); this log keeps every turn. */
   private persisted: Event[] = [];
+ /** Every event in the file, including other branches. */
+  private allPersisted: Event[] = [];
+ /** Current branch leaf node id; new events become its children. */
+  private treeLeafNodeId: string | undefined;
+  private nodeSeq = 0;
  /** Parent-chain tip for the next persisted event (`EventMeta.parentId`). */
   private lastPersistedLinkId: string | undefined;
+ /** Fork provenance persisted in the format header; the inherited parent
+  * prefix is merged into `persisted` at load time. */
+  private forkedFrom?: ForkOrigin;
  /** Cached `git rev-parse --abbrev-ref HEAD` for event metadata. */
   private gitBranchCache: string | undefined;
   private listeners = new Set<(e: Event) => void>();
@@ -361,6 +375,8 @@ export class Session {
   private readonly dedupCache = new DedupCache();
   /** Read-before-write + staleness guard store (session-scoped). */
   private readonly fileObservations = new FileObservationStore();
+  /** Absolute paths dropped during context compaction until re-read. */
+  private readonly compactedDroppedPaths = new Set<string>();
 /**
  * Mid-run steering messages drained each turn. `user` items enter the
  * transcript; `system` notices inject into runtime_context. `delivery`:
@@ -588,7 +604,11 @@ export class Session {
     this.id = id;
     this.cwd = opts.cwd;
     this.deliveryRoots = [normalizeRoot(opts.cwd)];
+    this.forkedFrom = opts.forkedFrom;
     this.config = opts.config ?? {};
+    if (this.config.modelReasoning) {
+      setModelReasoningOverrides(this.config.modelReasoning);
+    }
     const resolved =
       (opts.model && opts.model.length > 0 ? opts.model : undefined) ??
       this.config.model ??
@@ -631,7 +651,13 @@ export class Session {
       permissions: this.config.permissions,
       permissionAuto: this.config.permissionAuto,
       memory: this.config.memory,
+      // Network-tier approval: permissions.network, or the explicit
+      // sandbox.network "full" compatibility switch; webSearch decides which
+      // provider host a web_search call contacts.
+      sandbox: this.config.sandbox,
+      webSearch: this.config.webSearch,
     });
+    this.permissions.setAutoAcceptModeSuggestions(this.autoAcceptModeSuggestions);
     this.sandbox = resolveSandbox(this.config.sandbox, this.cwd);
  // Determine whether an OS sandbox backend actually enforces the policy.
  // When the mode is active but no backend exists, bash is NOT truly jailed
@@ -660,8 +686,9 @@ export class Session {
     // High-risk model gate: a risky active model ignores persisted allow rules.
     applyHighRiskModelGateImpl(this as unknown as ConfigHost);
     this.hooks = new HookEngine(this.config.hooks, this.cwd);
- // Opt-in: run command hooks under the same OS sandbox as `bash`.
-    if (this.config.hookSandbox) {
+    // Run command hooks under the same OS sandbox as `bash` by default;
+    // set `hookSandbox: false` to explicitly opt out.
+    if (this.config.hookSandbox !== false) {
       this.hooks.setCommandSandbox(this.sandbox);
     }
  // Wire hook trust (hash-based review for command hooks, ).
@@ -676,7 +703,20 @@ export class Session {
 
   /** Load from disk and configure registries. */
   async init(): Promise<void> {
-    return sessionInitImpl(this as unknown as LifecycleHost);
+    await sessionInitImpl(this as unknown as LifecycleHost);
+    // Opt-in auto-Continue after crash recovery (default off). Respects the
+    // restart-limit crash-loop guard; manual resumeInterrupted() still works.
+    if (
+      this.config.resumeInterruptedTurns === true &&
+      this.canResumeInterrupted() &&
+      this.interruptedRecovery?.restartLimited !== true
+    ) {
+      void this.resumeInterrupted().catch((err) => {
+        process.stderr.write(
+          `[session] resumeInterrupted auto-continue failed: ${(err as Error).message}\n`,
+        );
+      });
+    }
   }
 
   async resumeLastTurn(): Promise<"started" | "queued" | "noop"> {
@@ -685,6 +725,28 @@ export class Session {
 
   canResumeLastTurn(): boolean {
     return sessionCanResumeLastTurnImpl(this as unknown as PromptHost);
+  }
+
+  /**
+   * Continue after crash-recovery sealed a stale running claim. No new user
+   * bubble. Prefer this over re-sending the last user message.
+   */
+  async resumeInterrupted(): Promise<"started" | "queued" | "noop"> {
+    return sessionResumeInterruptedImpl(
+      this as unknown as PromptHost & {
+        interruptedRecovery?: InterruptedRunInfo;
+        getInterruptedRecovery(): InterruptedRunInfo | undefined;
+      },
+    );
+  }
+
+  canResumeInterrupted(): boolean {
+    return sessionCanResumeInterruptedImpl(
+      this as unknown as PromptHost & {
+        interruptedRecovery?: InterruptedRunInfo;
+        getInterruptedRecovery(): InterruptedRunInfo | undefined;
+      },
+    );
   }
 
   async prompt(
@@ -732,11 +794,11 @@ export class Session {
     return setModelImpl(this as unknown as ConfigHost, model, providerId);
   }
 
-  setReasoningEffort(effort: "low" | "medium" | "high" | undefined): void {
+  setReasoningEffort(effort: ReasoningEffort | undefined): void {
     setReasoningEffortImpl(this as unknown as ConfigHost, effort);
   }
 
-  getReasoningEffort(): "low" | "medium" | "high" | undefined {
+  getReasoningEffort(): ReasoningEffort | undefined {
     return getReasoningEffortImpl(this as unknown as ConfigHost);
   }
 
@@ -983,15 +1045,20 @@ export class Session {
     return this.runtimeName ?? "default";
   }
 
-  steer(text: string): void {
-    steerMessage(this as unknown as SteerHost, text);
+  steer(text: string): "steered" | "rejected" {
+    return steerMessage(this as unknown as SteerHost, text);
   }
 
-  /** Write pending steers/follow-ups to the inbox sidecar (best-effort). */
+  private inboxSeq = 0;
+
+  /** Write pending steers/follow-ups to the inbox sidecar with sequence and JSONL link metadata. */
   persistInbox(): void {
+    this.inboxSeq += 1;
     void saveSessionInbox(this.id, {
       steering: this.steeringQueue,
       followUps: this.followUpQueue,
+      inboxSeq: this.inboxSeq,
+      lastEventLinkId: this.lastPersistedLinkId,
     }).catch(() => undefined);
   }
 
@@ -1223,6 +1290,28 @@ export class Session {
     return this.events.slice();
   }
 
+  /** In-file branch graph over the append-only log. Legacy linear sessions
+   * appear as a single chain. */
+  getBranchTree(): BranchTree {
+    return buildBranchTree(this.allPersisted.length > 0 ? this.allPersisted : this.persisted);
+  }
+
+  getLeafNodeId(): string | undefined {
+    return this.treeLeafNodeId;
+  }
+
+  /** Move the leaf to an existing node. The next persisted event becomes its
+   * child; existing entries are untouched (append-only). */
+  async branchFrom(nodeId: string): Promise<void> {
+    if (this.readOnly) throw new Error("cannot branch a read-only session");
+    const tree = this.getBranchTree();
+    if (!tree.nodes.has(nodeId)) {
+      throw new Error(`branch node not found: ${nodeId}`);
+    }
+    await writeFile(leafSidecarPath(this.id), nodeId, { encoding: "utf-8", mode: 0o600 });
+    await this.reloadFromDisk();
+  }
+
  /**
   * The full append-only transcript, including turns that compaction dropped
   * from the model-facing set. Use this for DISPLAY (session list, resume,
@@ -1256,12 +1345,13 @@ export class Session {
     return forkSessionImpl(this as unknown as ForkHost, atEventIndex, opts);
   }
 
-  private async seedForkChild(child: Session, slice: Event[]): Promise<void> {
+  /** Write the format header (with fork provenance) before any event exists. */
+  async ensureFormatHeader(): Promise<void> {
+    await ensureSessionFormatHeader(this as unknown as PersistHost);
+  }
+
+  private async seedForkChild(child: Session): Promise<void> {
     child.deliveryRoots = [...this.deliveryRoots];
-    for (const e of slice) {
-      child.events.push(e);
-      await child.persistEvent(e);
-    }
     await child.rebuildSystemPrompt();
     if (this.title) {
       await child.setTitle(this.title);
@@ -1424,6 +1514,11 @@ export class Session {
 
   private async loadFromDisk(): Promise<void> {
     return sessionLoadFromDiskImpl(this as unknown as PersistHost);
+  }
+
+  /** Drop the in-memory transcript and reload it from the JSONL. */
+  async reloadFromDisk(): Promise<void> {
+    return sessionReloadFromDiskImpl(this as unknown as PersistHost);
   }
 
   /** Link ids of every event already in the append-only log. */
@@ -1599,6 +1694,47 @@ export class Session {
    * pre-computation when its fingerprint still matches the current history.
    * This is what turns the otherwise-blocking small-model summary into a
    * free, already-done step on the turn that crosses the hard trigger. */
+  private buildCacheFriendlySummaryPrefix(): CacheFriendlySummaryPrefix | undefined {
+    const summaryModel = this.config.smallModel;
+    if (summaryModel && summaryModel !== this.model) return undefined;
+    const sp = this.systemPromptCache;
+    const systemPromptBlocks =
+      sp?.staticPrefix && sp.stableContext ? [sp.staticPrefix, sp.stableContext] : undefined;
+    const lazyMcp = decideLazyMcp(
+      this.toolRegistry.all().filter((t) => t.source === "mcp").length,
+      this.config.mcpToolDiscovery,
+      this.config.mcpLazyThreshold,
+    );
+    const tools = buildProviderToolDefs(this.toolRegistry, this.mode, {
+      lazyMcp,
+      model: this.model,
+      toolExposure: this.config.toolExposure,
+      editTool: this.config.editTool,
+      previouslyAdvertised: this.advertisedToolNames,
+      deferredWire: resolveDeferredWire(this.config),
+    });
+    const messages = buildProviderMessages(this.events, [], "", undefined, {
+      stubMemo: this.foldedToolResultStubs,
+    });
+    return {
+      messages,
+      systemPrompt: sp?.full,
+      systemPromptBlocks,
+      tools,
+      promptCacheKey: this.id,
+    };
+  }
+
+  /** Verbatim tail kept by summary compaction: 15% of the model window,
+   * never below 8k, so the active exchange survives the cut. The trigger
+   * passed to `compact` is already a fraction of the window, so derive this
+   * from the window. */
+  private compactionKeepRecentTokens(): number {
+    return defaultKeepRecentTokens(
+      this.config.contextWindow ?? lookupContextWindow(this.model).contextWindow,
+    );
+  }
+
   private async runCompaction(
     trigger: number,
     force: boolean,
@@ -1607,24 +1743,17 @@ export class Session {
   ): Promise<CompactionResult> {
     const cached = this.precompact;
     this.precompact = null;
-    // Reuse the pre-computed summary only when no per-invocation focus applies.
-    // The pre-computation already folded in the project `## Compact Instructions`
-    // and any PreCompact-hook additions (the auto path), so those match; but a
-    // `/compact <focus…>` argument the cache couldn't know forces a fresh
-    // summarise so the focus is honoured.
     if (cached && cached.fingerprint === this.historyFingerprint() && !hasFocus) {
-      // The pre-computed summary was built from exactly this history — reuse
-      // it verbatim (including droppedRange, so the archive write still runs),
-      // skipping the small-model round-trip on the hot path.
       return cached.result;
     }
     return compact(this.events, {
       contextWindow: trigger,
+      keepRecentTokens: this.compactionKeepRecentTokens(),
       force,
-      // Use the small provider for summarisation (best-effort).
       summariser: buildSmallProvider(this.config),
-      summaryModel: this.config.smallModel,
+      summaryModel: this.config.smallModel ?? this.model,
       extraInstructions,
+      cacheFriendlyPrefix: this.buildCacheFriendlySummaryPrefix(),
     } as CompactionOptions);
   }
 
@@ -1666,14 +1795,25 @@ export class Session {
     // a small window with a large output reserve can't invert the band. Never
     // pre-compute once at or past the hard trigger — maybeCompact handles that
     // synchronously.
-    const { hardTrigger, softTrigger } = compactionGeometry({
+    const policy = resolveCompactionPolicy({
       window,
       thresholdFraction: this.config.compactionThreshold,
       maxTokens: this.config.maxTokens,
       maxOutputTokens: modelWindow.maxOutputTokens,
     });
+    const { hardTrigger, softTrigger } = policy;
     const tokens = estimateEventTokens(this.events, estimateTokens);
     if (tokens < softTrigger || tokens >= hardTrigger) return;
+    // TTL gate: only spend the small model while the latest
+    // prompt-cache entry still has >30s of life left. Past that the warm is
+    // already gone / about to lapse, and a background summary cannot help it.
+    const CACHE_MARGIN_MS = 30_000;
+    const ttl = cacheTtlMs(this.model, this.config.promptCache?.ttl);
+    if (ttl && this.cacheTurns.length > 0) {
+      const last = this.cacheTurns[this.cacheTurns.length - 1]!;
+      const remaining = ttl - (Date.now() - last.at);
+      if (remaining <= CACHE_MARGIN_MS) return;
+    }
     // Don't pre-compact through a PreCompact hook that would block it anyway.
     // Pre-computation is the auto path: fold in the project `## Compact
     // Instructions` (no per-invocation focus here) so the cached summary matches
@@ -1692,10 +1832,12 @@ export class Session {
     try {
       const result = await compact(this.events, {
         contextWindow: hardTrigger,
-        force: true, // soft band is below the local gate; force the shrink
+        keepRecentTokens: this.compactionKeepRecentTokens(),
+        force: true,
         summariser: buildSmallProvider(this.config),
-        summaryModel: this.config.smallModel,
+        summaryModel: this.config.smallModel ?? this.model,
         extraInstructions,
+        cacheFriendlyPrefix: this.buildCacheFriendlySummaryPrefix(),
       } as CompactionOptions);
       // Only keep it if the history hasn't moved under us while summarising.
       if (result.events !== this.events && this.historyFingerprint() === fingerprint) {
@@ -1822,10 +1964,13 @@ export class Session {
     try {
       const paths = droppedFilePaths(dropped, retained, this.cwd);
       if (paths.length === 0) return "";
+      for (const p of paths) this.compactedDroppedPaths.add(p);
+      const artifactRefs = droppedFileArtifacts(dropped, this.cwd);
       const { text } = await renderRestoredFiles(paths, {
         cwd: this.cwd,
         maxFiles,
         canRead: async (p) => (await assertPathAllowedAsync(p, "read", this.sandbox, this.cwd)).ok,
+        artifactRefs,
       });
       return text;
     } catch {
@@ -1873,23 +2018,19 @@ export class Session {
     if (!this.checkpointHook) return;
     // Checkpoint trigger must sit strictly below the compaction hard trigger on
     // every config, else compaction fires first and snapshots already-summarised
-    // history. Derive the threshold from `compactionGeometry` (clamped below
+    // history. Derive the threshold from `resolveCompactionPolicy` (clamped below
     // `hardTrigger`) so the ordering holds regardless of `outputReserve`.
     const modelWindow = lookupContextWindow(this.model);
     const window = this.config.contextWindow ?? modelWindow.contextWindow;
-    const { hardTrigger } = compactionGeometry({
+    const { hardTrigger } = resolveCompactionPolicy({
       window,
       thresholdFraction: this.config.compactionThreshold,
       maxTokens: this.config.maxTokens,
       maxOutputTokens: modelWindow.maxOutputTokens,
     });
-    const configured = resolveCompactionThreshold(this.model, this.config.contextWindow);
-    // Take the smaller of the configured 0.8-window threshold and a margin
-    // below the compaction trigger, so a large output reserve can never invert
-    // the order. The floor keeps a tiny/unknown window from going to zero.
     const threshold = Math.max(
       2_000,
-      Math.min(configured, Math.floor(hardTrigger * CHECKPOINT_BELOW_COMPACTION_RATIO)),
+      Math.floor(hardTrigger * CHECKPOINT_BELOW_COMPACTION_RATIO),
     );
     const trigger = this.checkpointHook.check(this.events, {
       tokenThreshold: threshold,
@@ -1981,26 +2122,26 @@ export class Session {
   }
 }
 
+export type {
+  RichSessionSummary,
+  SessionExportFormat,
+  SessionState,
+} from "./session-utils.js";
 // ---------------------------------------------------------------------------
 // Re-exports for `import { ... } from "./session.js"` callers. New code
 // should import from "./session-utils.js" (or the barrel) directly.
 // ---------------------------------------------------------------------------
 export {
-  SESSIONS_DIR,
-  getSessionsDir,
   createSession,
-  listSessions,
-  searchSessions,
-  exportSession,
   deleteSession,
-  persistSessionCwd,
+  exportSession,
+  getSessionsDir,
+  listSessions,
   loadSessionState,
-  setSessionPinned,
-  setSessionArchived,
+  persistSessionCwd,
   resetSessionIndex,
-} from "./session-utils.js";
-export type {
-  RichSessionSummary,
-  SessionExportFormat,
-  SessionState,
+  SESSIONS_DIR,
+  searchSessions,
+  setSessionArchived,
+  setSessionPinned,
 } from "./session-utils.js";
