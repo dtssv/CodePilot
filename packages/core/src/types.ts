@@ -546,8 +546,8 @@ export const PERMISSION_PRESETS: Record<
 
 /**
  * Sandbox policy for shell commands and file tools.
- * `off` (legacy), `workspace-write` (read host, write cwd+temp+`~/.codepilot`),
- * `read-only` (no writes). Two-layer enforcement: process + tool.
+ * `off` (legacy), `workspace-write` (read host, write cwd plus configured
+ * writable roots), `read-only` (no writes). Two-layer enforcement: process + tool.
  */
 export interface SandboxConfig {
   mode?: "off" | "workspace-write" | "read-only";
@@ -576,6 +576,13 @@ export interface SandboxConfig {
       };
  /** Extra absolute paths that are writable in workspace-write mode. */
   writablePaths?: string[];
+  /**
+   * Temp-write posture for workspace-write mode. "private" (default) gives
+   * shell commands a project-private temp directory and keeps the host OS temp
+   * root outside the writable set; "host" restores the legacy host temp grants;
+   * "off" does not redirect temp variables or grant the host temp root.
+   */
+  tmpWrite?: "private" | "host" | "off";
   /** Build the macOS Seatbelt profile from `(deny default)` and allow only
    * known system/toolchain roots plus the workspace (default). Set `false` to
    * fall back to the legacy allow-default blacklist if an unusual toolchain

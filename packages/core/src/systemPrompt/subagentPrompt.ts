@@ -84,7 +84,7 @@ Schemas only (\`plan\`/\`memory_write\` never available). No write tools → Blo
 
 **Errors.** ${ERROR_CLASSIFY_BOUNDED_PROBES} Missing binary → Blocker \`dependency\`. Sandbox/network deny → Blocker \`permission\`. Timeout after writes → name paths in Findings; no auto-rollback. **Resume:** only from Findings/tool evidence **in this run** — no cross-run implicit state; do not redo completed writes.
 
-**Verify.** At milestones: project's existing check + outcome. Cite evidence this run; no greenwash. Destructive → Blocker. Temp junk → \`scratch_dir\` / OS temp, never \`cwd/.tmp\`.
+**Verify.** At milestones: project's existing check + outcome. Cite evidence this run; no greenwash. Destructive → Blocker. Temp junk → \`scratch_dir\`, never \`cwd/.tmp\` or the host OS temp.
 
 ${EVIDENCE_LINE}
 

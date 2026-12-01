@@ -207,6 +207,18 @@ describe("validateConfig", () => {
     ).toThrow();
   });
 
+  it("accepts a sandbox tmpWrite mode and rejects an unknown one", () => {
+    for (const tmpWrite of ["private", "host", "off"] as const) {
+      const r = validateConfig({ sandbox: { tmpWrite } }) as {
+        sandbox?: { tmpWrite?: string };
+      };
+      expect(r.sandbox?.tmpWrite).toBe(tmpWrite);
+    }
+    expect(() =>
+      validateConfig({ sandbox: { tmpWrite: "shared" } as never }),
+    ).toThrow();
+  });
+
   it("accepts a doomLoop threshold + exclude block", () => {
     const r = validateConfig({
       doomLoop: {

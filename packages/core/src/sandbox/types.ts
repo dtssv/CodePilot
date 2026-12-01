@@ -24,6 +24,10 @@ export interface ResolvedSandbox {
     defaulted?: boolean;
   };
   writablePaths: string[];
+  /** Temp-write posture resolved from config. */
+  tmpWrite: "private" | "host" | "off";
+  /** Project-private temp directory used when `tmpWrite` is "private". */
+  privateTmpDir: string;
   fallback: "deny" | "allow-unsandboxed";
   /** Normalized `.git` protection posture used to refresh metadata paths as
    * repositories appear after the session policy was first resolved. */
@@ -52,7 +56,7 @@ export interface ResolvedSandbox {
 }
 
 /**
- * Max extra writable roots listed in the prompt. Defaults (cwd / OS temp /
+ * Max extra writable roots listed in the prompt. Defaults (cwd / temp /
  * ~/.codepilot) are described in prose and never enumerated — listing every
  * temp symlink variant bloated the prompt without helping the model.
  */

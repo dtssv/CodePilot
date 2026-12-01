@@ -32,11 +32,12 @@ import {
   formatSandboxPromptNote,
   SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
 } from "../src/sandbox/sandbox.js";
-import { chmod, mkdtemp, writeFile, symlink, mkdir } from "node:fs/promises";
+import { chmod, mkdtemp, writeFile, symlink, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { projectStatePath } from "../src/workspace/projectState.js";
 
 const cwd = "/repo/project";
 
@@ -47,11 +48,33 @@ describe("resolveSandbox", () => {
     expect(s.fallback).toBe("deny");
     expect(s.network).toBe(true);
     expect(s.writableRoots[0]).toBe(cwd);
-    // OS temp (incl. /tmp aliases) so heredoc / curl -o /tmp work under Seatbelt.
-    expect(s.writableRoots).toContain(tmpdir());
+    expect(s.tmpWrite).toBe("private");
+    expect(s.privateTmpDir).toBe(projectStatePath(cwd, "tmp"));
+    expect(s.writableRoots).toContain(s.privateTmpDir);
+    expect(s.writableRoots).not.toContain(tmpdir());
     if (process.platform === "darwin" || process.platform === "linux") {
-      expect(s.writableRoots).toContain("/tmp");
+      expect(s.writableRoots).not.toContain("/tmp");
     }
+  });
+
+  it("keeps host OS temp writable only in explicit host mode", () => {
+    const host = resolveSandbox({ tmpWrite: "host" }, cwd);
+    expect(host.tmpWrite).toBe("host");
+    expect(host.writableRoots).toContain(tmpdir());
+    if (process.platform === "darwin" || process.platform === "linux") {
+      expect(host.writableRoots).toContain("/tmp");
+    }
+
+    const off = resolveSandbox({ tmpWrite: "off" }, cwd);
+    expect(off.tmpWrite).toBe("off");
+    expect(off.writableRoots).not.toContain(off.privateTmpDir);
+    expect(off.writableRoots).not.toContain(tmpdir());
+  });
+
+  it("denies direct host temp writes by default and allows the private temp dir", () => {
+    const policy = resolveSandbox(undefined, cwd);
+    expect(assertPathAllowed("/tmp/codepilot-host-write", "write", policy, cwd).ok).toBe(false);
+    expect(assertPathAllowed(`${policy.privateTmpDir}/x`, "write", policy, cwd).ok).toBe(true);
   });
 
   it("honours explicit overrides", () => {
@@ -735,6 +758,74 @@ describe("wrapCommand", () => {
     expect(w.command).toContain("deny file-write");
   });
 
+  it("redirects sandboxed commands to the project-private temp dir on every backend", () => {
+    const p = resolveSandbox({ network: true }, cwd);
+    const backends: Array<["seatbelt" | "bwrap" | "landlock" | "wsl-bwrap", Record<string, unknown>]> = [
+      ["seatbelt", {}],
+      ["bwrap", { slirpPath: null }],
+      ["landlock", { landlockPath: "/usr/bin/codepilot-landlock" }],
+      ["wsl-bwrap", {}],
+    ];
+    for (const [backend, opts] of backends) {
+      const w = wrapCommand("echo hi", p, { backend, ...opts });
+      expect(w.sandboxed).toBe(true);
+      expect(w.command).toContain("TMPDIR");
+      expect(w.command).toContain("TMP=");
+      expect(w.command).toContain("TEMP=");
+      expect(w.command).toContain(p.privateTmpDir);
+      if (backend === "wsl-bwrap") {
+        expect(w.command).toContain("|| exit 127; export TMPDIR=");
+      }
+    }
+  });
+
+  it("does not redirect temp variables in host or off temp modes", () => {
+    for (const tmpWrite of ["host", "off"] as const) {
+      const p = resolveSandbox({ network: true, tmpWrite }, cwd);
+      const w = wrapCommand("echo hi", p, { backend: "bwrap", slirpPath: null });
+      expect(w.command).not.toContain("TMPDIR=");
+      expect(w.command).not.toContain(`${p.privateTmpDir}' '/tmp'`);
+    }
+  });
+
+  it("binds private temp at /tmp before re-binding writable roots under bwrap", async () => {
+    const work = await mkdtemp(join(tmpdir(), "cp-private-tmp-order-"));
+    const p = resolveSandbox({ network: true }, work);
+    const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+    const privateBind = `'--bind' '${p.privateTmpDir}' '/tmp'`;
+    const workBind = `'--bind' '${work}' '${work}'`;
+    expect(w.command).toContain(privateBind);
+    expect(w.command).toContain(workBind);
+    expect(w.command.indexOf(privateBind)).toBeLessThan(w.command.indexOf(workBind));
+  });
+
+  it("fails closed when the private temp path is a symlink", async () => {
+    const work = await mkdtemp(join(tmpdir(), "cp-private-tmp-link-"));
+    const p = resolveSandbox({ network: true }, work);
+    await mkdir(join(p.privateTmpDir, ".."), { recursive: true });
+    await symlink(tmpdir(), p.privateTmpDir);
+    try {
+      const w = wrapCommand("echo hi", p, { backend: "bwrap", slirpPath: null });
+      expect(w.sandboxed).toBe(false);
+      expect(w.command).toContain("could not create or verify the project-private temp directory");
+    } finally {
+      await rm(p.privateTmpDir, { force: true });
+    }
+  });
+
+  it("does not grant host /tmp writes in the Seatbelt profile by default", () => {
+    const p = resolveSandbox(undefined, cwd);
+    const profile = buildSeatbeltProfile(p);
+    expect(profile).not.toContain('(allow file-write* (subpath "/tmp"))');
+    expect(profile).not.toContain('(allow file-write* (subpath "/private/tmp"))');
+
+    const host = resolveSandbox({ tmpWrite: "host" }, cwd);
+    const hostProfile = buildSeatbeltProfile(host);
+    if (process.platform === "darwin" || process.platform === "linux") {
+      expect(hostProfile).toContain('(allow file-write* (subpath "/tmp"))');
+    }
+  });
+
   it("mounts a writable root that does not exist yet through its nearest existing parent", async () => {
     const existing = await mkdtemp(join(tmpdir(), "cp-sbx-absent-"));
     const missing = join(existing, "nested");
@@ -991,7 +1082,7 @@ describe("formatSandboxPromptNote", () => {
     });
     expect(note).toContain("mode=workspace-write");
     expect(note).toContain("network=allowed");
-    expect(note).toContain("OS jail: cwd + OS temp + ~/.codepilot + 2 extra");
+    expect(note).toContain("OS jail: cwd + project-private TMPDIR + ~/.codepilot + 2 extra");
     expect(note).toContain("request access; do not tweak-and-retry");
     expect(note).toContain("  - /work/extra-a");
     expect(note).toContain("  - /work/extra-b");
@@ -1008,7 +1099,7 @@ describe("formatSandboxPromptNote", () => {
       extraWritablePaths: [],
     });
     expect(note).toContain("network=blocked");
-    expect(note).toContain("OS jail: cwd + OS temp + ~/.codepilot.");
+    expect(note).toContain("OS jail: cwd + project-private TMPDIR + ~/.codepilot.");
     expect(note).not.toContain("Extra writable roots");
     expect(note).not.toMatch(/\+ \d+ extra/);
   });
@@ -1025,6 +1116,23 @@ describe("formatSandboxPromptNote", () => {
     expect(note).toContain(`  - /extra/${SANDBOX_PROMPT_EXTRA_ROOTS_CAP - 1}`);
     expect(note).not.toContain(`  - /extra/${SANDBOX_PROMPT_EXTRA_ROOTS_CAP}`);
     expect(note).toContain("(+3 more not listed");
+  });
+
+  it("describes host and off temp postures explicitly", () => {
+    const host = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+      tmpWrite: "host",
+    });
+    expect(host).toContain("cwd + OS temp + ~/.codepilot");
+    const off = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+      tmpWrite: "off",
+    });
+    expect(off).toContain("cwd + no OS temp + ~/.codepilot");
   });
 
   it("explains partial enforcement without claiming unverified capabilities", () => {

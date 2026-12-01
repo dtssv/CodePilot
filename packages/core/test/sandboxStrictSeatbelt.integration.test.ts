@@ -43,6 +43,15 @@ describe.skipIf(!enabled)("strict Seatbelt read model (sandbox-exec)", () => {
       expect((await run("bash -lc 'echo login-ok'")).out).toContain("login-ok");
       expect((await run("git init -q && git status --porcelain")).code).toBe(0);
 
+      const privateTmp = await run('echo tmp-ok > "$TMPDIR/seatbelt-tmp" && cat "$TMPDIR/seatbelt-tmp" && printf "\n%s" "$TMPDIR"');
+      expect(privateTmp.code).toBe(0);
+      expect(privateTmp.out).toContain("tmp-ok");
+      expect(privateTmp.out).toContain(".codepilot");
+      const hostProbe = `/tmp/cp-seatbelt-host-write-${process.pid}`;
+      const hostWrite = await run(`echo x > ${hostProbe}`);
+      expect(hostWrite.code).not.toBe(0);
+      rmSync(hostProbe, { force: true });
+
       const ssh = join(homedir(), ".ssh");
       if (existsSync(ssh)) {
         const denied = await run("ls ~/.ssh");

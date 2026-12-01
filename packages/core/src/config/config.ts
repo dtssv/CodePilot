@@ -423,6 +423,7 @@ export const SandboxConfigSchema = z
       ])
       .optional(),
     writablePaths: z.array(z.string().min(1)).optional(),
+    tmpWrite: z.enum(["private", "host", "off"]).optional(),
     strictReadModel: z.boolean().optional(),
     fallback: z.enum(["deny", "allow-unsandboxed"]).optional(),
     // Legacy switch equivalent to gitWrite:"protect" when true and

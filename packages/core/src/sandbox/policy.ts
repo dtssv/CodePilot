@@ -33,6 +33,10 @@ export function formatSandboxPromptNote(opts: {
   network: boolean;
   /** User/config extras only (`writablePaths`), not cwd/tmp/.codepilot. */
   extraWritablePaths: readonly string[];
+  /** Temp posture to describe in the jail rule. Default matches resolveSandbox. */
+  tmpWrite?: "private" | "host" | "off";
+  /** Project-private temp directory, included in the rule when private. */
+  privateTmpDir?: string;
   /** When set, append the unavailable-backend warning. */
   unavailableHint?: string;
   /** Cap on how many extras to list (default {@link SANDBOX_PROMPT_EXTRA_ROOTS_CAP}). */
@@ -66,12 +70,28 @@ export function formatSandboxPromptNote(opts: {
       : opts.network
         ? "allowed"
         : "blocked";
+  const tmpWrite = opts.tmpWrite ?? "private";
+  const tempLabel =
+    tmpWrite === "host"
+      ? "OS temp"
+      : tmpWrite === "off"
+        ? "no OS temp"
+        : "project-private TMPDIR";
   const lines: string[] = [
     `Sandbox: mode=${opts.mode}, network=${net}${backend}${enforce}.`,
-    `OS jail: cwd + OS temp + ~/.codepilot` +
+    `OS jail: cwd + ${tempLabel} + ~/.codepilot` +
       (extras.length > 0 ? ` + ${extras.length} extra` : "") +
       `. Outside → request access; do not tweak-and-retry.`,
   ];
+  if (tmpWrite === "private" && opts.privateTmpDir) {
+    const rewritesTmp = opts.backend === "bwrap" || opts.backend === "wsl-bwrap";
+    lines.push(
+      `bash TMPDIR/TMP/TEMP are redirected to the project-private temp directory: ${opts.privateTmpDir}` +
+        (rewritesTmp
+          ? "; hardcoded /tmp is bound to the same private directory inside the sandbox."
+          : "; use it instead of hardcoded host /tmp paths."),
+    );
+  }
   if (opts.networkMode === "proxy") {
     lines.push(
       `bash egress goes through an allowlist proxy: a download/install refused by it (403 / proxy error) ` +
@@ -124,7 +144,7 @@ export function formatSandboxPromptNote(opts: {
 /**
  * OS temp locations shells/CLIs use (`curl -o /tmp/…`, `mktemp`). `os.tmpdir()`
  * alone is insufficient on macOS (often `/var/folders/…` while scripts write
- * `/tmp` → `/private/tmp`). Allowed under workspace-write.
+ * `/tmp` → `/private/tmp`). Used only when tmpWrite is "host".
  */
 function defaultTempWritableRoots(): string[] {
   const roots = new Set<string>();
@@ -157,9 +177,15 @@ export function resolveSandbox(
     (config?.writablePaths ?? []).map((p) => resolve(p)),
     cwd,
   );
+  const tmpWrite = config?.tmpWrite ?? "private";
+  const privateTmpDir = projectStatePath(cwd, "tmp");
   const writableRoots = [
     resolve(cwd),
-    ...defaultTempWritableRoots(),
+    ...(tmpWrite === "host"
+      ? defaultTempWritableRoots()
+      : tmpWrite === "private"
+        ? [privateTmpDir]
+        : []),
     resolve(homedir(), ".codepilot"),
     ...cleanedExtras,
   ];
@@ -183,6 +209,8 @@ export function resolveSandbox(
     network: networkPolicy.mode !== "off",
     networkPolicy,
     writablePaths: cleanedExtras,
+    tmpWrite,
+    privateTmpDir,
     fallback: config?.fallback ?? "deny",
     gitWrite,
     writableRoots,

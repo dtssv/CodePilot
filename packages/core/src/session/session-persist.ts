@@ -750,6 +750,8 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
           proxyAllowCount: sb.networkPolicy.allow.length,
           proxyEnforcement: sb.proxyEnforcement,
           extraWritablePaths: sb.writablePaths,
+          tmpWrite: sb.tmpWrite,
+          privateTmpDir: sb.privateTmpDir,
           backend: probed.backend,
           enforcement: host._sandboxUnavailable ? "unavailable" : probed.enforcement,
           missing: host._sandboxUnavailable ? ["os-sandbox"] : probed.missing,

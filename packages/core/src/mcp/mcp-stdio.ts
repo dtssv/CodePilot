@@ -113,7 +113,7 @@ export interface McpSpawnSpec {
  * in (`sandbox: true` / `{ writablePaths }`, or every server via `mcpSandbox`)
  * runs inside the OS sandbox unless the session sandbox is off or no backend
  * can enforce it. Network stays open (servers talk to their APIs); writes are
- * confined to the workspace, temp and package caches; credential paths are
+ * confined to the workspace, private temp and package caches; credential paths are
  * unreadable. Windows is skipped: the WSL jail cannot run a Windows executable.
  */
 export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportContext): McpSpawnSpec {

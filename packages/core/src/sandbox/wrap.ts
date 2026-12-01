@@ -3,7 +3,7 @@
 // layer (assertPathAllowed validates paths before I/O). Pure Node;
 // dependency-free; never throws from detection.
 
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, parse, resolve } from "node:path";
 import {
@@ -318,6 +318,41 @@ function withProxyEnv(
  * — the proxy at this gateway is the only egress that works. */
 const SLIRP_GATEWAY = "10.0.2.2";
 
+/** Export prefix that points conventional temp variables at the project-private
+ * temp directory. Applied inside the sandboxed POSIX shell; a user command can
+ * still deliberately override the variables afterwards. */
+function privateTmpExports(
+  policy: ResolvedSandbox,
+  tmpDir: string = policy.privateTmpDir,
+): string | null {
+  if (policy.tmpWrite !== "private") return null;
+  const q = shellQuote(tmpDir);
+  return `export TMPDIR=${q} TMP=${q} TEMP=${q}`;
+}
+
+function withPrivateTmpEnv(
+  command: string,
+  policy: ResolvedSandbox,
+  tmpDir: string = policy.privateTmpDir,
+): string {
+  const exports = privateTmpExports(policy, tmpDir);
+  return exports ? `${exports}; ${command}` : command;
+}
+
+/** Create the private temp root needed by bind-based backends. wrapCommand is
+ * synchronous, so this small mkdir happens here rather than in session startup. */
+function ensurePrivateTmpDir(policy: ResolvedSandbox): boolean {
+  if (policy.tmpWrite !== "private") return true;
+  try {
+    mkdirSync(policy.privateTmpDir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(policy.privateTmpDir).isDirectory()) return false;
+    if (process.platform !== "win32") chmodSync(policy.privateTmpDir, 0o700);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * POSIX-shell orchestration: run bwrap --unshare-net under a slirp4netns
  * userspace net stack confined to the loopback proxy. Uses FIFOs to coordinate
@@ -442,10 +477,22 @@ export function wrapCommand(
       unavailable,
     };
   }
+  if (policy.tmpWrite === "private" && !ensurePrivateTmpDir(policy)) {
+    return {
+      command: `echo ${shellQuote(
+        `[sandbox] denied: could not create or verify the project-private temp directory ` +
+          `${policy.privateTmpDir}. Set sandbox.tmpWrite="host" to use the host OS temp, ` +
+          `or fix the project-state directory permissions.`,
+      )} >&2; exit 126`,
+      sandboxed: false,
+      backend,
+    };
+  }
   if (backend === "seatbelt") {
     const profile = buildSeatbeltProfile(policy);
+    const inner = withPrivateTmpEnv(command, policy);
     return {
-      command: `/usr/bin/sandbox-exec -p ${shellQuote(profile)} /bin/sh -c ${shellQuote(command)}`,
+      command: `/usr/bin/sandbox-exec -p ${shellQuote(profile)} /bin/sh -c ${shellQuote(inner)}`,
       sandboxed: true,
       backend,
     };
@@ -498,7 +545,7 @@ export function wrapCommand(
     if (launcherReport?.capabilities.includes("sensitive-read-deny")) {
       for (const p of SENSITIVE_READ_PATHS) args.push("--deny-read", p);
     }
-    args.push("--", "/bin/sh", "-c", command);
+    args.push("--", "/bin/sh", "-c", withPrivateTmpEnv(command, policy));
     return { command: args.map(shellQuote).join(" "), sandboxed: true, backend };
   }
   if (backend === "wsl-bwrap") {
@@ -527,6 +574,9 @@ export function wrapCommand(
       "--proc",
       "/proc",
     ];
+    if (policy.tmpWrite === "private") {
+      args.push("--bind", winPathToWsl(policy.privateTmpDir), "/tmp");
+    }
     for (const root of wslRoots) {
       args.push("--bind", root, root);
     }
@@ -544,7 +594,8 @@ export function wrapCommand(
     }
     args.push(...bwrapSensitiveMasks(SENSITIVE_READ_PATHS, winPathToWsl));
     if (networkDenied(policy)) args.push("--unshare-net");
-    args.push("--", "/bin/sh", "-c", `cd ${shellQuote(wslCwd)} && ${command}`);
+    const inner = `cd ${shellQuote(wslCwd)} || exit 127; ${withPrivateTmpEnv(command, policy, winPathToWsl(policy.privateTmpDir))}`;
+    args.push("--", "/bin/sh", "-c", inner);
     return {
       command: args.map(shellQuote).join(" "),
       shell: "wsl.exe",
@@ -587,6 +638,9 @@ export function wrapCommand(
     "--proc",
     "/proc",
   ];
+  if (policy.tmpWrite === "private") {
+    args.push("--bind", policy.privateTmpDir, "/tmp");
+  }
   for (const root of bindableRoots(policy.writableRoots)) {
     args.push("--bind", root, root);
   }
@@ -599,7 +653,7 @@ export function wrapCommand(
     // Enforced proxy: isolate the network namespace, attach slirp4netns whose
     // only egress is the loopback proxy. bwrap reports its namespace pid on
     // --info-fd (fd 10) and blocks on --block-fd (fd 11) until tap0 is up.
-    const innerCmd = withProxyEnv(command, policy, SLIRP_GATEWAY);
+    const innerCmd = withProxyEnv(withPrivateTmpEnv(command, policy), policy, SLIRP_GATEWAY);
     args.push(
       "--unshare-net",
       "--info-fd",
@@ -619,7 +673,7 @@ export function wrapCommand(
     };
   }
   if (networkDenied(policy)) args.push("--unshare-net");
-  args.push("--", "/bin/sh", "-c", command);
+  args.push("--", "/bin/sh", "-c", withPrivateTmpEnv(command, policy));
   const bwrapCmd = args.map(shellQuote).join(" ");
   return { command: bwrapCmd, sandboxed: true, backend };
 }
