@@ -62,7 +62,11 @@ import {
   confirmSteeringConsumed as confirmSteeringConsumedItems,
   releaseSteeringClaims as releaseSteeringClaimItems,
   convertClaimedFollowUpToSteer,
+  convertClaimedFollowUpToFollowUp,
   convertUnconsumedSteeringToFollowUps,
+  drainAfterCancelIfWoken,
+  finishFollowUpPreparation,
+  removeFollowUp,
   settleClaimedFollowUp,
   type ClaimedSteeringItem,
   type SteeringItem,
@@ -112,11 +116,18 @@ export type PromptHost = {
   providerOverride?: ChatProvider;
   systemPromptCache: SystemPromptCache;
   cancelController: AbortController | null;
+  /** Whether the most recent execution attempt ended through user cancellation. */
+  lastTurnAborted: boolean;
+  /** Incremented whenever user cancellation starts so in-flight admission can detect it. */
+  cancelEpoch: number;
+  /** Set when fresh input arrives while cancellation cleanup is still finishing. */
+  wakeAfterCancel: boolean;
   steerController: AbortController | null;
   steeringQueue: SteeringItem[];
   claimedSteering: ClaimedSteeringItem[];
   followUpQueue: FollowUpItem[];
   claimedFollowUps: import("../types.js").ClaimedFollowUpItem[];
+  drainingFollowUps: boolean;
   persistInbox(): void;
   hasUserEventForInboxItem(id: string): boolean;
   turnPreImages: Map<string, Buffer | null>;
@@ -149,11 +160,13 @@ export type PromptHost = {
   onPermissionRequest?: (req: PermissionRequest) => Promise<PermissionResolution>;
   onAskUser?: SessionOptions["onAskUser"];
   isBusy(): boolean;
+  nextAdmissionSeq(): number;
   enqueueFollowUp(opts: {
     text: string;
     images?: ImageAttachment[];
     files?: PromptFile[];
-  }): void;
+    preparing?: true;
+  }): FollowUpItem;
   cancelCacheWarm(): void;
   persistEvent(e: Event): Promise<void>;
   notify(e: Event): void;
@@ -310,8 +323,84 @@ type PromptOptions = {
   /** Internal prepared-input path: hooks/MCP/mentions/uploads were already applied. */
   prepared?: boolean;
   preparedFiles?: SavedUpload[];
+  /** Execution-time preparation failed transiently; the caller marks the
+   * durable item so the retry budget is bounded across restarts. */
+  markPreparationFailed?: () => void;
   onAccepted?: (result: PromptAdmission) => void;
 };
+
+type InputPreparation =
+  | { kind: "ready"; text: string; images?: ImageAttachment[]; savedFiles: SavedUpload[] }
+  | { kind: "rejected" }
+  | { kind: "failed" };
+
+async function prepareInputForAdmission(
+  host: PromptHost,
+  text: string,
+  images?: ImageAttachment[],
+  files?: PromptFile[],
+  preparedFiles?: SavedUpload[],
+): Promise<InputPreparation> {
+  const promptHook = await host.hooks.runUserPromptSubmit(text).catch((): {
+    action: "allow";
+    rewrittenPrompt?: string;
+    warnings: string[];
+  } => ({ action: "allow", warnings: ["UserPromptSubmit hook threw; ignored"] }));
+  if (promptHook.action === "block") {
+    const ev: Event = {
+      type: "error",
+      message: `prompt blocked by UserPromptSubmit hook: ${promptHook.reason ?? "(no reason)"}`,
+      recoverable: true,
+    };
+    host.events.push(ev);
+    await host.persistEvent(ev).catch(() => undefined);
+    host.notify(ev);
+    return { kind: "rejected" };
+  }
+
+  try {
+    let effectivePrompt = promptHook.rewrittenPrompt ?? text;
+    await host.mcpReady.catch(() => null);
+    effectivePrompt = await resolveSessionMcpReferences(host.mcp, effectivePrompt);
+    const mentionedRoots = extractDeliveryRootsFromText(effectivePrompt, host.cwd);
+    if (mentionedRoots.length > 0) {
+      await host.grantSandboxForMentionedRoots(mentionedRoots).catch(() => undefined);
+      await host.rebuildSystemPrompt({ scope: "volatile" }).catch(() => undefined);
+    }
+    const mentioned = await resolveImageMentions(effectivePrompt, host.cwd);
+    if (mentioned.failures.length > 0) {
+      const ev: Event = {
+        type: "error",
+        message: `could not attach image: ${mentioned.failures.join("; ")}`,
+        recoverable: true,
+      };
+      host.events.push(ev);
+      await host.persistEvent(ev).catch(() => undefined);
+      host.notify(ev);
+    }
+    let savedFiles: SavedUpload[] = preparedFiles ?? [];
+    if (files?.length && preparedFiles === undefined) {
+      savedFiles = await materializeUploads(host.cwd, files);
+    }
+    if (!effectivePrompt.trim() && savedFiles.length > 0) {
+      effectivePrompt = savedFiles.length === 1
+        ? `Please look at the attached file (${savedFiles[0]!.name}).`
+        : "Please look at the attached files.";
+    }
+    const combinedImages = [...(images ?? []), ...mentioned.images];
+    if (!effectivePrompt.trim() && combinedImages.length === 0 && savedFiles.length === 0) {
+      return { kind: "rejected" };
+    }
+    return {
+      kind: "ready",
+      text: effectivePrompt,
+      ...(combinedImages.length ? { images: combinedImages } : {}),
+      savedFiles,
+    };
+  } catch {
+    return { kind: "failed" };
+  }
+}
 
 export async function sessionPrompt(host: PromptHost,
   text: string,
@@ -349,6 +438,7 @@ export async function sessionPrompt(host: PromptHost,
     text,
     images,
     files,
+    seq: host.nextAdmissionSeq(),
     queuedAt: Date.now(),
   };
   host.claimedFollowUps.push({ ...directInboxItem, claimedAt: Date.now() });
@@ -365,10 +455,15 @@ export async function sessionPrompt(host: PromptHost,
       markInputConsumed: () => {
         treatAsConsumed = true;
       },
+      markPreparationFailed: () => {
+        directInboxItem.preparationFailed = true;
+      },
     });
   } finally {
     const consumed = settleClaimedFollowUp(host, directInboxItem, { treatAsConsumed });
-    if (consumed && !host.isBusy()) {
+    if (host.lastTurnAborted) {
+      drainAfterCancelIfWoken(host, () => void host.drainFollowUps());
+    } else if (consumed && !host.isBusy()) {
       convertUnconsumedSteeringToFollowUps(host);
       void host.drainFollowUps();
     }
@@ -385,7 +480,10 @@ async function sessionPromptInner(host: PromptHost,
   const resume = opts?.resume === true;
   const isFreshInput = !resume && !opts?.inboxItemId;
   const delivery = opts?.delivery ?? "auto";
-  if (isFreshInput && (delivery === "steer" || delivery === "auto") && host.isBusy()) {
+  const cancellationInProgress = isFreshInput && host.isBusy() && host.cancelController?.signal.aborted === true;
+  const cancellationCleanupInProgress = isFreshInput
+    && (cancellationInProgress || (host.lastTurnAborted && host.drainingFollowUps));
+  if (isFreshInput && (delivery === "steer" || delivery === "auto") && host.isBusy() && !cancellationInProgress) {
     if (files?.length && validateUploads(files) !== null) {
       const existingClaim = host.claimedFollowUps.find((x) => x.id === opts?.existingInboxClaimId);
       if (existingClaim) settleClaimedFollowUp(host, existingClaim, { treatAsConsumed: true });
@@ -401,6 +499,7 @@ async function sessionPromptInner(host: PromptHost,
       text,
       images,
       files,
+      seq: host.nextAdmissionSeq(),
       queuedAt: Date.now(),
     };
     const alreadyClaimed = host.claimedFollowUps.some((x) => x.id === claim.id);
@@ -417,54 +516,35 @@ async function sessionPromptInner(host: PromptHost,
       }
     }
 
+    const admissionCancelEpoch = host.cancelEpoch;
     try {
-      const promptHook = await host.hooks.runUserPromptSubmit(text).catch((): {
-        action: "allow";
-        rewrittenPrompt?: string;
-        warnings: string[];
-      } => ({ action: "allow", warnings: ["UserPromptSubmit hook threw; ignored"] }));
-      if (promptHook.action === "block") {
-        settleClaimedFollowUp(host, claim, { treatAsConsumed: true });
-        const ev: Event = {
-          type: "error",
-          message: `prompt blocked by UserPromptSubmit hook: ${promptHook.reason ?? "(no reason)"}`,
-          recoverable: true,
-        };
-        host.events.push(ev);
-        await host.persistEvent(ev).catch(() => undefined);
-        host.notify(ev);
-        opts?.onAccepted?.("rejected");
-        return "rejected";
-      }
-
-      let effectivePrompt = promptHook.rewrittenPrompt ?? text;
-      effectivePrompt = await resolveSessionMcpReferences(host.mcp, effectivePrompt);
-      const mentionedRoots = extractDeliveryRootsFromText(effectivePrompt, host.cwd);
-      if (mentionedRoots.length > 0) {
-        await host.grantSandboxForMentionedRoots(mentionedRoots).catch(() => undefined);
-        await host.rebuildSystemPrompt({ scope: "volatile" }).catch(() => undefined);
-      }
-      const mentioned = await resolveImageMentions(effectivePrompt, host.cwd);
-      let savedFiles: Awaited<ReturnType<typeof materializeUploads>> = [];
-      if (files?.length) {
-        savedFiles = await materializeUploads(host.cwd, files);
-      }
-      if (!effectivePrompt.trim() && savedFiles.length > 0) {
-        effectivePrompt = savedFiles.length === 1
-          ? `Please look at the attached file (${savedFiles[0]!.name}).`
-          : "Please look at the attached files.";
-      }
-      const combinedImages = [...(images ?? []), ...mentioned.images];
-      if (!effectivePrompt.trim() && combinedImages.length === 0 && savedFiles.length === 0) {
+      const preparation = await prepareInputForAdmission(host, text, images, files, opts?.preparedFiles);
+      if (preparation.kind === "rejected") {
         settleClaimedFollowUp(host, claim, { treatAsConsumed: true });
         opts?.onAccepted?.("rejected");
         return "rejected";
       }
-      const ok = convertClaimedFollowUpToSteer(host, claim.id, {
-        text: effectivePrompt,
-        images: combinedImages,
-        savedFiles,
-      });
+      if (preparation.kind === "failed") {
+        claim.preparationFailed = true;
+        settleClaimedFollowUp(host, claim, { treatAsConsumed: false });
+        opts?.onAccepted?.("queued");
+        return "queued";
+      }
+      const prepared = {
+        text: preparation.text,
+        ...(preparation.images?.length ? { images: preparation.images } : {}),
+        savedFiles: preparation.savedFiles,
+      };
+      if (host.cancelEpoch !== admissionCancelEpoch) {
+        // The turn this steer was preparing for was cancelled underneath it.
+        // It cannot join a successor run as a correction, and cancellation is
+        // not approval to execute it by itself; park the already-prepared input.
+        const parked = convertClaimedFollowUpToFollowUp(host, claim.id, prepared);
+        const result = parked ? "queued" as const : "rejected" as const;
+        opts?.onAccepted?.(result);
+        return result;
+      }
+      const ok = convertClaimedFollowUpToSteer(host, claim.id, prepared);
       if (ok && !host.isBusy()) {
         // Pre-admission race: the turn ended while hooks/uploads were running.
         // pi re-checks liveness after preparation and dsh converges QueueDock
@@ -492,15 +572,36 @@ async function sessionPromptInner(host: PromptHost,
       opts?.onAccepted?.("rejected");
       return "rejected";
     }
-    host.enqueueFollowUp({ text, images, files });
+    const admissionCancelEpoch = host.cancelEpoch;
+    const queued = host.enqueueFollowUp({ text, images, files, preparing: true });
+    const preparation = await prepareInputForAdmission(host, text, images, files);
+    if (preparation.kind === "rejected") {
+      removeFollowUp(host, queued.id);
+      opts?.onAccepted?.("rejected");
+      return "rejected";
+    }
+    if (!host.followUpQueue.some((x) => x.id === queued.id)) {
+      opts?.onAccepted?.("rejected");
+      return "rejected";
+    }
+    finishFollowUpPreparation(host, queued.id, text, preparation.kind === "ready"
+      ? {
+        text: preparation.text,
+        ...(preparation.images?.length ? { images: preparation.images } : {}),
+        savedFiles: preparation.savedFiles,
+      }
+      : null);
+    const crossedCancellation = host.cancelEpoch !== admissionCancelEpoch;
+    if (cancellationCleanupInProgress && !crossedCancellation) host.wakeAfterCancel = true;
     // A fresh waking input does not bypass work that was admitted earlier.
     // When the session is idle, submitting it is the wake that starts the
     // restored queue in FIFO order; the new input stays behind that work.
-    if (!host.isBusy()) void host.drainFollowUps();
+    if (!host.isBusy() && !crossedCancellation) void host.drainFollowUps();
     opts?.onAccepted?.("queued");
     return "queued";
   }
   const inboxItemId = opts?.inboxItemId;
+  host.lastTurnAborted = false;
   const invalidUpload = !resume && files?.length ? validateUploads(files) : null;
   if (invalidUpload) {
     // Legacy or restored queue items predate admission-time validation. Their
@@ -555,6 +656,7 @@ async function sessionPromptInner(host: PromptHost,
     host.events.push(ev);
     await host.persistEvent(ev);
     host.notify(ev);
+    host.lastTurnAborted = host.cancelController?.signal.aborted === true;
     host.cancelController = null;
     endPromptSpan(promptSpan);
     return "started";
@@ -628,27 +730,45 @@ async function sessionPromptInner(host: PromptHost,
  // Uploads are written to disk and listed on the message event. The
  // attachment note is injected only when building the provider prompt
  // (see agent-messages) so the user's bubble stays clean.
-  if (files?.length) {
+  if (opts?.preparedFiles !== undefined) {
+    savedUploads = opts.preparedFiles;
+  }
+  if (files?.length && opts?.preparedFiles === undefined) {
     try {
       savedUploads = await materializeUploads(host.cwd, files);
-      if (!effectivePrompt.trim() && savedUploads.length > 0) {
-        effectivePrompt = savedUploads.length === 1
-          ? `Please look at the attached file (${savedUploads[0]!.name}).`
-          : "Please look at the attached files.";
-      }
     } catch (err) {
+      // Bounded preparation retry: the admission-time attempt already marked
+      // the durable item, so a second failure is permanent for this input.
+      // Consuming it is the durability-first analog of opencode rejecting a
+      // prompt whose preparation fails — the transcript error is the durable
+      // record — instead of letting a poisoned item starve the FIFO behind it.
+      const retriedBefore = inboxItemId !== undefined
+        && host.claimedFollowUps.find((x) => x.id === inboxItemId)?.preparationFailed === true;
+      if (retriedBefore) {
+        opts?.markInputConsumed?.();
+      } else {
+        opts?.markPreparationFailed?.();
+      }
       const ev: Event = {
         type: "error",
-        message: `could not save attached file: ${err instanceof Error ? err.message : String(err)}`,
+        message:
+          `could not save attached file: ${err instanceof Error ? err.message : String(err)}` +
+          (retriedBefore ? " (input dropped after repeated preparation failure)" : " (will retry once)"),
         recoverable: true,
       };
       host.events.push(ev);
       await host.persistEvent(ev);
       host.notify(ev);
+      host.lastTurnAborted = host.cancelController?.signal.aborted === true;
       host.cancelController = null;
       endPromptSpan(promptSpan);
       return "started";
     }
+  }
+  if (!effectivePrompt.trim() && savedUploads.length > 0) {
+    effectivePrompt = savedUploads.length === 1
+      ? `Please look at the attached file (${savedUploads[0]!.name}).`
+      : "Please look at the attached files.";
   }
   } // end preprocessing (skipped on resume)
 
@@ -661,6 +781,23 @@ async function sessionPromptInner(host: PromptHost,
   }
 
   try {
+ // Liveness re-check after the asynchronous preparation (pi prepares input,
+ // then re-checks before starting a run). Cancellation that crossed hooks /
+ // mentions / uploads means the user already said stop: starting now would
+ // consume the input into the transcript only to abort the first provider
+ // call. Park the already-prepared input instead — cancellation is not
+ // approval to execute it, and the input is not lost. The finally below sees
+ // the aborted controller and applies normal cancellation cleanup.
+    if (host.cancelController?.signal.aborted === true) {
+      if (inboxItemId) {
+        convertClaimedFollowUpToFollowUp(host, inboxItemId, {
+          text: effectivePrompt,
+          ...(attachedImages.length ? { images: attachedImages } : {}),
+          savedFiles: savedUploads,
+        });
+      }
+      return "started";
+    }
  // Durable-execution claim: atomically append a `running` status carrying the
  // execution identity BEFORE the agent loop starts. If the process dies mid-run
  // this claim is the tail of the JSONL; the crash-recovery sweep finds it, seals
@@ -1234,18 +1371,23 @@ async function sessionPromptInner(host: PromptHost,
     host.turnBaseTree = null;
     host.turnTreePending = false;
     const turnAborted = host.cancelController?.signal.aborted === true;
+    host.lastTurnAborted = turnAborted;
     host.cancelController = null;
  // Clear turn-scoped overrides so the session model + permission
  // grants resume on the user's next message.
     host.clearTurnOverrides();
  // End the telemetry span (no-op when disabled).
     endPromptSpan(promptSpan);
-    // A user steer that reached the lane after the loop's last drain missed
-    // this run. Do not park it invisibly: converge it to prepared next-turn
-    // input before the ordinary follow-up drain starts.
-    convertUnconsumedSteeringToFollowUps(host);
- // Kick the next queued follow-up (if any) once we are no longer busy.
-    void host.drainFollowUps();
+    if (!turnAborted) {
+      // A user steer that reached the lane after the loop's last drain missed
+      // this run. Do not park it invisibly: converge it to prepared next-turn
+      // input before the ordinary follow-up drain starts.
+      convertUnconsumedSteeringToFollowUps(host);
+      // Kick the next queued follow-up (if any) once we are no longer busy.
+      void host.drainFollowUps();
+    } else {
+      drainAfterCancelIfWoken(host, () => void host.drainFollowUps());
+    }
  // Turn-boundary pre-compaction: if tokens are in the soft band (approaching
  // the hard trigger but not there yet), compact in the background now — while
  // the history is frozen and the user is reading — so the next turn reuses it

@@ -552,6 +552,20 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
       if (e.name === "memory_write") {
         return state;
       }
+      // A parent result means every delegated run is done — the terminal
+      // subagent event is emitted await-before-result now, but history written
+      // before that fix (and any dropped emit) leaves runs frozen on
+      // "running" forever without this guard.
+      const runsForCall = state.subagents?.[e.toolCallId];
+      const closedSubagents =
+        runsForCall?.some((r) => r.state === "running")
+          ? {
+              ...state.subagents,
+              [e.toolCallId]: runsForCall.map((r) =>
+                r.state === "running" ? { ...r, state: (e.isError ? "failed" : "ok") as SubagentRun["state"] } : r,
+              ),
+            }
+          : state.subagents;
       const rows = workingRows(state, replay);
       const idx = rows.findIndex(
         (r) => r.kind === "tool" && r.tool.id === e.toolCallId,
@@ -572,7 +586,7 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
             images: e.images,
           },
         });
-        return { ...state, rows };
+        return { ...state, rows, subagents: closedSubagents };
       }
       const row = rows[idx] as Extract<Row, { kind: "tool" }>;
       rows[idx] = {
@@ -586,7 +600,7 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
           finishedAt: at,
         },
       };
-      return { ...state, rows };
+      return { ...state, rows, subagents: closedSubagents };
     }
 
     case "retry": {

@@ -204,6 +204,101 @@ describe("direct prompt durable admission", () => {
   });
 
 
+  it("restores dead-turn steers as prepared input ahead of the waking queue", async () => {
+    dir = mkdtempSync(join(tmpdir(), "direct-inbox-restore-steer-"));
+    const id = `test_restore_steer_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const options = {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock-model",
+        apiKey: "x",
+        permissionMode: "yolo" as const,
+        sandbox: { mode: "off" as const },
+        autoCompact: false,
+        autoMemoryEnabled: false,
+      },
+      model: "mock-model",
+      provider: instantProvider,
+      pluginRuntimes: false,
+    };
+    session = new Session(id, options);
+    await session.init();
+    await session.setTitle("test");
+    expect(session.steer("restored correction")).toBe("steered");
+    session.enqueueFollowUp({ text: "ordinary restored" });
+    await session.dispose();
+
+    session = new Session(id, options);
+    await session.init();
+    expect((session as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
+    expect(session.listFollowUps().map((i) => [i.text, i.preparedText, i.prepared === true])).toEqual([
+      ["restored correction", "restored correction", true],
+      ["ordinary restored", undefined, false],
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(session.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
+
+    expect(await session.prompt("waking input")).toBe("queued");
+    await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
+    const texts = session.getEvents()
+      .filter((e) => e.type === "message" && e.role === "user")
+      .map(userText);
+    expect(texts).toEqual(["restored correction", "ordinary restored", "waking input"]);
+  });
+
+  it("backfills admission seq for legacy restored input and sequences later admissions after it", async () => {
+    dir = mkdtempSync(join(tmpdir(), "direct-inbox-restore-seq-"));
+    const id = `test_restore_seq_${Date.now()}_${randomUUID().slice(0, 8)}`;
+    const options = {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock-model",
+        apiKey: "x",
+        permissionMode: "yolo" as const,
+        sandbox: { mode: "off" as const },
+        autoCompact: false,
+        autoMemoryEnabled: false,
+      },
+      model: "mock-model",
+      provider: instantProvider,
+      pluginRuntimes: false,
+    };
+    // A legacy sidecar written before admission seq existed: items carry no seq.
+    const sidecarPath = inboxSidecarPath(id);
+    mkdirSync(dirname(sidecarPath), { recursive: true });
+    writeFileSync(sidecarPath, `${JSON.stringify({
+      version: 1,
+      steering: [],
+      followUps: [
+        { id: "fu_legacy1", text: "legacy one", queuedAt: 1 },
+        { id: "fu_legacy2", text: "legacy two", queuedAt: 2 },
+      ],
+      claimedFollowUps: [],
+      claimedSteering: [],
+    })}\n`);
+
+    session = new Session(id, options);
+    await session.init();
+    const items = session.listFollowUps();
+    expect(items.map((i) => i.text)).toEqual(["legacy one", "legacy two"]);
+    expect(items.every((i) => typeof i.seq === "number")).toBe(true);
+    expect(items[0]!.seq!).toBeLessThan(items[1]!.seq!);
+    // The backfill is durable: the sidecar now carries seq for ordering across
+    // future restarts.
+    const persisted = JSON.parse(readFileSync(inboxSidecarPath(id), "utf8")) as {
+      followUps: Array<{ text: string; seq?: number }>;
+    };
+    expect(persisted.followUps.every((i) => typeof i.seq === "number")).toBe(true);
+
+    // New admissions continue above the restored floor instead of colliding
+    // with pre-restart sequence values.
+    session.enqueueFollowUp({ text: "fresh" });
+    const fresh = session.listFollowUps().find((i) => i.text === "fresh");
+    expect(fresh!.seq!).toBeGreaterThan(items[1]!.seq!);
+  });
+
   it("does not auto-run restored input, but a waking prompt drains it in admission order", async () => {
     dir = mkdtempSync(join(tmpdir(), "direct-inbox-restore-"));
     const id = `test_restore_${Date.now()}_${randomUUID().slice(0, 8)}`;

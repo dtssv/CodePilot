@@ -374,6 +374,12 @@ export class Session {
   private gitBranchCache: string | undefined;
   private listeners = new Set<(e: Event) => void>();
   private cancelController: AbortController | null = null;
+ /** Set by the prompt runner when the latest execution attempt was user-cancelled. */
+  private lastTurnAborted = false;
+ /** Incremented when user cancellation starts so in-flight admission can detect it. */
+  private cancelEpoch = 0;
+ /** Set when fresh input arrives while cancellation cleanup is still finishing. */
+  private wakeAfterCancel = false;
  /** Session-scoped idempotent-result cache. Persists across prompts so a
  * file read in one turn is replayed (not re-read) in the next. */
   private readonly dedupCache = new DedupCache();
@@ -955,6 +961,10 @@ export class Session {
     return this.cancelController !== null;
   }
 
+  isCancelling(): boolean {
+    return this.cancelController?.signal.aborted === true;
+  }
+
   /**
    * Resolve once the session is idle (no `prompt()` in flight AND no queued
    * follow-ups left to drain). Returns immediately if already idle. Used by the
@@ -989,6 +999,7 @@ export class Session {
     if (this.cancelController) {
  // Active run: abort it. The agent loop + provider stream observe the
  // signal and unwind; the prompt's own finally emits the idle status.
+      this.cancelEpoch += 1;
       this.cancelController.abort();
       return;
     }
@@ -1073,6 +1084,23 @@ export class Session {
   }
 
   private inboxSeq = 0;
+  private admissionSeq = 0;
+
+  /** Per-session monotonic admission sequence. Assigned synchronously when an
+   * input is first durably admitted, in whichever lane; because admission never
+   * awaits beforehand, counter order is the user's submission order. Restored
+   * sessions seed the counter above every restored seq (see session-lifecycle),
+   * so a later input never collides with a pre-restart one. */
+  nextAdmissionSeq(): number {
+    this.admissionSeq += 1;
+    return this.admissionSeq;
+  }
+
+  /** Raise the counter floor after restore so new admissions sort after input
+   * admitted before the restart. */
+  ensureAdmissionSeqFloor(seq: number): void {
+    if (seq > this.admissionSeq) this.admissionSeq = seq;
+  }
 
   /** Write pending steers/follow-ups atomically with fsync before returning.
    * This ordering is part of the input-durability contract. */
@@ -1104,6 +1132,7 @@ export class Session {
     text: string;
     images?: ImageAttachment[];
     files?: PromptFile[];
+    preparing?: true;
   }): FollowUpItem {
     return enqueueFollowUpImpl(this as unknown as SteerHost, opts);
   }

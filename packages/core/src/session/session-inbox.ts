@@ -182,8 +182,14 @@ function normalizedInboxState(state: {
   lastEventLinkId?: string;
 }): SessionInboxState | null {
   const steering = state.steering.filter((i) => i.source === "user" && hasSteeringContent(i));
-  const followUps = state.followUps.filter(hasFollowUpContent);
-  const claimedFollowUps = (state.claimedFollowUps ?? []).filter(hasFollowUpContent);
+  const followUps = state.followUps.filter(hasFollowUpContent).map((i) => {
+    const { preparing: _preparing, ...durable } = i;
+    return durable;
+  });
+  const claimedFollowUps = (state.claimedFollowUps ?? []).filter(hasFollowUpContent).map((i) => {
+    const { preparing: _preparing, ...durable } = i;
+    return durable;
+  });
   const claimedSteering = (state.claimedSteering ?? []).filter((i) => i.source === "user" && hasSteeringContent(i));
   if (steering.length === 0 && followUps.length === 0 && claimedFollowUps.length === 0 && claimedSteering.length === 0) {
     return null;

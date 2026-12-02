@@ -13,6 +13,8 @@ export interface SteeringItem {
   images?: ImageAttachment[];
   /** Uploads already materialized into project state before admission. */
   savedFiles?: SavedUpload[];
+  /** Per-session monotonic admission sequence; see `FollowUpItem.seq`. */
+  seq?: number;
   delivery: "steer" | "followup";
 }
 
@@ -30,7 +32,14 @@ export type SteerHost = {
   followUpQueue: FollowUpItem[];
   claimedFollowUps: ClaimedFollowUpItem[];
   claimedSteering: ClaimedSteeringItem[];
+  /** Whether the most recent execution attempt ended through user cancellation. */
+  lastTurnAborted: boolean;
+  /** Fresh input arrived while cancellation cleanup was still in progress. */
+  wakeAfterCancel: boolean;
   isBusy(): boolean;
+  isCancelling(): boolean;
+  /** Per-session monotonic admission sequence counter (inbox write order). */
+  nextAdmissionSeq(): number;
   prompt(
     text: string,
     images?: ImageAttachment[],
@@ -40,6 +49,7 @@ export type SteerHost = {
       delivery?: "auto" | "queue" | "steer";
       existingInboxClaimId?: string;
       markInputConsumed?: () => void;
+      markPreparationFailed?: () => void;
       prepared?: boolean;
       preparedFiles?: SavedUpload[];
     },
@@ -89,16 +99,59 @@ export function convertClaimedFollowUpToSteer(
 ): boolean {
   const idx = host.claimedFollowUps.findIndex((x) => x.id === itemId);
   if (idx < 0) return false;
-  host.claimedFollowUps.splice(idx, 1);
-  host.steeringQueue.push({
+  const [claim] = host.claimedFollowUps.splice(idx, 1);
+  if (!claim) return false;
+  const item: SteeringItem = {
     id: itemId,
     source: "user",
     text: prepared.text,
     ...(prepared.images?.length ? { images: prepared.images } : {}),
     ...(prepared.savedFiles?.length ? { savedFiles: prepared.savedFiles } : {}),
+    ...(claim.seq !== undefined ? { seq: claim.seq } : {}),
     delivery: "steer",
+  };
+  // Concurrent admissions prepare asynchronously, so completion order does not
+  // match submission order. The lane is consumed in lane order at step
+  // boundaries; insert by admission seq so corrections reach the model in the
+  // order the user submitted them (opencode enqueued_seq, dsh splice order).
+  let insertAt = host.steeringQueue.length;
+  if (item.seq !== undefined) {
+    const before = host.steeringQueue.findIndex(
+      (x) => x.seq !== undefined && x.seq > (item.seq as number),
+    );
+    if (before >= 0) insertAt = before;
+  }
+  host.steeringQueue.splice(insertAt, 0, item);
+  host.persistInbox();
+  return true;
+}
+
+/** Move a prepared claim directly into next-turn input when its intended turn
+ * was cancelled while hooks/uploads were still running. The input keeps steer
+ * priority ahead of ordinary queued work but is not preprocessed again. */
+export function convertClaimedFollowUpToFollowUp(
+  host: Pick<SteerHost, "claimedFollowUps" | "followUpQueue" | "persistInbox" | "notify">,
+  itemId: string,
+  prepared: { text: string; images?: ImageAttachment[]; savedFiles?: SavedUpload[] },
+): boolean {
+  const idx = host.claimedFollowUps.findIndex((x) => x.id === itemId);
+  if (idx < 0) return false;
+  const [claim] = host.claimedFollowUps.splice(idx, 1);
+  if (!claim) return false;
+  host.followUpQueue.unshift({
+    id: itemId,
+    text: claim.text,
+    ...(claim.images?.length ? { images: claim.images } : {}),
+    ...(claim.files?.length ? { files: claim.files } : {}),
+    ...(prepared.savedFiles?.length ? { savedFiles: prepared.savedFiles } : {}),
+    prepared: true,
+    preparedText: prepared.text,
+    ...(prepared.images?.length ? { preparedImages: prepared.images } : {}),
+    ...(claim.seq !== undefined ? { seq: claim.seq } : {}),
+    queuedAt: claim.queuedAt,
   });
   host.persistInbox();
+  emitFollowUp(host, "queued");
   return true;
 }
 
@@ -118,6 +171,7 @@ export function enqueueFollowUp(
     text: string;
     images?: ImageAttachment[];
     files?: PromptFile[];
+    preparing?: true;
   },
 ): FollowUpItem {
   const item: FollowUpItem = {
@@ -125,6 +179,8 @@ export function enqueueFollowUp(
     text: opts.text,
     images: opts.images,
     files: opts.files,
+    ...(opts.preparing === true ? { preparing: true as const } : {}),
+    seq: host.nextAdmissionSeq(),
     queuedAt: Date.now(),
   };
   host.followUpQueue.push(item);
@@ -133,8 +189,35 @@ export function enqueueFollowUp(
   return item;
 }
 
+export function finishFollowUpPreparation(
+  host: Pick<SteerHost, "followUpQueue" | "persistInbox" | "notify">,
+  id: string,
+  expectedRawText: string,
+  prepared: { text: string; images?: ImageAttachment[]; savedFiles?: SavedUpload[] } | null,
+): boolean {
+  const item = host.followUpQueue.find((x) => x.id === id);
+  if (!item) return false;
+  delete item.preparing;
+  if (prepared === null) {
+    // The admission-time attempt counts toward the bounded retry budget; the
+    // execution-time retry is the input's last one before it is consumed.
+    item.preparationFailed = true;
+  }
+  if (prepared !== null && item.text === expectedRawText) {
+    item.prepared = true;
+    item.preparedText = prepared.text;
+    if (prepared.images?.length) item.preparedImages = prepared.images;
+    else delete item.preparedImages;
+    if (prepared.savedFiles?.length) item.savedFiles = prepared.savedFiles;
+    else delete item.savedFiles;
+  }
+  host.persistInbox();
+  emitFollowUp(host, "updated");
+  return true;
+}
+
 /** Remove one queued follow-up by id. Returns true if it was present. */
-export function removeFollowUp(host: SteerHost, id: string): boolean {
+export function removeFollowUp(host: Pick<SteerHost, "followUpQueue" | "persistInbox" | "notify">, id: string): boolean {
   const before = host.followUpQueue.length;
   host.followUpQueue = host.followUpQueue.filter((item) => item.id !== id);
   if (host.followUpQueue.length === before) return false;
@@ -149,9 +232,13 @@ export function updateFollowUp(host: SteerHost, id: string, text: string): boole
   const next = text.trim();
   if (next === "") return false;
   const item = host.followUpQueue.find((x) => x.id === id);
-  if (!item || item.prepared === true) return false;
+  if (!item) return false;
   if (item.text === next) return true;
   item.text = next;
+  delete item.prepared;
+  delete item.preparedText;
+  delete item.preparedImages;
+  delete item.preparationFailed;
   host.persistInbox();
   emitFollowUp(host, "updated");
   return true;
@@ -170,6 +257,8 @@ export async function sendFollowUpNow(
 ): Promise<"steered" | "started" | "queued" | "rejected" | false> {
   const idx = host.followUpQueue.findIndex((x) => x.id === id);
   if (idx < 0) return false;
+  if (host.followUpQueue[idx]?.preparing === true) return "queued";
+  if (host.isBusy() && host.isCancelling()) return "queued";
   const [item] = host.followUpQueue.splice(idx, 1);
   if (!item) return false;
   try {
@@ -185,8 +274,8 @@ export async function sendFollowUpNow(
   if (host.isBusy()) {
     if (item.prepared === true) {
       return convertClaimedFollowUpToSteer(host, item.id, {
-        text: item.text,
-        images: item.images,
+        text: item.preparedText ?? item.text,
+        images: item.preparedImages ?? item.images,
         savedFiles: item.savedFiles,
       }) ? "steered" : "rejected";
     }
@@ -194,6 +283,7 @@ export async function sendFollowUpNow(
       return (await host.prompt(item.text, item.images, item.files, {
         delivery: "steer",
         existingInboxClaimId: item.id,
+        ...(item.savedFiles !== undefined ? { preparedFiles: item.savedFiles } : {}),
       })) as "steered" | "started" | "queued" | "rejected";
     } catch (err) {
       settleClaimedFollowUp(host, item, { treatAsConsumed: false });
@@ -223,6 +313,9 @@ export function convertUnconsumedSteeringToFollowUps(
     ...(item.images?.length ? { images: item.images } : {}),
     ...(item.savedFiles?.length ? { savedFiles: item.savedFiles } : {}),
     prepared: true,
+    preparedText: item.text,
+    ...(item.images?.length ? { preparedImages: item.images } : {}),
+    ...(item.seq !== undefined ? { seq: item.seq } : {}),
     queuedAt: now,
   }));
   host.followUpQueue.unshift(...items);
@@ -310,22 +403,44 @@ export function settleClaimedFollowUp(
   return consumed;
 }
 
+export function drainAfterCancelIfWoken(
+  host: Pick<SteerHost, "wakeAfterCancel" | "drainingFollowUps" | "steeringQueue" | "followUpQueue" | "persistInbox" | "notify">,
+  drain: () => void,
+): void {
+  if (host.drainingFollowUps) return;
+  convertUnconsumedSteeringToFollowUps(host);
+  if (!host.wakeAfterCancel) return;
+  host.wakeAfterCancel = false;
+  drain();
+}
+
 async function runClaimedFollowUp(host: SteerHost, item: FollowUpItem): Promise<boolean> {
   let consumedByRejection = false;
+  const prepared = item.prepared === true;
   try {
-    await host.prompt(item.text, item.images, item.files, {
-      inboxItemId: item.id,
-      ...(item.prepared === true ? { prepared: true, preparedFiles: item.savedFiles } : {}),
-      markInputConsumed: () => {
-        consumedByRejection = true;
+    await host.prompt(
+      prepared ? (item.preparedText ?? item.text) : item.text,
+      prepared ? (item.preparedImages ?? item.images) : item.images,
+      item.files,
+      {
+        inboxItemId: item.id,
+        ...(prepared ? { prepared: true } : {}),
+        ...(item.savedFiles !== undefined ? { preparedFiles: item.savedFiles } : {}),
+        markInputConsumed: () => {
+          consumedByRejection = true;
+        },
+        markPreparationFailed: () => {
+          item.preparationFailed = true;
+        },
       },
-    });
+    );
     const consumed = settleClaimedFollowUp(host, item, { treatAsConsumed: consumedByRejection });
-    if (consumed && !host.isBusy()) convertUnconsumedSteeringToFollowUps(host);
+    if (host.lastTurnAborted) drainAfterCancelIfWoken(host, () => void drainFollowUps(host));
+    else if (consumed && !host.isBusy()) convertUnconsumedSteeringToFollowUps(host);
     return consumed;
   } catch (err) {
     const consumed = settleClaimedFollowUp(host, item, { treatAsConsumed: consumedByRejection });
-    if (consumed && !host.isBusy()) convertUnconsumedSteeringToFollowUps(host);
+    if (consumed && !host.isBusy() && !host.lastTurnAborted) convertUnconsumedSteeringToFollowUps(host);
     throw err;
   }
 }
@@ -340,16 +455,23 @@ export async function drainFollowUps(host: SteerHost): Promise<void> {
   host.drainingFollowUps = true;
   try {
     while (!host.disposed && !host.isBusy() && host.followUpQueue.length > 0) {
-      const next = host.followUpQueue.shift()!;
+      const next = host.followUpQueue[0]!;
+      if (next.preparing === true) break;
+      host.followUpQueue.shift();
       claimFollowUp(host, next);
       emitFollowUp(host, "started");
       const consumed = await runClaimedFollowUp(host, next);
       // A failed preprocessing path requeues the item. Do not spin on it
       // inside the same drain; the next explicit prompt/edit can retry it.
-      if (!consumed) break;
+      // User cancellation parks the rest of the queue too: stopping the
+      // current turn is not an implicit approval to start later user input.
+      if (!consumed || host.lastTurnAborted) break;
     }
   } finally {
     host.drainingFollowUps = false;
+    if (!host.disposed && !host.isBusy()) {
+      drainAfterCancelIfWoken(host, () => void drainFollowUps(host));
+    }
   }
 }
 

@@ -25,7 +25,7 @@ describe("session inbox sidecar", () => {
           { source: "system", text: "job done", delivery: "steer" },
         ],
         followUps: [
-          { id: "fu_1", text: "after this", queuedAt: 1 },
+          { id: "fu_1", text: "after this", queuedAt: 1, preparing: true, preparedText: "prepared after this" },
         ],
         claimedFollowUps: [
           { id: "fu_0", text: "claimed", queuedAt: 0, claimedAt: 2 },
@@ -36,7 +36,7 @@ describe("session inbox sidecar", () => {
       expect(loaded.steering).toEqual([
         { source: "user", text: "fix the approach", delivery: "steer" },
       ]);
-      expect(loaded.followUps).toEqual([{ id: "fu_1", text: "after this", queuedAt: 1 }]);
+      expect(loaded.followUps).toEqual([{ id: "fu_1", text: "after this", queuedAt: 1, preparedText: "prepared after this" }]);
       expect(loaded.claimedFollowUps).toEqual([
         { id: "fu_0", text: "claimed", queuedAt: 0, claimedAt: 2 },
       ]);

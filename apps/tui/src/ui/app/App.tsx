@@ -43,6 +43,7 @@ import { InputBox } from "../InputBox.js";
 import { initialInteraction, interactionReducer } from "../interaction.js";
 import { isEscape } from "../keys.js";
 import { ModelPicker } from "../ModelPicker.js";
+import { recordRecentModel } from "../modelRecents.js";
 import { applyReasoningEffort, effortChoicesForModel } from "../modelEffort.js";
 import { onTermMouse, type TermMouseEvent } from "../mouse.js";
 import { PermissionPrompt } from "../PermissionPrompt.js";
@@ -1404,6 +1405,7 @@ export function App(props: AppProps): React.ReactElement {
                   const choices = effortChoicesForModel(session, m.providerId, m.model);
                   const applicable = choices.includes(choice) ? effort : undefined;
                   await session.setModel(m.model, m.providerId);
+                  recordRecentModel(m.model, m.providerId);
                   await applyReasoningEffort(session, applicable ? effort! : "off");
                   dispatch({
                     type: "set-model",

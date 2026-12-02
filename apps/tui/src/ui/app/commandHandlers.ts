@@ -33,6 +33,7 @@ import type React from "react";
 import { isCommand, runCommandWithCustom } from "../commands.js";
 import type { PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
 import { applyReasoningEffort, effortChoicesForModel } from "../modelEffort.js";
+import { loadRecentModels } from "../modelRecents.js";
 import {
   loadDefaultReasoningPref,
   loadReasoningPrefChoice,
@@ -309,7 +310,15 @@ export async function executeSlashCommand(
                     text: "No selectable models — run /connect to add a provider",
                   });
                 } else {
-                  host.setModelPickerRows(models);
+                  // Recent picks first as their own group — the provider groups
+                  // stay intact below, so nothing leaves its original section.
+                  const recents = loadRecentModels();
+                  const recentRows: typeof models = [];
+                  for (const r of recents) {
+                    const hit = models.find((m) => m.model === r.model && (r.providerId === undefined || m.providerId === r.providerId));
+                    if (hit) recentRows.push({ ...hit, id: `recent::${hit.id}`, providerLabel: "Recently used" });
+                  }
+                  host.setModelPickerRows([...recentRows, ...models]);
                   host.setShowModelPicker(true);
                 }
               } catch (err: unknown) {

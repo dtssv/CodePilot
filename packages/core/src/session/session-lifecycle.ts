@@ -1,5 +1,6 @@
 // Session init/dispose and lifecycle-only helpers. Extracted from Session (move-only split).
 
+import { randomUUID } from "node:crypto";
 import {
   INTERRUPTED_RESULT,
   INTERRUPTED_SAFE_RESULT,
@@ -7,7 +8,7 @@ import {
 } from "../agent/agent-messages.js";
 import { effectiveReplayPolicy } from "../tools/types.js";
 import { discoverCustomAgents, type CustomAgent } from "../skills/customAgents.js";
-import { discoverSkills, type Skill } from "../skills/skills.js";
+import { discoverSkills } from "../skills/skills.js";
 import { AuditLogger } from "../telemetry/audit.js";
 import type { RedactionPattern } from "../permissions/redact.js";
 import type { McpManager } from "../mcp/mcp.js";
@@ -41,7 +42,6 @@ import {
 } from "./checkpoints.js";
 import { registerSessionBuiltins, type BuiltinHost } from "./session-builtins.js";
 import {
-  sessionLoadFromDisk as sessionLoadFromDiskImpl,
   sessionPersistEvent as sessionPersistEventImpl,
   type PersistHost,
 } from "./session-persist.js";
@@ -78,6 +78,8 @@ export type LifecycleHost = PersistHost & {
   steeringQueue: SteeringItem[];
   claimedSteering: import("./session-steer.js").ClaimedSteeringItem[];
   persistInbox(): void;
+  nextAdmissionSeq(): number;
+  ensureAdmissionSeqFloor(seq: number): void;
   backgroundSubagents: BackgroundSubagentRegistry;
   pendingCheckpoint: Promise<void> | null;
   eventSink: BoundedSinkQueue | undefined;
@@ -396,11 +398,42 @@ async function sessionLoadInbox(host: LifecycleHost): Promise<void> {
     const inbox = await loadSessionInbox(host.id);
     const reconciled = reconcileClaimedFollowUps(inbox, host.persisted);
     const steeringReconciled = reconcileClaimedSteering(inbox, host.persisted);
-    host.steeringQueue = steeringReconciled.steering;
+    // A restored steer belongs to a turn that died with the previous process.
+    // Keeping it in the steering lane would let it bypass older next-turn input
+    // inside the waking prompt; converge it to prepared follow-up input instead.
+    const existingFollowUpIds = new Set(reconciled.followUps.map((item) => item.id));
+    const restoredSteers = steeringReconciled.steering
+      .filter((item) => !item.id || !existingFollowUpIds.has(item.id))
+      .map((item) => ({
+        id: item.id ?? `st_${randomUUID().slice(0, 8)}`,
+        text: item.text,
+        ...(item.images?.length ? { images: item.images } : {}),
+        ...(item.savedFiles?.length ? { savedFiles: item.savedFiles } : {}),
+        prepared: true as const,
+        preparedText: item.text,
+        ...(item.images?.length ? { preparedImages: item.images } : {}),
+        queuedAt: Date.now(),
+      }));
+    host.steeringQueue = [];
     host.claimedSteering = steeringReconciled.claimedSteering;
-    host.followUpQueue = reconciled.followUps;
+    host.followUpQueue = [...restoredSteers, ...reconciled.followUps];
     host.claimedFollowUps = reconciled.claimedFollowUps;
-    if ((reconciled.changed || steeringReconciled.changed) && !host.readOnly) host.persistInbox();
+    // Admission sequence restore: the counter must restart above every
+    // restored seq, and items written before seq existed are backfilled in
+    // their restored lane order so every ordering comparison has both sides.
+    let maxSeq = 0;
+    for (const item of [...host.followUpQueue, ...host.claimedFollowUps, ...host.claimedSteering]) {
+      if (item.seq !== undefined && item.seq > maxSeq) maxSeq = item.seq;
+    }
+    host.ensureAdmissionSeqFloor(maxSeq);
+    let backfilled = false;
+    for (const item of [...host.followUpQueue, ...host.claimedFollowUps, ...host.claimedSteering]) {
+      if (item.seq === undefined) {
+        item.seq = host.nextAdmissionSeq();
+        backfilled = true;
+      }
+    }
+    if ((reconciled.changed || steeringReconciled.changed || restoredSteers.length > 0 || backfilled) && !host.readOnly) host.persistInbox();
     if (host.followUpQueue.length > 0) {
       emitFollowUp(host as never, "queued");
     }

@@ -704,9 +704,13 @@ export const taskTool: ToolDef<typeof schema> & {
         // gets one now so the progress events (and the parent's returned
         // `session_id`) carry it from the very first "running" marker.
         const ownerId = spec.resumeSessionId ?? `sub_${randomUUID()}`;
-        const progress = (extra: { state?: "running" | "ok" | "failed"; event?: Event }): void => {
-          if (!ctx.emitEvent || !ctx.toolCallId) return;
-          void Promise.resolve(
+        // Returns the emit promise: terminal states MUST be awaited before the
+        // task result returns, or the result can persist ahead of them and a
+        // replayed/live-folded run sticks in "running" forever. Relays of inner
+        // events stay fire-and-forget by the callers that ignore the promise.
+        const progress = (extra: { state?: "running" | "ok" | "failed"; event?: Event }): Promise<void> => {
+          if (!ctx.emitEvent || !ctx.toolCallId) return Promise.resolve();
+          return Promise.resolve(
             ctx.emitEvent({
               type: "subagent",
               parentToolCallId: ctx.toolCallId,
@@ -736,7 +740,7 @@ export const taskTool: ToolDef<typeof schema> & {
           if (!r.ok && isTransient(r.conclusion ?? "") && !ctx.signal?.aborted) {
             r = await runOnce();
           }
-          progress({ state: r.ok ? "ok" : "failed" });
+          await progress({ state: r.ok ? "ok" : "failed" });
           // Roll sub-agent tokens into the parent only after it finishes.
           emitParentUsage(ctx.emitEvent, r.usage);
  // Honour the runner's soft-failure flag (empty conclusion /
@@ -757,7 +761,7 @@ export const taskTool: ToolDef<typeof schema> & {
           if (isTransient(msg) && !ctx.signal?.aborted) {
             try {
               const r = await runOnce();
-              progress({ state: r.ok ? "ok" : "failed" });
+              await progress({ state: r.ok ? "ok" : "failed" });
               emitParentUsage(ctx.emitEvent, r.usage);
               return {
                 i,
@@ -768,7 +772,7 @@ export const taskTool: ToolDef<typeof schema> & {
                 reachedTurnBudget: r.reachedTurnBudget === true,
               };
             } catch (err2) {
-              progress({ state: "failed" });
+              await progress({ state: "failed" });
               return {
                 i,
                 ok: false as const,
@@ -779,7 +783,7 @@ export const taskTool: ToolDef<typeof schema> & {
               };
             }
           }
-          progress({ state: "failed" });
+          await progress({ state: "failed" });
           return {
             i,
             ok: false as const,

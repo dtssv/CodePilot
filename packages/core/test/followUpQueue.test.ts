@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
 import type { Event } from "../src/types.js";
 import { convertUnconsumedSteeringToFollowUps, drainFollowUps } from "../src/session/session-steer.js";
 
@@ -17,6 +17,51 @@ const instantProvider: ChatProvider = {
   },
 };
 
+function abortFirstPromptProvider() {
+  let calls = 0;
+  let resolveStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    resolveStarted = resolve;
+  });
+  const provider: ChatProvider = {
+    name: "mock",
+    defaultModel: "mock",
+    smallModel: "mock",
+    async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
+      calls += 1;
+      if (calls === 1) {
+        resolveStarted();
+        await new Promise<void>((resolve) => {
+          if (opts.signal?.aborted) {
+            resolve();
+            return;
+          }
+          opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+      }
+      yield { kind: "text_delta", messageId: "m", text: "ok" };
+      yield { kind: "done", finishReason: "stop" };
+    },
+  };
+  return { provider, started, calls: () => calls };
+}
+
+function countingProvider() {
+  let calls = 0;
+  const provider: ChatProvider = {
+    name: "mock",
+    defaultModel: "mock",
+    smallModel: "mock",
+    async *stream(): AsyncIterable<StreamEvent> {
+      calls += 1;
+      yield { kind: "text_delta", messageId: "m", text: "ok" };
+      yield { kind: "done", finishReason: "stop" };
+    },
+  };
+  return { provider, calls: () => calls };
+}
+
 describe("follow-up queue", () => {
   let dir: string;
   let session: Session;
@@ -26,7 +71,7 @@ describe("follow-up queue", () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  async function makeSession() {
+  async function makeSession(provider: ChatProvider = instantProvider) {
     dir = mkdtempSync(join(tmpdir(), "fu-"));
     session = new Session(`test_fu_${Date.now()}`, {
       cwd: dir,
@@ -40,7 +85,7 @@ describe("follow-up queue", () => {
         autoMemoryEnabled: false,
       },
       model: "mock-model",
-      provider: instantProvider,
+      provider,
       pluginRuntimes: false,
     });
     await session.init();
@@ -77,6 +122,114 @@ describe("follow-up queue", () => {
     expect(accepted).toEqual(["queued"]);
     expect(s.listFollowUps().map((x) => x.text)).toEqual(["later"]);
     (s as unknown as { cancelController: AbortController | null }).cancelController = null;
+  });
+
+  it("queue admission prepares hooks and uploads once while keeping raw input editable", async () => {
+    const s = await makeSession();
+    const internals = s as unknown as {
+      cancelController: AbortController | null;
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    internals.cancelController = new AbortController();
+    const hookTexts: string[] = [];
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      hookTexts.push(text);
+      if (text === "raw queued") return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+      if (text === "edited queued") return { action: "allow", rewrittenPrompt: "edited prepared", warnings: [] };
+      return { action: "allow", warnings: [] };
+    };
+
+    expect(await s.prompt(
+      "raw queued",
+      undefined,
+      [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
+      { delivery: "queue" },
+    )).toBe("queued");
+    const queued = s.listFollowUps()[0];
+    expect(queued?.text).toBe("raw queued");
+    expect(queued?.prepared).toBe(true);
+    expect(queued?.preparedText).toBe("prepared queued");
+    const preparedPath = queued?.savedFiles?.[0]?.path;
+    expect(preparedPath).toBeTruthy();
+    expect(hookTexts).toEqual(["raw queued"]);
+
+    expect(s.updateFollowUp(queued!.id, "edited queued")).toBe(true);
+    expect(s.listFollowUps()[0]?.prepared).toBeUndefined();
+    expect(s.listFollowUps()[0]?.savedFiles?.[0]?.path).toBe(preparedPath);
+
+    internals.cancelController = null;
+    await s.setTitle("test");
+    await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
+    expect(hookTexts).toEqual(["raw queued", "edited queued"]);
+    const userEvent = s.getEvents().find((e): e is Extract<Event, { type: "message" }> =>
+      e.type === "message" && e.role === "user" && e.inboxItemId === queued?.id,
+    );
+    expect(userEvent?.content.filter((b) => b.type === "text").map((b) => b.text).join("")).toBe("edited prepared");
+    expect(userEvent?.files?.[0]?.path).toBe(preparedPath);
+  });
+
+  it("an unedited prepared queued item executes without running its hook again", async () => {
+    const s = await makeSession();
+    const internals = s as unknown as {
+      cancelController: AbortController | null;
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    internals.cancelController = new AbortController();
+    let hooks = 0;
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text === "raw queued") {
+        hooks += 1;
+        return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+      }
+      return { action: "allow", warnings: [] };
+    };
+
+    expect(await s.prompt("raw queued", undefined, undefined, { delivery: "queue" })).toBe("queued");
+    expect(hooks).toBe(1);
+    internals.cancelController = null;
+    await s.setTitle("test");
+    await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
+    expect(hooks).toBe(1);
+    const userTexts = s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    expect(userTexts).toEqual(["prepared queued"]);
+  });
+
+  it("a blocking hook rejects queue input at admission", async () => {
+    const s = await makeSession();
+    const internals = s as unknown as {
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    internals.hooks.runUserPromptSubmit = async (text) => (
+      text === "blocked queued"
+        ? { action: "block", reason: "policy", warnings: [] }
+        : { action: "allow", warnings: [] }
+    );
+    expect(await s.prompt("blocked queued", undefined, undefined, { delivery: "queue" })).toBe("rejected");
+    expect(s.listFollowUps()).toEqual([]);
+    expect(s.getEvents().some((e) => e.type === "message" && e.role === "user")).toBe(false);
   });
 
   it("busy prompt admission explicitly selects the steer lane", async () => {
@@ -383,10 +536,25 @@ describe("follow-up queue", () => {
     expect(s.updateFollowUp("missing", "x")).toBe(false);
 
     const prepared = s.enqueueFollowUp({ text: "prepared in transition" });
-    const internals = s as unknown as { followUpQueue: Array<{ id: string; prepared?: true }> };
+    const internals = s as unknown as {
+      followUpQueue: Array<{
+        id: string;
+        prepared?: true;
+        preparedText?: string;
+        preparedImages?: unknown[];
+        savedFiles?: Array<{ name: string; path: string; bytes: number }>;
+      }>;
+    };
     const row = internals.followUpQueue.find((x) => x.id === prepared.id);
-    if (row) row.prepared = true;
-    expect(s.updateFollowUp(prepared.id, "edited")).toBe(false);
+    if (row) {
+      row.prepared = true;
+      row.preparedText = "rewritten preparation";
+      row.savedFiles = [{ name: "note.txt", path: "/tmp/note.txt", bytes: 5 }];
+    }
+    expect(s.updateFollowUp(prepared.id, "edited")).toBe(true);
+    expect(row?.prepared).toBeUndefined();
+    expect(row?.preparedText).toBeUndefined();
+    expect(row?.savedFiles?.[0]?.name).toBe("note.txt");
   });
 
   it("send-now moves a prepared queued item into the steer lane without reprocessing it", async () => {
@@ -590,5 +758,587 @@ describe("follow-up queue", () => {
     expect(userEvents).toHaveLength(1);
     expect(s.listFollowUps()).toEqual([]);
     expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
+  });
+
+  it("user cancellation parks queued input instead of starting it", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const execution = s.prompt("main input");
+    await harness.started;
+    s.enqueueFollowUp({ text: "after stop" });
+
+    s.cancel();
+    await execution;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect(s.listFollowUps().map((x) => x.text)).toEqual(["after stop"]);
+    const userTexts = s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    expect(userTexts).toEqual(["main input"]);
+  });
+
+  it("user cancellation stops the active follow-up drain before the next item", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    s.enqueueFollowUp({ text: "first queued" });
+    s.enqueueFollowUp({ text: "second queued" });
+    const drain = (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
+    await harness.started;
+
+    s.cancel();
+    await drain;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect(s.listFollowUps().map((x) => x.text)).toEqual(["second queued"]);
+    const userTexts = s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    expect(userTexts).toEqual(["first queued"]);
+  });
+
+  it("a queued item still preparing when the active turn ends is not executed raw", async () => {
+    let calls = 0;
+    let resolveFirstStarted!: () => void;
+    let releaseFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      resolveFirstStarted = resolve;
+    });
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const provider: ChatProvider = {
+      name: "mock",
+      defaultModel: "mock",
+      smallModel: "mock",
+      async *stream(): AsyncIterable<StreamEvent> {
+        calls += 1;
+        if (calls === 1) {
+          resolveFirstStarted();
+          await firstGate;
+        }
+        yield { kind: "text_delta", messageId: "m", text: "ok" };
+        yield { kind: "done", finishReason: "stop" };
+      },
+    };
+    const s = await makeSession(provider);
+    await s.setTitle("test");
+    const internals = s as unknown as {
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    let queuedHooks = 0;
+    let releaseHook!: () => void;
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text !== "raw queued") return { action: "allow", warnings: [] };
+      queuedHooks += 1;
+      await hookGate;
+      return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+    };
+
+    const execution = s.prompt("main input");
+    await firstStarted;
+    const admission = s.prompt("raw queued", undefined, undefined, { delivery: "queue" });
+    const hookStart = Date.now();
+    while (queuedHooks === 0 && Date.now() - hookStart < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(queuedHooks).toBe(1);
+
+    releaseFirst();
+    await execution;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toBe(1);
+    expect(s.getEvents().some((e) =>
+      e.type === "message" && e.role === "user" && e.content.some((b) => b.type === "text" && b.text === "raw queued")
+    )).toBe(false);
+
+    releaseHook();
+    expect(await admission).toBe("queued");
+    const start = Date.now();
+    while (calls < 2 && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(calls).toBe(2);
+    expect(queuedHooks).toBe(1);
+    const userTexts = s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    expect(userTexts).toEqual(["main input", "prepared queued"]);
+  });
+
+  it("a queued item whose preparation crosses cancellation stays parked", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const internals = s as unknown as {
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    let queuedHooks = 0;
+    let releaseHook!: () => void;
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text !== "raw queued") return { action: "allow", warnings: [] };
+      queuedHooks += 1;
+      await hookGate;
+      return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+    };
+
+    const execution = s.prompt("main input");
+    await harness.started;
+    const admission = s.prompt("raw queued", undefined, undefined, { delivery: "queue" });
+    const hookStart = Date.now();
+    while (queuedHooks === 0 && Date.now() - hookStart < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(queuedHooks).toBe(1);
+
+    s.cancel();
+    await execution;
+    releaseHook();
+    expect(await admission).toBe("queued");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect(s.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([[
+      "raw queued",
+      "prepared queued",
+      true,
+    ]]);
+
+    expect(await s.prompt("wake")).toBe("queued");
+    const start = Date.now();
+    while (harness.calls() < 3 && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(harness.calls()).toBe(3);
+    expect(queuedHooks).toBe(1);
+  });
+
+  it("user cancellation parks an unconsumed steer as visible prepared input", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const execution = s.prompt("main input");
+    await harness.started;
+    s.enqueueFollowUp({ text: "ordinary queued" });
+    expect(await s.prompt("correction", undefined, undefined, { delivery: "steer" })).toBe("steered");
+
+    s.cancel();
+    await execution;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect((s as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
+    expect(s.listFollowUps().map((x) => [x.text, x.prepared === true])).toEqual([
+      ["correction", true],
+      ["ordinary queued", false],
+    ]);
+
+    expect(await s.prompt("fresh wake")).toBe("queued");
+    const userTexts = () => s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const start = Date.now();
+    while ((userTexts().length < 4 || harness.calls() < 4) && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(userTexts().slice(0, 4)).toEqual(["main input", "correction", "ordinary queued", "fresh wake"]);
+    expect(harness.calls()).toBe(4);
+    expect(s.listFollowUps()).toEqual([]);
+  });
+
+  it("fresh input admitted during cancellation cleanup wakes the queue after cleanup", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const execution = s.prompt("main input");
+    await harness.started;
+    s.enqueueFollowUp({ text: "already queued" });
+
+    s.cancel();
+    expect(await s.prompt("fresh wake")).toBe("queued");
+    await execution;
+
+    const userTexts = () => s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const start = Date.now();
+    while ((userTexts().length < 3 || harness.calls() < 3) && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(userTexts().slice(0, 3)).toEqual(["main input", "already queued", "fresh wake"]);
+    expect(harness.calls()).toBe(3);
+    expect(s.listFollowUps()).toEqual([]);
+  });
+
+  it("fresh input during cancellation of a follow-up drain wakes after that drain exits", async () => {
+    let calls = 0;
+    let resolveSecondStarted!: () => void;
+    const secondStarted = new Promise<void>((resolve) => {
+      resolveSecondStarted = resolve;
+    });
+    const provider: ChatProvider = {
+      name: "mock",
+      defaultModel: "mock",
+      smallModel: "mock",
+      async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
+        calls += 1;
+        if (calls === 2) {
+          resolveSecondStarted();
+          await new Promise<void>((resolve) => {
+            if (opts.signal?.aborted) {
+              resolve();
+              return;
+            }
+            opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+          throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+        }
+        yield { kind: "text_delta", messageId: "m", text: "ok" };
+        yield { kind: "done", finishReason: "stop" };
+      },
+    };
+    const s = await makeSession(provider);
+    await s.setTitle("test");
+    expect(await s.prompt("main input")).toBe("started");
+    s.enqueueFollowUp({ text: "already queued" });
+    const drain = (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
+    await secondStarted;
+
+    s.cancel();
+    expect(await s.prompt("fresh wake")).toBe("queued");
+    await drain;
+
+    const userTexts = () => s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const start = Date.now();
+    while ((userTexts().length < 3 || calls < 3) && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(userTexts().slice(0, 3)).toEqual(["main input", "already queued", "fresh wake"]);
+    expect(calls).toBe(3);
+    expect(s.listFollowUps()).toEqual([]);
+  });
+
+  it("fresh input during a cancelled pre-start hook still wakes after the consumed input settles", async () => {
+    const s = await makeSession();
+    const internals = s as unknown as {
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    let originalHookStarted = false;
+    let releaseOriginal!: () => void;
+    const originalGate = new Promise<void>((resolve) => {
+      releaseOriginal = resolve;
+    });
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text === "blocked original") {
+        originalHookStarted = true;
+        await originalGate;
+        return { action: "block", reason: "policy", warnings: [] };
+      }
+      return { action: "allow", warnings: [] };
+    };
+
+    const original = s.prompt("blocked original");
+    const hookStart = Date.now();
+    while (!originalHookStarted && Date.now() - hookStart < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(originalHookStarted).toBe(true);
+
+    s.cancel();
+    expect(await s.prompt("fresh wake")).toBe("queued");
+    releaseOriginal();
+    expect(await original).toBe("started");
+
+    const userTexts = () => s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const start = Date.now();
+    while (userTexts().length === 0 && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(userTexts()).toEqual(["fresh wake"]);
+    expect(s.listFollowUps()).toEqual([]);
+  });
+
+  it("sendFollowUpNow leaves an admission-preparing item queued", async () => {
+    const s = await makeSession();
+    const internals = s as unknown as {
+      cancelController: AbortController | null;
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    internals.cancelController = new AbortController();
+    let releaseHook!: () => void;
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    let started = false;
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text !== "preparing queued") return { action: "allow", warnings: [] };
+      started = true;
+      await hookGate;
+      return { action: "allow", rewrittenPrompt: "prepared queued", warnings: [] };
+    };
+
+    const admission = s.prompt("preparing queued", undefined, undefined, { delivery: "queue" });
+    const start = Date.now();
+    while (!started && Date.now() - start < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(started).toBe(true);
+    const queued = s.listFollowUps()[0];
+    expect(queued?.preparing).toBe(true);
+    expect(await s.sendFollowUpNow(queued!.id)).toBe("queued");
+
+    releaseHook();
+    expect(await admission).toBe("queued");
+    expect(s.listFollowUps()[0]?.prepared).toBe(true);
+    expect(s.listFollowUps()[0]?.preparedText).toBe("prepared queued");
+    expect((s as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
+    internals.cancelController = null;
+  });
+
+  it("sendFollowUpNow during cancellation cleanup leaves the item queued", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const execution = s.prompt("main input");
+    await harness.started;
+    const parked = s.enqueueFollowUp({ text: "parked item" });
+
+    s.cancel();
+    expect(await s.sendFollowUpNow(parked.id)).toBe("queued");
+    await execution;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect(s.listFollowUps().map((x) => [x.id, x.text])).toEqual([[parked.id, "parked item"]]);
+    expect((s as unknown as { claimedFollowUps: unknown[] }).claimedFollowUps).toEqual([]);
+  });
+
+  it("rejected input during cancellation cleanup does not wake parked work", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const execution = s.prompt("main input");
+    await harness.started;
+    s.enqueueFollowUp({ text: "still parked" });
+
+    s.cancel();
+    expect(await s.prompt(
+      "bad upload",
+      undefined,
+      [{ name: "empty.txt", mediaType: "text/plain", base64: "" }],
+    )).toBe("rejected");
+    await execution;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect(s.listFollowUps().map((x) => x.text)).toEqual(["still parked"]);
+  });
+
+  it("a steer whose preparation crosses cancellation parks as prepared input", async () => {
+    const harness = abortFirstPromptProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const internals = s as unknown as {
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    let correctionHooks = 0;
+    let releaseHook!: () => void;
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    const baseHook = internals.hooks.runUserPromptSubmit.bind(internals.hooks);
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text !== "raw correction") return baseHook(text);
+      correctionHooks += 1;
+      await hookGate;
+      return { action: "allow", rewrittenPrompt: "prepared correction", warnings: [] };
+    };
+
+    const execution = s.prompt("main input");
+    await harness.started;
+    const correction = s.prompt("raw correction", undefined, undefined, { delivery: "steer" });
+    const start = Date.now();
+    while (correctionHooks === 0 && Date.now() - start < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(correctionHooks).toBe(1);
+
+    s.cancel();
+    await execution;
+    releaseHook();
+    expect(await correction).toBe("queued");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(harness.calls()).toBe(1);
+    expect(s.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([[
+      "raw correction",
+      "prepared correction",
+      true,
+    ]]);
+
+    expect(await s.prompt("wake")).toBe("queued");
+    const userTexts = () => s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const wakeStart = Date.now();
+    while (userTexts().length < 3 && Date.now() - wakeStart < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(userTexts().slice(0, 3)).toEqual(["main input", "prepared correction", "wake"]);
+    expect(correctionHooks).toBe(1);
+  });
+
+  it("concurrent steer admissions reach the lane in submission order, not preparation completion order", async () => {
+    const s = await makeSession();
+    const internals = s as unknown as {
+      cancelController: AbortController | null;
+      steeringQueue: Array<{ text: string; seq?: number }>;
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    internals.cancelController = new AbortController();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const baseHook = internals.hooks.runUserPromptSubmit.bind(internals.hooks);
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text === "first correction") await firstGate;
+      return baseHook(text);
+    };
+
+    const first = s.prompt("first correction");
+    const second = s.prompt("second correction");
+    // The second input's preparation completes first because the first is gated.
+    expect(await second).toBe("steered");
+    expect(internals.steeringQueue.map((x) => x.text)).toEqual(["second correction"]);
+    releaseFirst();
+    expect(await first).toBe("steered");
+    // Lane order follows submission order: corrections reach the model in the
+    // order the user typed them even though preparation finished out of order.
+    expect(internals.steeringQueue.map((x) => x.text)).toEqual(["first correction", "second correction"]);
+    const seqs = internals.steeringQueue.map((x) => x.seq);
+    expect(seqs[0]).toBeDefined();
+    expect(seqs[1]!).toBeGreaterThan(seqs[0]!);
+    internals.cancelController = null;
+  });
+
+  it("a direct input cancelled during preparation parks as prepared input instead of starting an aborted turn", async () => {
+    const harness = countingProvider();
+    const s = await makeSession(harness.provider);
+    await s.setTitle("test");
+    const internals = s as unknown as {
+      hooks: {
+        runUserPromptSubmit(text: string): Promise<{
+          action: "allow" | "block";
+          reason?: string;
+          rewrittenPrompt?: string;
+          warnings: string[];
+        }>;
+      };
+    };
+    let cancelMeHooks = 0;
+    let releaseHook!: () => void;
+    const hookGate = new Promise<void>((resolve) => {
+      releaseHook = resolve;
+    });
+    let resolveEntered!: () => void;
+    const hookEntered = new Promise<void>((resolve) => {
+      resolveEntered = resolve;
+    });
+    const baseHook = internals.hooks.runUserPromptSubmit.bind(internals.hooks);
+    internals.hooks.runUserPromptSubmit = async (text) => {
+      if (text !== "cancel me") return baseHook(text);
+      cancelMeHooks += 1;
+      resolveEntered();
+      await hookGate;
+      return { action: "allow", rewrittenPrompt: "prepared cancel me", warnings: [] };
+    };
+
+    const execution = s.prompt("cancel me");
+    await hookEntered;
+    s.cancel();
+    releaseHook();
+    expect(await execution).toBe("started");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // The run never started: no provider call, no user event consumed into the
+    // transcript. The prepared input is parked instead of lost or executed.
+    expect(harness.calls()).toBe(0);
+    expect(s.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
+    expect(s.listFollowUps().map((x) => [x.text, x.preparedText, x.prepared === true])).toEqual([[
+      "cancel me",
+      "prepared cancel me",
+      true,
+    ]]);
+
+    expect(await s.prompt("wake")).toBe("queued");
+    const userTexts = () => s.getEvents()
+      .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
+      .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    const start = Date.now();
+    while ((userTexts().length < 2 || harness.calls() < 2) && Date.now() - start < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // FIFO: the parked earlier input executes ahead of the wake, and its hook
+    // did not run a second time.
+    expect(userTexts().slice(0, 2)).toEqual(["prepared cancel me", "wake"]);
+    expect(cancelMeHooks).toBe(1);
+    expect(harness.calls()).toBe(2);
   });
 });
