@@ -10,9 +10,10 @@ describe("SealLadder", () => {
     expect(ladder.takeBackoffWaitMs(1_500)).toBe(1_000);
     expect(ladder.takeBackoffWaitMs(2_000)).toBe(0);
 
-    ladder.recordSeal("transient", 1, 3, 2_000);
-    const second = ladder.recordSeal("transient", 2, 3, 3_000);
+    const second = ladder.recordSeal("transient", 1, 3, 2_000);
     expect(second).toEqual({ retryable: true, delayMs: 3_000 });
+    const third = ladder.recordSeal("transient", 2, 3, 3_000);
+    expect(third).toEqual({ retryable: true, delayMs: 6_000 });
   });
 
   it("keeps the size-shrink ladder run-scoped across successful attempts", () => {

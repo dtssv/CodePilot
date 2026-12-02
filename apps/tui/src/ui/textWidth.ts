@@ -88,3 +88,9 @@ export function truncateToWidth(s: string, width: number): string {
   }
   return `${out}…`;
 }
+
+/** Pad with spaces to a display width (CJK-aware); no-op when already wider. */
+export function padToWidth(s: string, width: number): string {
+  const w = textWidth(s);
+  return w >= width ? s : s + " ".repeat(width - w);
+}

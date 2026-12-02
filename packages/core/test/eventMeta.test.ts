@@ -90,6 +90,8 @@ describe("eventMeta", () => {
         model: "test-model",
         inputTokens: 10,
         outputTokens: 5,
+        cacheReadTokens: 7,
+        cacheWriteTokens: 3,
         ok: true,
         ts: 1_700_000_000_200,
       },
@@ -101,5 +103,7 @@ describe("eventMeta", () => {
     expect(md).toContain("plan first");
     expect(md).toContain("_request (test-model):");
     expect(md).toContain("ttft=20ms");
+    expect(md).toContain("cache-read=7");
+    expect(md).toContain("cache-write=3");
   });
 });

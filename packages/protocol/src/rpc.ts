@@ -240,7 +240,18 @@ export class Peer {
         reject,
       });
     });
-    await this.sendWire(wire);
+    try {
+      await this.sendWire(wire);
+    } catch (err) {
+      // A transport-level write failure means no request was sent; do not leak
+      // its response waiter in `pending` until process shutdown.
+      this.pending.delete(id);
+      // The caller only ever sees the write failure, not this deferred response
+      // promise. If the peer closes concurrently, do not let that invisible
+      // promise become an unhandled rejection.
+      void promise.catch(() => undefined);
+      throw err;
+    }
     return promise;
   }
 

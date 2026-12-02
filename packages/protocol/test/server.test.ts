@@ -19,7 +19,7 @@ class FakeSession {
   events: unknown[] = [];
   listeners = new Set<Listener>();
   cancelled = false;
-  promptCalls: Array<{ text: string; images?: unknown }> = [];
+  promptCalls: Array<{ text: string; images?: unknown; delivery?: string }> = [];
   permissionHandler?: (req: unknown) => Promise<unknown>;
   askUserHandler?: (req: unknown) => Promise<unknown>;
   diagnosticsProvider?: { forFile: (p: string) => Promise<unknown>; forWorkspace: () => Promise<unknown> };
@@ -119,8 +119,35 @@ class FakeSession {
     this.events.push(e);
     for (const l of this.listeners) l(e);
   }
-  async prompt(text: string, images?: unknown): Promise<void> {
-    this.promptCalls.push({ text, images });
+  async prompt(
+    text: string,
+    images?: unknown,
+    files?: unknown,
+    opts?: {
+      delivery?: "auto" | "queue" | "steer";
+      onAccepted?: (result: "started" | "queued" | "steered" | "rejected") => void;
+    },
+  ): Promise<"started" | "queued" | "steered" | "rejected"> {
+    this.promptCalls.push({ text, images, delivery: opts?.delivery });
+    const delivery = opts?.delivery ?? "auto";
+    if (this.busy && (delivery === "steer" || delivery === "auto")) {
+      if (Array.isArray(files) && files.some((f) => !(f as { base64?: string }).base64)) {
+        opts?.onAccepted?.("rejected");
+        return "rejected";
+      }
+      this.steer(text);
+      opts?.onAccepted?.("steered");
+      return "steered";
+    }
+    if (this.busy || delivery === "queue") {
+      this.enqueueFollowUp({ text, images, files });
+      opts?.onAccepted?.("queued");
+      return "queued";
+    }
+    opts?.onAccepted?.("started");
+    if (text === "hang") {
+      return new Promise<never>(() => {});
+    }
     if (text === "diag" && this.diagnosticsProvider) {
   // Exercise the diagnostics reverse-request path.
       const diags = (await this.diagnosticsProvider.forFile("a.ts")) as unknown[];
@@ -193,6 +220,7 @@ class FakeSession {
       role: "assistant",
       content: [{ type: "text", text: "done" }],
     });
+    return "started";
   }
   cancel() {
     this.cancelled = true;
@@ -222,11 +250,11 @@ class FakeSession {
     item.text = text;
     return true;
   }
-  sendFollowUpNow(id: string): "steered" | "started" | false {
+  sendFollowUpNow(id: string): Promise<"steered" | "started" | false> {
     const idx = this.followUps.findIndex((x) => x.id === id);
     if (idx < 0) return false;
     this.followUps.splice(idx, 1);
-    return this.busy ? "steered" : "started";
+    return Promise.resolve(this.busy ? "steered" : "started");
   }
   listFollowUps() {
     return [...this.followUps];
@@ -1940,26 +1968,87 @@ describe("server / protocol handlers", () => {
     );
     const s = sessionsById.get(sessionId)!;
     s.busy = true;
+    const automatic = await client.request<
+      { sessionId: string; text: string; delivery?: string },
+      { delivery: string }
+    >("prompt/send", { sessionId, text: "nudge", delivery: "auto" });
+    expect(automatic.delivery).toBe("steered");
+    expect(s.steered).toEqual(["nudge"]);
+
     const queued = await client.request<
       { sessionId: string; text: string; delivery?: string },
       { delivery: string }
-    >("prompt/send", { sessionId, text: "later", delivery: "auto" });
+    >("prompt/send", { sessionId, text: "later", delivery: "queue" });
     expect(queued.delivery).toBe("queued");
     expect(s.followUps.map((f) => f.text)).toEqual(["later"]);
-    expect(s.promptCalls).toHaveLength(0);
+    expect(s.promptCalls.map((c) => [c.text, c.delivery])).toEqual([
+      ["nudge", "auto"],
+      ["later", "queue"],
+    ]);
 
-    const steered = await client.request<
-      { sessionId: string; text: string; delivery?: string },
+    const sendNow = await client.request<
+      { sessionId: string; id: string },
       { delivery: string }
-    >("prompt/send", { sessionId, text: "nudge", delivery: "steer" });
-    expect(steered.delivery).toBe("steered");
-    expect(s.steered).toEqual(["nudge"]);
+    >("prompt/followup/sendNow", {
+      sessionId,
+      id: s.followUps[0]!.id,
+    });
+    expect(sendNow.delivery).toBe("steered");
+    expect(s.followUps).toHaveLength(0);
 
+    s.enqueueFollowUp({ text: "remove me" });
     await client.request("prompt/followup/remove", {
       sessionId,
       id: s.followUps[0]!.id,
     });
     expect(s.followUps).toHaveLength(0);
+  });
+
+  it("prompt/send reports admission without waiting for execution", async () => {
+    registerServer(server, { defaultCwd: "/work" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>(
+      "session/new",
+      {},
+    );
+    const res = await client.request<
+      { sessionId: string; text: string },
+      { delivery: string }
+    >("prompt/send", { sessionId, text: "hang" });
+    expect(res.delivery).toBe("started");
+  });
+
+  it("prompt/send returns core rejection for an invalid attachment steer", async () => {
+    registerServer(server, { defaultCwd: "/work" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>(
+      "session/new",
+      {},
+    );
+    const s = sessionsById.get(sessionId)!;
+    s.busy = true;
+    const res = await client.request<
+      { sessionId: string; text: string; files: Array<{ name: string; mediaType?: string; base64: string }>; delivery: string },
+      { delivery: string }
+    >("prompt/send", {
+      sessionId,
+      text: "look",
+      files: [{ name: "empty.txt", mediaType: "text/plain", base64: "" }],
+      delivery: "steer",
+    });
+    expect(res.delivery).toBe("rejected");
+    expect(s.steered).toEqual([]);
+    expect(s.followUps).toEqual([]);
   });
 
   it("session/resume replays queued follow-ups to the client", async () => {

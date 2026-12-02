@@ -3,10 +3,12 @@
 // and we do not append control noise to the transcript. 
 // SessionInbox persistence model without requiring a DB.
 
-import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { readFile, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { FollowUpItem } from "../types.js";
-import type { SteeringItem } from "./session-steer.js";
+import type { ClaimedFollowUpItem, Event, FollowUpItem } from "../types.js";
+import type { ClaimedSteeringItem, SteeringItem } from "./session-steer.js";
 import { inboxSidecarPath } from "./sessionPaths.js";
 
 export interface SessionInboxState {
@@ -17,11 +19,25 @@ export interface SessionInboxState {
   lastEventLinkId?: string;
   steering: SteeringItem[];
   followUps: FollowUpItem[];
+  /** Follow-ups claimed by a runner, kept until their user event reaches JSONL. */
+  claimedFollowUps: ClaimedFollowUpItem[];
+  /** User steers claimed by the agent loop, kept until their user event reaches JSONL. */
+  claimedSteering: ClaimedSteeringItem[];
 }
 
-const EMPTY: SessionInboxState = { version: 1, inboxSeq: 0, steering: [], followUps: [] };
+const EMPTY: SessionInboxState = { version: 1, inboxSeq: 0, steering: [], followUps: [], claimedFollowUps: [], claimedSteering: [] };
 
 export { inboxSidecarPath };
+
+function validFollowUp(i: unknown): i is FollowUpItem {
+  return (
+    !!i &&
+    typeof i === "object" &&
+    typeof (i as FollowUpItem).id === "string" &&
+    typeof (i as FollowUpItem).text === "string" &&
+    typeof (i as FollowUpItem).queuedAt === "number"
+  );
+}
 
 /** Load pending steers/follow-ups. Missing/corrupt → empty. System steers are
  * dropped on load (they are ephemeral runtime notices). */
@@ -29,7 +45,7 @@ export async function loadSessionInbox(id: string): Promise<SessionInboxState> {
   try {
     const raw = await readFile(inboxSidecarPath(id), "utf-8");
     const parsed = JSON.parse(raw) as Partial<SessionInboxState>;
-    const steering = Array.isArray(parsed.steering)
+    const steering = (Array.isArray(parsed.steering)
       ? parsed.steering.filter(
           (i): i is SteeringItem =>
             !!i &&
@@ -38,15 +54,27 @@ export async function loadSessionInbox(id: string): Promise<SessionInboxState> {
             typeof i.text === "string" &&
             (i.delivery === "steer" || i.delivery === "followup"),
         )
-      : [];
+      : []
+    );
     const followUps = Array.isArray(parsed.followUps)
-      ? parsed.followUps.filter(
-          (i): i is FollowUpItem =>
+      ? parsed.followUps.filter(validFollowUp)
+      : [];
+    const claimedFollowUps = Array.isArray(parsed.claimedFollowUps)
+      ? parsed.claimedFollowUps.filter(
+          (i): i is ClaimedFollowUpItem =>
+            validFollowUp(i) && typeof (i as ClaimedFollowUpItem).claimedAt === "number",
+        )
+      : [];
+    const claimedSteering = Array.isArray(parsed.claimedSteering)
+      ? parsed.claimedSteering.filter(
+          (i): i is ClaimedSteeringItem =>
             !!i &&
             typeof i === "object" &&
-            typeof i.id === "string" &&
+            typeof (i as ClaimedSteeringItem).id === "string" &&
+            (i.source === "user" || i.source === "system") &&
             typeof i.text === "string" &&
-            typeof i.queuedAt === "number",
+            (i.delivery === "steer" || i.delivery === "followup") &&
+            typeof (i as ClaimedSteeringItem).claimedAt === "number",
         )
       : [];
     return {
@@ -56,10 +84,76 @@ export async function loadSessionInbox(id: string): Promise<SessionInboxState> {
       // System notices are per-turn ephemeral — do not revive after restart.
       steering: steering.filter((i) => i.source === "user"),
       followUps,
+      claimedFollowUps,
+      claimedSteering,
     };
   } catch {
-    return { ...EMPTY, steering: [], followUps: [] };
+    return { ...EMPTY, steering: [], followUps: [], claimedFollowUps: [], claimedSteering: [] };
   }
+}
+
+export interface InboxReconciliation {
+  followUps: FollowUpItem[];
+  claimedFollowUps: ClaimedFollowUpItem[];
+  changed: boolean;
+}
+
+/**
+ * Reconcile claimed follow-ups against the authoritative JSONL. A claimed item
+ * whose user event carries the same inboxItemId was consumed before the crash;
+ * drop the claim. Otherwise requeue it at the front so the input is not lost.
+ */
+export function reconcileClaimedFollowUps(
+  state: SessionInboxState,
+  persisted: readonly Event[],
+): InboxReconciliation {
+  const consumed = new Set<string>();
+  for (const e of persisted) {
+    if (e.type === "message" && e.role === "user" && e.inboxItemId) consumed.add(e.inboxItemId);
+  }
+  const requeued: FollowUpItem[] = [];
+  for (const item of state.claimedFollowUps) {
+    if (consumed.has(item.id)) continue;
+    const { claimedAt: _claimedAt, ...queued } = item;
+    requeued.push(queued);
+  }
+  const seen = new Set(requeued.map((i) => i.id));
+  const followUps = [...requeued, ...state.followUps.filter((i) => !seen.has(i.id))];
+  const changed =
+    state.claimedFollowUps.length > 0 ||
+    followUps.length !== state.followUps.length ||
+    followUps.some((i, idx) => i.id !== state.followUps[idx]?.id);
+  return { followUps, claimedFollowUps: [], changed };
+}
+
+export interface SteeringReconciliation {
+  steering: SteeringItem[];
+  claimedSteering: ClaimedSteeringItem[];
+  changed: boolean;
+}
+
+/** Reconcile claimed user steers against JSONL user events carrying inboxItemId. */
+export function reconcileClaimedSteering(
+  state: SessionInboxState,
+  persisted: readonly Event[],
+): SteeringReconciliation {
+  const consumed = new Set<string>();
+  for (const e of persisted) {
+    if (e.type === "message" && e.role === "user" && e.inboxItemId) consumed.add(e.inboxItemId);
+  }
+  const requeued: SteeringItem[] = [];
+  for (const item of state.claimedSteering) {
+    if (consumed.has(item.id)) continue;
+    const { claimedAt: _claimedAt, ...queued } = item;
+    requeued.push(queued);
+  }
+  const seen = new Set(requeued.map((i) => i.id));
+  const steering = [...requeued, ...state.steering.filter((i) => !i.id || !seen.has(i.id))];
+  const changed =
+    state.claimedSteering.length > 0 ||
+    steering.length !== state.steering.length ||
+    steering.some((i, idx) => i.id !== state.steering[idx]?.id);
+  return { steering, claimedSteering: [], changed };
 }
 
 /** Return true when the sidecar snapshot was written against a different JSONL tail link id. */
@@ -71,36 +165,100 @@ export function isInboxOutOfSync(
   return state.lastEventLinkId !== currentLinkId;
 }
 
+function hasFollowUpContent(i: FollowUpItem): boolean {
+  return i.text.trim().length > 0 || (i.images?.length ?? 0) > 0 || (i.files?.length ?? 0) > 0 || (i.savedFiles?.length ?? 0) > 0;
+}
+
+function hasSteeringContent(i: SteeringItem): boolean {
+  return i.text.trim().length > 0 || (i.images?.length ?? 0) > 0 || (i.savedFiles?.length ?? 0) > 0;
+}
+
+function normalizedInboxState(state: {
+  steering: SteeringItem[];
+  followUps: FollowUpItem[];
+  claimedFollowUps?: ClaimedFollowUpItem[];
+  claimedSteering?: ClaimedSteeringItem[];
+  inboxSeq?: number;
+  lastEventLinkId?: string;
+}): SessionInboxState | null {
+  const steering = state.steering.filter((i) => i.source === "user" && hasSteeringContent(i));
+  const followUps = state.followUps.filter(hasFollowUpContent);
+  const claimedFollowUps = (state.claimedFollowUps ?? []).filter(hasFollowUpContent);
+  const claimedSteering = (state.claimedSteering ?? []).filter((i) => i.source === "user" && hasSteeringContent(i));
+  if (steering.length === 0 && followUps.length === 0 && claimedFollowUps.length === 0 && claimedSteering.length === 0) {
+    return null;
+  }
+  return {
+    version: 1,
+    ...(typeof state.inboxSeq === "number" ? { inboxSeq: state.inboxSeq } : {}),
+    ...(state.lastEventLinkId ? { lastEventLinkId: state.lastEventLinkId } : {}),
+    steering,
+    followUps,
+    claimedFollowUps,
+    claimedSteering,
+  };
+}
+
+/**
+ * Synchronous atomic+fsynced inbox write. User input must be durable before the
+ * API that accepted it returns; the sidecar is small, so the fsync cost is bounded.
+ */
+export function saveSessionInboxSync(
+  id: string,
+  state: {
+    steering: SteeringItem[];
+    followUps: FollowUpItem[];
+    claimedFollowUps?: ClaimedFollowUpItem[];
+    claimedSteering?: ClaimedSteeringItem[];
+    inboxSeq?: number;
+    lastEventLinkId?: string;
+  },
+): void {
+  const path = inboxSidecarPath(id);
+  const body = normalizedInboxState(state);
+  if (body === null) {
+    try {
+      unlinkSync(path);
+    } catch {
+      /* missing is fine */
+    }
+    return;
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  const fd = openSync(tmp, "w", 0o600);
+  try {
+    writeSync(fd, `${JSON.stringify(body)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+  try {
+    const dirfd = openSync(dirname(path), "r");
+    try {
+      fsyncSync(dirfd);
+    } finally {
+      closeSync(dirfd);
+    }
+  } catch {
+    /* directory fsync is unavailable on some filesystems */
+  }
+}
+
 /** Persist pending user steers + follow-ups. Empty inbox removes the sidecar. */
 export async function saveSessionInbox(
   id: string,
   state: {
     steering: SteeringItem[];
     followUps: FollowUpItem[];
+    claimedFollowUps?: ClaimedFollowUpItem[];
+    claimedSteering?: ClaimedSteeringItem[];
     inboxSeq?: number;
     lastEventLinkId?: string;
   },
 ): Promise<void> {
-  const path = inboxSidecarPath(id);
-  const steering = state.steering.filter((i) => i.source === "user" && i.text.trim().length > 0);
-  const followUps = state.followUps.filter((i) => i.text.trim().length > 0);
-  if (steering.length === 0 && followUps.length === 0) {
-    try {
-      await unlink(path);
-    } catch {
-      /* missing is fine */
-    }
-    return;
-  }
-  await mkdir(dirname(path), { recursive: true });
-  const body: SessionInboxState = {
-    version: 1,
-    ...(typeof state.inboxSeq === "number" ? { inboxSeq: state.inboxSeq } : {}),
-    ...(state.lastEventLinkId ? { lastEventLinkId: state.lastEventLinkId } : {}),
-    steering,
-    followUps,
-  };
-  await writeFile(path, `${JSON.stringify(body)}\n`, "utf-8");
+  saveSessionInboxSync(id, state);
 }
 
 export async function clearSessionInbox(id: string): Promise<void> {

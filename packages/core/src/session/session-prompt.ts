@@ -9,10 +9,12 @@ import type {
   AgentMode,
   CodepilotConfig,
   Event,
+  FollowUpItem,
   ImageAttachment,
   PermissionRequest,
   PermissionResolution,
   PromptFile,
+  SavedUpload,
   SessionOptions,
 } from "../types.js";
 import { type ToolRegistry } from "../tools/types.js";
@@ -35,7 +37,7 @@ import {
   extractDeliveryRootsFromText,
 } from "../workspace/deliveryRoots.js";
 import { resolveImageMentions } from "../workspace/imageMentions.js";
-import { materializeUploads } from "../workspace/promptFiles.js";
+import { materializeUploads, validateUploads } from "../workspace/promptFiles.js";
 import { projectStatePath, scratchDir } from "../workspace/projectState.js";
 import {
   buildStopTranscriptHint,
@@ -55,7 +57,16 @@ import {
   openWorkspaceTracker,
   persistUndoBoundary,
 } from "./session-history.js";
-import { type SteeringItem } from "./session-steer.js";
+import {
+  claimSteeringItems,
+  confirmSteeringConsumed as confirmSteeringConsumedItems,
+  releaseSteeringClaims as releaseSteeringClaimItems,
+  convertClaimedFollowUpToSteer,
+  convertUnconsumedSteeringToFollowUps,
+  settleClaimedFollowUp,
+  type ClaimedSteeringItem,
+  type SteeringItem,
+} from "./session-steer.js";
 import { buildProvider } from "./session-utils.js";
 import {
   DEFAULT_STOP_HOOK_BLOCK_CAP,
@@ -103,7 +114,11 @@ export type PromptHost = {
   cancelController: AbortController | null;
   steerController: AbortController | null;
   steeringQueue: SteeringItem[];
+  claimedSteering: ClaimedSteeringItem[];
+  followUpQueue: FollowUpItem[];
+  claimedFollowUps: import("../types.js").ClaimedFollowUpItem[];
   persistInbox(): void;
+  hasUserEventForInboxItem(id: string): boolean;
   turnPreImages: Map<string, Buffer | null>;
   pendingWritePaths: Map<string, string[]>;
   turnBaseTree: string | null;
@@ -169,10 +184,12 @@ export type PromptHost = {
     prefixTokens: number;
     replay: (signal: AbortSignal) => Promise<void>;
   }): void;
-};/**
- * Start a user turn, or enqueue it if a turn is already running.
- * Returns `"queued"` when the text was added to the follow-up queue
- * instead of starting immediately.
+};
+
+/**
+ * Admit user input into the correct lane, or start a turn when idle. The
+ * promise resolves with the admission/execution result used by the existing
+ * embedder API; `onAccepted` fires earlier, as soon as admission is durable.
  */
 /**
  * Resume the last turn from the existing transcript instead of sending a
@@ -188,7 +205,7 @@ export async function sessionResumeLastTurn(host: PromptHost): Promise<"started"
   if (host.isBusy()) return "queued";
   if (!sessionCanResumeLastTurn(host)) return "noop";
   const lastUserText = lastUserPromptText(host) ?? "";
-  return sessionPrompt(host, lastUserText, undefined, undefined, { resume: true });
+  return sessionPrompt(host, lastUserText, undefined, undefined, { resume: true }) as Promise<"started" | "queued">;
 }
 
 /**
@@ -218,7 +235,7 @@ export async function sessionResumeInterrupted(
   host.interruptedRecovery = undefined;
   return sessionPrompt(host, lastUserText || "(continue)", undefined, undefined, {
     resume: true,
-  });
+  }) as Promise<"started" | "queued">;
 }
 
 /** True when crash recovery left a claim the host can Continue from. */
@@ -280,18 +297,228 @@ function lastUserPromptText(host: PromptHost): string | null {
   return null;
 }
 
+export type PromptDelivery = "auto" | "queue" | "steer";
+export type PromptAdmission = "started" | "queued" | "steered" | "rejected";
+
+type PromptOptions = {
+  resume?: boolean;
+  inboxItemId?: string;
+  markInputConsumed?: () => void;
+  delivery?: PromptDelivery;
+  /** Internal transfer path: the durable claim already exists (send queued follow-up now). */
+  existingInboxClaimId?: string;
+  /** Internal prepared-input path: hooks/MCP/mentions/uploads were already applied. */
+  prepared?: boolean;
+  preparedFiles?: SavedUpload[];
+  onAccepted?: (result: PromptAdmission) => void;
+};
+
 export async function sessionPrompt(host: PromptHost,
   text: string,
   images?: ImageAttachment[],
   files?: PromptFile[],
-  opts?: { resume?: boolean },
-): Promise<"started" | "queued"> {
+  opts?: PromptOptions,
+): Promise<PromptAdmission> {
   if (host.disposed) throw new Error("session disposed");
-  if (host.isBusy()) {
+  const isFreshInput = opts?.resume !== true && !opts?.inboxItemId;
+  const delivery = opts?.delivery ?? "auto";
+  // Lane selection is part of admission, not of the transport or UI. An
+  // explicit queue never bypasses earlier parked input; an explicit steer may
+  // start immediately while idle because steer lanes have priority over
+  // next-turn input in the runner. Auto is the interactive default used by
+  // opencode/pi/codex-style composers: while a turn is busy it means steer;
+  // automation that wants a next turn must say queue explicitly.
+  const startsDirectly = isFreshInput
+    && delivery !== "queue"
+    && !host.isBusy()
+    && (delivery === "steer" || host.followUpQueue.length === 0);
+  if (!startsDirectly) {
+    return sessionPromptInner(host, text, images, files, opts);
+  }
+  if (files?.length && validateUploads(files) !== null) {
+    opts?.onAccepted?.("rejected");
+    return "rejected";
+  }
+  // Durable admission for fresh direct input: claim the item before hooks,
+  // MCP expansion, uploads, or model execution can crash. Once its rewritten
+  // user event reaches JSONL the claim is consumed; otherwise restart
+  // reconciliation queues it again. This mirrors queued follow-ups instead of
+  // adding a second inbox format.
+  const directInboxItem: FollowUpItem = {
+    id: `fu_${randomUUID().slice(0, 8)}`,
+    text,
+    images,
+    files,
+    queuedAt: Date.now(),
+  };
+  host.claimedFollowUps.push({ ...directInboxItem, claimedAt: Date.now() });
+  host.persistInbox();
+  // Admission is acknowledged once the input is durable, before hooks,
+  // uploads, or model execution. The returned prompt promise still tracks the
+  // execution itself for embedders that want completion.
+  opts?.onAccepted?.("started");
+  let treatAsConsumed = false;
+  try {
+    return await sessionPromptInner(host, text, images, files, {
+      ...opts,
+      inboxItemId: directInboxItem.id,
+      markInputConsumed: () => {
+        treatAsConsumed = true;
+      },
+    });
+  } finally {
+    const consumed = settleClaimedFollowUp(host, directInboxItem, { treatAsConsumed });
+    if (consumed && !host.isBusy()) {
+      convertUnconsumedSteeringToFollowUps(host);
+      void host.drainFollowUps();
+    }
+  }
+}
+
+async function sessionPromptInner(host: PromptHost,
+  text: string,
+  images?: ImageAttachment[],
+  files?: PromptFile[],
+  opts?: PromptOptions,
+): Promise<PromptAdmission> {
+  if (host.disposed) throw new Error("session disposed");
+  const resume = opts?.resume === true;
+  const isFreshInput = !resume && !opts?.inboxItemId;
+  const delivery = opts?.delivery ?? "auto";
+  if (isFreshInput && (delivery === "steer" || delivery === "auto") && host.isBusy()) {
+    if (files?.length && validateUploads(files) !== null) {
+      const existingClaim = host.claimedFollowUps.find((x) => x.id === opts?.existingInboxClaimId);
+      if (existingClaim) settleClaimedFollowUp(host, existingClaim, { treatAsConsumed: true });
+      opts?.onAccepted?.("rejected");
+      return "rejected";
+    }
+    // Admission is durable before input hooks / MCP expansion / upload
+    // preparation. If the process dies here, restart reconciliation parks the
+    // raw input as a follow-up rather than dropping it; once preparation
+    // succeeds the same inbox id moves atomically into the steering lane.
+    const claim: FollowUpItem = host.claimedFollowUps.find((x) => x.id === opts?.existingInboxClaimId) ?? {
+      id: opts?.existingInboxClaimId ?? `st_${randomUUID().slice(0, 8)}`,
+      text,
+      images,
+      files,
+      queuedAt: Date.now(),
+    };
+    const alreadyClaimed = host.claimedFollowUps.some((x) => x.id === claim.id);
+    if (!alreadyClaimed) {
+      host.claimedFollowUps.push({ ...claim, claimedAt: Date.now() });
+    }
+    if (!alreadyClaimed) {
+      try {
+        host.persistInbox();
+      } catch {
+        host.claimedFollowUps = host.claimedFollowUps.filter((x) => x.id !== claim.id);
+        opts?.onAccepted?.("rejected");
+        return "rejected";
+      }
+    }
+
+    try {
+      const promptHook = await host.hooks.runUserPromptSubmit(text).catch((): {
+        action: "allow";
+        rewrittenPrompt?: string;
+        warnings: string[];
+      } => ({ action: "allow", warnings: ["UserPromptSubmit hook threw; ignored"] }));
+      if (promptHook.action === "block") {
+        settleClaimedFollowUp(host, claim, { treatAsConsumed: true });
+        const ev: Event = {
+          type: "error",
+          message: `prompt blocked by UserPromptSubmit hook: ${promptHook.reason ?? "(no reason)"}`,
+          recoverable: true,
+        };
+        host.events.push(ev);
+        await host.persistEvent(ev).catch(() => undefined);
+        host.notify(ev);
+        opts?.onAccepted?.("rejected");
+        return "rejected";
+      }
+
+      let effectivePrompt = promptHook.rewrittenPrompt ?? text;
+      effectivePrompt = await resolveSessionMcpReferences(host.mcp, effectivePrompt);
+      const mentionedRoots = extractDeliveryRootsFromText(effectivePrompt, host.cwd);
+      if (mentionedRoots.length > 0) {
+        await host.grantSandboxForMentionedRoots(mentionedRoots).catch(() => undefined);
+        await host.rebuildSystemPrompt({ scope: "volatile" }).catch(() => undefined);
+      }
+      const mentioned = await resolveImageMentions(effectivePrompt, host.cwd);
+      let savedFiles: Awaited<ReturnType<typeof materializeUploads>> = [];
+      if (files?.length) {
+        savedFiles = await materializeUploads(host.cwd, files);
+      }
+      if (!effectivePrompt.trim() && savedFiles.length > 0) {
+        effectivePrompt = savedFiles.length === 1
+          ? `Please look at the attached file (${savedFiles[0]!.name}).`
+          : "Please look at the attached files.";
+      }
+      const combinedImages = [...(images ?? []), ...mentioned.images];
+      if (!effectivePrompt.trim() && combinedImages.length === 0 && savedFiles.length === 0) {
+        settleClaimedFollowUp(host, claim, { treatAsConsumed: true });
+        opts?.onAccepted?.("rejected");
+        return "rejected";
+      }
+      const ok = convertClaimedFollowUpToSteer(host, claim.id, {
+        text: effectivePrompt,
+        images: combinedImages,
+        savedFiles,
+      });
+      if (ok && !host.isBusy()) {
+        // Pre-admission race: the turn ended while hooks/uploads were running.
+        // pi re-checks liveness after preparation and dsh converges QueueDock
+        // steer races to queue delivery; the input therefore becomes prepared
+        // next-turn work and this waking submission starts it immediately.
+        convertUnconsumedSteeringToFollowUps(host);
+        void host.drainFollowUps();
+        opts?.onAccepted?.("started");
+        return "started";
+      }
+      const result = ok ? "steered" as const : "rejected" as const;
+      opts?.onAccepted?.(result);
+      return result;
+    } catch {
+      // Preparation failed before the steer lane accepted the input. Put the
+      // raw input back into FIFO so it is retried as normal next-turn work
+      // instead of silently vanishing or bypassing hooks.
+      settleClaimedFollowUp(host, claim, { treatAsConsumed: false });
+      opts?.onAccepted?.("queued");
+      return "queued";
+    }
+  }
+  if (isFreshInput && (delivery === "queue" || host.isBusy() || host.followUpQueue.length > 0)) {
+    if (files?.length && validateUploads(files) !== null) {
+      opts?.onAccepted?.("rejected");
+      return "rejected";
+    }
     host.enqueueFollowUp({ text, images, files });
+    // A fresh waking input does not bypass work that was admitted earlier.
+    // When the session is idle, submitting it is the wake that starts the
+    // restored queue in FIFO order; the new input stays behind that work.
+    if (!host.isBusy()) void host.drainFollowUps();
+    opts?.onAccepted?.("queued");
     return "queued";
   }
-  const resume = opts?.resume === true;
+  const inboxItemId = opts?.inboxItemId;
+  const invalidUpload = !resume && files?.length ? validateUploads(files) : null;
+  if (invalidUpload) {
+    // Legacy or restored queue items predate admission-time validation. Their
+    // failure is permanent input rejection, not a transient preprocessing
+    // error, so consume the claim instead of letting a poisoned item block
+    // the follow-up FIFO forever.
+    opts?.markInputConsumed?.();
+    const ev: Event = {
+      type: "error",
+      message: `invalid attachment: ${invalidUpload}`,
+      recoverable: true,
+    };
+    host.events.push(ev);
+    await host.persistEvent(ev).catch(() => undefined);
+    host.notify(ev);
+    opts?.onAccepted?.("rejected");
+    return "rejected";
+  }
   // A real turn supersedes any pending prompt-cache warm.
   host.cancelCacheWarm();
   // Reset per-turn recall; recomputed below for a fresh prompt, absent on resume.
@@ -310,7 +537,8 @@ export async function sessionPrompt(host: PromptHost,
 
  // Run UserPromptSubmit hooks. A blocking hook stops the prompt; a
  // rewriting hook replaces the text (first hook wins).
-  const promptHook = resume
+  const preparedInput = opts?.prepared === true;
+  const promptHook = resume || preparedInput
     ? ({ action: "allow" as const, warnings: [] as string[] })
     : await host.hooks.runUserPromptSubmit(text).catch((): {
     action: "allow";
@@ -318,6 +546,7 @@ export async function sessionPrompt(host: PromptHost,
     warnings: string[];
   } => ({ action: "allow", warnings: ["UserPromptSubmit hook threw; ignored"] }));
   if (promptHook.action === "block") {
+    opts?.markInputConsumed?.();
     const ev: Event = {
       type: "error",
       message: `prompt blocked by UserPromptSubmit hook: ${promptHook.reason ?? "(no reason)"}`,
@@ -328,14 +557,13 @@ export async function sessionPrompt(host: PromptHost,
     host.notify(ev);
     host.cancelController = null;
     endPromptSpan(promptSpan);
-    void host.drainFollowUps();
     return "started";
   }
   // On resume there is no fresh user input: skip @mcp resolution,
   // delivery-root extraction, image mentions and uploads — they all act on
   // a NEW prompt. `effectivePrompt` stays the recovered last prompt (used
   // only as the compaction fallback), `attachedImages`/`savedUploads` empty.
-  let effectivePrompt = resume ? text : (promptHook.rewrittenPrompt ?? text);
+  let effectivePrompt = resume || preparedInput ? text : (promptHook.rewrittenPrompt ?? text);
   let attachedImages: ImageAttachment[] = [];
   let savedUploads: Awaited<ReturnType<typeof materializeUploads>> = [];
 
@@ -365,7 +593,10 @@ export async function sessionPrompt(host: PromptHost,
   // a live registry (skipping left "No MCP tools are available.").
   await host.mcpReady.catch(() => null);
 
-  if (!resume) {
+  if (!resume && preparedInput) {
+    attachedImages = [...(images ?? [])];
+    savedUploads = opts?.preparedFiles ?? [];
+  } else if (!resume) {
  // Resolve `@mcp:<server>/<uri>` references into inline resource content.
  // This lets users paste MCP resource URIs into their prompt to inject
  // server-side context (e.g. `@mcp:github/repos/foo/bar`).
@@ -416,18 +647,18 @@ export async function sessionPrompt(host: PromptHost,
       host.notify(ev);
       host.cancelController = null;
       endPromptSpan(promptSpan);
-      void host.drainFollowUps();
       return "started";
     }
   }
-
-  // Query-time progressive recall: pick the memory topic files most relevant
-  // to this query and stash their truncated bodies for the volatile per-turn
-  // context. Fail-soft and non-blocking — recall never holds up the turn.
-  host.pendingRelevantMemories = await host.recallRelevantMemories(effectivePrompt).catch(
-    () => null,
-  );
   } // end preprocessing (skipped on resume)
+
+  // Query-time progressive recall still applies to prepared input: it is a
+  // new user turn even though hooks/uploads were already applied. Fail-soft.
+  if (!resume) {
+    host.pendingRelevantMemories = await host.recallRelevantMemories(effectivePrompt).catch(
+      () => null,
+    );
+  }
 
   try {
  // Durable-execution claim: atomically append a `running` status carrying the
@@ -526,6 +757,7 @@ export async function sessionPrompt(host: PromptHost,
         if (scope === "all") {
           const q = host.steeringQueue;
           host.steeringQueue = [];
+          claimSteeringItems(host, q);
           rotate();
           host.persistInbox();
           return q;
@@ -539,10 +771,13 @@ export async function sessionPrompt(host: PromptHost,
           else keep.push(item);
         }
         host.steeringQueue = keep;
+        claimSteeringItems(host, take);
         rotate();
         host.persistInbox();
         return take;
       },
+      confirmSteeringConsumed: (ids) => confirmSteeringConsumedItems(host, ids),
+      releaseSteeringClaims: (ids) => releaseSteeringClaimItems(host, ids),
       peekSteering: () =>
         host.steeringQueue.some(
           (i) => i.source === "user" && i.delivery === "steer",
@@ -771,6 +1006,7 @@ export async function sessionPrompt(host: PromptHost,
         content: [{ type: "text", text: turnText }],
         ts: Date.now(),
         turnStart: true,
+        ...(inboxItemId ? { inboxItemId } : {}),
         ...(turnImages.length > 0 ? { images: turnImages } : {}),
         ...(turnFiles.length > 0 ? { files: turnFiles } : {}),
       };
@@ -1004,6 +1240,10 @@ export async function sessionPrompt(host: PromptHost,
     host.clearTurnOverrides();
  // End the telemetry span (no-op when disabled).
     endPromptSpan(promptSpan);
+    // A user steer that reached the lane after the loop's last drain missed
+    // this run. Do not park it invisibly: converge it to prepared next-turn
+    // input before the ordinary follow-up drain starts.
+    convertUnconsumedSteeringToFollowUps(host);
  // Kick the next queued follow-up (if any) once we are no longer busy.
     void host.drainFollowUps();
  // Turn-boundary pre-compaction: if tokens are in the soft band (approaching

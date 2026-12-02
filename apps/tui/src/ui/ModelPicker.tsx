@@ -105,7 +105,7 @@ export function ModelPicker(props: ModelPickerProps): React.ReactElement {
                   {m.providerLabel}
                 </Text>
               ) : null}
-              <Text inverse={selected} color={active && !selected ? palette.add : undefined}>
+              <Text backgroundColor={selected ? palette.selection : undefined} color={active && !selected ? palette.add : undefined}>
                 {selected ? "▶ " : "  "}
                 {active ? "* " : "  "}
                 {m.model}

@@ -41,13 +41,41 @@ import {
   saveReasoningPref,
 } from "../reasoningPref.js";
 import type { SelectOption } from "../SelectMenu.js";
+import { parseGitDiff, type DiffFileSection } from "../diffParse.js";
 import type { TuiAction, TuiState } from "../state.js";
-import { activeTheme } from "../theme.js";
+import { activeTheme, toolFilePaths } from "../theme.js";
 import { THEME_LABELS, THEME_NAMES, type ThemeName } from "../themes.js";
 import { PRESET_OPTIONS } from "./types.js";
 
 export type SlashCommandDone = { kind: "done" };
 export type SlashCommandPrompt = { kind: "prompt"; text: string };
+/**
+ * Paths this turn's file-touching tools wrote, derived from transcript rows
+ * after the last user message. Used by `/diff --turn`.
+ */
+export function turnTouchedPaths(rows: TuiState["rows"]): string[] {
+  let lastUser = -1;
+  rows.forEach((row, i) => {
+    if (row.kind === "user") lastUser = i;
+  });
+  const out = new Set<string>();
+  for (const row of rows.slice(lastUser + 1)) {
+    if (row.kind !== "tool") continue;
+    if (row.tool.category !== "edit" && row.tool.category !== "write") continue;
+    for (const p of toolFilePaths(row.tool.input)) out.add(p);
+  }
+  return [...out];
+}
+
+/** A tool path may be absolute or repo-relative; diff paths are repo-relative. */
+export function pathsMatch(toolPath: string, diffPath: string): boolean {
+  if (toolPath === diffPath) return true;
+  const norm = (p: string): string => p.replace(/^\.\//, "").replace(/^\/+/, "");
+  const a = norm(toolPath);
+  const b = norm(diffPath);
+  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+}
+
 export type SlashCommandOutcome = SlashCommandDone | SlashCommandPrompt;
 
 export interface SelectOverlayState {
@@ -156,6 +184,10 @@ export interface SlashCommandHost {
   setTextOverlay: (overlay: TextOverlayState | null) => void;
   /** Open the full-screen help panel (/help). */
   setShowHelp: (show: boolean) => void;
+  /** Open the /diff review overlay; null closes it. */
+  setDiffViewer: (
+    viewer: { sections: DiffFileSection[]; branch?: string; initialPath?: string } | null,
+  ) => void;
   setHistoryEpoch: React.Dispatch<React.SetStateAction<number>>;
   setExitPending: (pending: boolean) => void;
   setController: React.Dispatch<React.SetStateAction<SessionController>>;
@@ -699,6 +731,54 @@ export async function executeSlashCommand(
               await host.openTreePicker();
               return { kind: "done" };
             }
+            case "show-diff": {
+              // The session prop is typed as core Session but is a RemoteSession
+              // at runtime; git RPCs live on the remote wrapper.
+              const git = host.session as unknown as {
+                gitDiff?: (cwd?: string, path?: string, staged?: boolean) => Promise<{ diff: string; truncated?: boolean }>;
+                gitStatus?: (cwd?: string) => Promise<{ branch: string; files: { path: string; status: string }[] }>;
+              };
+              if (typeof git.gitDiff !== "function") {
+                host.dispatch({ type: "set-notice", text: "Git diff is unavailable in this session." });
+                return { kind: "done" };
+              }
+              try {
+                const [diffRes, status] = await Promise.all([
+                  git.gitDiff(host.cwd, undefined, result.staged === true),
+                  typeof git.gitStatus === "function" ? git.gitStatus(host.cwd).catch(() => undefined) : Promise.resolve(undefined),
+                ]);
+                let sections = parseGitDiff(diffRes.diff);
+                // --turn: filter to the files this turn's edit/write tools
+                // touched (everything after the last user message row). The
+                // transcript is the source of truth — no core round-trip.
+                if (result.turn === true) {
+                  const touched = turnTouchedPaths(host.state.rows);
+                  sections = sections.filter((s) => touched.some((t) => pathsMatch(t, s.path)));
+                  if (sections.length === 0) {
+                    host.dispatch({ type: "set-notice", text: "No uncommitted changes in files this turn touched." });
+                    return { kind: "done" };
+                  }
+                }
+                if (sections.length === 0) {
+                  host.dispatch({
+                    type: "set-notice",
+                    text: result.staged === true ? "No staged changes." : "No uncommitted changes in the working tree.",
+                  });
+                  return { kind: "done" };
+                }
+                host.setDiffViewer({
+                  sections,
+                  ...(status?.branch !== undefined ? { branch: status.branch } : {}),
+                  ...(result.path !== undefined ? { initialPath: result.path } : {}),
+                });
+              } catch (err: unknown) {
+                host.dispatch({
+                  type: "set-notice",
+                  text: `git diff unavailable: ${err instanceof Error ? err.message : String(err)}`,
+                });
+              }
+              return { kind: "done" };
+            }
             case "branch": {
               const s = host.session as {
                 getBranchTree?: () => {
@@ -821,20 +901,61 @@ export async function executeSlashCommand(
                   host.dispatch({ type: "set-notice", text: "Rewind is only available for local sessions." });
                   return { kind: "done" };
                 }
+                const performRewind = async (messageId: string): Promise<void> => {
+                  const r = await host.session.rewindConversation!(messageId, { files: result.files });
+                  host.dispatch({ type: "clear" });
+                  host.setHistoryEpoch((n) => n + 1);
+                  const files = result.files ? ` Files: restored ${r.restored.length}, deleted ${r.deleted.length}.` : "";
+                  host.dispatch({
+                    type: "set-notice",
+                    text: `Rewound ${r.turns} prompt(s) to "${r.text.slice(0, 60)}".${files}`,
+                  });
+                  // The point of rewinding is usually to rephrase the prompt
+                  // that went wrong — seed it back into the composer.
+                  if (r.text.trim() !== "") host.dispatch({ type: "set-input", value: r.text });
+                };
                 const targets = host.session.rewindTargets();
+                // count 0 = bare /rewind: the user remembers *which prompt* went
+                // wrong, not how many back it was — show the checkpoint picker.
+                if (result.count === 0) {
+                  if (targets.length === 0) {
+                    host.dispatch({ type: "set-notice", text: "Nothing to rewind." });
+                    return { kind: "done" };
+                  }
+                  const recent = targets.slice(-20);
+                  host.setSelectOverlay({
+                    title: result.files
+                      ? "Rewind to before which prompt? (code + messages)"
+                      : "Rewind to before which prompt? (messages only)",
+                    emptyText: "Nothing to rewind.",
+                    options: recent
+                      .map((t, i) => {
+                        const back = targets.length - (targets.length - recent.length) - i;
+                        const when = t.ts ? new Date(t.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+                        return {
+                          value: t.messageId,
+                          label: `${back}. ${t.text.replace(/\s+/g, " ").trim().slice(0, 70)}`,
+                          description: when,
+                        };
+                      })
+                      .reverse(),
+                    onPick: (messageId) => {
+                      void performRewind(messageId).catch((err: unknown) => {
+                        host.dispatch({
+                          type: "set-notice",
+                          text: err instanceof Error ? err.message : String(err),
+                        });
+                      });
+                    },
+                  });
+                  return { kind: "done" };
+                }
                 const target = targets[targets.length - result.count];
                 if (!target) {
                   host.dispatch({ type: "set-notice", text: "Nothing to rewind." });
                   return { kind: "done" };
                 }
-                const r = await host.session.rewindConversation(target.messageId, { files: result.files });
-                host.dispatch({ type: "clear" });
-                host.setHistoryEpoch((n) => n + 1);
-                const files = result.files ? ` Files: restored ${r.restored.length}, deleted ${r.deleted.length}.` : "";
-                host.dispatch({
-                  type: "set-notice",
-                  text: `Rewound ${r.turns} prompt(s) to "${r.text.slice(0, 60)}".${files}`,
-                });
+                await performRewind(target.messageId);
               } catch (err: unknown) {
                 host.dispatch({
                   type: "set-notice",

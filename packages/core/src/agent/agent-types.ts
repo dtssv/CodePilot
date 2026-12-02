@@ -175,9 +175,16 @@ export interface AgentDeps {
  * via the per-turn runtime_context (never spoofable as user input).
  */
   drainSteering?: (opts?: { scope?: "steer" | "all" }) => Array<{
+    id?: string;
     source: "user" | "system";
     text: string;
+    images?: import("../types.js").ImageAttachment[];
+    savedFiles?: import("../types.js").SavedUpload[];
   }>;
+ /** Acknowledge steering items after their user message is durable. */
+  confirmSteeringConsumed?: (ids: readonly string[]) => void;
+ /** Return steering items to the pending inbox when transcript emission fails. */
+  releaseSteeringClaims?: (ids: readonly string[]) => void;
  /** True when a `user` steer-delivery item is pending. Lets the stream loop
   * cut the current provider request at a safe boundary (before any tool call)
   * so a mid-run correction lands in the same turn. */

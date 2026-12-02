@@ -89,6 +89,25 @@ async function main() {
       fail(`desktop ${family} failed (exit ${code}) after ${MAX_ATTEMPTS} attempts. See electron-builder log above.`);
     }
   }
+  // electron-builder signs the mac bundles, but the seal can end up stale by
+  // the time both arch slices + the DMG step are done (macOS then refuses to
+  // launch with securityd error -67062). Re-sign adhoc after everything is
+  // finished so the shipped .app always verifies. No-op on other platforms.
+  if (families.includes("mac") && process.platform === "darwin") {
+    const { readdirSync } = await import("node:fs");
+    for (const entry of readdirSync(outDir)) {
+      if (!entry.startsWith("mac")) continue;
+      const dir = join(outDir, entry);
+      if (!existsSync(dir)) continue;
+      for (const app of readdirSync(dir)) {
+        if (!app.endsWith(".app")) continue;
+        const bundle = join(dir, app);
+        const rc = run("codesign", ["--force", "--deep", "--sign", "-", bundle], { allowFail: true });
+        if (rc !== 0) fail(`adhoc re-sign failed for ${bundle}`);
+        log(`re-signed ${app} (${entry})`);
+      }
+    }
+  }
   log(`Desktop release → ${outDir}`);
 }
 

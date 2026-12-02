@@ -15,6 +15,7 @@ import React from "react";
 import { Box, Text, useInput } from "ink";
 
 import { helpSections, type CommandInfo } from "./commands.js";
+import { KEYMAP } from "./keymap.js";
 import { isEscape } from "./keys.js";
 import { onTermMouse, type TermMouseEvent } from "./mouse.js";
 import { color, glyph } from "./theme.js";
@@ -39,41 +40,7 @@ const KEY_COLUMN = 13;
 /** Spaces between a command label and its description. */
 const COMMAND_GAP = 2;
 
-/** Every entry here is a binding this TUI actually implements. */
-const SHORTCUT_GROUPS: readonly {
-  title: string;
-  items: readonly { keys: string; what: string }[];
-}[] = [
-  {
-    title: "Prompt",
-    items: [
-      { keys: "/", what: "command palette" },
-      { keys: "@", what: "add files to the prompt" },
-      { keys: "Enter", what: "send · open a card" },
-      { keys: "Shift+Enter", what: "newline" },
-      { keys: "Ctrl+R", what: "search prompt history" },
-      { keys: "Ctrl+G", what: "edit the prompt in $EDITOR" },
-    ],
-  },
-  {
-    title: "Transcript",
-    items: [
-      { keys: "Tab", what: "focus the transcript" },
-      { keys: "↑ ↓", what: "move focus · scroll" },
-      { keys: "PgUp PgDn", what: "page the transcript" },
-      { keys: "Ctrl+O", what: "tool call details" },
-    ],
-  },
-  {
-    title: "Session",
-    items: [
-      { keys: "Shift+Tab", what: "cycle collaboration mode" },
-      { keys: "Ctrl+K", what: "command palette" },
-      { keys: "Ctrl+C", what: "cancel the running turn" },
-      { keys: "Esc", what: "close an overlay" },
-    ],
-  },
-];
+const SHORTCUT_GROUPS = KEYMAP;
 
 const GENERAL: readonly { title: string; lines: readonly string[] }[] = [
   {

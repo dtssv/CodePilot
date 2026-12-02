@@ -23,31 +23,100 @@ import { createGatewayHandler } from "./gateway/server.js";
 import { Peer, type RpcTransport } from "./rpc.js";
 import { registerServer, type ServerHandle, type ServerOptions } from "./server.js";
 
+export interface WebSocketBackpressureOptions {
+  /** Maximum frames waiting for the socket's current send to flush. Default 4096. */
+  maxQueuedMessages?: number;
+  /**
+   * Soft maximum bytes waiting for the socket's current send to flush. Default
+   * 4 MiB. One oversized frame is admitted so a large legitimate response is
+   * not undeliverable; the next queued frame trips overflow.
+   */
+  maxQueuedBytes?: number;
+}
+
+type OutboundFrame = {
+  payload: string;
+  bytes: number;
+  resolve: () => void;
+  reject: (err: Error) => void;
+};
+
+const DEFAULT_MAX_QUEUED_MESSAGES = 4096;
+const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
+const WRITE_STALL_MS = 60_000;
+
 /**
  * `RpcTransport` over a single WebSocket. Wire stays NDJSON-shaped: `Peer`
  * writes one JSON doc per `write` (trailing newline stripped — WS frames
  * messages); inbound is split on newlines so batched frames still work.
+ *
+ * Outbound writes are serialized and bounded. A slow consumer can therefore
+ * use at most one in-flight frame plus `maxQueuedMessages` frames or
+ * `maxQueuedBytes` of ordinary pending frames; overflow drops the connection
+ * explicitly instead of growing daemon memory without bound. Reconnect+resume
+ * is the recovery path.
  */
 export class WebSocketTransport implements RpcTransport {
   private readonly queue: string[] = [];
   private waiter: ((line: string | null) => void) | null = null;
   private ended = false;
+  private readonly outbound: OutboundFrame[] = [];
+  private outboundBytes = 0;
+  private inflight: OutboundFrame | null = null;
+  private outboundError: Error | null = null;
+  private writeStallTimer: NodeJS.Timeout | null = null;
+  private writeStallBaseline = 0;
+  private readonly maxQueuedMessages: number;
+  private readonly maxQueuedBytes: number;
 
-  constructor(private readonly socket: WebSocket) {
+  constructor(
+    private readonly socket: WebSocket,
+    backpressure: WebSocketBackpressureOptions = {},
+  ) {
+    this.maxQueuedMessages = backpressure.maxQueuedMessages ?? DEFAULT_MAX_QUEUED_MESSAGES;
+    this.maxQueuedBytes = backpressure.maxQueuedBytes ?? DEFAULT_MAX_QUEUED_BYTES;
     socket.on("message", (data: unknown, isBinary?: boolean) => {
  // Binary frames are not part of the protocol; ignoring them keeps a
  // stray frame from desynchronising the JSON-RPC stream.
       if (isBinary) return;
       this.push(toText(data));
     });
-    socket.on("close", () => this.end());
-    socket.on("error", () => this.end());
+    socket.on("close", () => {
+      this.failOutbound(new Error("websocket closed"), false);
+      this.end();
+    });
+    socket.on("error", () => {
+      this.failOutbound(new Error("websocket error"), false);
+      this.end();
+    });
   }
 
-  write(line: string): void {
-    if (this.ended) throw new Error("websocket transport closed");
+  write(line: string): Promise<void> {
+    if (this.ended || this.outboundError) {
+      return Promise.reject(this.outboundError ?? new Error("websocket transport closed"));
+    }
     const payload = line.endsWith("\n") ? line.slice(0, -1) : line;
-    this.socket.send(payload);
+    const frame: OutboundFrame = {
+      payload,
+      bytes: Buffer.byteLength(payload),
+      resolve: () => undefined,
+      reject: () => undefined,
+    };
+    const written = new Promise<void>((resolve, reject) => {
+      frame.resolve = resolve;
+      frame.reject = reject;
+    });
+    this.outbound.push(frame);
+    this.outboundBytes += frame.bytes;
+    if (
+      this.outbound.length > this.maxQueuedMessages ||
+      (this.outbound.length > 1 && this.outboundBytes > this.maxQueuedBytes)
+    ) {
+      this.failOutbound(new Error("websocket outbound queue overflow"), true);
+      return written;
+    }
+    this.pumpOutbound();
+    return written;
   }
 
   readLine(): Promise<string | null> {
@@ -62,11 +131,82 @@ export class WebSocketTransport implements RpcTransport {
 
   close(): void {
     if (this.ended) return;
+    this.failOutbound(new Error("websocket transport closed"), false);
     this.end();
     try {
       this.socket.close(1000, "server closing");
     } catch {
  /* already gone */
+    }
+  }
+
+  private pumpOutbound(): void {
+    if (this.inflight || this.outboundError || this.outbound.length === 0) return;
+    const frame = this.outbound.shift()!;
+    this.outboundBytes -= frame.bytes;
+    this.inflight = frame;
+    const complete = (err?: Error | null): void => {
+      this.clearWriteStall();
+      if (this.inflight === frame) this.inflight = null;
+      if (err) {
+        frame.reject(err);
+        this.failOutbound(err, true);
+        return;
+      }
+      frame.resolve();
+      this.pumpOutbound();
+    };
+    try {
+      this.socket.send(frame.payload, (err?: Error) => complete(err ?? null));
+      if (this.inflight === frame) this.watchWriteStall(frame);
+    } catch (err) {
+      complete(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  private watchWriteStall(frame: OutboundFrame): void {
+    this.clearWriteStall();
+    this.writeStallBaseline = this.socket.bufferedAmount;
+    const check = (): void => {
+      if (this.inflight !== frame || this.outboundError) return;
+      const held = this.socket.bufferedAmount;
+      if (held >= this.writeStallBaseline) {
+        this.failOutbound(new Error("websocket outbound write stalled"), true);
+        return;
+      }
+      this.writeStallBaseline = held;
+      this.writeStallTimer = setTimeout(check, WRITE_STALL_MS);
+      this.writeStallTimer.unref?.();
+    };
+    this.writeStallTimer = setTimeout(check, WRITE_STALL_MS);
+    this.writeStallTimer.unref?.();
+  }
+
+  private clearWriteStall(): void {
+    if (!this.writeStallTimer) return;
+    clearTimeout(this.writeStallTimer);
+    this.writeStallTimer = null;
+  }
+
+  private failOutbound(err: Error, terminateSocket: boolean): void {
+    this.clearWriteStall();
+    if (!this.outboundError) this.outboundError = err;
+    const failure = this.outboundError;
+    if (this.inflight) {
+      this.inflight.reject(failure);
+      this.inflight = null;
+    }
+    for (const frame of this.outbound.splice(0)) {
+      frame.reject(failure);
+    }
+    this.outboundBytes = 0;
+    if (terminateSocket) {
+      // A close frame would wait behind the very bytes the peer is not reading.
+      try {
+        this.socket.terminate();
+      } catch {
+        /* already gone */
+      }
     }
   }
 

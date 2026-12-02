@@ -185,6 +185,10 @@ type EventBody =
   * message for the model/transcript, but UIs should render it as an inline
   * inject chip — not a new right-aligned chat bubble / Q&A break. */
       steer?: boolean;
+ /** Durable-inbox follow-up id whose consumption produced this user event.
+  * Lets crash recovery distinguish "claimed but never entered the transcript"
+  * (requeue) from "safely consumed" (drop the inbox claim). */
+      inboxItemId?: string;
     }
  /** Rewind marker: the log from message `toMessageId` up to and including
   * this event is hidden from both the model view and the displayed history
@@ -269,6 +273,14 @@ type EventBody =
       inputTokens?: number;
  /** Completion tokens produced (output), when reported. */
       outputTokens?: number;
+ /** Prompt tokens served from cache, when reported. Kept separate from
+  * inputTokens because providers differ on whether cached tokens are also
+  * included in input; this field is for cost/latency analysis, not billing math. */
+      cacheReadTokens?: number;
+ /** Prompt tokens written into cache, when reported. */
+      cacheWriteTokens?: number;
+ /** Explicit prompt-cache breakpoints placed by the request (Anthropic). */
+      cacheBreakpoints?: number;
  /** False when the request errored or was aborted mid-stream. */
       ok: boolean;
     }
@@ -490,8 +502,17 @@ export interface FollowUpItem {
   text: string;
   images?: ImageAttachment[];
   files?: PromptFile[];
+  /** Uploads already materialized when this input was first admitted as a steer. */
+  savedFiles?: SavedUpload[];
+  /** True when hooks, MCP expansion, mentions, and uploads were already applied. */
+  prepared?: true;
   /** Epoch ms when the item was enqueued. */
   queuedAt: number;
+}
+
+/** A follow-up claimed by a runner but not yet proven consumed in the JSONL. */
+export interface ClaimedFollowUpItem extends FollowUpItem {
+  claimedAt: number;
 }
 
 /**

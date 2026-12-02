@@ -49,7 +49,7 @@ import { startMcp as startMcpImpl, formatInboundNotification } from "../mcp/sess
 import { acquireSessionLock, type SessionLease } from "./sessionLock.js";
 import { persistSessionCwd } from "./session-utils.js";
 import type { BoundedSinkQueue } from "./sessionSink.js";
-import { loadSessionInbox } from "./session-inbox.js";
+import { loadSessionInbox, reconcileClaimedFollowUps, reconcileClaimedSteering } from "./session-inbox.js";
 import { emitFollowUp, type SteeringItem } from "./session-steer.js";
 import { countResume } from "./session-claims.js";
 
@@ -74,7 +74,9 @@ export type LifecycleHost = PersistHost & {
   listeners: Set<(e: Event) => void>;
   interruptedRecovery?: InterruptedRunInfo;
   followUpQueue: FollowUpItem[];
+  claimedFollowUps: import("../types.js").ClaimedFollowUpItem[];
   steeringQueue: SteeringItem[];
+  claimedSteering: import("./session-steer.js").ClaimedSteeringItem[];
   persistInbox(): void;
   backgroundSubagents: BackgroundSubagentRegistry;
   pendingCheckpoint: Promise<void> | null;
@@ -392,9 +394,14 @@ export async function sessionInit(host: LifecycleHost): Promise<void> {
 async function sessionLoadInbox(host: LifecycleHost): Promise<void> {
   try {
     const inbox = await loadSessionInbox(host.id);
-    host.steeringQueue = inbox.steering;
-    host.followUpQueue = inbox.followUps;
-    if (inbox.followUps.length > 0) {
+    const reconciled = reconcileClaimedFollowUps(inbox, host.persisted);
+    const steeringReconciled = reconcileClaimedSteering(inbox, host.persisted);
+    host.steeringQueue = steeringReconciled.steering;
+    host.claimedSteering = steeringReconciled.claimedSteering;
+    host.followUpQueue = reconciled.followUps;
+    host.claimedFollowUps = reconciled.claimedFollowUps;
+    if ((reconciled.changed || steeringReconciled.changed) && !host.readOnly) host.persistInbox();
+    if (host.followUpQueue.length > 0) {
       emitFollowUp(host as never, "queued");
     }
   } catch {

@@ -249,7 +249,7 @@ export async function send(
   images?: ImageAttachment[],
   files?: PromptFile[],
   delivery?: "auto" | "queue" | "steer",
-): Promise<{ delivery: "started" | "queued" | "steered" }> {
+): Promise<{ delivery: "started" | "queued" | "steered" | "rejected" }> {
   const params: {
     sessionId: string;
     text: string;
@@ -283,7 +283,7 @@ export async function sendFollowUpNow(
   host: ClientRpcHost,
   sessionId: string,
   id: string,
-): Promise<{ delivery: "steered" | "started" | "missing" }> {
+): Promise<{ delivery: "steered" | "started" | "queued" | "rejected" | "missing" }> {
   return host.call("prompt/followup/sendNow", { sessionId, id });
 }
 

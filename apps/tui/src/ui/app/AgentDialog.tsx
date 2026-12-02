@@ -55,8 +55,7 @@ function conclusionOf(run: SubagentRun): string[] {
   if (!run.text) return [];
   return conclusionLines(run.text, 40)
     .map((l) => l.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "").trim())
-    .filter(Boolean)
-    .slice(-2);
+    .filter(Boolean);
 }
 
 /**
@@ -68,7 +67,10 @@ export function dialogWindow(
   height: number,
 ): { body: number; maxScroll: number } {
   if (!run) return { body: 0, maxScroll: 0 };
-  const body = Math.max(1, height - FIXED_ROWS - conclusionRows(run));
+  // Conclusion rows are capped at ~40% of the pane: an unbounded conclusion
+  // would crush the step list to nothing, and vice versa.
+  const cap = Math.max(3, Math.floor(height * 0.4));
+  const body = Math.max(1, height - FIXED_ROWS - Math.min(conclusionRows(run), cap + 1));
   return { body, maxScroll: Math.max(0, run.steps.length - body) };
 }
 
@@ -103,7 +105,10 @@ export function AgentDialog({
   }
 
   const inner = Math.max(12, width - 4);
-  const conclusion = conclusionOf(run);
+  const cap = Math.max(3, Math.floor(height * 0.4));
+  const full = conclusionOf(run);
+  const conclusion = full.slice(0, cap);
+  if (full.length > cap) conclusion.push(`… ${full.length - cap} more lines — v in the tool viewer exports the full report`);
   const steps = run.steps.length;
   const { body, maxScroll } = dialogWindow(run, height);
   const offset = Math.min(Math.max(0, scroll), maxScroll);

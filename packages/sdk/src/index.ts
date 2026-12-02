@@ -185,6 +185,12 @@ export class Agent {
  */
   async prompt(text: string, images?: ImageAttachment[]): Promise<AgentResult> {
     if (this.disposed) throw new Error("agent disposed");
+    // `prompt` is a request/response API. Silently enqueueing would make the
+    // caller observe only the currently finishing run and return an empty or
+    // unrelated result, so fail loudly instead of accepting hidden work.
+    if (this.session.isBusy()) {
+      throw new Error("agent is busy; wait for the current prompt to finish before prompting again");
+    }
 
     let finalText = "";
     let hadErrors = false;
@@ -203,7 +209,10 @@ export class Agent {
     });
 
     try {
-      await this.session.prompt(text, images);
+      const admission = await this.session.prompt(text, images);
+      if (admission !== "started") {
+        throw new Error(`prompt was not started (admission: ${admission})`);
+      }
     } finally {
       unsub();
     }
@@ -230,10 +239,14 @@ export class Agent {
  */
   async *stream(text: string, images?: ImageAttachment[]): AsyncGenerator<StreamEvent> {
     if (this.disposed) throw new Error("agent disposed");
+    if (this.session.isBusy()) {
+      throw new Error("agent is busy; wait for the current prompt to finish before streaming again");
+    }
 
     const queue: StreamEvent[] = [];
     let resolveWait: (() => void) | null = null;
     let done = false;
+    const promptFailure: { error?: unknown; hasError: boolean } = { hasError: false };
 
     const unsub = this.session.subscribe((e: Event) => {
       switch (e.type) {
@@ -264,10 +277,15 @@ export class Agent {
 
  // Start the prompt in the background.
     const promptPromise = this.session.prompt(text, images);
-    promptPromise.then(() => {
+    promptPromise.then((admission) => {
+      if (admission !== "started") {
+        throw new Error(`prompt was not started (admission: ${admission})`);
+      }
       done = true;
       if (resolveWait) { resolveWait(); resolveWait = null; }
-    }).catch(() => {
+    }).catch((err: unknown) => {
+      promptFailure.error = err;
+      promptFailure.hasError = true;
       done = true;
       if (resolveWait) { resolveWait(); resolveWait = null; }
     });
@@ -281,6 +299,7 @@ export class Agent {
           yield queue.shift()!;
         }
       }
+      if (promptFailure.hasError) throw promptFailure.error;
       yield { type: "done" };
     } finally {
       unsub();

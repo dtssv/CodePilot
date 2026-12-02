@@ -17,7 +17,7 @@ import {
   startCopilotDeviceFlow,
   upsertUserProvider,
 } from "@codepilot/core";
-import { Box, Text, useInput } from "ink";
+import { Box, Text, useInput, useStdout } from "ink";
 import React from "react";
 import { copyToClipboard } from "./clipboard.js";
 import {
@@ -28,6 +28,7 @@ import {
 } from "./connectStep.js";
 import { isEscape } from "./keys.js";
 import { color as palette } from "./theme.js";
+import { truncateToWidth } from "./textWidth.js";
 
 export interface ConnectWizardProps {
   /** Existing providers-map ids (for unique id allocation). */
@@ -569,15 +570,28 @@ function OptionList({
       }
     }
   });
+  // Rows must be exactly one terminal line each and the list height stable
+  // between renders: a wrapped row makes Ink erase the wrong line count on the
+  // next repaint, which is what interleaved two frames into overlapping text.
+  const { stdout } = useStdout();
+  const width = Math.max(20, (stdout.columns || 80) - 8);
+  const WINDOW = 12;
+  const start = Math.max(0, Math.min(cursor - Math.floor(WINDOW / 2), options.length - WINDOW));
+  const visible = options.slice(start, start + WINDOW);
   return (
     <Box flexDirection="column">
-      {options.map((opt, i) => (
-        <Text key={opt.value} inverse={i === cursor}>
-          {i === cursor ? "▶ " : "  "}
-          {i + 1}. {opt.label}
-          {opt.description ? <Text dimColor> — {opt.description}</Text> : null}
-        </Text>
-      ))}
+      {start > 0 ? <Text dimColor>  ↑ {start} more</Text> : null}
+      {visible.map((opt, vi) => {
+        const i = start + vi;
+        const head = `${i === cursor ? "▶" : " "} ${i + 1}. ${opt.label}`;
+        const line = opt.description ? `${head} — ${opt.description}` : head;
+        return (
+          <Text key={opt.value} inverse={i === cursor} wrap="truncate-end">
+            {truncateToWidth(line, width)}
+          </Text>
+        );
+      })}
+      {start + WINDOW < options.length ? <Text dimColor>  ↓ {options.length - start - WINDOW} more</Text> : null}
     </Box>
   );
 }
@@ -620,15 +634,27 @@ function MultiPick({
       return;
     }
   });
+  // Same invariant as OptionList: one terminal row per entry, bounded height.
+  const { stdout } = useStdout();
+  const width = Math.max(20, (stdout.columns || 80) - 8);
+  const WINDOW = 12;
+  const start = Math.max(0, Math.min(cursor - Math.floor(WINDOW / 2), options.length - WINDOW));
+  const visible = options.slice(start, start + WINDOW);
   return (
     <Box flexDirection="column">
-      {options.map((opt, i) => (
-        <Text key={opt.value} inverse={i === cursor}>
-          {i === cursor ? "▶ " : "  "}
-          {checked.has(i) ? "[x] " : "[ ] "}
-          {opt.label}
-        </Text>
-      ))}
+      {start > 0 ? <Text dimColor>  ↑ {start} more</Text> : null}
+      {visible.map((opt, vi) => {
+        const i = start + vi;
+        return (
+          <Text key={opt.value} inverse={i === cursor} wrap="truncate-end">
+            {truncateToWidth(
+              `${i === cursor ? "▶" : " "} ${checked.has(i) ? "[x]" : "[ ]"} ${opt.label}`,
+              width,
+            )}
+          </Text>
+        );
+      })}
+      {start + WINDOW < options.length ? <Text dimColor>  ↓ {options.length - start - WINDOW} more</Text> : null}
     </Box>
   );
 }

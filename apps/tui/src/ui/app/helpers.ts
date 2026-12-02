@@ -83,6 +83,16 @@ export function rowHeight(
   }
 }
 
+/** Tool calls completed/started since the last user message — the running
+ * count makes a long turn legible at a glance ("still working" vs "stuck"). */
+function turnToolCount(rows: TuiState["rows"]): number {
+  let lastUser = -1;
+  rows.forEach((row, i) => {
+    if (row.kind === "user") lastUser = i;
+  });
+  return rows.slice(lastUser + 1).filter((r) => r.kind === "tool").length;
+}
+
 /** What the agent is doing right now, in the same words as the other clients. */
 export function activityLabel(state: TuiState): string {
   switch (state.status) {
@@ -93,12 +103,14 @@ export function activityLabel(state: TuiState): string {
     case "waiting_question":
       return "Waiting for your answer…";
   }
+  const tools = turnToolCount(state.rows);
+  const count = tools > 0 ? ` ${glyph.dot} ${tools} tool${tools === 1 ? "" : "s"}` : "";
   const tool = runningTool(state.rows);
   if (tool) {
     const verb = toolActiveVerb(tool.name, tool.input);
-    return tool.target ? `${verb} ${tool.target}` : `${verb}…`;
+    return (tool.target ? `${verb} ${tool.target}` : `${verb}…`) + count;
   }
-  if (state.activity?.phase === "model") return "Waiting for model response";
+  if (state.activity?.phase === "model") return `Waiting for model response${count}`;
   const current = planProgress(state.plan).current;
-  return current ? `Thinking ${glyph.dot} ${current.title}` : "Thinking…";
+  return (current ? `Thinking ${glyph.dot} ${current.title}` : "Thinking…") + count;
 }

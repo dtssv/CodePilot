@@ -112,7 +112,8 @@ describe("toolDisplay", () => {
       resultText: "a\nb\nc\nd\ne\n",
       target: "x",
     });
-    expect(resultPreview(bash, 3)).toEqual({ lines: ["a", "b", "c"], hidden: 2, tone: "normal" });
+    // Tail semantics: test summaries and error trails live at the end of output.
+    expect(resultPreview(bash, 3)).toEqual({ lines: ["c", "d", "e"], hidden: 2, tone: "normal" });
     const interrupted = tool({
       id: "i",
       name: "bash",

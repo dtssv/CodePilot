@@ -10,6 +10,7 @@ import { Box, Text, useInput } from "ink";
 import type { Row, SubagentRun, ToolRow } from "./state.js";
 import { color, formatDuration, glyph } from "./theme.js";
 import { isEscape } from "./keys.js";
+import { editInExternalEditor } from "./externalEditor.js";
 import { truncateToWidth, wrapLine } from "./textWidth.js";
 import {
   agentType,
@@ -153,6 +154,37 @@ function listLine(tool: ToolRow, width: number): string {
   return truncateToWidth(`${mark} ${toolLabel(tool).padEnd(10)} ${subject}${extra}${took ? `  ${took}` : ""}`, width);
 }
 
+/** Row indices whose label+subject match the query (case-insensitive). */
+export function matchRows(tools: readonly ToolRow[], query: string): number[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return [];
+  const out: number[] = [];
+  tools.forEach((t, i) => {
+    const hay = `${toolLabel(t)} ${toolSubject(t)} ${t.name}`.toLowerCase();
+    if (hay.includes(q)) out.push(i);
+  });
+  return out;
+}
+
+/** Line indices containing the query (case-insensitive). */
+export function matchLines(lines: readonly ViewLine[], query: string): number[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return [];
+  const out: number[] = [];
+  lines.forEach((l, i) => {
+    if (l.text.toLowerCase().includes(q)) out.push(i);
+  });
+  return out;
+}
+
+/** The match position after `cur` moving in `dir` (+1/-1), wrapping. */
+export function nextMatch(matches: readonly number[], cur: number, dir: 1 | -1): number | undefined {
+  if (matches.length === 0) return undefined;
+  if (dir === 1) return matches.find((m) => m > cur) ?? matches[0];
+  for (let i = matches.length - 1; i >= 0; i--) if (matches[i]! < cur) return matches[i];
+  return matches[matches.length - 1];
+}
+
 export function ToolViewer({
   rows,
   width,
@@ -169,17 +201,53 @@ export function ToolViewer({
   const [selected, setSelected] = React.useState(Math.max(0, tools.length - 1));
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [scroll, setScroll] = React.useState(0);
+  // `/` search: typing edits the query; Enter keeps it, Esc clears. With a
+  // query in force n/N jump between matches — list rows in list mode, matched
+  // output lines in detail mode.
+  const [query, setQuery] = React.useState("");
+  const [searching, setSearching] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
   const inner = Math.max(20, width - 2);
   const body = Math.max(3, height - 3);
 
   const open = openId ? tools.find((t) => t.id === openId) : undefined;
   const lines = open ? detailLines(open, inner) : [];
   const maxScroll = Math.max(0, lines.length - body);
+  const rowMatches = React.useMemo(() => matchRows(tools, query), [tools, query]);
+  const lineMatches = React.useMemo(() => matchLines(lines, query), [lines, query]);
+
+  // `v` — write the detail text to a temp file and hand the terminal to
+  // $EDITOR (cc-style export). Edits are discarded; this is for reading in a
+  // real editor with search, not for editing the transcript.
+  const exportToEditor = (): void => {
+    const text = open
+      ? detailLines(open, 100).map((l) => l.text).join("\n")
+      : tools.map((t) => detailLines(t, 100).map((l) => l.text).join("\n")).join("\n\n" + "─".repeat(40) + "\n\n");
+    const raw = process.stdin.isTTY ? process.stdin.isRaw : false;
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    const r = editInExternalEditor(text);
+    if (process.stdin.isTTY) process.stdin.setRawMode(raw);
+    setNotice(r.ok ? null : `export: ${r.error}`);
+  };
 
   useInput((ch, key) => {
+    if (searching) {
+      if (key.return) setSearching(false);
+      else if (isEscape(ch, key)) {
+        setSearching(false);
+        setQuery("");
+      } else if (key.backspace || key.delete) setQuery((s) => s.slice(0, -1));
+      else if (ch && !key.ctrl && !key.meta) setQuery((s) => s + ch);
+      return;
+    }
+    if (ch === "/") {
+      setSearching(true);
+      return;
+    }
     if (open) {
       const page = Math.max(1, body - 1);
-      if (isEscape(ch, key) || key.leftArrow || ch === "q") {
+      if (isEscape(ch, key) && query) setQuery("");
+      else if (isEscape(ch, key) || key.leftArrow || ch === "q") {
         setOpenId(null);
         setScroll(0);
       } else if (key.ctrl && ch === "o") onClose();
@@ -189,16 +257,32 @@ export function ToolViewer({
       else if (key.pageDown || ch === " ") setScroll((s) => Math.min(maxScroll, s + page));
       else if (ch === "g") setScroll(0);
       else if (ch === "G") setScroll(maxScroll);
+      else if (ch === "v") exportToEditor();
+      else if (ch === "n" && query) {
+        const m = nextMatch(lineMatches, scroll, 1);
+        if (m !== undefined) setScroll(Math.min(m, maxScroll));
+      } else if (ch === "N" && query) {
+        const m = nextMatch(lineMatches, scroll, -1);
+        if (m !== undefined) setScroll(Math.min(m, maxScroll));
+      }
       return;
     }
-    if (isEscape(ch, key) || ch === "q" || (key.ctrl && ch === "o")) onClose();
+    if (isEscape(ch, key) && query) setQuery("");
+    else if (isEscape(ch, key) || ch === "q" || (key.ctrl && ch === "o")) onClose();
     else if (key.upArrow || ch === "k") setSelected((i) => Math.max(0, i - 1));
     else if (key.downArrow || ch === "j") setSelected((i) => Math.min(tools.length - 1, i + 1));
     else if (key.pageUp) setSelected((i) => Math.max(0, i - body));
     else if (key.pageDown) setSelected((i) => Math.min(tools.length - 1, i + body));
     else if (ch === "g") setSelected(0);
     else if (ch === "G") setSelected(tools.length - 1);
-    else if ((key.return || key.rightArrow) && tools[selected]) {
+    else if (ch === "v") exportToEditor();
+    else if (ch === "n" && query) {
+      const m = nextMatch(rowMatches, selected, 1);
+      if (m !== undefined) setSelected(m);
+    } else if (ch === "N" && query) {
+      const m = nextMatch(rowMatches, selected, -1);
+      if (m !== undefined) setSelected(m);
+    } else if ((key.return || key.rightArrow) && tools[selected]) {
       setOpenId(tools[selected]!.id);
       setScroll(0);
     }
@@ -222,7 +306,11 @@ export function ToolViewer({
         </Box>
         <Text color={color.edge}>{"─".repeat(Math.min(inner, 120))}</Text>
         <Text color={color.faint} wrap="truncate-end">
-          ↑↓/jk scroll {glyph.dot} PgUp/PgDn page {glyph.dot} g/G top/bottom {glyph.dot} esc back {glyph.dot} ^O close {glyph.dot} {pct}
+          {searching
+            ? `/ ${query}▌`
+            : query
+              ? `/ ${query} · ${lineMatches.length} match${lineMatches.length === 1 ? "" : "es"} · n/N jump`
+              : notice ?? `↑↓/jk scroll ${glyph.dot} g/G top/bottom ${glyph.dot} / search ${glyph.dot} v export ${glyph.dot} esc back ${glyph.dot} ^O close ${glyph.dot} ${pct}`}
         </Text>
       </Box>
     );
@@ -244,8 +332,9 @@ export function ToolViewer({
             <Text
               key={t.id}
               color={sel ? color.accent : t.status === "error" ? color.remove : undefined}
+              backgroundColor={sel ? color.selection : undefined}
               bold={sel}
-              inverse={sel}
+              dimColor={!sel && query !== "" && !rowMatches.includes(idx)}
               wrap="truncate-end"
             >
               {listLine(t, inner - 1)}
@@ -255,7 +344,11 @@ export function ToolViewer({
       </Box>
       <Text color={color.edge}>{"─".repeat(Math.min(inner, 120))}</Text>
       <Text color={color.faint} wrap="truncate-end">
-        ↑↓ select {glyph.dot} ↵ open {glyph.dot} esc/^O close
+        {searching
+          ? `/ ${query}▌`
+          : query
+            ? `/ ${query} · ${rowMatches.length}/${tools.length} match · n/N jump · esc clears`
+            : notice ?? `↑↓ select ${glyph.dot} ↵ open ${glyph.dot} / search ${glyph.dot} v export all ${glyph.dot} esc/^O close`}
       </Text>
     </Box>
   );

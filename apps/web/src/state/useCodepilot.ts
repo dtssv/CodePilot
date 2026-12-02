@@ -719,12 +719,9 @@ export function useCodepilot(): Codepilot {
       delivery?: "auto" | "queue" | "steer",
     ) => {
       dispatch({ type: "sending" });
+      let res: { delivery?: "started" | "queued" | "steered" | "rejected" } | undefined;
       try {
-        const res = await client.send(sessionId, text, images, files, delivery);
-        if (res?.delivery === "steered") {
-          dispatch({ type: "pending-steer", text });
-          dispatch({ type: "notice", text: t("Will apply after the current step") });
-        }
+        res = await client.send(sessionId, text, images, files, delivery);
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
         // Only force idle when we were not mid-run; a failed inject must not
@@ -733,6 +730,16 @@ export function useCodepilot(): Codepilot {
           dispatch({ type: "event", event: { type: "status", status: "idle" } });
         }
         throw err;
+      }
+      if (res?.delivery === "rejected") {
+        dispatch({ type: "notice", text: t("Input was rejected; nothing was queued") });
+        // Composer catch paths restore the draft. A rejected admission must
+        // behave like a failed send, not like accepted work.
+        throw new Error(t("Input was rejected; nothing was queued"));
+      }
+      if (res?.delivery === "steered") {
+        dispatch({ type: "pending-steer", text });
+        dispatch({ type: "notice", text: t("Will apply after the current step") });
       }
     },
     [client],
@@ -788,8 +795,12 @@ export function useCodepilot(): Codepilot {
         const res = await client.sendFollowUpNow(id, followUpId);
         if (res?.delivery === "steered" || res?.delivery === "started") {
           dispatch({ type: "notice", text: t("Will apply after the current step") });
+        } else if (res?.delivery === "queued") {
+          dispatch({ type: "notice", text: t("Could not prepare it now; kept in the queue") });
+        } else if (res?.delivery === "rejected") {
+          dispatch({ type: "notice", text: t("Queued message was rejected") });
         } else {
-          dispatch({ type: "notice", text: "Could not send queued message (already gone?)" });
+          dispatch({ type: "notice", text: t("Could not send queued message (already gone?)") });
         }
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });

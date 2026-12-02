@@ -1017,7 +1017,7 @@ export class CodepilotClient {
     images?: ImageAttachment[],
     files?: PromptFile[],
     delivery?: "auto" | "queue" | "steer",
-  ): Promise<{ delivery: "started" | "queued" | "steered" }> {
+  ): Promise<{ delivery: "started" | "queued" | "steered" | "rejected" }> {
     return clientSession.send(this.rpcHost(), sessionId, text, images, files, delivery);
   }
 
@@ -1032,7 +1032,7 @@ export class CodepilotClient {
   async sendFollowUpNow(
     sessionId: string,
     id: string,
-  ): Promise<{ delivery: "steered" | "started" | "missing" }> {
+  ): Promise<{ delivery: "steered" | "started" | "queued" | "rejected" | "missing" }> {
     return clientSession.sendFollowUpNow(this.rpcHost(), sessionId, id);
   }
 

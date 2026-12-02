@@ -148,6 +148,8 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
       const tokens = [
         e.inputTokens !== undefined ? `in=${e.inputTokens}` : null,
         e.outputTokens !== undefined ? `out=${e.outputTokens}` : null,
+        e.cacheReadTokens !== undefined ? `cache-read=${e.cacheReadTokens}` : null,
+        e.cacheWriteTokens !== undefined ? `cache-write=${e.cacheWriteTokens}` : null,
         e.ttftMs !== undefined ? `ttft=${e.ttftMs}ms` : null,
         `${e.durationMs}ms`,
         e.ok ? "ok" : "fail",

@@ -259,8 +259,8 @@ function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscrib
     }
   // When a turn settles (idle) and the model requested a goal loop this
   // session (via `start_goal`), take over driving rounds now. We wait for the
-  // triggering turn to finish because `session.prompt()` enqueues rather than
-  // reenters while busy; driving here lets the loop's own prompts run cleanly.
+  // triggering turn to finish: goal rounds explicitly use next-turn queue
+  // admission, so driving here lets the loop's own prompts run cleanly.
     if (e.type === "status" && e.status === "idle") {
       maybeStartGoalLoop(ctx, session);
     }

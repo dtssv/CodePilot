@@ -427,6 +427,7 @@ export type {
 // session-utils.ts (standalone helpers). Both are re-exported here so the
 // public API is unchanged.
 export { Session } from "./session/session.js";
+export type { PromptAdmission, PromptDelivery } from "./session/session-prompt.js";
 export type { SandboxStatus } from "./session/session.js";
 export {
   acquireSessionLock,

@@ -346,7 +346,7 @@ function runPromptToIdle(
       }
     });
     void session
-      .prompt(text, images.length ? images : undefined)
+      .prompt(text, images.length ? images : undefined, undefined, { delivery: "queue" })
       .then((r) => {
         // Queued behind a busy turn: nothing to await here — the status stream
         // still resolves when the session next idles. A no-op start with no

@@ -208,6 +208,13 @@ const ZH: Record<string, string> = {
   Inject: "注入",
   Stop: "停止",
   "Enter to send · Shift+Enter for newline": "Enter 发送 · Shift+Enter 换行",
+  "Enter=steer · ⌘↵/Ctrl↵=queue…":
+    "Enter=引导当前任务 · ⌘↵/Ctrl↵=排队…",
+  "Steer the current run (Enter)": "引导当前任务（Enter）",
+  Steer: "引导",
+  "Queue for after this run finishes (⌘↵/Ctrl↵)": "当前任务结束后执行（⌘↵/Ctrl↵）",
+  "Queue for after this run": "排队等待当前任务结束",
+  "Input was rejected; nothing was queued": "输入已被拒绝，未加入队列",
   "Enter=queue · ⌘↵/Inject=apply after current step…":
     "Enter=排队（任务结束后跑）· ⌘↵/注入=当前步骤结束后注入…",
   "Insert into current run (⌘↵) — applies after the current step finishes":
@@ -230,6 +237,9 @@ const ZH: Record<string, string> = {
   "Send now": "立刻注入",
   "Send now (inject into current run)": "立刻注入当前任务（下一轮生效，不中断）",
   "Queued — will run after the current task": "已排队 — 当前任务结束后执行",
+  "Could not prepare it now; kept in the queue": "暂时无法注入，已保留在队列中",
+  "Queued message was rejected": "排队消息已被拒绝",
+  "Could not send queued message (already gone?)": "无法发送排队消息（可能已不存在）",
   "Injected into the current run": "将在当前步骤结束后注入",
   "Verifying… continuing": "校验未通过，继续执行",
   Pin: "置顶",

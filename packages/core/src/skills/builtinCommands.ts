@@ -36,7 +36,7 @@ export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
   { name: "plugins", description: "Open plugins settings", scope: "shared", kind: "local" },
   { name: "undo", description: "Undo last agent file edits", scope: "shared", kind: "local" },
   { name: "redo", description: "Redo last undone file edits", scope: "shared", kind: "local" },
-  { name: "rewind", description: "Rewind the conversation (and its file edits) by N prompts", argumentHint: "[n] [--keep-files]", scope: "shared", kind: "local" },
+  { name: "rewind", description: "Rewind the conversation (and its file edits); bare /rewind opens a checkpoint picker", argumentHint: "[n] [--keep-files]", scope: "shared", kind: "local" },
   { name: "schedule", description: "Open scheduled / idle tasks", scope: "shared", kind: "local" },
   { name: "mode", description: "Pick permission mode", argumentHint: "[ask|auto-edit|yolo|auto|dont-ask]", scope: "shared", kind: "local" },
   { name: "preset", description: "Pick a permission preset (mode + sandbox)", argumentHint: "[safe|standard|full-access|supervised-auto]", scope: "shared", kind: "local" },
@@ -49,6 +49,7 @@ export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
   { name: "gc-artifacts", description: "Reclaim unreferenced spilled artifacts for this project", scope: "shared", kind: "local" },
   { name: "theme", description: "Pick a colour palette", argumentHint: "[default|nord|solarized|high-contrast]", scope: "shared", kind: "local" },
   // Terminal-only — not advertised via RPC to web/IDE.
+  { name: "diff", description: "Review uncommitted changes (whole tree, --staged, or --turn)", argumentHint: "[path] [--staged] [--turn]", scope: "tui-only", kind: "local" },
   { name: "cost", description: "Show estimated session cost (USD)", scope: "tui-only", kind: "local" },
   { name: "usage", description: "Show session token usage", scope: "tui-only", kind: "local" },
   { name: "tree", description: "Pick a branch from the session fork tree", scope: "tui-only", kind: "local" },

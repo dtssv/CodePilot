@@ -650,10 +650,12 @@ function forwardPendingFollowUps(ctx: ServerContext, session: Session): void {
   if (typeof session.listFollowUps !== "function") return;
   const items = session.listFollowUps();
   if (items.length === 0) return;
-  ctx.peer.notify<EventParams>("event", {
-    sessionId: session.id,
-    event: { type: "followup", action: "queued", items },
-  });
+  void ctx.peer
+    .notify<EventParams>("event", {
+      sessionId: session.id,
+      event: { type: "followup", action: "queued", items },
+    })
+    .catch(() => {});
 }
 
 /** Push the one-shot crash-recovery advisory to the resuming client, if the
@@ -665,10 +667,12 @@ function forwardInterruptedRecovery(ctx: ServerContext, session: Session): void 
   if (typeof session.getInterruptedRecovery !== "function") return;
   const recovery = session.getInterruptedRecovery();
   if (!recovery) return;
-  ctx.peer.notify<EventParams>("event", {
-    sessionId: session.id,
-    event: { type: "interrupted_run", ...recovery },
-  });
+  void ctx.peer
+    .notify<EventParams>("event", {
+      sessionId: session.id,
+      event: { type: "interrupted_run", ...recovery },
+    })
+    .catch(() => {});
 }
 
 /** Merge the session-supplied permission mode into config without overwriting other keys. */

@@ -38,6 +38,7 @@ import { BUILTIN_COMMAND_NAMES, buildCommandList } from "../commands.js";
 import type { GoalBridge, PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
 import { type EditorMode, loadEditorMode, saveEditorMode } from "../editorMode.js";
 import { HelpPanel } from "../HelpPanel.js";
+import { DiffViewer } from "../DiffViewer.js";
 import { InputBox } from "../InputBox.js";
 import { initialInteraction, interactionReducer } from "../interaction.js";
 import { isEscape } from "../keys.js";
@@ -46,6 +47,7 @@ import { applyReasoningEffort, effortChoicesForModel } from "../modelEffort.js";
 import { onTermMouse, type TermMouseEvent } from "../mouse.js";
 import { PermissionPrompt } from "../PermissionPrompt.js";
 import { QuestionPrompt } from "../QuestionPrompt.js";
+import { QueueDock } from "../QueueDock.js";
 import { loadReasoningPref, reasoningChoiceLabel } from "../reasoningPref.js";
 import { SelectMenu, type SelectOption, TextPrompt } from "../SelectMenu.js";
 import { SetupWizard } from "../SetupWizard.js";
@@ -118,8 +120,13 @@ export function App(props: AppProps): React.ReactElement {
     }),
   );
 
+  const inputRef = React.useRef(state.input);
+  React.useEffect(() => {
+    inputRef.current = state.input;
+  }, [state.input]);
+
  // Record a model-requested goal loop (from `start_goal`). Not started here:
- // `session.prompt()` enqueues while busy, so we wait for the triggering turn
+ // Goal loops use explicit next-turn queueing, so we wait for the triggering turn
  // to settle. Returning true tells the tool the host accepted.
   const recordPendingGoal = React.useCallback(
     (sid: string, req: { objective: string; maxRounds?: number }): boolean => {
@@ -781,7 +788,7 @@ export function App(props: AppProps): React.ReactElement {
 
  // 3. Submit handler.
   const doSubmit = React.useCallback(
-    async (text: string, delivery: "auto" | "steer" = "auto") => {
+    async (text: string, delivery: "auto" | "queue" | "steer" = "auto") => {
       const taken = new Set(customCommands.map((c) => c.name.toLowerCase()));
       const slash = await executeSlashCommand(text, {
         session,
@@ -810,6 +817,7 @@ export function App(props: AppProps): React.ReactElement {
         setModelPickerRows,
         setShowModelPicker,
         setShowHelp,
+        setDiffViewer,
         setSelectOverlay,
         setTextOverlay,
         setHistoryEpoch,
@@ -837,26 +845,25 @@ export function App(props: AppProps): React.ReactElement {
       // it does not stay pinned below the transcript once a new turn begins.
       dispatch({ type: "set-notice", text: undefined });
       try {
-        if (delivery === "steer" && state.busy) {
-          const s = session as {
-            steer?: (t: string) => void;
-            prompt: (t: string, images?: unknown, delivery?: string) => Promise<unknown>;
-          };
-          if (typeof s.steer === "function") s.steer(text);
-          else await s.prompt(text, undefined, "steer");
-          dispatch({ type: "set-notice", text: "Will apply after the current step." });
-          return;
-        }
         if (state.busy) {
-          const result = await session.prompt(text);
-          if (result === "queued" || result === undefined) {
-            dispatch({ type: "set-notice", text: "Queued — will run after the current task." });
+          // Busy input must go through prompt admission, not the low-level
+          // steer queue: hooks, upload validation and durable inbox admission
+          // belong to the same path for local and remote sessions.
+          const admission = await session.prompt(text, undefined, undefined, { delivery });
+          if (admission === "steered") {
+            dispatch({ type: "set-notice", text: "Will apply after the current step." });
+          } else if (admission === "rejected") {
+            dispatch({ type: "set-notice", text: "Input was rejected; nothing was queued." });
+            if (inputRef.current.trim().length === 0) {
+              inputRef.current = text;
+              dispatch({ type: "set-input", value: text });
+            }
           }
           return;
         }
         dispatch({ type: "set-busy", busy: true });
         dispatch({ type: "set-status", status: "thinking" });
-        await session.prompt(text);
+        await session.prompt(text, undefined, undefined, { delivery });
       } catch (err: unknown) {
         dispatch({
           type: "set-notice",
@@ -926,6 +933,22 @@ export function App(props: AppProps): React.ReactElement {
     setExitPending(true);
   }, [state.busy, state.status, session]);
 
+  // Take the newest queued follow-up back into the composer (Up on the first
+  // input line). The server-side queue is the source of truth; removing here
+  // makes the mirror event shrink the dock on the next render.
+  const takeBackQueued = React.useCallback((): string | undefined => {
+    const items = state.followUps;
+    if (items.length === 0) return undefined;
+    const last = items[items.length - 1]!;
+    // The prop is typed as the core Session class but at runtime is always a
+    // RemoteSession (the TUI only ever talks to the daemon), whose removeFollowUp
+    // is the async RPC wrapper — hence the unknown cast.
+    const removable = session as unknown as { removeFollowUp?: (id: string) => Promise<void> };
+    if (typeof removable.removeFollowUp !== "function") return undefined;
+    void removable.removeFollowUp(last.id).catch(() => {});
+    return last.text;
+  }, [state.followUps, session]);
+
  // 6. Exit.
   const [exitPending, setExitPending] = React.useState(false);
   React.useEffect(() => {
@@ -970,6 +993,11 @@ export function App(props: AppProps): React.ReactElement {
   const { stdout } = useStdout();
   const [size, setSize] = React.useState({ cols: stdout.columns || 80, rows: stdout.rows || 24 });
   const [viewerOpen, setViewerOpen] = React.useState(false);
+  const [diffViewer, setDiffViewer] = React.useState<{
+    sections: import("../diffParse.js").DiffFileSection[];
+    branch?: string;
+    initialPath?: string;
+  } | null>(null);
   const [interaction, dispatchInteraction] = React.useReducer(interactionReducer, initialInteraction);
   const [measured, setMeasured] = React.useState<ReadonlyMap<string, number>>(() => new Map());
   const entryKeysRef = React.useRef<ReadonlySet<string>>(new Set());
@@ -1148,6 +1176,11 @@ export function App(props: AppProps): React.ReactElement {
       }
       if (key.pageUp) dispatchInteraction({ type: "scroll", delta: -page, max: layout.window.maxScroll });
       if (key.pageDown) dispatchInteraction({ type: "scroll", delta: page, max: layout.window.maxScroll });
+      // Typing jumps back to the live edge — the standard terminal contract
+      // (iTerm, cc): scrollback is for reading, input means you're participating.
+      if (input.length === 1 && !key.ctrl && !key.meta && interaction.scroll > 0) {
+        dispatchInteraction({ type: "reset-scroll" });
+      }
     },
     { isActive: !modalOpen && !viewerOpen },
   );
@@ -1191,6 +1224,32 @@ export function App(props: AppProps): React.ReactElement {
       onMeasure={onMeasure}
     />
   );
+
+  if (diffViewer) {
+    return (
+      <Box flexDirection="column" width="100%" height={Math.max(6, size.rows - 1)}>
+        <DiffViewer
+          sections={diffViewer.sections}
+          width={size.cols}
+          height={Math.max(6, size.rows - 1)}
+          {...(diffViewer.branch !== undefined ? { branch: diffViewer.branch } : {})}
+          {...(diffViewer.initialPath !== undefined ? { initialPath: diffViewer.initialPath } : {})}
+          onClose={() => setDiffViewer(null)}
+          onAsk={(filePath, diff) => {
+            setDiffViewer(null);
+            // Attach the actual diff (cc-style ask) so the model reviews what
+            // the user is looking at, not whatever the tree contains later.
+            // The composer stays editable before sending.
+            const body = diff.split("\n").slice(0, 200).join("\n");
+            dispatch({
+              type: "set-input",
+              value: `Review these uncommitted changes in ${filePath} — walk me through what changed and flag anything risky.\n\n\`\`\`diff\n${body}\n\`\`\``,
+            });
+          }}
+        />
+      </Box>
+    );
+  }
 
   if (viewerOpen) {
     return (
@@ -1236,6 +1295,7 @@ export function App(props: AppProps): React.ReactElement {
         <Box paddingX={1} marginTop={1}>
           <Spinner
             color={color.accent}
+            staleAfterMs={20_000}
             label={activityLabel(state)}
             since={state.activity?.since}
           />
@@ -1262,6 +1322,14 @@ export function App(props: AppProps): React.ReactElement {
             preview={pendingPerm.preview}
             networkDomain={pendingPerm.networkDomain}
             onDecide={onPermissionDecide}
+            {...(typeof (session as unknown as { explainPermission?: unknown }).explainPermission === "function"
+              ? {
+                  onExplain: () =>
+                    (session as unknown as {
+                      explainPermission: (toolName: string, input: unknown, reason?: string) => Promise<string>;
+                    }).explainPermission(pendingPerm.toolName, pendingPerm.input, pendingPerm.reason),
+                }
+              : {})}
           />
         </Box>
       ) : pendingQuestion !== undefined ? (
@@ -1381,23 +1449,31 @@ export function App(props: AppProps): React.ReactElement {
         </Box>
       ) : (
         <Box paddingX={1} marginTop={1} flexDirection="column">
+          <QueueDock items={state.followUps} width={size.cols - 4} />
           <InputBox
             value={state.input}
-            onChange={(v) => dispatch({ type: "set-input", value: v })}
+            onChange={(v) => {
+              inputRef.current = v;
+              dispatch({ type: "set-input", value: v });
+            }}
             onSubmit={(t, delivery) => {
+              inputRef.current = "";
               dispatch({ type: "set-input", value: "" });
+              dispatchInteraction({ type: "reset-scroll" });
               void doSubmit(t, delivery);
             }}
             onCancel={doCancel}
+            onTakeBackQueued={takeBackQueued}
             vimMode={editorMode === "vim"}
             onNotice={(text) => dispatch({ type: "set-notice", text })}
             disabled={!!state.permission || !!state.question}
             busy={state.busy}
+            queueCount={state.followUps.length}
             cwd={cwd}
             commands={commandList}
             placeholder={
               state.busy
-                ? "Working… type to queue a follow-up"
+                ? "Working… Enter steers · Ctrl+Q queues"
                 : "Ask anything · / for commands · @ to add files"
             }
           />

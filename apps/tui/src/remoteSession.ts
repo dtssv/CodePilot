@@ -100,7 +100,7 @@ function normalizeEndpoint(url: string): string {
 function isDisconnectError(err: unknown): boolean {
   return (
     err instanceof Error &&
-    /transport closed|peer disconnected|peer closed|transport read failed/i.test(err.message)
+    /transport closed|peer disconnected|peer closed|transport read failed|websocket is not open/i.test(err.message)
   );
 }
 
@@ -536,11 +536,12 @@ export class RemoteSession {
   async prompt(
     text: string,
     images?: unknown,
-    delivery?: "auto" | "queue" | "steer",
-  ): Promise<"started" | "queued" | "steered"> {
-    const res = await this.rpc<{ delivery?: "started" | "queued" | "steered" }>(
+    files?: unknown,
+    opts?: { delivery?: "auto" | "queue" | "steer" },
+  ): Promise<"started" | "queued" | "steered" | "rejected"> {
+    const res = await this.rpc<{ delivery?: "started" | "queued" | "steered" | "rejected" }>(
       "prompt/send",
-      { sessionId: this.id, text, images, delivery: delivery ?? "auto" },
+      { sessionId: this.id, text, images, files, delivery: opts?.delivery ?? "auto" },
     );
     return res?.delivery ?? "started";
   }
@@ -570,6 +571,51 @@ export class RemoteSession {
 
   cancel(): void {
     void this.peer.request("prompt/cancel", { sessionId: this.id }).catch(() => {});
+  }
+
+  /** Working-tree git status for the session workspace. */
+  async gitStatus(cwd?: string): Promise<{ branch: string; files: { path: string; status: string }[] }> {
+    return this.rpc("workspace/git-status", cwd === undefined ? {} : { cwd });
+  }
+
+  /** Unified diff of the working tree (or one path) in the session workspace. */
+  async gitDiff(cwd?: string, path?: string, staged?: boolean): Promise<{ diff: string; truncated?: boolean }> {
+    const params: Record<string, string | boolean> = {};
+    if (cwd !== undefined) params.cwd = cwd;
+    if (path !== undefined) params.path = path;
+    if (staged === true) params.staged = true;
+    return this.rpc("workspace/git-diff", params);
+  }
+
+  /** One-shot model explanation of a pending permission request. */
+  async explainPermission(toolName: string, input: unknown, reason?: string): Promise<string> {
+    const res = await this.rpc<{ explanation: string }>("permission/explain", {
+      sessionId: this.id,
+      toolName,
+      input,
+      ...(reason !== undefined ? { reason } : {}),
+    });
+    return res.explanation;
+  }
+
+  /** Drop a queued follow-up from the server-side queue. */
+  async removeFollowUp(id: string): Promise<void> {
+    await this.peer.request("prompt/followup/remove", { sessionId: this.id, id });
+  }
+
+  /** Edit the text of a queued follow-up in place. */
+  async updateFollowUp(id: string, text: string): Promise<void> {
+    await this.peer.request("prompt/followup/update", { sessionId: this.id, id, text });
+  }
+
+  /** Promote a queued follow-up: inject into the running turn (steer) or start
+   * it immediately when idle. */
+  async sendFollowUpNow(id: string): Promise<"steered" | "started" | "queued" | "rejected" | "missing"> {
+    const res = await this.peer.request<
+      { sessionId: string; id: string },
+      { delivery?: "steered" | "started" | "queued" | "rejected" | "missing" }
+    >("prompt/followup/sendNow", { sessionId: this.id, id });
+    return res?.delivery ?? "missing";
   }
 
   async setModel(

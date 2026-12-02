@@ -437,7 +437,10 @@ export function resultPreview(tool: ToolRow, max = 4): Preview {
   switch (tool.category) {
     case "bash": {
       if (lines.length === 0) return { lines: ["(no output)"], hidden: 0, tone: "faint" };
-      const shown = lines.slice(0, max);
+      // Tail, not head: test summaries and error trails live at the end of
+      // command output, so a collapsed preview that shows the first lines
+      // consistently hides the one line the user is looking for.
+      const shown = lines.slice(-max);
       return { lines: shown, hidden: lines.length - shown.length, tone: "normal" };
     }
     case "read":

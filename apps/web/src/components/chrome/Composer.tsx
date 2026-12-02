@@ -155,10 +155,8 @@ export function Composer({
   }, [followUps, editingFollowUpId]);
 
   const canSend = !disabled && (value.trim() !== "" || attachments.length > 0 || refs.length > 0);
-  const send = (delivery: "auto" | "steer" = "auto"): void => {
+  const send = (delivery: "auto" | "queue" | "steer" = "auto"): void => {
     if (sendingRef.current || !canSend) return;
-    // Inject-into-run is text-only (attachments stay on the queue path).
-    if (delivery === "steer" && attachments.length > 0) return;
     const pendingAttachments = attachments;
     const pendingRefs = refs;
     const { images, files } = splitAttachments(pendingAttachments);
@@ -184,8 +182,8 @@ export function Composer({
     void Promise.resolve(
       onSend(
         text,
-        resolvedDelivery === "steer" ? undefined : images.length > 0 ? images : undefined,
-        resolvedDelivery === "steer" ? undefined : files.length > 0 ? files : undefined,
+        images.length > 0 ? images : undefined,
+        files.length > 0 ? files : undefined,
         resolvedDelivery,
       ),
     )
@@ -314,9 +312,11 @@ export function Composer({
                           onClick={() => {
                             if (sendingRef.current) return;
                             sendingRef.current = true;
-                            void Promise.resolve(onSendFollowUpNow(fu.id)).finally(() => {
-                              sendingRef.current = false;
-                            });
+                            void Promise.resolve(onSendFollowUpNow(fu.id))
+                              .catch(() => undefined)
+                              .finally(() => {
+                                sendingRef.current = false;
+                              });
                           }}
                           title={t("Send now (inject into current run)")}
                           aria-label={t("Send now")}
@@ -520,7 +520,8 @@ export function Composer({
           }
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            if ((e.metaKey || e.ctrlKey) && busy) send("steer");
+            if ((e.metaKey || e.ctrlKey) && busy) send("queue");
+            else if (busy) send("steer");
             else send("auto");
           } else if (e.key === "Escape" && busy) {
             e.preventDefault();
@@ -530,7 +531,7 @@ export function Composer({
         placeholder={
           placeholder ??
           (busy
-            ? t("Enter=queue · ⌘↵/Inject=apply after current step…")
+            ? t("Enter=steer · ⌘↵/Ctrl↵=queue…")
             : t("Ask CodePilot…"))
         }
         disabled={disabled}
@@ -575,23 +576,23 @@ export function Composer({
         {busy && (
           <button
             type="button"
-            onClick={() => send("steer")}
-            disabled={!canSend || attachments.length > 0}
-            title={t("Insert into current run (⌘↵) — applies after the current step finishes")}
-            aria-label={t("Insert into current run")}
+            onClick={() => send("queue")}
+            disabled={!canSend}
+            title={t("Queue for after this run finishes (⌘↵/Ctrl↵)")}
+            aria-label={t("Queue for after this run")}
             className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-[var(--color-edge)] px-2.5 text-[11px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-30"
           >
-            {t("Inject")}
+            {t("Queue")}
           </button>
         )}
         {busy ? (
           <>
             <button
               type="button"
-              onClick={() => send("auto")}
+              onClick={() => send("steer")}
               disabled={!canSend}
-              title={t("Queue for after this run finishes (Enter)")}
-              aria-label={t("Queue")}
+              title={t("Steer the current run (Enter)")}
+              aria-label={t("Steer")}
               className="cp-brand-gradient flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white shadow-md shadow-[var(--color-accent-dim)] transition-all hover:scale-105 disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none disabled:hover:scale-100"
             >
               <SendIcon className="h-4 w-4" />

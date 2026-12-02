@@ -61,6 +61,7 @@ export type CommandResult =
   | { kind: "show-cost" }
   | { kind: "show-usage" }
   | { kind: "show-tree" }
+  | { kind: "show-diff"; path?: string; staged?: boolean; turn?: boolean }
   | { kind: "branch"; index?: number }
   | { kind: "show-plugins" }
   | { kind: "export"; format: "markdown" | "jsonl"; outPath?: string }
@@ -143,7 +144,7 @@ const HELP_SECTIONS: readonly { title: string; names: readonly string[] }[] = [
   { title: "Model & mode", names: ["model", "think", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"] },
   { title: "Conversation", names: ["compact", "retry", "rewind", "undo", "redo", "clear"] },
   { title: "Sessions & goals", names: ["sessions", "resume", "goal", "schedule"] },
-  { title: "Project & context", names: ["init", "export", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
+  { title: "Project & context", names: ["init", "export", "diff", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
   { title: "Terminal", names: ["setup", "connect", "web", "remote", "help", "exit"] },
 ];
 
@@ -317,6 +318,18 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "show-usage" };
     case "tree":
       return { kind: "show-tree" };
+    case "diff": {
+      const parts = rest.split(/\s+/).filter(Boolean);
+      const staged = parts.includes("--staged");
+      const turn = parts.includes("--turn");
+      const path = parts.find((p) => !p.startsWith("--"));
+      return {
+        kind: "show-diff",
+        ...(path !== undefined ? { path } : {}),
+        ...(staged ? { staged: true } : {}),
+        ...(turn ? { turn: true } : {}),
+      };
+    }
     case "branch": {
       const n = Number(rest);
       return {
@@ -344,8 +357,11 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "redo" };
     case "rewind": {
       const parts = rest.split(/\s+/).filter(Boolean);
-      const n = Number(parts.find((p) => /^\d+$/.test(p)) ?? 1);
-      return { kind: "rewind", count: Math.max(1, n), files: !parts.includes("--keep-files") };
+      const numeric = parts.find((p) => /^\d+$/.test(p));
+      // Bare /rewind (count 0) opens the interactive checkpoint picker; an
+      // explicit N rewinds directly, as before.
+      const n = numeric === undefined ? 0 : Math.max(1, Number(numeric));
+      return { kind: "rewind", count: n, files: !parts.includes("--keep-files") };
     }
     case "init":
       return { kind: "init", force: /\b--force\b/.test(rest) };

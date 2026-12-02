@@ -8,6 +8,7 @@ import type {
   AgentMode,
   ContentBlock,
   Event,
+  FollowUpItem,
   PermissionMode,
   PlanStep,
   ReasoningEffort,
@@ -121,6 +122,9 @@ export interface TuiState {
  /** Requests raised while another one is on screen (parallel tool calls). */
   queuedPermissions?: PendingPermission[];
   queuedQuestions?: QuestionRequest[];
+ /** Follow-up prompts queued server-side while a run is busy. Mirrored from
+  * `followup` events (the event carries the full current queue each time). */
+  followUps: FollowUpItem[];
  /** True while a prompt is in flight (between prompt and the next status:idle). */
   busy: boolean;
  /** Last system message, used for ephemeral notices. */
@@ -219,6 +223,7 @@ export function initialState(opts: {
     input: "",
     permission: undefined,
     question: undefined,
+    followUps: [],
     busy: false,
     notice: undefined,
     sessions: [],
@@ -436,6 +441,31 @@ function isToolResultBlock(b: ContentBlock): b is ToolResultBlock {
   return b.type === "tool_result";
 }
 
+
+/** Insert or update the plan row. Progress updates rewrite the live row in
+ * place — appending one row per update printed a copy of the plan for every
+ * step change. A brand-new plan after a completed one starts a new row so the
+ * finished plan stays visible as history. */
+function upsertPlanRow(rows: readonly Row[], plan: PlanStep[], at: number): Row[] {
+  let idx = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i]!.kind === "plan") {
+      idx = i;
+      break;
+    }
+  }
+  if (idx >= 0) {
+    const row = rows[idx]!;
+    const done = row.kind === "plan" && row.plan.length > 0 && row.plan.every((s) => s.status !== "pending" && s.status !== "in_progress");
+    if (!done) {
+      const next = rows.slice();
+      next[idx] = { kind: "plan", plan, at };
+      return next;
+    }
+  }
+  return [...rows, { kind: "plan", plan, at }];
+}
+
 export function reducer(state: TuiState, action: TuiAction): TuiState {
   switch (action.type) {
     case "init":
@@ -460,10 +490,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return {
         ...state,
         plan: action.plan,
-        rows: [
-          ...state.rows,
-          { kind: "plan", plan: action.plan, at: Date.now() },
-        ],
+        rows: upsertPlanRow(state.rows, action.plan, Date.now()),
       };
     case "set-model":
       return {
@@ -693,10 +720,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
           return {
             ...state,
             plan: ev.steps,
-            rows: [
-              ...state.rows,
-              { kind: "plan", plan: ev.steps, at: Date.now() },
-            ],
+            rows: upsertPlanRow(state.rows, ev.steps, Date.now()),
           };
         case "usage":
           return {
@@ -927,6 +951,10 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
  // record for fork/GC). Non-model, nothing for the user to act on — the
  // owning tool row already shows the stub + ref, so render it quietly.
           return state;
+        case "followup":
+ // The event mirrors the full current queue on every mutation
+ // (queued/removed/cleared/started/updated), so replace rather than merge.
+          return { ...state, followUps: ev.items };
         default:
           return state;
       }

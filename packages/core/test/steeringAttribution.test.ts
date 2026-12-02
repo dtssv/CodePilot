@@ -70,6 +70,7 @@ describe("buildLiveContext system notices", () => {
     // Absent by default.
     expect(buildLiveContext([], [], {})).not.toContain("relevant_memories");
   });
+
 });
 
 describe("runAgent steering attribution", () => {
@@ -153,4 +154,88 @@ describe("runAgent steering attribution", () => {
     expect(userTexts.some((t) => t.includes("job done notice"))).toBe(false);
     rmSync(dir, { recursive: true, force: true });
   });
+
+  it("links a claimed user steer to its transcript event and acknowledges it only after emission", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "steer-"));
+    const provider = new MockProvider();
+    const emitted: Event[] = [];
+    const confirmed: string[][] = [];
+    const released: string[][] = [];
+    await runAgent(
+      { history: [], userText: "go" },
+      {
+        ...deps(dir, provider),
+        onEvent: (e) => void emitted.push(e),
+        drainSteering: () => [{ id: "st_1", source: "user", text: "durable correction" }],
+        confirmSteeringConsumed: (ids) => void confirmed.push([...ids]),
+        releaseSteeringClaims: (ids) => void released.push([...ids]),
+      },
+    );
+    const steerEvent = emitted.find(
+      (e): e is Extract<Event, { type: "message" }> =>
+        e.type === "message" && e.role === "user" &&
+        e.content.some((c) => c.type === "text" && c.text.includes("durable correction")),
+    );
+    expect(steerEvent?.inboxItemId).toBe("st_1");
+    expect(confirmed).toEqual([["st_1"]]);
+    expect(released).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("carries steer attachments onto the transcript user event", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "steer-"));
+    const provider = new MockProvider();
+    const emitted: Event[] = [];
+    await runAgent(
+      { history: [], userText: "go" },
+      {
+        ...deps(dir, provider),
+        onEvent: (e) => void emitted.push(e),
+        drainSteering: () => [{
+          id: "st_attach",
+          source: "user",
+          text: "inspect the attachment",
+          images: [{ mediaType: "image/png", base64: "aGVsbG8=" }],
+          savedFiles: [{ name: "note.txt", path: "/tmp/note.txt", mediaType: "text/plain", bytes: 5 }],
+        }],
+      },
+    );
+    const steerEvent = emitted.find(
+      (e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user" && e.steer === true,
+    );
+    expect(steerEvent?.images).toHaveLength(1);
+    expect(steerEvent?.files?.[0]?.name).toBe("note.txt");
+    const sent = provider.calls
+      .flatMap((call) => call.messages)
+      .flatMap((m) => m.content);
+    expect(sent.some((c) => c.type === "image")).toBe(true);
+    expect(sent.some((c) => c.type === "text" && c.text.includes("note.txt"))).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("releases a claimed user steer when transcript emission fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "steer-"));
+    const provider = new MockProvider();
+    const confirmed: string[][] = [];
+    const released: string[][] = [];
+    await expect(
+      runAgent(
+        { history: [], userText: "go" },
+        {
+          ...deps(dir, provider),
+          onEvent: (e) =>
+            e.type === "message" && e.role === "user" && e.steer === true
+              ? Promise.reject(new Error("jsonl write failed"))
+              : Promise.resolve(),
+          drainSteering: () => [{ id: "st_1", source: "user", text: "durable correction" }],
+          confirmSteeringConsumed: (ids) => void confirmed.push([...ids]),
+          releaseSteeringClaims: (ids) => void released.push([...ids]),
+        },
+      ),
+    ).rejects.toThrow("jsonl write failed");
+    expect(confirmed).toEqual([]);
+    expect(released).toEqual([["st_1"]]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
 });

@@ -85,7 +85,7 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
             return (
               <Text
                 key={opt.value}
-                inverse={selected}
+                backgroundColor={selected ? palette.selection : undefined}
                 color={active && !selected ? palette.add : undefined}
               >
                 {selected ? "▶ " : "  "}

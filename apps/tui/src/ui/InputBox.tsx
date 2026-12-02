@@ -4,9 +4,10 @@
  * @file) and is the only place that interprets keys. Key map: Enter submit
  * (or accept highlighted menu entry); Shift+Enter or `\`+Enter newline;
  * Ctrl+K toggle palette; `/` at col 0 open palette with the rest as query;
- * Ctrl+R reverse history search (again cycles); Up/Down move between lines,
- * then history (menus closed) or menu nav; Tab complete; Esc close menu;
- * Ctrl+G edit in $VISUAL/$EDITOR; Ctrl+C cancel/exit. Line editing:
+ * Ctrl+R reverse history search (again cycles); Ctrl+Q queue while busy;
+ * Up/Down move between lines, then history (menus closed) or menu nav;
+ * Tab complete; Esc close menu; Ctrl+G edit in $VISUAL/$EDITOR;
+ * Ctrl+C cancel/exit. Line editing:
  * ←/→, Ctrl+A/E, Alt+B/F, Ctrl+W, Ctrl+U. With `vimMode`, Esc enters
  * normal mode (see lineEditor.ts).
  */
@@ -50,13 +51,13 @@ import {
 export interface InputBoxProps {
   value: string;
   onChange: (next: string) => void;
-  /** Second arg: `steer` injects into the current run (Ctrl+Enter while busy). */
-  onSubmit: (text: string, delivery?: "auto" | "steer") => void;
+  /** Second arg names the busy-input lane: Enter steers; Ctrl+Q queues. */
+  onSubmit: (text: string, delivery?: "auto" | "queue" | "steer") => void;
   onCancel: () => void;
  /** When true, input is disabled (e.g. waiting for permission). Busy runs
   * stay editable so the user can queue or inject. */
   disabled?: boolean;
-  /** When true, Enter queues / Ctrl+Enter injects (composer stays enabled). */
+  /** When true, Enter injects / Ctrl+Q queues (composer stays enabled). */
   busy?: boolean;
   placeholder?: string;
  /** Hint shown below the box. */
@@ -72,6 +73,14 @@ export interface InputBoxProps {
   vimMode?: boolean;
   /** Surface a one-line notice (e.g. the external editor failed). */
   onNotice?: (text: string) => void;
+  /** When the queue is non-empty, Up on the first input line calls this to pop
+   * the newest queued follow-up; the returned text is pulled back into the
+   * composer (ahead of any draft) instead of browsing history. Return
+   * `undefined` to fall through to normal history navigation. */
+  onTakeBackQueued?: () => string | undefined;
+  /** Number of server-queued follow-ups — surfaced as a footer chip so the
+   * queue is visible even when the dock above is scrolled off. */
+  queueCount?: number;
 }
 
 /** Which overlay menu (if any) is open. */
@@ -111,6 +120,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
     historyPath,
     vimMode = false,
     onNotice,
+    onTakeBackQueued,
   } = props;
 
  // ---- cursor + vim state --------------------------------------------------
@@ -397,7 +407,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         return;
       }
 
-      const submit = (ctrl: boolean): void => {
+      const submit = (queue: boolean): void => {
         const text = value.trim();
         if (text.length === 0) return;
  // Persist to history (skip exact duplicates of the latest entry).
@@ -412,9 +422,14 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         histNavIdxRef.current = -1;
         draftRef.current = "";
         if (vimMode) setVim((v) => ({ ...v, mode: "insert", pending: "", undo: [] }));
-        const delivery = busy && ctrl ? "steer" : "auto";
+        const delivery = busy ? (queue ? "queue" : "steer") : "auto";
         onSubmit(text, delivery);
       };
+
+      if (busy && key.ctrl && input === "q") {
+        submit(true);
+        return;
+      }
 
  // History navigation (menus closed, cursor on the first / last line).
       const browseHistory = (dir: -1 | 1): void => {
@@ -444,7 +459,10 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
 
  // Ink maps \r → key.return and \n → key.enter. Raw-mode terminals send
  // \r, but PTYs/paste paths may deliver \n — treat both as submit.
-      const enter = key.return || (key as { enter?: boolean }).enter;
+      // Ink exposes CR as key.return; PTYs and paste paths can deliver LF
+      // instead. Ink cannot reliably distinguish ESC+CR/LF (Alt+Enter) from
+      // those plain Enter bytes, so the explicit queue lane uses Ctrl+Q.
+      const enter = key.return || input === "\n" || input === "\r";
 
       if (vimMode && vim.mode === "insert" && isEscape(input, key)) {
         const r = enterNormal(state, vim);
@@ -455,7 +473,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
 
       if (normal) {
         if (enter && !key.shift) {
-          submit(key.ctrl);
+          submit(key.ctrl || key.meta);
           return;
         }
         if (isEscape(input, key)) {
@@ -509,7 +527,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
           apply(insertText(deleteBackward(state), "\n"));
           return;
         }
-        submit(key.ctrl);
+        submit(key.ctrl || key.meta);
         return;
       }
       if (key.return && key.shift) {
@@ -520,8 +538,20 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
       if (key.upArrow || key.downArrow) {
         const dir = key.upArrow ? -1 : 1;
         const next = verticalMove(state, dir);
-        if (next === null) browseHistory(dir);
-        else apply(moveTo(state, next));
+        if (next === null) {
+          // Queued follow-ups take precedence over history on the way up: the
+          // newest queued prompt comes back into the composer for editing,
+          // ahead of whatever draft was being typed (one per line, like cc).
+          if (dir === -1 && onTakeBackQueued) {
+            const text = onTakeBackQueued();
+            if (text !== undefined) {
+              const combined = value.length > 0 ? `${text}\n${value}` : text;
+              apply({ value: combined, cursor: combined.length });
+              return;
+            }
+          }
+          browseHistory(dir);
+        } else apply(moveTo(state, next));
         return;
       }
       if (key.leftArrow) {
@@ -672,11 +702,8 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
 
       <Box
         flexDirection="column"
-        borderStyle="single"
-        borderTop={false}
-        borderLeft={false}
-        borderRight={false}
-        borderColor={disabled ? palette.edge : palette.accent}
+        borderStyle="round"
+        borderColor={disabled ? palette.edge : busy ? palette.warn : palette.borderFocus}
         paddingX={1}
       >
         <Box ref={attachText} flexDirection="column">
@@ -714,13 +741,24 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
           )}
         </Box>
         <Box justifyContent="space-between">
-          <Text dimColor>
+          <Text dimColor wrap="truncate-end">
             {vimMode ? (normal ? "-- NORMAL -- " : "-- INSERT -- ") : ""}
             {hint ??
               (busy
-                ? "↵=queue · ⌃↵=insert into run · ^C cancel"
-                : "↵ send · ⇧↵ newline · ^K commands · ^R history · ^G editor · ^C cancel")}
+                ? "↵ steer · ^Q queue · ↑ take back · ^C stop"
+                : "↵ send · ⇧↵ newline · / commands · @ files · ^R history")}
           </Text>
+          {(props.queueCount ?? 0) > 0 || vimMode ? (
+            <Text wrap="truncate-end">
+              {(props.queueCount ?? 0) > 0 ? (
+                <Text color={palette.info} bold>
+                  {props.queueCount} queued
+                </Text>
+              ) : null}
+              {(props.queueCount ?? 0) > 0 && vimMode ? <Text dimColor> · </Text> : null}
+              {vimMode ? <Text dimColor>vim</Text> : null}
+            </Text>
+          ) : null}
         </Box>
       </Box>
     </Box>

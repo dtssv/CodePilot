@@ -44,13 +44,20 @@ class FakeSession {
     this.events.push(e);
     for (const l of this.listeners) l(e);
   }
-  async prompt(text: string): Promise<void> {
+  async prompt(
+    text: string,
+    _images?: unknown,
+    _files?: unknown,
+    opts?: { onAccepted?: (result: "started" | "queued" | "steered" | "rejected") => void },
+  ): Promise<"started"> {
+    opts?.onAccepted?.("started");
     this.emit({
       type: "message",
       id: "m1",
       role: "assistant",
       content: [{ type: "text", text: `echo:${text}` }],
     });
+    return "started";
   }
   isBusy(): boolean {
     return this.busy;
@@ -373,10 +380,9 @@ describe("checkUpgrade", () => {
 // --- Transport ------------------------------------------------------------
 
 describe("WebSocketTransport", () => {
-  it("queues messages and reports EOF after the queue drains", async () => {
- // A fake socket standing in for `ws`: enough to drive the transport's
- // queue/waiter logic deterministically.
+  function fakeSocket(autoFlush = true) {
     const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+    const sent: Array<{ payload: unknown; callback?: (err?: Error) => void }> = [];
     const fake = {
       on(event: string, cb: (...args: unknown[]) => void) {
         const list = listeners.get(event) ?? [];
@@ -384,12 +390,22 @@ describe("WebSocketTransport", () => {
         listeners.set(event, list);
         return fake;
       },
-      send: vi.fn(),
+      send: vi.fn((payload: unknown, callback?: (err?: Error) => void) => {
+        sent.push({ payload, callback });
+        if (autoFlush) queueMicrotask(() => callback?.());
+      }),
       close: vi.fn(),
+      terminate: vi.fn(),
+      bufferedAmount: 0,
     };
     const fire = (event: string, ...args: unknown[]): void => {
       for (const cb of listeners.get(event) ?? []) cb(...args);
     };
+    return { fake, fire, sent };
+  }
+
+  it("queues messages and reports EOF after the queue drains", async () => {
+    const { fake, fire } = fakeSocket();
     const transport = new WebSocketTransport(fake as never);
 
     fire("message", Buffer.from('{"a":1}\n{"b":2}'), false);
@@ -410,8 +426,106 @@ describe("WebSocketTransport", () => {
 
  // Writes strip the NDJSON newline — WebSocket already frames messages.
     const t2 = new WebSocketTransport(fake as never);
-    t2.write('{"x":1}\n');
-    expect(fake.send).toHaveBeenCalledWith('{"x":1}');
+    await t2.write('{"x":1}\n');
+    expect(fake.send).toHaveBeenLastCalledWith('{"x":1}', expect.any(Function));
+  });
+
+  it("serializes outbound writes while the socket is slow", async () => {
+    const { fake, sent } = fakeSocket(false);
+    const transport = new WebSocketTransport(fake as never);
+    const first = transport.write('{"n":1}');
+    const second = transport.write('{"n":2}');
+    expect(sent.map((x) => x.payload)).toEqual(['{"n":1}']);
+
+    sent[0]?.callback?.();
+    await expect(first).resolves.toBeUndefined();
+    await new Promise((r) => setImmediate(r));
+    expect(sent.map((x) => x.payload)).toEqual(['{"n":1}', '{"n":2}']);
+
+    sent[1]?.callback?.();
+    await expect(second).resolves.toBeUndefined();
+  });
+
+  it("overflows a bounded outbound queue explicitly instead of growing without bound", async () => {
+    const { fake } = fakeSocket(false);
+    const transport = new WebSocketTransport(fake as never, { maxQueuedMessages: 2 });
+    const inflight = transport.write('{"n":1}');
+    const queued1 = transport.write('{"n":2}');
+    const queued2 = transport.write('{"n":3}');
+    const overflow = transport.write('{"n":4}');
+
+    await expect(overflow).rejects.toThrow("outbound queue overflow");
+    await expect(inflight).rejects.toThrow("outbound queue overflow");
+    await expect(queued1).rejects.toThrow("outbound queue overflow");
+    await expect(queued2).rejects.toThrow("outbound queue overflow");
+    expect(fake.terminate).toHaveBeenCalledTimes(1);
+    await expect(transport.write('{"n":5}')).rejects.toThrow("outbound queue overflow");
+  });
+
+  it("terminates a write that makes no progress for sixty seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake } = fakeSocket(false);
+      fake.bufferedAmount = 100;
+      const transport = new WebSocketTransport(fake as never);
+      const write = transport.write("x");
+      const stalled = expect(write).rejects.toThrow("outbound write stalled");
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await stalled;
+      expect(fake.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a slow write alive while its buffered bytes make progress", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake } = fakeSocket(false);
+      fake.bufferedAmount = 100;
+      const transport = new WebSocketTransport(fake as never);
+      const write = transport.write("x");
+      write.catch(() => undefined);
+
+      fake.bufferedAmount = 50;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fake.terminate).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(write).rejects.toThrow("outbound write stalled");
+      expect(fake.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("admits one oversized queued frame so large responses remain deliverable", async () => {
+    const { fake, sent } = fakeSocket(false);
+    const transport = new WebSocketTransport(fake as never, { maxQueuedBytes: 10 });
+    const inflight = transport.write("12345678901");
+    const queued = transport.write("12345678901");
+    expect(sent).toHaveLength(1);
+
+    sent[0]?.callback?.();
+    await expect(inflight).resolves.toBeUndefined();
+    await new Promise((r) => setImmediate(r));
+    expect(sent).toHaveLength(2);
+    sent[1]?.callback?.();
+    await expect(queued).resolves.toBeUndefined();
+  });
+
+  it("overflows when bytes accumulate behind an oversized queued frame", async () => {
+    const { fake, sent } = fakeSocket(false);
+    const transport = new WebSocketTransport(fake as never, { maxQueuedBytes: 10 });
+    const inflight = transport.write("12345678901");
+    const firstQueued = transport.write("12345678901");
+    const overflow = transport.write("x");
+
+    await expect(overflow).rejects.toThrow("outbound queue overflow");
+    await expect(inflight).rejects.toThrow("outbound queue overflow");
+    await expect(firstQueued).rejects.toThrow("outbound queue overflow");
+    expect(sent).toHaveLength(1);
   });
 });
 
@@ -436,6 +550,27 @@ describe("startWebSocketServer", () => {
     await peer.request("prompt/send", { sessionId, text: "hello" });
     await waitFor(() => events.length > 0);
     expect(JSON.stringify(events)).toContain("echo:hello");
+  });
+
+  it("preserves event order across a burst on a real WebSocket", async () => {
+    const handle = await serve({ auth: "none" });
+    const peer = await connect(handle.url);
+    await initialize(peer);
+    const events = collectEvents(peer);
+    const { sessionId } = await peer.request<unknown, { sessionId: string }>(
+      "session/new",
+      { cwd: "/tmp" },
+    );
+    const session = sessionsById.get(sessionId)!;
+
+    for (let i = 0; i < 50; i++) {
+      session.emit({ type: "test_burst", index: i });
+    }
+    await waitFor(() => events.length >= 50);
+    const indexes = events
+      .filter((e) => (e as { type?: string }).type === "test_burst")
+      .map((e) => (e as { index: number }).index);
+    expect(indexes).toEqual(Array.from({ length: 50 }, (_, i) => i));
   });
 
   it("advertises an override host while binding another (LAN access)", async () => {

@@ -86,7 +86,7 @@ export async function executeTurnTools(
   // incomplete-arg calls run now under the barrier / truncation stubs.
   await deps.onClaimProgress?.({ phase: "tools" });
   await emitAux({ type: "activity", phase: "tools", since: Date.now(), tools: toolCalls.map((tc) => tc.name) });
-  const stubForUnparsed = (tc: ToolUseBlock): ToolExecResult => ({
+  const stubForUnparsed = (_tc: ToolUseBlock): ToolExecResult => ({
     content: truncated ? TRUNCATED_CALL : MALFORMED_CALL,
     isError: true,
   });

@@ -192,6 +192,17 @@ describe("Agent.prompt()", () => {
     await agent.dispose();
     await expect(agent.prompt("hello")).rejects.toThrow(/disposed/);
   });
+
+  it("rejects while busy instead of silently queueing an empty result", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    const agent = await Agent.create(baseOpts());
+    const controls = agent.session as unknown as { cancelController: AbortController | null };
+    controls.cancelController = new AbortController();
+    await expect(agent.prompt("second")).rejects.toThrow(/busy/);
+    expect(agent.session.listFollowUps()).toEqual([]);
+    controls.cancelController = null;
+    await agent.dispose();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -270,6 +281,51 @@ describe("Agent.stream()", () => {
  // never reached
       }
     }).rejects.toThrow(/disposed/);
+  });
+
+  it("rejects a queued admission race instead of yielding a fake done", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    const agent = await Agent.create(baseOpts());
+    const mutable = agent.session as unknown as {
+      prompt: (...args: Array<unknown>) => Promise<unknown>;
+    };
+    mutable.prompt = () => Promise.resolve("queued");
+    const events: StreamEvent[] = [];
+    await expect(async () => {
+      for await (const e of agent.stream("hello")) events.push(e);
+    }).rejects.toThrow(/admission: queued/);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    await agent.dispose();
+  });
+
+  it("propagates prompt rejection instead of yielding a fake done", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    const agent = await Agent.create(baseOpts());
+    const mutable = agent.session as unknown as {
+      prompt: (...args: Array<unknown>) => Promise<unknown>;
+    };
+    mutable.prompt = () => Promise.reject(new Error("prompt exploded"));
+    const events: StreamEvent[] = [];
+    await expect(async () => {
+      for await (const e of agent.stream("hello")) events.push(e);
+    }).rejects.toThrow("prompt exploded");
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    await agent.dispose();
+  });
+
+  it("rejects stream while busy instead of queueing hidden work", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    const agent = await Agent.create(baseOpts());
+    const controls = agent.session as unknown as { cancelController: AbortController | null };
+    controls.cancelController = new AbortController();
+    await expect(async () => {
+      for await (const _ of agent.stream("second")) {
+        // never reached
+      }
+    }).rejects.toThrow(/busy/);
+    expect(agent.session.listFollowUps()).toEqual([]);
+    controls.cancelController = null;
+    await agent.dispose();
   });
 });
 

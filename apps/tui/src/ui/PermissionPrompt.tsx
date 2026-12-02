@@ -4,8 +4,12 @@
  * + before→after diff; else → formatted target line. Keys: 1/y allow once,
  * 2/a always (session), 3/p always + remember in project config, 4/n/Esc deny,
  * (for a domain-gated web_fetch / web_search, 2 and 3 are scoped to the host),
- * 5/f deny with feedback (model sees the correction), 6/s deny & stop the turn,
- * ↑↓+↵ mouse-free.
+ * 5/f deny with feedback (model sees the correction), 6/s deny & stop the turn.
+ *
+ * Layout: three primary buttons (allow / always / deny) on one row — the
+ * decision 95% of prompts need — with the rare secondary actions (project
+ * rule, feedback, stop) compressed into a hint line. Every legacy number/letter
+ * binding still fires, so muscle memory is unaffected. ←→/↑↓+↵ mouse-free.
  */
 import React from "react";
 import { Box, Text, useInput } from "ink";
@@ -23,6 +27,10 @@ export interface PermissionPromptProps {
   /** Domain-gated network call: relabels options 2/3 as "this domain". */
   networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
   onDecide: (resolution: PermissionResolution) => void;
+  /** `e` — one-shot model explanation of what this call does and its risk.
+   * Absent when the session cannot explain (no provider); the key is hidden
+   * then rather than failing noisily. */
+  onExplain?: () => Promise<string>;
 }
 
 type OptionAction = "allow" | "always" | "always-project" | "deny" | "deny-feedback" | "abort";
@@ -88,6 +96,14 @@ function optionsFor(
   ];
 }
 
+/**
+ * optionsFor returns six actions; only three are primary decisions. The rest
+ * (project rule, feedback, stop) stay one keystroke away via the hint line.
+ * `idx` in the component indexes PRIMARY, not OPTIONS.
+ */
+const PRIMARY = [0, 1, 3] as const; // allow, always(-domain), deny
+const SECONDARY = [2, 4, 5] as const; // always-project, deny-feedback, abort
+
 export function PermissionPrompt(props: PermissionPromptProps): React.ReactElement {
   const { toolName, input, reason, preview, networkDomain, onDecide } = props;
   const OPTIONS = React.useMemo(
@@ -100,6 +116,9 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
   // option list.
   const [feedbackMode, setFeedbackMode] = React.useState(false);
   const [feedback, setFeedback] = React.useState("");
+  const [explanation, setExplanation] = React.useState<
+    { status: "loading" } | { status: "ok"; text: string } | { status: "error"; text: string } | null
+  >(null);
 
   const act = React.useCallback(
     (action: OptionAction) => {
@@ -132,15 +151,23 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
         }
         return;
       }
-      if (key.upArrow) setIdx((i) => (i - 1 + OPTIONS.length) % OPTIONS.length);
-      else if (key.downArrow) setIdx((i) => (i + 1) % OPTIONS.length);
-      else if (key.return) act(OPTIONS[idx]!.action);
+      if (key.upArrow || key.leftArrow) setIdx((i) => (i - 1 + PRIMARY.length) % PRIMARY.length);
+      else if (key.downArrow || key.rightArrow) setIdx((i) => (i + 1) % PRIMARY.length);
+      else if (key.return) act(OPTIONS[PRIMARY[idx]!]!.action);
       else if (isEscape(ch, key)) onDecide("deny");
       else if (ch === "1" || ch === "y" || ch === "Y") onDecide("allow");
       else if (ch === "2" || ch === "a" || ch === "A") onDecide("always");
       else if (ch === "3" || ch === "p" || ch === "P") onDecide("always-project");
       else if (ch === "4" || ch === "n" || ch === "N") onDecide("deny");
-      else if (ch === "5" || ch === "f" || ch === "F") act("deny-feedback");
+      else if ((ch === "e" || ch === "E") && props.onExplain && explanation === null) {
+        setExplanation({ status: "loading" });
+        props
+          .onExplain()
+          .then((text) => setExplanation({ status: "ok", text }))
+          .catch((err: unknown) =>
+            setExplanation({ status: "error", text: err instanceof Error ? err.message : String(err) }),
+          );
+      } else if (ch === "5" || ch === "f" || ch === "F") act("deny-feedback");
       else if (ch === "6" || ch === "s" || ch === "S") onDecide({ decision: "abort" });
     },
     { isActive: true },
@@ -165,6 +192,18 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
 
       {preview ? <LivePreview text={preview} /> : <DetailPreview toolName={toolName} input={input} />}
 
+      {explanation !== null ? (
+        <Box flexDirection="column" marginTop={1} borderStyle="single" borderColor={color.info} paddingX={1}>
+          {explanation.status === "loading" ? (
+            <Text color={color.faint}>explaining…</Text>
+          ) : (
+            <Text color={explanation.status === "error" ? color.remove : undefined}>
+              {explanation.text}
+            </Text>
+          )}
+        </Box>
+      ) : null}
+
       {feedbackMode ? (
         <Box flexDirection="column" marginTop={1}>
           <Text color={color.warn}>Deny and tell the model what to do instead:</Text>
@@ -180,23 +219,33 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
         </Box>
       ) : (
         <>
-          <Box flexDirection="column" marginTop={1}>
-            {OPTIONS.map((opt, i) => {
+          <Box marginTop={1} flexDirection="row">
+            {PRIMARY.map((optIdx, i) => {
+              const opt = OPTIONS[optIdx]!;
               const selected = i === idx;
               return (
-                <Text key={opt.action}>
-                  <Text color={selected ? color.accent : color.faint}>{selected ? "❯ " : "  "}</Text>
-                  <Text bold={selected} color={selected ? color.accent : undefined}>
-                    {opt.label.padEnd(18)}
+                <Box key={opt.action} marginRight={2}>
+                  <Text
+                    bold={selected}
+                    color={selected ? color.accent : undefined}
+                    backgroundColor={selected ? color.selection : undefined}
+                  >
+                    {selected ? ` ${opt.label} ` : `  ${opt.label}  `}
                   </Text>
-                  <Text color={color.faint}>{opt.keyHint}</Text>
-                </Text>
+                  <Text color={color.faint}> {opt.keyHint}</Text>
+                </Box>
               );
             })}
           </Box>
           <Box marginTop={1}>
+            <Text color={color.faint}>{OPTIONS[PRIMARY[idx]!]!.hint}</Text>
+          </Box>
+          <Box>
             <Text color={color.faint}>
-              {OPTIONS[idx]!.hint} {glyph.dot} ↑↓ select {glyph.dot} ↵ confirm {glyph.dot} esc deny
+              {props.onExplain ? "e explain · " : ""}more: {SECONDARY.map((i) => {
+                const opt = OPTIONS[i];
+                return opt ? `${opt.keyHint.split("/")[0]} ${opt.label.toLowerCase()}` : null;
+              }).filter(Boolean).join(" · ")} {glyph.dot} ←→ select {glyph.dot} ↵ confirm {glyph.dot} esc deny
             </Text>
           </Box>
         </>
@@ -208,7 +257,7 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
 /** Precomputed live-disk diff from core (`req.preview`). */
 function LivePreview({ text }: { text: string }): React.ReactElement {
   const lines = text.replace(/\n$/, "").split("\n");
-  const max = 40;
+  const max = 14;
   return (
     <Box flexDirection="column" marginTop={1} borderStyle="single" borderColor={color.edge} paddingX={1}>
       {lines.slice(0, max).map((line, i) => {

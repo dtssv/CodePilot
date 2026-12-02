@@ -15,7 +15,7 @@ import { tokenizeLine, type TokenKind } from "./highlight.js";
 import { syntax } from "./theme.js";
 import { planProgress } from "./transcript.js";
 import { agentType, bashCommand, conclusionLines, editDiff, resultPreview, toolLabel, toolSubject } from "./toolDisplay.js";
-import { wrapLine } from "./textWidth.js";
+import { padToWidth, stripAnsi, textWidth, truncateToWidth, wrapLine } from "./textWidth.js";
 
 const SYNTAX_COLOR: Record<TokenKind, string | undefined> = {
   plain: undefined,
@@ -172,14 +172,28 @@ function UserItem({ text, steer }: { text: string; steer?: boolean }): React.Rea
       </Box>
     );
   }
+  // Full-width surface band: the user prompt is the turn boundary, so it gets
+  // the one strong background in the transcript (the cc look). Each line is
+  // padded to the terminal width — Ink paints backgrounds per Text, not per Box.
+  const { stdout } = useStdout();
+  const width = Math.max(20, (stdout.columns || 80) - 1);
+  // Pre-wrap so long prompts keep every word: each visual row gets the band,
+  // continuations align under the text (past the glyph gutter).
+  const inner = width - 2;
+  const rows: string[] = [];
+  (text.trim() || " ").split("\n").forEach((logical, li) => {
+    const pieces = wrapLine(logical, inner);
+    pieces.forEach((piece, pi) => {
+      rows.push(`${li === 0 && pi === 0 ? `${glyph.user} ` : "  "}${piece}`);
+    });
+  });
   return (
-    <Box marginTop={1} flexDirection="row">
-      <Text color={color.accent} bold>
-        {glyph.user}{" "}
-      </Text>
-      <Box flexGrow={1} flexShrink={1}>
-        <Text bold>{text.trim() || " "}</Text>
-      </Box>
+    <Box marginTop={1} flexDirection="column">
+      {rows.map((row, i) => (
+        <Text key={i} backgroundColor={color.surface} bold wrap="truncate-end">
+          {padToWidth(row, width)}
+        </Text>
+      ))}
     </Box>
   );
 }
@@ -261,15 +275,18 @@ function ThinkingItem({
   focused?: boolean;
 }): React.ReactElement {
   const lines = text.split("\n").filter((l) => l.trim() !== "");
-  // Open rows show the reasoning in full; collapsed rows keep the tail while
-  // streaming (progress is the point) and the head once it has settled.
-  const shown = open ? lines : live ? lines.slice(-2) : lines.slice(0, 1);
+  // Settled rows collapse to ONE quiet line — a dim excerpt inline instead of a
+  // separate preview row, so finished reasoning stops costing vertical space.
+  // Live rows keep the streaming tail (progress is the point).
+  const shown = open ? lines : live ? lines.slice(-2) : [];
   const more = lines.length - shown.length;
+  const excerpt = !open && !live && lines.length > 0 ? ` — ${lines[0]!.slice(0, 60)}${lines[0]!.length > 60 ? "…" : ""}` : "";
   return (
     <Box flexDirection="column" marginBottom={0}>
-      <Text color={focused ? color.accent : color.faint} italic>
+      <Text color={focused ? color.accent : color.faint} italic wrap="truncate-end">
         {open ? "▾" : "▸"} ✻ Thinking{focused ? " · ↵ open" : ""}
-        {more > 0 && !open ? ` · ${more} more lines` : ""}
+        {more > 0 && !open ? ` · ${more} lines` : ""}
+        {excerpt}
       </Text>
       {shown.length > 0 ? (
         <Box paddingLeft={2} flexDirection="column">
@@ -306,8 +323,9 @@ function useTick(active: boolean, ms: number): number {
 function StatusDot({ status, live }: { status: ToolRow["status"]; live: boolean }): React.ReactElement {
   const tick = useTick(live && status === "running", 500);
   if (status === "running") return <Text color={color.accent}>{BLINK[tick % 2]}</Text>;
-  if (status === "error") return <Text color={color.remove}>●</Text>;
-  return <Text color={color.add}>●</Text>;
+  // ✓/✗ read at a glance in a dense transcript where three dot shapes do not.
+  if (status === "error") return <Text color={color.remove}>{glyph.fail}</Text>;
+  return <Text color={color.add}>{glyph.ok}</Text>;
 }
 
 function elapsed(tool: Pick<ToolRow, "startedAt" | "finishedAt" | "status">, now: number): string {
@@ -319,21 +337,47 @@ function elapsed(tool: Pick<ToolRow, "startedAt" | "finishedAt" | "status">, now
 }
 
 export function ShellCommand({ command, maxLines }: { command: string; maxLines?: number }): React.ReactElement {
+  const { stdout } = useStdout();
+  const width = Math.max(20, (stdout.columns || 80) - 1);
   const all = command.replace(/\n+$/, "").split("\n");
   const lines = maxLines !== undefined ? all.slice(0, maxLines) : all;
+  const bg = color.surface;
+  // The command panel is the one filled surface in a tool row (the oc/cc card
+  // look). Every span carries the background explicitly — Ink does not inherit
+  // parent backgrounds into colored children, and the right fill must be exact
+  // so the band's edge lines up across rows.
+  // Wrap, never truncate: a long one-liner is still the command the agent
+  // actually ran, and cutting it at the terminal edge hides exactly the part
+  // (paths, flags) the user needs to audit. Visual rows are capped at maxLines
+  // after wrapping, so collapsed rows stay short but complete whenever possible.
+  const inner = width - 2;
+  const visual: { first: boolean; text: string }[] = [];
+  lines.forEach((line, li) => {
+    wrapLine(line.replace(/\t/g, "    "), inner).forEach((piece, pi) => {
+      visual.push({ first: li === 0 && pi === 0, text: piece });
+    });
+  });
+  const shown = maxLines !== undefined ? visual.slice(0, maxLines) : visual;
+  const hiddenRows = visual.length - shown.length + (all.length - lines.length);
   return (
     <Box flexDirection="column">
-      {lines.map((line, i) => (
-        <Text key={i}>
-          <Text color={color.faint}>{i === 0 ? "$ " : "  "}</Text>
-          {tokenizeLine(line, "bash").map((tok, j) => (
-            <Text key={j} color={SYNTAX_COLOR[tok.kind]}>
-              {tok.text}
+      {shown.map((row, i) => {
+        const fill = inner - textWidth(row.text);
+        return (
+          <Text key={i} wrap="truncate-end">
+            <Text backgroundColor={bg} color={color.faint}>
+              {row.first ? "$ " : "  "}
             </Text>
-          ))}
-        </Text>
-      ))}
-      {all.length > lines.length ? <Text color={color.faint}>  … {all.length - lines.length} more lines</Text> : null}
+            {tokenizeLine(row.text, "bash").map((tok, j) => (
+              <Text key={j} backgroundColor={bg} color={SYNTAX_COLOR[tok.kind]}>
+                {tok.text}
+              </Text>
+            ))}
+            <Text backgroundColor={bg}>{" ".repeat(Math.max(0, fill))}</Text>
+          </Text>
+        );
+      })}
+      {hiddenRows > 0 ? <Text color={color.faint}>  … {hiddenRows} more lines</Text> : null}
     </Box>
   );
 }
@@ -350,11 +394,100 @@ function Result({ children }: { children: React.ReactNode }): React.ReactElement
   );
 }
 
+interface BandSeg {
+  text: string;
+  color?: string;
+}
+
+/** A single surface-band row with independently colored segments (status marks
+ * keep their color inside the unified card). Padded exactly to width. */
+export function BandRow({ segs, width }: { segs: readonly BandSeg[]; width: number }): React.ReactElement {
+  const bg = color.surface;
+  const used = segs.reduce((n, s) => n + textWidth(s.text), 0);
+  return (
+    <Text wrap="truncate-end">
+      {segs.map((s, i) => (
+        <Text key={i} backgroundColor={bg} color={s.color}>
+          {s.text}
+        </Text>
+      ))}
+      <Text backgroundColor={bg}>{" ".repeat(Math.max(0, width - used))}</Text>
+    </Text>
+  );
+}
+
+/** Output lines continued on the command panel's surface: the whole tool call
+ * (command + result) reads as one card instead of floating text. */
+export function BandLines({
+  lines,
+  tone,
+  maxLines,
+}: {
+  lines: readonly string[];
+  tone?: string;
+  maxLines?: number;
+}): React.ReactElement {
+  const { stdout } = useStdout();
+  const width = Math.max(20, (stdout.columns || 80) - 1);
+  const bg = color.surface;
+  const inner = width - 2;
+  const visual: string[] = [];
+  lines.forEach((line) => {
+    wrapLine(stripAnsi(line).replace(/\t/g, "    "), inner).forEach((piece) => visual.push(piece));
+  });
+  const shown = maxLines !== undefined ? visual.slice(0, maxLines) : visual;
+  const hidden = visual.length - shown.length;
+  return (
+    <Box flexDirection="column">
+      {shown.map((row, i) => {
+        const fill = inner - textWidth(row);
+        return (
+          <Text key={i} wrap="truncate-end">
+            <Text backgroundColor={bg}>{"  "}</Text>
+            <Text backgroundColor={bg} color={tone ?? color.textMuted}>
+              {row}
+            </Text>
+            <Text backgroundColor={bg}>{" ".repeat(Math.max(0, fill))}</Text>
+          </Text>
+        );
+      })}
+      {hidden > 0 ? <Text color={color.faint}>  +{hidden} more</Text> : null}
+    </Box>
+  );
+}
+
+/** Diff lines as full-width +/- bands; truncated and padded per line so the
+ * background edge lines up exactly at the terminal margin. */
+function DiffLines({ diff }: { diff: { lines: readonly { sign: string; text: string }[]; hidden: number } }): React.ReactElement {
+  const { stdout } = useStdout();
+  const width = Math.max(20, (stdout.columns || 80) - 1);
+  return (
+    <Box flexDirection="column">
+      {diff.lines.map((l, i) => {
+        const bg = l.sign === "+" ? color.diffAddedBg : l.sign === "-" ? color.diffRemovedBg : undefined;
+        const body = truncateToWidth(`${l.sign} ${l.text}`, width);
+        return (
+          <Text
+            key={i}
+            color={l.sign === "+" ? color.add : l.sign === "-" ? color.remove : color.faint}
+            backgroundColor={bg}
+            wrap="truncate-end"
+          >
+            {bg ? padToWidth(body, width) : body}
+          </Text>
+        );
+      })}
+      {diff.hidden > 0 ? <Text color={color.faint}>  +{diff.hidden} more</Text> : null}
+    </Box>
+  );
+}
+
 export function ToolHeader({
   tool,
   live = false,
   open = false,
   focused = false,
+  hideCommand = false,
 }: {
   tool: ToolRow;
   live?: boolean;
@@ -362,12 +495,16 @@ export function ToolHeader({
   open?: boolean;
   /** Keyboard focus, drawn as a caret so the row is discoverable. */
   focused?: boolean;
+  /** The command panel carries the command instead of the header. */
+  hideCommand?: boolean;
 }): React.ReactElement {
   useTick(live && tool.status === "running", 1000);
   const label = toolLabel(tool);
-  const took = elapsed(tool, Date.now());
-  const command = tool.category === "bash" ? bashCommand(tool) : undefined;
-  const subject = command === undefined ? toolSubject(tool) : "";
+  // Bash rows omit the duration: it added noise to the densest row type, and
+  // for interrupted/resumed sessions it reflected close-time, not run-time.
+  const took = tool.category === "bash" ? "" : elapsed(tool, Date.now());
+  const command = tool.category === "bash" && !hideCommand ? bashCommand(tool) : undefined;
+  const subject = tool.category === "bash" ? "" : toolSubject(tool);
   const kind = tool.category === "task" ? agentType(tool) : undefined;
   const multiLine = command !== undefined && (command.includes("\n") || command.length > 70);
   const collapsible = isCollapsible(tool);
@@ -391,7 +528,10 @@ export function ToolHeader({
           </Text>
         ) : subject ? (
           <Box flexShrink={1}>
-            <Text color={tool.category === "task" ? undefined : color.faint}>  {subject}</Text>
+            <Text color={tool.category === "task" ? undefined : color.faint} wrap="truncate-end">
+              {"  "}
+              {subject}
+            </Text>
           </Box>
         ) : null}
         {tool.added ? <Text color={color.add}>  +{tool.added}</Text> : null}
@@ -424,25 +564,10 @@ export function ToolItem({
   runsNested?: boolean;
 }): React.ReactElement {
   const command = tool.category === "bash" ? bashCommand(tool) : undefined;
-  const multiLine = command !== undefined && (command.includes("\n") || command.length > 70);
   return (
-    <Box flexDirection="column">
-      <ToolHeader tool={tool} live={live} open={open} focused={focused} />
-      {multiLine && (open || live) ? (
-        <Box paddingLeft={2} marginTop={0}>
-          <Box
-            borderStyle="single"
-            borderLeft
-            borderRight={false}
-            borderTop={false}
-            borderBottom={false}
-            borderColor={color.edge}
-            paddingLeft={1}
-          >
-            <ShellCommand command={command!} maxLines={open ? 24 : live ? 4 : 8} />
-          </Box>
-        </Box>
-      ) : null}
+    <Box flexDirection="column" marginTop={1}>
+      <ToolHeader tool={tool} live={live} open={open} focused={focused} hideCommand={command !== undefined} />
+      {command !== undefined ? <ShellCommand command={command} maxLines={open ? 24 : live ? 4 : 3} /> : null}
       <ToolBody tool={tool} live={live} open={open} runsNested={runsNested} />
     </Box>
   );
@@ -512,32 +637,17 @@ function ToolBody({
     ) : null;
   }
   if ((tool.category === "edit" || tool.category === "write") && tool.status === "ok") {
-    const diff = editDiff(tool, open ? 200 : 10);
+    const diff = editDiff(tool, open ? 200 : 3);
     if (diff.lines.length === 0) return null;
     return (
-      <Result>
-        {diff.lines.map((l, i) => (
-          <Text key={i} color={l.sign === "+" ? color.add : l.sign === "-" ? color.remove : color.faint} wrap="truncate-end">
-            {l.sign} {l.text}
-          </Text>
-        ))}
-        {diff.hidden > 0 ? <Text color={color.faint}>… {diff.hidden} more lines · ↵ to open</Text> : null}
-      </Result>
+      <DiffLines diff={diff} />
     );
   }
   const preview = resultPreview(tool, open ? 200 : 4);
   if (preview.lines.length === 0) return null;
   const tone = preview.tone === "error" ? color.remove : preview.tone === "faint" ? color.faint : undefined;
-  return (
-    <Result>
-      {preview.lines.map((l, i) => (
-        <Text key={i} color={tone} wrap="truncate-end">
-          {l || " "}
-        </Text>
-      ))}
-      {preview.hidden > 0 ? <Text color={color.faint}>… {preview.hidden} more lines · ↵ to open</Text> : null}
-    </Result>
-  );
+  const lines = preview.hidden > 0 ? [...preview.lines, `+${preview.hidden} more`] : preview.lines;
+  return <BandLines lines={lines.map((l) => l || " ")} tone={tone} />;
 }
 
 function stepLine(step: ToolRow): string {
@@ -608,6 +718,10 @@ export function SubagentRunView({
   const keep = open ? run.steps.length : live ? 4 : 3;
   const hidden = Math.max(0, run.steps.length - keep);
   const shown = run.steps.slice(hidden);
+  const { stdout } = useStdout();
+  // Nested runs render inside the ⎿ result gutter (6 cells), so the band must
+  // stop short of the terminal edge — full width wraps and leaves fragments.
+  const bandWidth = Math.max(20, (stdout.columns || 80) - 7);
   const ms = run.startedAt ? (run.finishedAt ?? Date.now()) - run.startedAt : 0;
   const stateColor = run.state === "running" ? color.accent : run.state === "ok" ? color.add : color.remove;
   const stateWord = run.state === "running" ? "working" : run.state === "ok" ? "done" : run.state;
@@ -616,7 +730,28 @@ export function SubagentRunView({
   const previewLines = conclusionLines(run.text, 12)
     .map((l) => l.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, ""))
     .filter((l) => l.trim())
-    .slice(0, run.state === "running" ? 1 : 2);
+    .slice(0, run.state === "running" ? 1 : open ? 12 : 6);
+  if (!open && !live) {
+    // Settled + collapsed: one quiet line. The drill view owns the detail —
+    // printing steps here duplicated what the drilldown shows far better.
+    const excerpt = previewLines[0] ? ` — ${previewLines[0]}` : "";
+    return (
+      <Box flexDirection="row">
+        <Text color={stateColor}>{focused ? "▸ " : "◇ "}</Text>
+        {multi ? <Text bold color={color.info}>#{(run.runSeq ?? run.index + 1)} </Text> : null}
+        <Box flexGrow={1} flexShrink={1} marginRight={1}>
+          <Text wrap="truncate-end" color={color.textMuted}>
+            {oneLine(run.objective.replace(/\s+/g, " ").trim(), 60)}
+            {excerpt ? <Text color={color.faint}>{excerpt}</Text> : null}
+          </Text>
+        </Box>
+        <Text color={color.faint}>
+          <Text color={stateColor}>{stateWord}</Text> {run.steps.length} steps
+          {ms >= 100 ? ` ${glyph.dot} ${formatDuration(ms)}` : ""}
+        </Text>
+      </Box>
+    );
+  }
   return (
     <Box flexDirection="column">
       {/* Header: the objective is the content, so it gets the normal foreground
@@ -640,23 +775,30 @@ export function SubagentRunView({
       </Box>
       {/* A hairline gutter ties the steps to the run without another indent
           level, and keeps sibling runs visibly separate. */}
-      <Box flexDirection="column" paddingLeft={2}>
-        {hidden > 0 ? <Text color={color.faint}>… {hidden} earlier steps</Text> : null}
+      <Box flexDirection="column">
+        {hidden > 0 ? <Text color={color.faint}>  … {hidden} earlier steps</Text> : null}
         {shown.map((s) => {
           const open = s.status === "running" && run.state === "running";
           const mark = open ? "◌" : s.status === "error" ? glyph.fail : s.status === "running" ? glyph.dot : glyph.ok;
           const tint = open ? color.accent : s.status === "error" ? color.remove : s.status === "running" ? color.faint : color.add;
+          const line = truncateToWidth(stepLine(s), bandWidth - 4);
           return (
-            <Text key={s.id} wrap="truncate-end">
-              <Text color={tint}>{mark} </Text>
-              <Text color={open ? undefined : color.faint}>{stepLine(s)}</Text>
-            </Text>
+            <BandRow
+              key={s.id}
+              width={bandWidth}
+              segs={[
+                { text: `  ${mark} `, color: tint },
+                { text: line, color: open ? undefined : color.textMuted },
+              ]}
+            />
           );
         })}
         {previewLines.map((l, i) => (
-          <Text key={i} wrap="truncate-end" color={run.state === "running" ? color.faint : undefined}>
-            {l}
-          </Text>
+          <BandRow
+            key={`p${i}`}
+            width={bandWidth}
+            segs={[{ text: `  ${truncateToWidth(l, bandWidth - 2)}`, color: run.state === "running" ? color.faint : undefined }]}
+          />
         ))}
       </Box>
     </Box>

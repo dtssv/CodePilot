@@ -173,6 +173,7 @@ import {
   handlePluginsUninstall,
 } from "./server/handlers/plugins.js";
 import {
+  handlePermissionExplain,
   handlePromptCancel,
   handlePromptFollowupRemove,
   handlePromptFollowupSendNow,
@@ -914,7 +915,7 @@ export function registerServer(
     "prompt/followup/update",
     (p) => handlePromptFollowupUpdate(ctx, p),
   );
-  peer.onRequest<PromptFollowupSendNowParams, { delivery: "steered" | "started" | "missing" }>(
+  peer.onRequest<PromptFollowupSendNowParams, { delivery: "steered" | "started" | "queued" | "rejected" | "missing" }>(
     "prompt/followup/sendNow",
     (p) => handlePromptFollowupSendNow(ctx, p),
   );
@@ -922,6 +923,10 @@ export function registerServer(
     "prompt/cancel",
     (p) => handlePromptCancel(ctx, p),
   );
+  peer.onRequest<
+    { sessionId: string; toolName: string; input?: unknown; reason?: string },
+    { explanation: string }
+  >("permission/explain", (p) => handlePermissionExplain(ctx, p));
   peer.onRequest<PermissionRespondParams, Record<string, never>>(
     "permission/respond",
     (p) => handlePermissionRespond(ctx, p),
@@ -1082,6 +1087,7 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "prompt/followup/remove": "prompt",
   "prompt/followup/update": "prompt",
   "prompt/followup/sendNow": "prompt",
+  "permission/explain": "follow",
   "permission/respond": "answer",
   "question/respond": "answer",
 };
@@ -1126,13 +1132,13 @@ export async function deliverScheduledFollowup(
       // Live session: prompt() starts the turn or queues it as a follow-up when
       // the session is busy. We do NOT wait here — the live session owns its own
       // turn lifecycle and the user is watching it.
-      await existing.prompt(prompt);
+      await existing.prompt(prompt, undefined, undefined, { delivery: "queue" });
       return { ok: true };
     }
     const loaded = await loadSession(sessionId);
     if (!loaded) return { ok: false, error: `session not found: ${sessionId}` };
     try {
-      await loaded.session.prompt(prompt);
+      await loaded.session.prompt(prompt, undefined, undefined, { delivery: "queue" });
       const deadline = Date.now() + 30 * 60 * 1000;
       while (loaded.session.isBusy() && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 500));
@@ -1148,7 +1154,12 @@ export async function deliverScheduledFollowup(
 
 /** The minimal Session surface the scheduler delivery path needs. */
 interface SessionLike {
-  prompt(text: string): Promise<unknown>;
+  prompt(
+    text: string,
+    images?: unknown,
+    files?: unknown,
+    opts?: { delivery?: "auto" | "queue" | "steer" },
+  ): Promise<unknown>;
   isBusy(): boolean;
 }
 

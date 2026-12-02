@@ -66,7 +66,7 @@ const PermissionRuleEffectSchema = z.enum(["allow", "ask", "deny"]);
 const WorkspaceEntryKindSchema = z.enum(["file", "directory"]);
 const WorkspaceEncodingSchema = z.enum(["utf8", "base64"]);
 const PromptDeliverySchema = z.enum(["auto", "queue", "steer"]);
-const PromptSendDeliveryResultSchema = z.enum(["started", "queued", "steered"]);
+const PromptSendDeliveryResultSchema = z.enum(["started", "queued", "steered", "rejected"]);
 const PromptResumeDeliveryResultSchema = z.enum(["started", "queued", "noop"]);
 const ServerChannelSchema = z.literal("engine");
 

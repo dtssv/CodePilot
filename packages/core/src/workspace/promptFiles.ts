@@ -20,6 +20,18 @@ export const UPLOAD_DIR = ".codepilot/uploads";
 /** Match read_image's raw-byte cap so a dropped PDF / zip stays usable. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
+/** Validate upload payloads without writing them, for admission-time rejection. */
+export function validateUploads(files: PromptFile[]): string | null {
+  for (const f of files) {
+    const buf = Buffer.from(f.base64, "base64");
+    if (buf.length === 0) return `${f.name || "file"}: empty`;
+    if (buf.length > MAX_UPLOAD_BYTES) {
+      return `${f.name || "file"}: ${buf.length.toLocaleString()} bytes exceeds the ${MAX_UPLOAD_BYTES.toLocaleString()}-byte upload limit`;
+    }
+  }
+  return null;
+}
+
 export async function materializeUploads(
   cwd: string,
   files: PromptFile[],

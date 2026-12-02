@@ -144,6 +144,7 @@ import type {
   PermissionRequest,
   PermissionResolution,
   PromptFile,
+  SavedUpload,
   SessionOptions,
   SessionSummary,
 } from "../types.js";
@@ -225,7 +226,7 @@ import {
   sessionUndo,
   type UndoEntry,
 } from "./session-history.js";
-import { saveSessionInbox } from "./session-inbox.js";
+import { saveSessionInboxSync } from "./session-inbox.js";
 import {
   type LifecycleHost,
   sessionDispose as sessionDisposeImpl,
@@ -240,6 +241,8 @@ import {
   sessionReloadFromDisk as sessionReloadFromDiskImpl,
 } from "./session-persist.js";
 import {
+  type PromptAdmission,
+  type PromptDelivery,
   type PromptHost,
   sessionCanResumeInterrupted as sessionCanResumeInterruptedImpl,
   sessionCanResumeLastTurn as sessionCanResumeLastTurnImpl,
@@ -390,6 +393,10 @@ export class Session {
   private steerController: AbortController | null = null;
  /** Prompts waiting to run after the current busy `prompt()` finishes. */
   private followUpQueue: FollowUpItem[] = [];
+ /** Follow-ups claimed by the runner but not yet proven consumed in JSONL. */
+  private claimedFollowUps: import("../types.js").ClaimedFollowUpItem[] = [];
+ /** User steers claimed by the agent loop but not yet proven consumed in JSONL. */
+  private claimedSteering: import("./session-steer.js").ClaimedSteeringItem[] = [];
  /** Prevents overlapping drainFollowUps kicks. */
   private drainingFollowUps = false;
   private toolRegistry: ToolRegistry;
@@ -754,8 +761,15 @@ export class Session {
     text: string,
     images?: ImageAttachment[],
     files?: PromptFile[],
-    opts?: { resume?: boolean },
-  ): Promise<"started" | "queued"> {
+    opts?: {
+      resume?: boolean;
+      inboxItemId?: string;
+      delivery?: PromptDelivery;
+      prepared?: boolean;
+      preparedFiles?: SavedUpload[];
+      onAccepted?: (result: PromptAdmission) => void;
+    },
+  ): Promise<PromptAdmission> {
     return sessionPromptImpl(this as unknown as PromptHost, text, images, files, opts);
   }
 
@@ -1060,15 +1074,26 @@ export class Session {
 
   private inboxSeq = 0;
 
-  /** Write pending steers/follow-ups to the inbox sidecar with sequence and JSONL link metadata. */
+  /** Write pending steers/follow-ups atomically with fsync before returning.
+   * This ordering is part of the input-durability contract. */
   persistInbox(): void {
     this.inboxSeq += 1;
-    void saveSessionInbox(this.id, {
-      steering: this.steeringQueue,
-      followUps: this.followUpQueue,
+    const snapshot = {
+      steering: this.steeringQueue.map((i) => ({ ...i })),
+      followUps: this.followUpQueue.map((i) => ({ ...i })),
+      claimedFollowUps: this.claimedFollowUps.map((i) => ({ ...i })),
+      claimedSteering: this.claimedSteering.map((i) => ({ ...i })),
       inboxSeq: this.inboxSeq,
       lastEventLinkId: this.lastPersistedLinkId,
-    }).catch(() => undefined);
+    };
+    saveSessionInboxSync(this.id, snapshot);
+  }
+
+  /** True once the user event consuming an inbox item is durable in this branch. */
+  hasUserEventForInboxItem(id: string): boolean {
+    return this.persisted.some(
+      (e) => e.type === "message" && e.role === "user" && e.inboxItemId === id,
+    );
   }
 
   listFollowUps(): FollowUpItem[] {
@@ -1091,7 +1116,7 @@ export class Session {
     return updateFollowUpImpl(this as unknown as SteerHost, id, text);
   }
 
-  sendFollowUpNow(id: string): "steered" | "started" | false {
+  sendFollowUpNow(id: string): Promise<"steered" | "started" | "queued" | "rejected" | false> {
     return sendFollowUpNowImpl(this as unknown as SteerHost, id);
   }
 

@@ -180,10 +180,10 @@ export async function driveGoalRounds(
     const beforeCount = session.getEvents().length;
     const completedBefore = completedStepCount(session.getEvents());
     const userText = renderRoundPrompt(round, opts.objective, hasSpec);
-    const delivery = await session.prompt(userText);
-    // When the session was busy, `prompt()` enqueues the round and returns
-    // "queued". Wait for it to drain before reading the result, else we'd scan
-    // stale output and spin.
+    const delivery = await session.prompt(userText, undefined, undefined, { delivery: "queue" });
+    // Goal rounds are next-turn work, not mid-run corrections, so they use the
+    // explicit queue lane. Wait for it to drain before reading the result,
+    // else we'd scan stale output and spin.
     if (delivery === "queued") {
       await session.waitUntilIdle();
     }

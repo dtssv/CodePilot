@@ -24,9 +24,13 @@ describe("steer acknowledgement", () => {
   it("returns steered and queues the message", () => {
     const { host: h, persisted } = host();
     expect(steer(h, "use the other file")).toBe("steered");
-    expect(h.steeringQueue).toEqual([
-      { source: "user", text: "use the other file", delivery: "steer" },
-    ]);
+    expect(h.steeringQueue).toHaveLength(1);
+    expect(h.steeringQueue[0]).toMatchObject({
+      source: "user",
+      text: "use the other file",
+      delivery: "steer",
+    });
+    expect(typeof h.steeringQueue[0]?.id).toBe("string");
     expect(persisted()).toBe(1);
   });
 

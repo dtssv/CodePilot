@@ -226,6 +226,27 @@ describe("rpc / Peer", () => {
     await expect(req).rejects.toMatchObject({ code: ErrorCode.InternalError });
   });
 
+  it("does not retain a pending waiter when the request write itself fails", async () => {
+    let closed = false;
+    let resolveRead: ((line: string | null) => void) | null = null;
+    const transport: RpcTransport = {
+      write: () => Promise.reject(new Error("wire full")),
+      readLine: () => new Promise((resolve) => {
+        resolveRead = resolve;
+      }),
+      close: () => {
+        closed = true;
+        resolveRead?.(null);
+      },
+    };
+    const a = new Peer({ transport, debug: false });
+    await expect(a.request("noop")).rejects.toThrow("wire full");
+    const pending = (a as unknown as { pending: Map<unknown, unknown> }).pending;
+    expect(pending.size).toBe(0);
+    await a.close();
+    expect(closed).toBe(true);
+  });
+
   it("rejects pending requests when the transport returns null (peer disconnected)", async () => {
     const { aToB, bToA } = makeTransportPair();
  // Same one-sided setup. We never start a peer on b's side, so the
