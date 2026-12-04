@@ -1,63 +1,62 @@
 // Re-export barrel — keep `from "./sandbox/sandbox.js"` stable.
-export type {
-  SandboxMode,
-  ResolvedSandbox,
-  WrappedCommand,
-  SandboxBackend,
-  SandboxEnforcement,
-  SandboxUnavailable,
-  ShellEnvOptions,
-  PathCheckResult,
-  DangerCheck,
-} from "./types.js";
-export { SANDBOX_PROMPT_EXTRA_ROOTS_CAP } from "./types.js";
 
+export type { LandlockLauncherCapabilityReport } from "./backend.js";
 export {
-  formatSandboxPromptNote,
-  resolveSandbox,
-  refreshGitProtectedSubpaths,
-  codepilotControlPaths,
-  networkDenied,
-  defaultNetworkMode,
-  SENSITIVE_READ_PATHS,
-  SENSITIVE_READ_TOOL_PATHS,
-  SENSITIVE_WRITE_PATHS,
-  sensitivePathHit,
-  isDotenvSecretFile,
-  gitMetadataWriteHit,
-  writableRootForTarget,
-  isWriteOutsideSandbox,
-  isInsideWorkingSet,
-  cloneSandbox,
+  buildSandboxUnavailable,
+  detectSandboxBackend,
+  detectSandboxEnforcement,
+  landlockLauncherCapabilities,
+  landlockLauncherPath,
+  proxyNetworkEnforcement,
+  resetSandboxBackendCache,
+  sandboxUnavailableHint,
+  slirp4netnsPath,
+} from "./backend.js";
+export type { NetworkUploadCheck } from "./policy.js";
+export {
   addWritableRoot,
-  looksLikeSandboxWriteDenial,
-  looksLikeSandboxNetworkDenial,
   assertPathAllowed,
   assertPathAllowedAsync,
   checkDangerousCommand,
   checkNetworkUpload,
+  cloneSandbox,
+  codepilotControlPaths,
+  defaultNetworkMode,
+  formatSandboxPromptNote,
+  gitMetadataWriteHit,
+  isDotenvSecretFile,
+  isInsideWorkingSet,
+  isWriteOutsideSandbox,
+  looksLikeSandboxNetworkDenial,
+  looksLikeSandboxWriteDenial,
+  networkDenied,
+  refreshGitProtectedSubpaths,
+  resolveSandbox,
+  SENSITIVE_READ_PATHS,
+  SENSITIVE_READ_TOOL_PATHS,
+  SENSITIVE_WRITE_PATHS,
+  sensitivePathHit,
+  writableRootForTarget,
 } from "./policy.js";
-export type { NetworkUploadCheck } from "./policy.js";
+export type {
+  DangerCheck,
+  PathCheckResult,
+  ResolvedSandbox,
+  SandboxBackend,
+  SandboxEnforcement,
+  SandboxMode,
+  SandboxUnavailable,
+  ShellEnvOptions,
+  WrappedCommand,
+} from "./types.js";
+export { SANDBOX_PROMPT_EXTRA_ROOTS_CAP } from "./types.js";
 
 export {
-  sandboxUnavailableHint,
-  buildSandboxUnavailable,
-  landlockLauncherCapabilities,
-  landlockLauncherPath,
-  detectSandboxBackend,
-  detectSandboxEnforcement,
-  resetSandboxBackendCache,
-  slirp4netnsPath,
-  proxyNetworkEnforcement,
-} from "./backend.js";
-export type { LandlockLauncherCapabilityReport } from "./backend.js";
-
-export {
-  shellQuote,
   buildSeatbeltProfile,
-  shellEnvAllowed,
-  modelShellEnv,
-  wrapCommand,
   bwrapSensitiveMasks,
+  modelShellEnv,
+  shellEnvAllowed,
+  shellQuote,
   winPathToWsl,
+  wrapCommand,
 } from "./wrap.js";

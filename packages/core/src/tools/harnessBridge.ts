@@ -163,9 +163,9 @@ export function buildHarnessCommand(input: {
   }
 }
 
-/** Extract model-facing output from harness stdout. claude-code's JSON
- * envelope is parsed for its `result` field; codex and custom harnesses
- * return raw text. Parse failures fall back to raw text. */
+/** Extract model-facing output from harness stdout. A JSON-envelope harness is
+ * parsed for its `result` field; other harnesses return raw text. Parse
+ * failures fall back to raw text. */
 export function extractHarnessOutput(harness: HarnessKind, stdout: string): string {
   if (harness === "claude-code") {
     try {
@@ -306,11 +306,10 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   permission: "execute",
   async execute(input, ctx) {
-    // Recursion guard, shared in spirit with `task`: invoking an external
-    // harness is still delegation, and the harness may itself recurse (another
-    // CodePilot/claude/codex that fans out further). Without this, a sub-agent
-    // already at the max `task` nesting depth could sidestep the fork-bomb brake
-    // by shelling out to a harness instead. Refuse past the same `subagentMaxDepth`.
+    // Recursion guard, shared with `task`: invoking an external harness is
+    // still delegation, and that harness may fan out again. Without this, a
+    // sub-agent at the max nesting depth could sidestep the fork-bomb brake by
+    // shelling out to a harness. Refuse past the same `subagentMaxDepth`.
     const currentDepth = ctx.subagentDepth ?? 0;
     const maxDepth = ctx.config?.subagentMaxDepth ?? 3;
     if (currentDepth >= maxDepth) {
@@ -325,8 +324,8 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
     const cwd = input.cwd ?? ctx.cwd;
     const timeout = Math.min(input.timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
 
-    // Official-protocol backend (opt-in). Only `codex` ships one here, and only
-    // when config allows it; otherwise we fall through to the CLI path. The
+    // Official-protocol backend (opt-in). Taken only when the harness ships one
+    // and config allows it; otherwise we fall through to the CLI path. The
     // model asks for it via `backend: "protocol"`.
     const bridgeCfg = ctx.config?.harnessBridge;
     // Scrub secret-looking env keys from the child's environment by default so

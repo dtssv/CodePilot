@@ -50,7 +50,11 @@ import {
 } from "./server/handlers/config.js";
 import {
   handleCopilotAuthCancel,
+  handleProviderLogout,
   handleCopilotAuthStart,
+  handleDeviceAuthStart,
+  handleDeviceAuthStatus,
+  handleDeviceAuthCancel,
   handleCopilotAuthStatus,
 } from "./server/handlers/copilotAuth.js";
 import {
@@ -92,9 +96,15 @@ import {
   handleSessionGetSandboxStatus,
   handleSessionGoal,
   handleSessionHistory,
+  handleSessionInvocationLedger,
+  handleSessionSubagentInterrupt,
+  handleSessionSubagentList,
+  handleSessionSubagentWait,
   handleSessionList,
   handleSessionNew,
   handleSessionPin,
+  handleSessionRename,
+  handleSessionDelete,
   handleSessionRedo,
   handleSessionResume,
   handleSessionSetMode,
@@ -104,6 +114,15 @@ import {
   handleSessionSetReasoningEffort,
   handleSessionUndo,
   liveSessionOrThrow,
+  handleSessionUserBash,
+  handleSessionBranchNodes,
+  handleSessionBranchFrom,
+  handleSessionSetLabel,
+  handleSessionProjectTrust,
+  handleSessionSetProjectTrust,
+  handleSessionAbortUserBash,
+  handleSessionReload,
+  handleSessionForkPoints,
 } from "./server/handlers/session.js";
 import {
   handleCommandsExpand,
@@ -163,6 +182,11 @@ import {
   handleMcpOauthStart,
   handleMcpOauthStatus,
   handleMcpSetEnabled,
+  handleMcpRuntime,
+  handleMcpReconnect,
+  handleMcpToggleLive, handleMcpExposureLive,
+  handleMcpToolExposureLive,
+  handleMcpSignoutLive,
 } from "./server/handlers/mcp.js";
 import {
   handlePluginsInspect,
@@ -243,6 +267,13 @@ import type {
   SessionForkParams,
   SessionHistoryParams,
   SessionHistoryResult,
+  SessionInvocationLedgerParams,
+  SessionInvocationLedgerResult,
+  SessionSubagentControlParams,
+  SessionSubagentInterruptResult,
+  SessionSubagentListParams,
+  SessionSubagentListResult,
+  SessionSubagentWaitResult,
   SessionListResult,
   SessionNewParams,
   SessionResumeParams,
@@ -430,6 +461,18 @@ export function registerServer(
     "provider/copilotAuth-cancel",
     () => handleCopilotAuthCancel(ctx),
   );
+  peer.onRequest<{ providerId?: string }, unknown>("provider/deviceAuth-start", (p) =>
+    handleDeviceAuthStart(ctx, p),
+  );
+  peer.onRequest<{ providerId?: string }, unknown>("provider/deviceAuth-status", (p) =>
+    handleDeviceAuthStatus(ctx, p),
+  );
+  peer.onRequest<{ providerId?: string }, unknown>("provider/deviceAuth-cancel", (p) =>
+    handleDeviceAuthCancel(ctx, p),
+  );
+  peer.onRequest<{ providerId?: string }, { removed: boolean }>("provider/logout", (p) =>
+    handleProviderLogout(ctx, p),
+  );
   peer.onRequest<Record<string, never>, Awaited<ReturnType<typeof handleGatewayGet>>>(
     "gateway/get",
     (p) => handleGatewayGet(ctx, p),
@@ -509,6 +552,22 @@ export function registerServer(
     "session/history",
     (p) => handleSessionHistory(ctx, p),
   );
+  peer.onRequest<SessionInvocationLedgerParams, SessionInvocationLedgerResult>(
+    "session/invocationLedger",
+    (p) => handleSessionInvocationLedger(ctx, p),
+  );
+  peer.onRequest<SessionSubagentListParams, SessionSubagentListResult>(
+    "session/subagents/list",
+    (p) => handleSessionSubagentList(ctx, p),
+  );
+  peer.onRequest<SessionSubagentControlParams, SessionSubagentWaitResult>(
+    "session/subagents/wait",
+    (p) => handleSessionSubagentWait(ctx, p),
+  );
+  peer.onRequest<SessionSubagentControlParams, SessionSubagentInterruptResult>(
+    "session/subagents/interrupt",
+    (p) => handleSessionSubagentInterrupt(ctx, p),
+  );
   peer.onRequest<{ cwd?: string }, SessionListResult>("session/list", (p) =>
     handleSessionList(ctx, p),
   );
@@ -517,6 +576,12 @@ export function registerServer(
   );
   peer.onRequest<{ sessionId: string; archived: boolean }, { ok: true }>("session/archive", (p) =>
     handleSessionArchive(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; name: string }, { ok: true }>("session/rename", (p) =>
+    handleSessionRename(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string }, { ok: true }>("session/delete", (p) =>
+    handleSessionDelete(ctx, p),
   );
   peer.onRequest<{ sessionId: string; focus?: string }, { ok: true }>("session/compact", async (p) => {
     assertInitialized(ctx);
@@ -689,6 +754,43 @@ export function registerServer(
   peer.onRequest<{ name: string }, ReturnType<typeof handleMcpOauthCancel>>(
     "mcp/oauth-cancel",
     (p) => handleMcpOauthCancel(p),
+  );
+  peer.onRequest<{ sessionId: string; command: string; excludeFromContext?: boolean }, { ok: true }>(
+    "session/user-bash",
+    (p) => handleSessionUserBash(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string }, unknown>("session/branch-nodes", (p) =>
+    handleSessionBranchNodes(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; nodeId: string }, { ok: true }>("session/branch-from", (p) =>
+    handleSessionBranchFrom(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; nodeId: string; label?: string }, { ok: true }>("session/set-label", (p) =>
+    handleSessionSetLabel(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string }, unknown>("session/project-trust", (p) =>
+    handleSessionProjectTrust(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; trusted: boolean }, { ok: true }>("session/set-project-trust", (p) =>
+    handleSessionSetProjectTrust(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string }, { killed: number }>("session/abort-user-bash", (p) =>
+    handleSessionAbortUserBash(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string }, unknown>("mcp/runtime", (p) => handleMcpRuntime(ctx, p));
+  peer.onRequest<{ sessionId: string }, unknown>("mcp/exposure-live", (p) => handleMcpExposureLive(ctx, p));
+  peer.onRequest<{ sessionId: string; name?: string; tool?: string; exposure?: string }, unknown>("mcp/tool-exposure-live", (p) =>
+    handleMcpToolExposureLive(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; name?: string }, { removed: boolean }>("mcp/signout-live", (p) =>
+    handleMcpSignoutLive(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; name?: string }, { ok: true }>("mcp/reconnect", (p) =>
+    handleMcpReconnect(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string; name?: string; enabled: boolean }, { ok: true }>(
+    "mcp/toggle-live",
+    (p) => handleMcpToggleLive(ctx, p),
   );
   // Plugin marketplace + install (parallel to the mcp/* registry RPCs). The
   // market is the GitHub-hosted discovery entry point; install surfaces the
@@ -939,6 +1041,9 @@ export function registerServer(
     "session/fork",
     (p) => handleSessionFork(ctx, p),
   );
+  peer.onRequest<{ sessionId: string }, unknown>("session/fork-points", (p) =>
+    handleSessionForkPoints(ctx, p),
+  );
   peer.onRequest<SessionBranchParams, { leaf?: string }>(
     "session/branch",
     (p) => handleSessionBranch(ctx, p),
@@ -1058,6 +1163,8 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "session/contextCountPrecise": "follow",
   "session/pin": "follow",
   "session/archive": "follow",
+  "session/rename": "follow",
+  "session/delete": "follow",
   "session/resume": "follow",
   "session/new": "follow",
   "session/setMode": "follow",

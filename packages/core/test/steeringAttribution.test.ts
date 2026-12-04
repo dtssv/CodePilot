@@ -238,4 +238,61 @@ describe("runAgent steering attribution", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("carries durable system notice ids into the request delivery receipt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "steer-"));
+    const provider = new MockProvider();
+    const emitted: Event[] = [];
+    await runAgent(
+      { history: [], userText: "go" },
+      {
+        ...deps(dir, provider),
+        onEvent: (e) => void emitted.push(e),
+        drainSteering: () => [{ id: "sys_bg_1", source: "system", text: "background finished", durable: true }],
+      },
+    );
+    const requests = emitted.filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests[0]?.ok).toBe(true);
+    expect(requests[0]?.systemNoticeIds).toEqual(["sys_bg_1"]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("still records ids on a failed request so recovery can retry delivery", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "steer-"));
+    const provider = new MockProvider();
+    provider.responses = [[{ kind: "error", message: "provider exploded" }]];
+    const emitted: Event[] = [];
+    await runAgent(
+      { history: [], userText: "go" },
+      {
+        ...deps(dir, provider, { maxTurns: 1 }),
+        onEvent: (e) => void emitted.push(e),
+        drainSteering: () => [{ id: "sys_bg_fail", source: "system", text: "background finished", durable: true }],
+      },
+    );
+    const requests = emitted.filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
+    expect(requests[0]?.ok).toBe(false);
+    expect(requests[0]?.systemNoticeIds).toEqual(["sys_bg_fail"]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("drains only steer-scope items at the turn boundary", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "steer-"));
+    const provider = new MockProvider();
+    const scopes: Array<"steer" | "all" | undefined> = [];
+    await runAgent(
+      { history: [], userText: "go" },
+      {
+        ...deps(dir, provider),
+        drainSteering: (opts) => {
+          scopes.push(opts?.scope);
+          return [];
+        },
+      },
+    );
+    expect(scopes[0]).toBe("steer");
+    expect(scopes).not.toContain("all");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
 });

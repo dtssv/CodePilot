@@ -193,6 +193,40 @@ describe("Agent.prompt()", () => {
     await expect(agent.prompt("hello")).rejects.toThrow(/disposed/);
   });
 
+  it("exposes the canonical invocation ledger after a tool run", async () => {
+    writeFileSync(
+      transcriptPath,
+      transcript([
+        {
+          toolCalls: [
+            {
+              id: "tc-ledger",
+              name: "write_file",
+              input: { path: join(workDir, "ledger.txt"), content: "ledger" },
+            },
+          ],
+        },
+        { text: "done" },
+      ])
+    );
+    const agent = await Agent.create(baseOpts());
+    await agent.prompt("write");
+    const ledger = agent.getToolInvocationLedger();
+    const row = ledger.find((entry) => entry.invocationId === "tc-ledger" || entry.name === "write_file");
+    expect(row).toBeDefined();
+    expect(row).toMatchObject({ name: "write_file", outcome: "ok" });
+    await agent.dispose();
+  });
+
+  it("exposes interrupted-recovery state through the embedding surface", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    const agent = await Agent.create(baseOpts());
+    expect(agent.getInterruptedRecovery()).toBeUndefined();
+    expect(agent.canResumeInterrupted()).toBe(false);
+    await expect(agent.resumeInterrupted()).resolves.toBe("noop");
+    await agent.dispose();
+  });
+
   it("rejects while busy instead of silently queueing an empty result", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
     const agent = await Agent.create(baseOpts());

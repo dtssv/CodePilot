@@ -73,6 +73,51 @@ describe("durable-execution claim written at prompt start", () => {
     ids.length = 0;
   });
 
+  it("does not start provider sampling when the write-ahead claim cannot persist", async () => {
+    dir = mkdtempSync(join(tmpdir(), "claim-fail-"));
+    const id = `claim_fail_${Date.now()}`;
+    ids.push(id);
+    let streamCalls = 0;
+    const countingProvider: ChatProvider = {
+      ...silentProvider,
+      async *stream(): AsyncIterable<StreamEvent> {
+        streamCalls += 1;
+        yield { kind: "done", finishReason: "stop" };
+      },
+    };
+    session = new Session(id, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock-model",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        maxRetries: 0,
+        stopVerify: "off",
+      },
+      model: "mock-model",
+      provider: countingProvider,
+      pluginRuntimes: false,
+    });
+    await session.init();
+    const mutable = session as unknown as { persistEvent(event: Event): Promise<void> };
+    const original = mutable.persistEvent.bind(session);
+    mutable.persistEvent = async (event: Event): Promise<void> => {
+      if (event.type === "status" && event.status === "running" && event.claim) {
+        throw new Error("claim write-ahead unavailable");
+      }
+      return original(event);
+    };
+    await expect(session.prompt("hello")).rejects.toThrow("claim write-ahead unavailable");
+    expect(streamCalls).toBe(0);
+    expect(readPersisted(id).some((e) =>
+      e.type === "message" && e.role === "user" &&
+      Array.isArray(e.content) && e.content.some((b) => b.type === "text" && b.text === "hello"),
+    )).toBe(true);
+  });
+
   it("appends a `running` status carrying claim metadata before the agent loop", async () => {
     dir = mkdtempSync(join(tmpdir(), "claim-"));
     const id = `claim_${Date.now()}_a`;

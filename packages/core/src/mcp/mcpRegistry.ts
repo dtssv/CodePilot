@@ -98,6 +98,15 @@ export async function installMcpJson(
 
   const names = Object.keys(incoming);
   if (names.length === 0) throw new Error("No servers found in JSON.");
+  // Trust boundary: a pasted blob is user input — reject entries that are not
+  // server objects at all instead of writing corruption into mcp.json that
+  // would only surface as confusing load errors later.
+  for (const n of names) {
+    const entry = incoming[n];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Server "${n}" must be an object with a command or url.`);
+    }
+  }
 
   const mcpPath = opts?.mcpConfigPath ?? defaultMcpConfigPath();
   await mkdir(join(mcpPath, ".."), { recursive: true });
@@ -317,6 +326,24 @@ export interface AuthorizeMcpServerResult {
   name: string;
   authorized: boolean;
   error?: string;
+}
+
+/** Sign out of an OAuth-enabled MCP server by deleting the persisted
+ * credential bundle. Returns whether stored credentials existed — signing
+ * out of a server that was never authorized is a truthful no-op. Callers
+ * holding a live manager should reconnect the server afterwards so the
+ * running connection drops its token as well. */
+export async function signOutMcpServer(
+  name: string,
+  opts?: { cwd?: string },
+): Promise<{ name: string; removed: boolean }> {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("MCP server name required");
+  const cwd = opts?.cwd ?? process.cwd();
+  const { loadTokenBundle, clearTokenBundle } = await import("./mcpOAuth.js");
+  const existing = await loadTokenBundle(cwd, trimmed);
+  await clearTokenBundle(cwd, trimmed);
+  return { name: trimmed, removed: existing !== null };
 }
 
 /**

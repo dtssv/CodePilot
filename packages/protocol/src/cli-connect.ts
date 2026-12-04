@@ -6,7 +6,7 @@
 
 import * as readline from "node:readline";
 import type { Event } from "@codepilot/core";
-import { Peer } from "./rpc.js";
+import { Peer, missingFeatures, type FeatureKey } from "./rpc.js";
 import { WebSocketTransport } from "./ws.js";
 import { PROTOCOL_VERSION } from "./server.js";
 import { PrettyRenderer, prettyOutput } from "./cli-render.js";
@@ -83,12 +83,26 @@ export async function cmdConnect(opts: ConnectOpts): Promise<number> {
     return { answers };
   });
 
-  await peer.request("initialize", {
+  const initResult = await peer.request<unknown, {
+    capabilities?: { features?: Record<string, boolean> };
+  }>("initialize", {
     protocolVersion: PROTOCOL_VERSION,
     cwd: opts.cwd ?? process.cwd(),
     permissionMode: "ask",
     clientInfo: { name: "codepilot-connect", version: "0" },
   });
+
+  // Surface server/client capability skew instead of letting features fail
+  // later with opaque RPC errors. A missing key means unsupported — a server
+  // without the features map reports everything missing.
+  const CONNECT_FEATURES: readonly FeatureKey[] = ["task", "team", "backgroundSubagents", "mcp", "hooks"];
+  const missing = missingFeatures(initResult, CONNECT_FEATURES);
+  if (missing.length > 0) {
+    stderr.write(
+      `[connect] server does not advertise: ${missing.join(", ")} — ` +
+        `those features are unavailable on this connection (server may be an older build).\n`,
+    );
+  }
 
  // Resolve which session to use.
  // sessionId → follow it. attachNewest → follow the newest. Otherwise

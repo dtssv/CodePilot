@@ -16,6 +16,8 @@ export type ServerCapabilities = {
   workspacePick?: boolean;
   remoteControl?: boolean;
   git?: boolean;
+  /** Fine-grained feature advertisement: absent key = unsupported. */
+  features?: Record<string, boolean>;
 };
 
 export interface ServerContext {

@@ -2,11 +2,11 @@
 // Works with OpenAI, DeepSeek, 通义千问, vLLM, Ollama, etc. — anything that
 // speaks the /v1/chat/completions streaming protocol.
 
-import { isTransientError } from "../agent/transientError.js";
 import type { UsageInfo } from "../types.js";
+import { isTransientError } from "./failure.js";
 import { applyEffortWire, applyToggleWire } from "./reasoningWire.js";
 import { fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
-import { parseSse, StreamReadError, StreamTruncatedError } from "./sse.js";
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
 import { streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
@@ -40,20 +40,18 @@ export interface OpenAIProviderOptions {
   auth?: "bearer" | "signed";
   /** Override the global fetch (e.g. an AWS SigV4-signing wrapper). */
   fetch?: typeof fetch;
- /** Append `/v1` to a baseURL that does not already end with it. Default true.
-  * Set false for an endpoint that serves the API at its root (Copilot). */
+ /** Append `/v1` unless the baseURL already ends with it (default true; false
+  * for endpoints serving the API at their root, e.g. Copilot). */
   appendV1?: boolean;
- /** Retry config passed through to fetchWithRetry. When omitted, the
- * provider uses more generous defaults than the bare helper: 8 retries
- * with a 2s base delay, so transient 429s from rate-limited gateways
- * (GLM, DeepSeek, Ollama with concurrency=1) don't abort a long run. */
+ /** Retry tuning for fetchWithRetry; generous defaults (8 retries, 2s base) so rate-limited gateways don't abort long runs. */
   maxRetries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
- /** Fail fast once the next retry backoff would exceed this many ms, instead
- * of blocking the agent for tens of seconds per retry under sustained
- * rate-limiting. Default 30s. Set to 0 / undefined to disable. */
+ /** Fail fast once the next retry backoff exceeds this many ms. Default 30s;
+  * 0 / undefined disables. */
   abortOnDelayMs?: number;
+  /** Idle watchdog: silence beyond this throws StreamStallError (transient). Default 90s; 0 disables. */
+  streamIdleTimeoutMs?: number;
 }
 
 const DEFAULT_BASE_URL = "https://api.openai.com";
@@ -66,6 +64,7 @@ export class OpenAIProvider implements ChatProvider {
   private readonly apiStyle: "openai" | "azure" | "responses";
   private readonly azureApiVersion: string;
   private readonly extraHeaders: Record<string, string>;
+  private readonly streamIdleTimeoutMs: number | undefined;
   private readonly appendV1: boolean;
   private readonly auth: "bearer" | "signed";
   private readonly fetchImpl: typeof fetch;
@@ -93,6 +92,7 @@ export class OpenAIProvider implements ChatProvider {
     this.azureApiVersion = opts.azureApiVersion ?? DEFAULT_AZURE_API_VERSION;
     this.baseURL = (opts.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
     this.extraHeaders = { ...(opts.headers ?? {}) };
+    this.streamIdleTimeoutMs = opts.streamIdleTimeoutMs === 0 ? undefined : (opts.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
     this.appendV1 = opts.appendV1 ?? true;
     this.defaultModel = opts.defaultModel ?? "gpt-4o-mini";
     this.smallModel = opts.smallModel ?? "gpt-4o-mini";
@@ -204,7 +204,7 @@ export class OpenAIProvider implements ChatProvider {
         doFetch,
         (res) => {
           notifyRateLimit(res);
-          return streamResponses(res.body!, opts.signal);
+          return streamResponses(res.body!, opts.signal, this.streamIdleTimeoutMs);
         },
         retry,
       );
@@ -243,7 +243,7 @@ export class OpenAIProvider implements ChatProvider {
     let sawFinishReason = false;
 
     try {
-      for await (const frame of parseSse(res.body!, opts.signal)) {
+      for await (const frame of parseSse(res.body!, opts.signal, { idleTimeoutMs: this.streamIdleTimeoutMs })) {
         if (frame.event === "error") {
           let msg = frame.data;
           try {
@@ -335,7 +335,7 @@ export class OpenAIProvider implements ChatProvider {
       // Stream transport failures must reach streamWithBodyRetry so it can
       // re-issue the request when nothing was produced yet; anything else is
       // a bug and still surfaces as an error event.
-      if (err instanceof StreamReadError || err instanceof StreamTruncatedError) {
+      if (err instanceof StreamReadError || err instanceof StreamTruncatedError || err instanceof StreamStallError) {
         throw err;
       }
       yield { kind: "error", message: (err as Error).message };
@@ -440,6 +440,10 @@ export function buildOpenAIMessages(
             type: "image_url",
             image_url: { url: `data:${c.mediaType};base64,${c.base64}` },
           });
+        } else if (c.type === "document") {
+          // Chat-completions file input: models without document support reject
+          // loudly here rather than silently missing content.
+          parts.push({ type: "file", file: { filename: c.fileName ?? "document.pdf", file_data: `data:${c.mediaType};base64,${c.base64}` } });
         }
       }
       if (parts.length === 0) continue;
@@ -489,7 +493,6 @@ export function buildOpenAIMessages(
           content: r.content,
         });
       }
-      continue;
     }
   }
   return mergeConsecutiveRoles(out);
@@ -659,19 +662,14 @@ function buildResponsesBody(opts: StreamChatOptions): Record<string, unknown> {
 
 /** Core tool → Responses function tool (flattened; no nested `function`). */
 function toResponsesTool(tool: ProviderToolDef): Record<string, unknown> {
-  return {
-    type: "function",
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.inputSchema,
-  };
+  return { type: "function", name: tool.name, description: tool.description, parameters: tool.inputSchema };
 }
 
 /** Core messages → Responses `input` item array. User/assistant text and
  * images map to input/output content parts; tool calls and their results map
  * to `function_call` / `function_call_output` items. A leading `system`
  * message (beyond the top-level `instructions`) is folded into a user item. */
-function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
+export function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
   const out: unknown[] = [];
   for (const msg of messages) {
     if (msg.role === "system") {
@@ -695,6 +693,8 @@ function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
         if (c.type === "text") parts.push({ type: "input_text", text: c.text });
         else if (c.type === "image") {
           parts.push({ type: "input_image", image_url: `data:${c.mediaType};base64,${c.base64}` });
+        } else if (c.type === "document") {
+          parts.push({ type: "input_file", filename: c.fileName ?? "document.pdf", file_data: `data:${c.mediaType};base64,${c.base64}` });
         }
       }
       if (parts.length > 0) out.push({ role: "user", content: parts });
@@ -708,12 +708,7 @@ function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
       if (c.type === "reasoning" && c.id && c.signature) {
         // OpenAI Responses reasoning item for stateless replay. `summary` is a
         // required key; empty is allowed when no summary text was streamed.
-        reasoning.push({
-          type: "reasoning",
-          id: c.id,
-          summary: c.text ? [{ type: "summary_text", text: c.text }] : [],
-          encrypted_content: c.signature,
-        });
+        reasoning.push({ type: "reasoning", id: c.id, summary: c.text ? [{ type: "summary_text", text: c.text }] : [], encrypted_content: c.signature });
       } else if (c.type === "text") parts.push({ type: "output_text", text: c.text });
       else if (c.type === "tool_use") {
         toolCalls.push({
@@ -739,6 +734,7 @@ function buildResponsesInput(messages: ProviderMessage[]): unknown[] {
 async function* streamResponses(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
+  streamIdleTimeoutMs?: number,
 ): AsyncIterable<StreamEvent> {
   const messageId = `resp_${Math.random().toString(36).slice(2, 10)}`;
   interface ToolAccum { callId: string; name: string; args: string; emitted: boolean; }
@@ -763,7 +759,7 @@ async function* streamResponses(
   };
 
   try {
-    for await (const frame of parseSse(body, signal)) {
+    for await (const frame of parseSse(body, signal, { idleTimeoutMs: streamIdleTimeoutMs })) {
       const event = frame.event;
       let data: Record<string, unknown> = {};
       if (frame.data && frame.data !== "[DONE]") {
@@ -868,7 +864,7 @@ async function* streamResponses(
   } catch (err) {
     // Stream transport failures must reach streamWithBodyRetry so it can
     // re-issue the request when nothing was produced yet.
-    if (err instanceof StreamReadError || err instanceof StreamTruncatedError) {
+    if (err instanceof StreamReadError || err instanceof StreamTruncatedError || err instanceof StreamStallError) {
       throw err;
     }
     yield { kind: "error", message: (err as Error).message };

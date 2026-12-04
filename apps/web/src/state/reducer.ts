@@ -597,6 +597,8 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
           result: e.content,
           artifactRef: e.artifactRef,
           images: e.images,
+          // The result supersedes the live preview.
+          liveOutput: undefined,
           finishedAt: at,
         },
       };
@@ -789,6 +791,25 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
       };
     }
 
+    case "bash_output": {
+ // Live output from a running foreground bash call — wholesale-replace
+ // semantics; rows already finished ignore late previews (the result
+ // superseded them). Silent no-op when the call is out of view.
+      const rows = state.rows.slice();
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i]!;
+        if (r.kind === "tool" && r.tool.id === e.toolCallId) {
+          if (r.tool.status !== "running") return state;
+          rows[i] = {
+            ...r,
+            tool: { ...r.tool, liveOutput: { tail: e.tail, truncated: e.truncated } },
+          };
+          return { ...state, rows };
+        }
+      }
+      return state;
+    }
+
     case "edit_delta": {
       if (e.total <= 1) return state;
       const name = e.path.split("/").pop() ?? e.path;
@@ -842,13 +863,42 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
  // has been sealed to a clean idle. Advisory only — surface a notice so the
  // user knows they can continue; the transcript already carries the sealed
  // tool results.
+      const names = [...new Set([
+        ...(e.sealedTools ?? []).map((tool) => tool.name),
+        ...(e.sealedNestedInvocations ?? []).map((row) => row.name),
+      ])].slice(0, 3);
+      const suffix = names.length > 0
+        ? `: ${names.join(", ")}${(e.sealedTools?.length ?? 0) + (e.sealedNestedInvocations?.length ?? 0) > 3 ? ", …" : ""}`
+        : "";
       const sealed =
         e.sealedToolCalls > 0
-          ? ` (sealed ${e.sealedToolCalls} interrupted tool call${e.sealedToolCalls === 1 ? "" : "s"})`
+          ? ` (sealed ${e.sealedToolCalls} interrupted tool call${e.sealedToolCalls === 1 ? "" : "s"}${suffix})`
           : "";
       return {
         ...state,
         notice: `${t("Previous run was interrupted — you can continue")}${sealed}`,
+      };
+    }
+
+    case "system_notice": {
+ // Durable engine control-plane notice (currently background sub-agent
+ // completion). Render as operational evidence, not as user/assistant text.
+      if (state.rows.some((r) => r.kind === "system_notice" && r.id === e.id)) return state;
+      return {
+        ...state,
+        rows: [
+          ...state.rows,
+          {
+            kind: "system_notice",
+            id: e.id,
+            noticeKind: e.kind,
+            text: e.text,
+            at: e.ts ?? Date.now(),
+          },
+        ],
+        notice: e.kind === "background_subagent_completion"
+          ? t("Background sub-agent updated")
+          : t("System notice"),
       };
     }
 

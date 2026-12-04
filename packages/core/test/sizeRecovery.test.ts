@@ -5,7 +5,7 @@ const base = {
   failureKind: "payload_too_large" as const,
   payloadAttempt: 0,
   overflowAttempt: 0,
-  autoCompactEnabled: true,
+  emergencyCompactionEnabled: true,
   compactNowAvailable: true,
   overflowCompacted: false,
 };
@@ -48,14 +48,23 @@ describe("decideAttemptSizeRecovery", () => {
     ).toEqual({ kind: "overflow-shrink", step: 0.6, compact: false });
   });
 
-  it("disables overflow recovery when auto-compaction is disabled", () => {
+  it("uses one emergency compaction for overflow even when automatic compaction is off", () => {
     expect(
       decideAttemptSizeRecovery({
         ...base,
         failureKind: "context_overflow",
-        autoCompactEnabled: false,
       }),
-    ).toEqual({ kind: "none" });
+    ).toEqual({ kind: "overflow-shrink", step: 0.6, compact: true });
+  });
+
+  it("still shrinks overflow without compacting when emergency compaction is explicitly disabled", () => {
+    expect(
+      decideAttemptSizeRecovery({
+        ...base,
+        failureKind: "context_overflow",
+        emergencyCompactionEnabled: false,
+      }),
+    ).toEqual({ kind: "overflow-shrink", step: 0.6, compact: false });
   });
 
   it("stops overflow recovery when the ladder is spent", () => {

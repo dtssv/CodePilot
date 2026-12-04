@@ -132,6 +132,8 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     expect(sealed).toBeDefined();
     expect(sealed!.content).toContain("before this tool started running");
     expect(sealed!.content).toContain("safe to re-issue");
+    expect(sealed!.error).toEqual({ code: "interrupted", retryable: true, origin: "runtime" });
+    expect(sealed!.invocation).toEqual({ source: "builtin" });
     // Must NOT carry the outcome-unknown wording.
     expect(sealed!.content).not.toContain("UNKNOWN");
   });
@@ -162,7 +164,35 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ) as Extract<Event, { type: "tool_result" }> | undefined;
     expect(sealed).toBeDefined();
     expect(sealed!.content).toContain("UNKNOWN");
+    expect(sealed!.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "runtime" });
+    expect(sealed!.invocation).toEqual({ source: "builtin" });
     expect(sealed!.content).not.toContain("before this tool started running");
+  });
+
+  it("preserves invocation provenance from the original tool_call when sealing", async () => {
+    dir = mkdtempSync(join(tmpdir(), "seal-invocation-"));
+    const id = `seal_${Date.now()}_inv`;
+    const invocation = { source: "mcp" as const, mcpServer: "docs", mcpToolName: "search" };
+    seedSession(id, [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "do it" }] },
+      {
+        type: "message",
+        id: "m1",
+        role: "assistant",
+        content: [{ type: "tool_use", id: "call_mcp", name: "mcp__docs__search", input: {} }],
+      },
+      { type: "tool_call", id: "call_mcp", name: "mcp__docs__search", input: {}, invocation },
+      { type: "tool_started", toolCallId: "call_mcp", name: "mcp__docs__search", invocation },
+      { type: "status", status: "running" },
+    ]);
+
+    session = makeSession(id);
+    await session.init();
+
+    const sealed = readPersisted(id).find(
+      (e) => e.type === "tool_result" && e.toolCallId === "call_mcp",
+    ) as Extract<Event, { type: "tool_result" }> | undefined;
+    expect(sealed?.invocation).toEqual(invocation);
   });
 
   it("does not seal a tool_call that already has a result", async () => {
@@ -195,7 +225,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
   it("pairs a dangling call in a cleanly-idle session without flagging a crash", async () => {
     dir = mkdtempSync(join(tmpdir(), "seal-clean-"));
     const id = `seal_${Date.now()}_c`;
-    // Pre-M2 user stop: the batch was dropped after bash had started.
+    // A user stop dropped the batch after bash had started.
     seedSession(id, [
       { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
       {
@@ -278,6 +308,20 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     expect(recovery).toBeDefined();
     expect(recovery!.sessionId).toBe(id);
     expect(recovery!.sealedToolCalls).toBe(2);
+    expect(recovery!.sealedTools).toEqual([
+      {
+        toolCallId: "call_1",
+        name: "bash",
+        error: { code: "interrupted", retryable: true, origin: "runtime" },
+        invocation: { source: "builtin" },
+      },
+      {
+        toolCallId: "call_2",
+        name: "bash",
+        error: { code: "interrupted", retryable: true, origin: "runtime" },
+        invocation: { source: "builtin" },
+      },
+    ]);
     expect(recovery!.claim).toMatchObject({
       executionId: "exec_abc",
       turn: 1,

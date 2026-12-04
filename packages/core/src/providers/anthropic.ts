@@ -1,19 +1,19 @@
 // Anthropic Messages API + SSE streaming + prompt caching (cache_control breakpoints).
 // No SDK dependency — uses fetch directly.
 
-import { isTransientError } from "../agent/transientError.js";
 import type { ReasoningWire } from "../config/modelReasoning.js";
 import type { ReasoningEffort } from "../config/reasoningEffort.js";
 import type { UsageInfo } from "../types.js";
 import { parseAwsEventStream } from "./awsEventStream.js";
 import { createAwsSigV4Fetch } from "./awsSigV4.js";
+import { isTransientError } from "./failure.js";
 import { budgetForEffort, headroomFor } from "./reasoningWire.js";
 import {
   DEFAULT_FETCH_MAX_RETRIES,
   fetchWithRetry,
   parseRateLimitHeaders,
 } from "./retry.js";
-import { parseSse, StreamReadError, StreamTruncatedError } from "./sse.js";
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
 import { streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
@@ -55,6 +55,10 @@ export interface AnthropicProviderOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   abortOnDelayMs?: number;
+  /** Idle watchdog for streaming reads: no bytes within this budget throws a
+   * StreamStallError (transient — retried like a dropped connection). Default
+   * 90s; set 0 to disable only when a gateway legitimately pauses longer. */
+  streamIdleTimeoutMs?: number;
 }
 
 const DEFAULT_BASE_URL = "https://api.anthropic.com";
@@ -109,6 +113,7 @@ export class AnthropicProvider implements ChatProvider {
   private readonly cacheControl: { type: "ephemeral"; ttl?: "1h" };
   private readonly extendedTtl: boolean;
   private readonly extraHeaders: Record<string, string>;
+  private readonly streamIdleTimeoutMs: number | undefined;
   private readonly retryOpts: {
     maxRetries: number;
     baseDelayMs?: number;
@@ -131,6 +136,12 @@ export class AnthropicProvider implements ChatProvider {
       );
     }
     this.apiKey = key ?? "";
+    // 0 opts out (gateways with legitimate long pauses); undefined means the
+    // parser runs without a watchdog.
+    this.streamIdleTimeoutMs =
+      opts.streamIdleTimeoutMs === 0
+        ? undefined
+        : (opts.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
     this.fetchImpl =
       opts.fetch ??
       (this.bedrock && !this.apiKey
@@ -358,7 +369,7 @@ export class AnthropicProvider implements ChatProvider {
     opts: StreamChatOptions,
     cacheBreakpoints: number,
   ): AsyncIterable<StreamEvent> {
-    yield* this.consumeFrames(parseSse(res.body!, opts.signal), opts, cacheBreakpoints);
+    yield* this.consumeFrames(parseSse(res.body!, opts.signal, { idleTimeoutMs: this.streamIdleTimeoutMs }), opts, cacheBreakpoints);
   }
 
   /** Bedrock wraps the same Anthropic event JSON in a binary event stream. */
@@ -367,8 +378,9 @@ export class AnthropicProvider implements ChatProvider {
     opts: StreamChatOptions,
     cacheBreakpoints: number,
   ): AsyncIterable<StreamEvent> {
+    const idleTimeoutMs = this.streamIdleTimeoutMs;
     const frames = (async function* () {
-      for await (const event of parseAwsEventStream(res.body!, opts.signal)) {
+      for await (const event of parseAwsEventStream(res.body!, opts.signal, idleTimeoutMs)) {
         const type = typeof event.type === "string" ? event.type : "message";
         yield { event: type, data: JSON.stringify(event) };
       }
@@ -513,7 +525,7 @@ export class AnthropicProvider implements ChatProvider {
       // Stream transport failures must reach streamWithBodyRetry so it can
       // re-issue the request when nothing was produced yet; anything else is
       // a bug and still surfaces as an error event.
-      if (err instanceof StreamReadError || err instanceof StreamTruncatedError) {
+      if (err instanceof StreamReadError || err instanceof StreamTruncatedError || err instanceof StreamStallError) {
         throw err;
       }
       yield { kind: "error", message: (err as Error).message };
@@ -635,7 +647,7 @@ function contentHasRuntimeContext(content: unknown): boolean {
   );
 }
 
-function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> {
+export function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> {
   if (m.role === "system") {
  // Anthropic takes system as a top-level field; promote text.
     const text = m.content
@@ -652,6 +664,11 @@ function toAnthropicMessage(m: ProviderMessage): Record<string, unknown> {
     } else if (c.type === "image") {
       content.push({
         type: "image",
+        source: { type: "base64", media_type: c.mediaType, data: c.base64 },
+      });
+    } else if (c.type === "document") {
+      content.push({
+        type: "document",
         source: { type: "base64", media_type: c.mediaType, data: c.base64 },
       });
     } else if (c.type === "tool_use") {

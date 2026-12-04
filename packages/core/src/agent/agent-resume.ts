@@ -1,7 +1,7 @@
 // Truncation / interrupt / soft-stop resume copy, overflow shrink ladders, and
 // related heuristics used when a provider turn ends incompletely.
 
-import type { ToolUseBlock } from "../types.js";
+import type { ToolErrorInfo, ToolUseBlock } from "../types.js";
 import type { ToolExecResult } from "./agent-tools.js";
 import type { ToolCallSnapshot } from "./toolScheduler.js";
 
@@ -94,6 +94,10 @@ export const PSEUDO_TOOL_CALL_RESUME =
 // (see ToolCallState). Only a call that never started is told to re-issue; one
 // that already ran keeps its real result, and one cut mid-run is UNKNOWN.
 
+function outcomeUnknownError(origin: ToolErrorInfo["origin"]): ToolErrorInfo {
+  return { code: "outcome_unknown", retryable: false, origin };
+}
+
 /** Truncated call that never started (its arguments may be incomplete). */
 export const TRUNCATED_CALL =
   "This tool call was cut off by the output-token limit before its arguments were complete. It " +
@@ -137,14 +141,15 @@ export function sealTruncatedResult(
         ? `${TRUNCATED_WHILE_RUNNING}\n\n[output captured from the aborted run]\n${partial}`
         : TRUNCATED_WHILE_RUNNING,
       isError: true,
+      error: outcomeUnknownError("runtime"),
     };
   }
   return result;
 }
 
-// User stop / mid-stream steer copy (M2). Same three-way split as truncation:
-// a call that never started is safe to re-issue, a finished one keeps its REAL
-// result untouched, and one still running when the stop landed is UNKNOWN.
+// User stop / mid-stream steer copy. Same three-way split as truncation:
+// a call that never started is safe to re-issue, a finished one keeps its real
+// result untouched, and one still running when the stop landed is unknown.
 // Every string starts with "[interrupted:" so the UI classifier
 // (apps/web/src/state/toolResultDisplay.ts classifyInterruptedResult) files it
 // under not_started / steer_skipped / outcome_unknown.
@@ -183,6 +188,7 @@ export function sealUserInterruptedResult(
         ? `${USER_INTERRUPTED_WHILE_RUNNING}\n\n[output captured from the aborted run]\n${partial}`
         : USER_INTERRUPTED_WHILE_RUNNING,
       isError: true,
+      error: outcomeUnknownError("user"),
     };
   }
   return result;

@@ -1,4 +1,5 @@
 import {
+  clearProviderCredential,
   listProviderTemplates,
   loadConfigWithSources,
   templateToPreset,
@@ -13,6 +14,13 @@ import {
   startCopilotAuth,
   type CopilotAuthSnapshot,
 } from "../copilotOauth.js";
+import {
+  cancelDeviceAuth,
+  getDeviceAuthSnapshot,
+  isDeviceFlowProvider,
+  startDeviceAuth,
+  type DeviceAuthSnapshot,
+} from "../deviceOauth.js";
 
 const COPILOT_ID = "copilot";
 
@@ -66,4 +74,51 @@ export function handleCopilotAuthStatus(ctx: ServerContext): CopilotAuthSnapshot
 export function handleCopilotAuthCancel(ctx: ServerContext): CopilotAuthSnapshot {
   assertInitialized(ctx);
   return cancelCopilotAuth();
+}
+
+/** Begin the generic device flow for one provider (kimi/xai). The access
+ * token persists as the preset apiKey through the same template-fallback
+ * path as Copilot; the OAuth bundle save is the flow host's own step. */
+export async function handleDeviceAuthStart(
+  ctx: ServerContext,
+  params: { providerId?: string } = {},
+): Promise<DeviceAuthSnapshot> {
+  assertInitialized(ctx);
+  const providerId = params?.providerId?.trim() ?? "";
+  if (!isDeviceFlowProvider(providerId)) {
+    throw new RpcError(ErrorCode.InvalidParams, `provider "${providerId}" has no device-flow sign-in`);
+  }
+  return startDeviceAuth({
+    providerId,
+    onToken: (id, token) => persistCopilotToken(ctx, token, id),
+  });
+}
+
+/** Poll one provider's device-flow state. */
+export function handleDeviceAuthStatus(
+  ctx: ServerContext,
+  params: { providerId?: string } = {},
+): DeviceAuthSnapshot {
+  assertInitialized(ctx);
+  return getDeviceAuthSnapshot(params?.providerId?.trim() ?? "");
+}
+
+/** Abort one provider's pending flow. */
+export function handleDeviceAuthCancel(
+  ctx: ServerContext,
+  params: { providerId?: string } = {},
+): DeviceAuthSnapshot {
+  assertInitialized(ctx);
+  return cancelDeviceAuth(params?.providerId?.trim() ?? "");
+}
+
+/** Remove the provider's stored credential server-side — sign-out needs no
+ * user interaction, so remote sessions round-trip it fully. */
+export async function handleProviderLogout(
+  ctx: ServerContext,
+  params: { providerId?: string } = {},
+): Promise<{ removed: boolean }> {
+  assertInitialized(ctx);
+  const providerId = params?.providerId?.trim() || COPILOT_ID;
+  return { removed: await clearProviderCredential(providerId) };
 }

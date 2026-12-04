@@ -218,3 +218,23 @@ describe("code_mode deferred tools.*", () => {
     rememberAdvertisedToolNames(new Set(), names);
   });
 });
+
+describe("MCP exposure directWire", () => {
+  it("mcp tools stay deferred without the marker", () => {
+    const tool = {
+      name: "mcp__srv__tool",
+      source: "mcp",
+      mcpMeta: { server: "srv", toolName: "tool", jsonSchema: {} },
+    } as never;
+    expect(isDirectWireTool(tool)).toBe(false);
+  });
+
+  it("directWire-marked mcp tools ride the wire", () => {
+    const tool = {
+      name: "mcp__srv__tool",
+      source: "mcp",
+      mcpMeta: { server: "srv", toolName: "tool", jsonSchema: {}, directWire: true },
+    } as never;
+    expect(isDirectWireTool(tool)).toBe(true);
+  });
+});

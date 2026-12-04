@@ -18,7 +18,7 @@ import { XIcon } from "./Icons.js";
 export type HubTab = "skills" | "connectors" | "custom-mcp";
 
 /** First-class feature surfaces (plugins intentionally excluded). */
-export type FeatureSection = HubTab | "remote" | "schedule";
+export type FeatureSection = HubTab | "remote" | "schedule" | "invocations" | "subagents";
 
 export const FEATURE_SECTIONS: readonly FeatureSection[] = [
   "connectors",
@@ -26,6 +26,8 @@ export const FEATURE_SECTIONS: readonly FeatureSection[] = [
   "skills",
   "remote",
   "schedule",
+  "invocations",
+  "subagents",
 ] as const;
 
 const HUB_TABS: readonly HubTab[] = ["skills", "connectors", "custom-mcp"];
@@ -59,11 +61,15 @@ type ShellProps = {
 type View =
   | { kind: "hub"; tab: HubTab }
   | { kind: "schedule" }
-  | { kind: "remote" };
+  | { kind: "remote" }
+  | { kind: "invocations"; args?: string }
+  | { kind: "subagents" };
 
 function viewFromSection(section: FeatureSection): View {
   if (section === "schedule") return { kind: "schedule" };
   if (section === "remote") return { kind: "remote" };
+  if (section === "invocations") return { kind: "invocations" };
+  if (section === "subagents") return { kind: "subagents" };
   return { kind: "hub", tab: section };
 }
 
@@ -163,13 +169,17 @@ function FeatureDialogView({
 }): React.ReactElement {
   const fill = extras.layout === "embedded";
   const section =
-    view.kind === "hub" ? view.tab : view.kind === "schedule" ? "schedule" : "remote";
+    view.kind === "hub" ? view.tab : view.kind === "schedule" ? "schedule" : view.kind === "invocations" ? "invocations" : view.kind === "subagents" ? "subagents" : "remote";
   const title =
     view.kind === "hub"
       ? t("Skills · Connectors")
       : view.kind === "schedule"
         ? t("Schedule")
-        : t("Remote");
+        : view.kind === "invocations"
+          ? t("Invocations")
+          : view.kind === "subagents"
+            ? t("Background sub-agents")
+            : t("Remote");
 
   return (
     <FeatureShell
@@ -193,6 +203,7 @@ function FeatureDialogView({
       <SettingsExtras
         {...extras}
         section={section}
+        {...(view.kind === "invocations" && view.args !== undefined ? { invocationQuery: view.args } : {})}
         onComposePrompt={(text) => {
           extras.onComposePrompt?.(text);
           onClose();
@@ -209,7 +220,11 @@ export function FeatureDialogHost(props: ShellProps): React.ReactElement | null 
   useEffect(() => {
     const open = (ev: Event): void => {
       const next = (ev as CustomEvent<{ section?: string }>).detail?.section;
-      if (isFeatureSection(next)) setView(viewFromSection(next));
+      if (isFeatureSection(next)) {
+        const view = viewFromSection(next);
+        const args = (ev as CustomEvent<{ args?: string }>).detail?.args;
+        setView(view.kind === "invocations" && args ? { ...view, args } : view);
+      }
     };
     window.addEventListener("codepilot:open-feature", open);
     return () => window.removeEventListener("codepilot:open-feature", open);

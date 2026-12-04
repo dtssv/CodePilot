@@ -38,6 +38,11 @@ export interface RemoteSessionController {
   listSessions(): Promise<RichSessionSummary[]>;
  /** Follow another server session; resolves to its session handle. */
   openSession(id: string): Promise<Session>;
+ /** Rename/delete round-trip to the server hosting the transcripts. */
+  renameSession(id: string, name: string): Promise<void>;
+  deleteSession(id: string): Promise<void>;
+  setSessionPinned(id: string, pinned: boolean): Promise<void>;
+  setSessionArchived(id: string, archived: boolean): Promise<void>;
 }
 
 export type SessionController = CoreSessionController | MockSessionController | RemoteSessionController;

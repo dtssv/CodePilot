@@ -37,6 +37,9 @@ export const startNewTaskTool: StartNewTaskTool = {
     "Do not use mid-task or when the next step builds on this work.",
   inputSchema: schema,
   permission: "read",
+  // Archiving is a one-way context mutation; a crash mid-archive must not
+  // invite a blind second archive.
+  replay: "never",
   async execute(input, _ctx) {
     // Read from `this`: the session registers a per-session COPY with its own
     // `onStartNewTask` wired, and the registry invokes `tool.execute(...)` so

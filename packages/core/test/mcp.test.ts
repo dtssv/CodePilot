@@ -559,3 +559,65 @@ describe("Naming helpers", () => {
     expect(parseMcpToolName("bash")).toBeNull();
   });
 });
+
+describe("reconnectServer", () => {
+  it("clears the startup error and re-registers the client on success", async () => {
+    const mock = writeMockMcpServer([
+      {
+        match: { method: "initialize" },
+        result: { protocolVersion: "2024-11-05", serverInfo: { name: "ok" } },
+      },
+      {
+        match: { method: "tools/list" },
+        result: { tools: [{ name: "echo", description: "d" }] },
+      },
+    ]);
+    try {
+      const mgr = new McpManager({
+        bad: { command: "/nonexistent/does-not-exist", args: [] },
+        ok: { command: process.execPath, args: [mock.path] },
+      });
+      await mgr.startAll();
+      expect(mgr.startErrors().map((e) => e.server)).toEqual(["bad"]);
+      // Reconnecting the healthy server succeeds and leaves no error behind.
+      await mgr.reconnectServer("ok");
+      expect(mgr.startErrors().filter((e) => e.server === "ok")).toEqual([]);
+      expect(mgr.listAllTools().map((t) => t.server)).toEqual(["ok"]);
+      // Reconnecting the broken one re-collects its error instead of throwing.
+      await mgr.reconnectServer("bad");
+      expect(mgr.startErrors().some((e) => e.server === "bad")).toBe(true);
+      // Unknown servers are the only throwing case.
+      await expect(mgr.reconnectServer("nope")).rejects.toThrow(/unknown MCP server/);
+      await mgr.stopAll();
+    } finally {
+      mock.cleanup();
+    }
+  });
+
+  it("setServerConfig stops a running server and starts a new one", async () => {
+    const mock = writeMockMcpServer([
+      {
+        match: { method: "initialize" },
+        result: { protocolVersion: "2024-11-05", serverInfo: { name: "ok" } },
+      },
+      {
+        match: { method: "tools/list" },
+        result: { tools: [{ name: "echo", description: "d" }] },
+      },
+    ]);
+    try {
+      const mgr = new McpManager({});
+      await mgr.startAll();
+      // enabling at runtime: server unknown to the initial config comes up
+      await mgr.setServerConfig("live", { command: process.execPath, args: [mock.path] });
+      expect(mgr.listAllTools().some((t) => t.server === "live")).toBe(true);
+      // disabling at runtime: client stops, tools disappear, no error left
+      await mgr.setServerConfig("live", null);
+      expect(mgr.listAllTools().some((t) => t.server === "live")).toBe(false);
+      expect(mgr.startErrors().some((e) => e.server === "live")).toBe(false);
+      await mgr.stopAll();
+    } finally {
+      mock.cleanup();
+    }
+  });
+});

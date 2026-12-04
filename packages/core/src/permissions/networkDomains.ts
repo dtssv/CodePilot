@@ -1,4 +1,4 @@
-// Domain-scoped approval for network-tier tools (P0-2b).
+// Domain-scoped approval for network-tier tools.
 //
 // `web_fetch` / `web_search` declare the hosts a call will contact
 // (`ToolDef.networkTarget`). The permission policy then:
@@ -6,7 +6,7 @@
 //   - honours `<tool>(domain:<host>)` deny / ask / allow rules (session
 //     "Always" grants and project rules are written in this form);
 //   - asks for everything else.
-// Modelled on Claude Code's WebFetch permission flow (WebFetchTool.ts
+// The WebFetch permission flow (WebFetchTool.ts
 // checkPermissions + preapproved.ts). The pre-approved list is ONLY for the
 // in-process GET fetch: the bash egress proxy never inherits it, because a
 // POST / upload to some of these hosts (huggingface.co, nuget.org, kaggle.com)
@@ -35,7 +35,7 @@ export type NetworkApproval = "ask" | "full";
 /**
  * Hosts a GET `web_fetch` may read without a prompt: programming-language,
  * framework and tooling documentation plus package-registry pages. Derived
- * from Claude Code's `PREAPPROVED_HOSTS` (vendor-specific entries dropped,
+ * from the `PREAPPROVED_HOSTS` convention (vendor-specific entries dropped,
  * package registries added). Exact host match; an entry with a path
  * (`host/prefix`) only covers that path prefix.
  */
@@ -312,7 +312,7 @@ export function isExplicitFullNetwork(net: SandboxConfig["network"] | undefined)
  * - `permissions.network` wins when set (`"ask"` | `"full"`).
  * - Otherwise an explicitly configured full sandbox egress
  *   (`sandbox.network: "full"` / `true` / `{ mode: "full" }`) is the
- *   compatibility switch: it restores the pre-M2 behaviour for web tools too.
+ *   compatibility switch: web tools then follow sandbox egress instead.
  * - Otherwise `"ask"` (domain approval).
  */
 export function resolveNetworkApproval(config?: {

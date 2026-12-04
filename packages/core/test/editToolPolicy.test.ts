@@ -10,7 +10,7 @@ import {
 import { clearProviderToolDefMemo } from "../src/tools/schemaCache.js";
 import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
 
-// M2 §4.2: one edit primitive per model family (opencode model-policy.ts).
+// One edit primitive per model family: selection, advertisement, and overrides.
 
 function builtin(name: string, permission: ToolDef["permission"] = "write"): ToolDef {
   return {

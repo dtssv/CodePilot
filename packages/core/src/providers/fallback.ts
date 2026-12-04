@@ -10,6 +10,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "./types.js";
+import type { ProviderFailureKind } from "./failure.js";
 import {
   classifyFailover,
   shouldCascadeFailover,
@@ -22,6 +23,19 @@ import {
  * so it can also honour a configured quota policy. */
 export function isFailoverError(message: string, onQuota: QuotaFailoverPolicy = "fail"): boolean {
   return shouldCascadeFailover(classifyFailover(message), onQuota);
+}
+
+/** Failover routing for a stream error. Message classification stays primary
+ * because it distinguishes auth/quota/rate-limit; structured provider metadata
+ * is used when the message is otherwise unclassifiable. */
+export function shouldCascadeProviderError(
+  message: string,
+  failureKind: string | undefined,
+  onQuota: QuotaFailoverPolicy = "fail",
+): boolean {
+  const classified = classifyFailover(message);
+  if (classified !== "other") return shouldCascadeFailover(classified, onQuota);
+  return failureKind === "transient";
 }
 
 export class FallbackProvider implements ChatProvider {
@@ -47,10 +61,12 @@ export class FallbackProvider implements ChatProvider {
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     let lastError = "no providers configured";
     let lastRetryAfterMs: number | undefined;
+    let lastFailureKind: ProviderFailureKind | undefined;
     for (let i = 0; i < this.chain.length; i++) {
       const provider = this.chain[i]!;
       let producedContent = false;
       let failed: string | null = null;
+      let failedKind: string | undefined;
       try {
         // A failover is usually a different provider family whose models have
         // different names — re-target the request to that provider's default
@@ -61,8 +77,10 @@ export class FallbackProvider implements ChatProvider {
           if (ev.kind === "error") {
             // Only a pre-content error can cascade; once a provider has streamed
             // real content we stay on it (switching mid-stream corrupts framing).
-            if (!producedContent && shouldCascadeFailover(classifyFailover(ev.message), this.onQuota)) {
+            if (!producedContent && shouldCascadeProviderError(ev.message, ev.failureKind, this.onQuota)) {
               failed = ev.message;
+              failedKind = ev.failureKind;
+              lastFailureKind = ev.failureKind;
               lastRetryAfterMs = ev.retryAfterMs;
               break;
             }
@@ -90,7 +108,7 @@ export class FallbackProvider implements ChatProvider {
       const next = this.chain[i + 1];
       if (!next) break;
       const kind = classifyFailover(failed);
-      if (!shouldCascadeFailover(kind, this.onQuota)) {
+      if (!shouldCascadeProviderError(failed, failedKind, this.onQuota)) {
         // Deterministic errors (auth, invalid request) and — by default —
         // quota do not cascade: a backup would fail identically or is
         // account-scoped, so burning the rest of the chain helps nothing.
@@ -99,13 +117,14 @@ export class FallbackProvider implements ChatProvider {
       this.onFailover?.(provider.name, next.name, failed, kind);
       // Surface the switch to the caller as an observational stream event so a
       // host can show which provider served the turn and why it changed.
-      yield { kind: "provider_failover", from: provider.name, to: next.name, reason: failed, failureKind: kind };
+      yield { kind: "provider_failover", from: provider.name, to: next.name, reason: failed, failureKind: kind, model: next.defaultModel };
       // Loop continues with the next provider.
     }
     yield {
       kind: "error",
       message: `all providers failed; last error: ${lastError}`,
       ...(lastRetryAfterMs !== undefined ? { retryAfterMs: lastRetryAfterMs } : {}),
+      ...(lastFailureKind !== undefined ? { failureKind: lastFailureKind } : {}),
     };
   }
 

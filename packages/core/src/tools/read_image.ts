@@ -21,7 +21,7 @@ export const IMAGE_MEDIA_TYPES: Record<string, string> = {
 };
 
 const schema = z.object({
-  path: z.string().describe("Path to the image file (jpeg/png/gif/webp)."),
+  path: z.string().describe("Path to the image (jpeg/png/gif/webp) or PDF file."),
   /** Optional one-line note the agent wants attached to the image, e.g.
    * "screenshot of the failing test" — helps the model reason about what
    * it's looking at. */
@@ -34,10 +34,10 @@ const schema = z.object({
 export const readImageTool: ToolDef<typeof schema> = {
   name: "read_image",
   description:
-    "See the pixels of an image file (jpeg/png/gif/webp) when visual inspection is " +
-    "needed. Not for text (`read_file`) or raw bytes (`bash`). Don't reload images " +
-    "already in context or user attachments. Large images are downscaled automatically " +
-    `(long edge ≤ ${IMAGE_MAX_DIMENSION}px); sandbox paths only.`,
+    "See the pixels of an image file (jpeg/png/gif/webp) or read a PDF visually when " +
+    "inspection is needed. Not for text (`read_file`) or raw bytes (`bash`). Don't reload " +
+    "files already in context or user attachments. Large images are downscaled automatically " +
+    `(long edge ≤ ${IMAGE_MAX_DIMENSION}px); PDFs pass through as document blocks. Sandbox paths only.`,
   inputSchema: schema,
   permission: "read",
   async execute(input, ctx) {
@@ -57,11 +57,11 @@ export const readImageTool: ToolDef<typeof schema> = {
           ).providers?.[providerId]?.modelCapabilities?.[modelId]
         : undefined;
     const modalities = caps?.modalities;
-    if (modalities && !modalities.includes("image")) {
+    if (modalities && !modalities.includes("image") && !modalities.includes("pdf")) {
       return {
         content:
           `Current model (${modelId}) does not advertise image/vision input ` +
-          `(modalities: ${modalities.join(", ")}). Describe the image in text, ` +
+          `(modalities: ${modalities.join(", ")}). Describe the file in text, ` +
           `switch to a vision-capable model, or omit read_image.`,
         isError: true,
       };
@@ -80,13 +80,34 @@ export const readImageTool: ToolDef<typeof schema> = {
     // Prefer extension; fall back to magic bytes (screenshots / paste dumps).
     let mediaType: string =
       IMAGE_MEDIA_TYPES[ext] ?? sniffImageMediaType(buf) ?? "";
+    const isPdf = ext === ".pdf" || mediaType === "application/pdf";
+    if (isPdf) mediaType = "application/pdf";
     if (!mediaType) {
       return {
         content:
-          `unsupported image format "${ext || "(none)"}". Accepted: ` +
+          `unsupported format "${ext || "(none)"}". Accepted: ` +
           Object.keys(IMAGE_MEDIA_TYPES).join(", ") +
-          ` (or magic-byte sniffable jpeg/png/gif/webp).`,
+          `, .pdf (or magic-byte sniffable jpeg/png/gif/webp/pdf).`,
         isError: true,
+      };
+    }
+
+    // PDFs are document input, not vision input: no pixel pipeline applies,
+    // and the byte cap is the whole story.
+    if (isPdf) {
+      if (buf.length > MAX_IMAGE_BYTES) {
+        return {
+          content: `PDF is ${buf.length.toLocaleString()} bytes (> ${MAX_IMAGE_BYTES.toLocaleString()} limit).`,
+          isError: true,
+        };
+      }
+      const base64 = buf.toString("base64");
+      const note = input.note ? ` (${input.note})` : "";
+      return {
+        content:
+          `Loaded PDF ${input.path}${note} — ${buf.length.toLocaleString()} bytes. ` +
+          `The document is attached to this tool result as a document block.`,
+        images: [{ mediaType, base64, fileName: input.path.split("/").pop() }],
       };
     }
 
@@ -143,8 +164,12 @@ export const readImageTool: ToolDef<typeof schema> = {
   },
 };
 
-/** Detect jpeg/png/gif/webp from leading magic bytes when the path has no/odd ext. */
+/** Detect jpeg/png/gif/webp/pdf from leading magic bytes when the path has no/odd ext. */
 export function sniffImageMediaType(buf: Buffer): string | null {
+  // "%PDF" —PDF documents declare themselves in the first bytes.
+  if (buf.length >= 4 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) {
+    return "application/pdf";
+  }
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return "image/jpeg";
   }

@@ -1,4 +1,4 @@
-// P0-2b: network defaults + domain-scoped approval for network-tier tools.
+// Network defaults + domain-scoped approval for network-tier tools.
 // Static unit tests (no real network: fetch is stubbed, DNS skipped via allowLocal).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

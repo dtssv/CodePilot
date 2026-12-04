@@ -1,7 +1,7 @@
 import { currentInstalledVersion, PROVIDER_NAMES } from "@codepilot/core";
 import {
   ErrorCode,
-  PROTOCOL_VERSION,
+  PROTOCOL_MINOR,
   negotiateProtocolVersion,
   RpcError,
 } from "../../rpc.js";
@@ -34,6 +34,22 @@ export function defaultCapabilities(): InitializeResult["capabilities"] {
     workspacePick: true,
     remoteControl: false,
     git: true,
+    // Fine-grained feature advertisement. Every key here is a build-level fact
+    // (these subsystems ship in this engine); a client MUST treat an absent
+    // key — including the whole map being absent — as unsupported.
+    features: {
+      task: true,
+      team: true,
+      teamIsolation: true,
+      backgroundSubagents: true,
+      goalLoops: true,
+      hooks: true,
+      mcp: true,
+      inlineCompletion: true,
+      terminal: true,
+      workspaceWatch: true,
+      memoryWrite: true,
+    },
   };
 }
 
@@ -65,6 +81,7 @@ export async function handleInitialize(
   ctx.initialized = true;
   return {
     protocolVersion: negotiated.version,
+    protocolMinor: PROTOCOL_MINOR,
     capabilities: ctx.capabilities,
     serverInfo: {
       name: "codepilot",

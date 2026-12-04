@@ -2,7 +2,7 @@
 // invoke-with-response-stream). Each message carries a JSON payload; Bedrock
 // chunks wrap the Anthropic event JSON as `{ "bytes": "<base64>" }`.
 
-import { StreamReadError, StreamTruncatedError } from "./sse.js";
+import { StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
 
 interface FrameHeaders {
   [name: string]: string;
@@ -15,6 +15,7 @@ class ByteQueue {
   constructor(
     body: ReadableStream<Uint8Array>,
     private readonly signal?: AbortSignal,
+    private readonly idleTimeoutMs?: number,
   ) {
     this.reader = body.getReader();
   }
@@ -22,10 +23,28 @@ class ByteQueue {
   private async fill(): Promise<boolean> {
     if (this.signal?.aborted) throw new DOMException("aborted", "AbortError");
     let result: { done: boolean; value?: Uint8Array };
+    // Same stall watchdog as parseSse: a silent Bedrock stream (half-open TCP,
+    // hung gateway) must fail transiently instead of parking forever. Each
+    // read window gets its own timer; chunk arrival resets it.
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const stallPromise =
+      this.idleTimeoutMs !== undefined
+        ? new Promise<never>((_, reject) => {
+            stallTimer = setTimeout(() => {
+              reject(new StreamStallError(`stream stalled: no bytes for ${this.idleTimeoutMs}ms`));
+            }, this.idleTimeoutMs);
+          })
+        : null;
+    stallPromise?.catch(() => {});
     try {
-      result = await this.reader.read();
+      result = await (stallPromise
+        ? Promise.race([this.reader.read(), stallPromise])
+        : this.reader.read());
     } catch (err) {
+      if (err instanceof StreamStallError) throw err;
       throw new StreamReadError("event-stream read failed", { cause: err });
+    } finally {
+      if (stallTimer) clearTimeout(stallTimer);
     }
     if (result.done) return false;
     if (result.value) this.buf = Buffer.concat([this.buf, Buffer.from(result.value)]);
@@ -115,8 +134,9 @@ function parseHeaders(buf: Buffer): FrameHeaders {
 export async function* parseAwsEventStream(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
+  idleTimeoutMs?: number,
 ): AsyncIterable<Record<string, unknown>> {
-  const queue = new ByteQueue(body, signal);
+  const queue = new ByteQueue(body, signal, idleTimeoutMs);
   for (;;) {
     const hasPrelude = await queue.ensure(12);
     if (!hasPrelude) {

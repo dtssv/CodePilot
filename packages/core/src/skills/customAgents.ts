@@ -6,6 +6,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, basename } from "node:path";
 import { homedir } from "node:os";
+import { openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
 
 export interface CustomAgent {
  /** Canonical name (from frontmatter, or the file stem as fallback). */
@@ -33,6 +34,12 @@ export interface CustomAgent {
 export interface DiscoverOptions {
  /** Override the project-local agents directory (defaults to `<cwd>/.codepilot/agents`). */
   projectDir?: string;
+ /** Trust override for the project source. Agents are the same injection
+ * class as skills — the body becomes a sub-agent system prompt, and the
+ * frontmatter steers tools/permissions/model — so project agents load only
+ * for trusted projects. User and plugin agents are never gated here:
+ * the user owns the first, the plugin trust gate owns the second. */
+  trusted?: boolean;
  /** Override the user-global agents directory (defaults to `~/.codepilot/agents`). */
   userDir?: string;
  /** Extra directories to scan after project/user (e.g. plugin `agents/` dirs).
@@ -62,7 +69,9 @@ export async function discoverCustomAgents(
     const found = await loadAgentsFromDir(dir, "plugin");
     for (const a of found) out.set(a.name, a);
   }
+  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
   for (const [source, dir] of [["user", userDir], ["project", projectDir]] as const) {
+    if (source === "project" && !projectTrusted) continue;
     const found = await loadAgentsFromDir(dir, source);
     for (const a of found) out.set(a.name, a);
   }

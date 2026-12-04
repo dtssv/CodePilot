@@ -5,26 +5,26 @@
  * readers repaint on the next Ink render.
  */
 
-import { THEMES, type ThemeName, type TuiPalette } from "./themes.js";
+import { listThemeNames, resolveTheme, THEMES, type ThemeName, type TuiPalette } from "./themes.js";
 
 export { THEME_NAMES, THEME_LABELS, type ThemeName, type TuiPalette } from "./themes.js";
+export { listThemeNames, themeLabel, customThemeLoadErrors, registerCustomThemes } from "./themes.js";
 
 /** The active palette. Mutated in place by {@link setTheme} so live component
  * reads of `color.*` pick up the new values on the next render. */
 export const color: TuiPalette = { ...THEMES.default };
 
 /** Name of the active palette (for a picker's "current" marker). */
-export let activeTheme: ThemeName = "default";
+export let activeTheme: string = "default";
 
 /**
  * Switch the active palette. Reassigns `color`'s fields in place (keeping the
  * same object reference every component imported) so the next Ink render uses
  * the new colours. Unknown names are ignored. Returns the applied name.
  */
-export function setTheme(name: ThemeName): ThemeName {
-  const next = THEMES[name];
-  if (!next) return activeTheme;
-  Object.assign(color, next);
+export function setTheme(name: string): string {
+  if (!listThemeNames().includes(name)) return activeTheme;
+  Object.assign(color, resolveTheme(name));
   activeTheme = name;
   return name;
 }

@@ -95,6 +95,23 @@ export function extractSkillsSection(fullPrompt: string): string {
   return fullPrompt.slice(start, end + "</skills>".length);
 }
 
+/** Inner sub-agent event types worth preserving in the parent JSONL. Audit
+ * lifecycle events are included; live-only deltas/progress stay UI-only. */
+export function isReplayableSubagentInnerType(type: string | undefined): boolean {
+  return (
+    type === undefined ||
+    type === "message" ||
+    type === "tool_call" ||
+    type === "tool_result" ||
+    type === "tool_invocation" ||
+    type === "hook_execution" ||
+    type === "hook_rewrite" ||
+    type === "plan" ||
+    type === "error" ||
+    type === "usage"
+  );
+}
+
 export function slimSubagentEvent(e: Extract<Event, { type: "subagent" }>): Event {
   const inner = e.event;
   if (inner?.type !== "tool_result" || inner.content.length <= SUBAGENT_RESULT_CAP) return e;

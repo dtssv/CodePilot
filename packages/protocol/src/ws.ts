@@ -19,6 +19,7 @@ import {
   type CodepilotConfig,
   type RemoteGrant,
 } from "@codepilot/core";
+import { PublishStore } from "@codepilot/core";
 import { createGatewayHandler } from "./gateway/server.js";
 import { Peer, type RpcTransport } from "./rpc.js";
 import { registerServer, type ServerHandle, type ServerOptions } from "./server.js";
@@ -349,6 +350,13 @@ export async function startWebSocketServer(
       url.pathname === "/remote/pair"
     ) {
       void serveRemotePair(req, res, url, () => boundPort(http));
+      return;
+    }
+    // Published artifacts serve verbatim over plain GET, ahead of the SPA:
+    // `/artifacts/<id>/` resolves the entry file, deeper paths map into the
+    // bundle. The store normalizes and containment-checks every subpath.
+    if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
+      void serveArtifact(req, res, url);
       return;
     }
     // Before the static branch and the 426 fallback: a POST to the gateway path
@@ -738,6 +746,59 @@ export function withHostConnectSrc(html: string, host: string | undefined): stri
   // Append to the end of the connect-src directive, i.e. just before the next
   // "; " directive separator or the closing quote of the content attribute.
   return html.replace(/(connect-src[^;"]*?)(\s*)(;|")/i, (_m, dir, _ws, tail) => `${dir} ${extra}${tail}`);
+}
+
+/** Serve one published artifact file. `/artifacts/<id>` redirects to the
+ * trailing-slash form so relative asset links inside the page resolve into
+ * the bundle; `/artifacts/<id>/` serves the entry file; deeper paths serve
+ * verbatim. Artifacts are user-published pages on a loopback daemon — the
+ * serving is unauthenticated for the same reason the SPA statics are, and
+ * nosniff keeps the declared content type authoritative. */
+async function serveArtifact(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const rest = url.pathname.slice("/artifacts/".length);
+  const slash = rest.indexOf("/");
+  const id = slash === -1 ? rest : rest.slice(0, slash);
+  const subpath = slash === -1 ? "" : rest.slice(slash + 1);
+  if (!id) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("not found\n");
+    return;
+  }
+  if (slash === -1) {
+    res.writeHead(301, { location: `/artifacts/${id}/` });
+    res.end();
+    return;
+  }
+  const store = new PublishStore();
+  const found = await store.fileFor(id, subpath || undefined);
+  if (!found) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("not found\n");
+    return;
+  }
+  try {
+    const body = await readFile(found.path);
+    res.writeHead(200, {
+      "content-type": found.mime,
+      "content-length": body.length,
+      "x-content-type-options": "nosniff",
+      // Published content iterates at a stable URL; every load must revalidate.
+      "cache-control": "no-cache",
+    });
+    if (req.method === "HEAD") res.end();
+    else res.end(body);
+  } catch {
+    if (!res.headersSent) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("not found\n");
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
 }
 
 async function serveStatic(

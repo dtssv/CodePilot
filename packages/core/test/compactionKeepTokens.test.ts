@@ -11,8 +11,8 @@ import {
 } from "../src/compaction/compaction.js";
 import type { Event } from "../src/types.js";
 
-// M2 §4.1: token-based verbatim tail (pi keepRecentTokens), message count as a
-// floor (CC minTextBlockMessages), cut snapped to tool_use/tool_result pairs.
+// Compaction keep-window: token-based verbatim tail, message count as a floor,
+// cut snapped to tool_use/tool_result pairs.
 
 const est = (s: string): number => Math.ceil(s.length / 4);
 

@@ -9,8 +9,10 @@ import { PluginsPanel } from "../PluginsPanel.js";
 import { ConnectorsSection } from "./ConnectorsSection.js";
 import { GatewaySection } from "./GatewaySection.js";
 import { GeneralSection, type PanelPosition } from "./GeneralSection.js";
+import { InvocationsSection } from "./InvocationsSection.js";
 import { RemoteSection } from "./RemoteSection.js";
 import { ScheduleSection } from "./ScheduleSection.js";
+import { SubagentsSection } from "./SubagentsSection.js";
 import { SkillsSection } from "./SkillsSection.js";
 import { useSettingsExtras } from "./useSettingsExtras.js";
 import type { SettingsExtraSection } from "./types.js";
@@ -30,9 +32,11 @@ export function SettingsExtras({
   onPanelPosition,
   layout,
   onLayout,
+  invocationQuery,
 }: {
   cp: Codepilot;
   section: SettingsExtraSection;
+  invocationQuery?: string;
   onComposePrompt?: (text: string) => void;
   themePreference: ThemePreference;
   onTheme(theme: ThemePreference): void;
@@ -64,6 +68,10 @@ export function SettingsExtras({
       {section === "plugins" && <PluginsPanel cp={cp} />}
 
       {section === "gateway" && <GatewaySection cp={cp} />}
+
+      {section === "invocations" && <InvocationsSection cp={cp} {...(invocationQuery !== undefined ? { initialQuery: invocationQuery } : {})} />}
+
+      {section === "subagents" && <SubagentsSection cp={cp} />}
 
       {section === "connectors" && (
         <ConnectorsSection

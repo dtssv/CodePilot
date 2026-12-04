@@ -10,7 +10,7 @@ export function clipboardCandidates(platform: string = process.platform): string
   if (platform === "darwin") return [["pbcopy"]];
   if (platform === "win32") return [["clip"]];
   return [
-    ["wl-copy"],
+    ["wl-copy", "--type", "text/plain"],
     ["xclip", "-selection", "clipboard"],
     ["xsel", "--clipboard", "--input"],
   ];
@@ -27,7 +27,7 @@ export function copyToClipboard(
   opts: { platform?: string; write?: (chunk: string) => void } = {},
 ): "command" | "osc52" | "failed" {
   for (const [cmd, ...args] of clipboardCandidates(opts.platform)) {
-    const res = spawnSync(cmd, args, { input: text, stdio: ["pipe", "ignore", "ignore"] });
+    const res = spawnSync(cmd, args, { input: text, stdio: ["pipe", "ignore", "ignore"], timeout: 3000 });
     if (!res.error && res.status === 0) return "command";
   }
   // OSC 52: `ESC ] 52 ; c ; <base64> BEL`. Skipped for huge payloads — some

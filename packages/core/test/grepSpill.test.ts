@@ -219,7 +219,7 @@ describe("grep (?i) end-to-end", () => {
 describe("parseRipgrep", () => {
   it("splits a merged context group into one hit per match, like the walker", () => {
     // rg merges the overlapping windows of lines 1 and 3 into one group.
-    const out = "a.txt:1:needle one\na.txt-2-plain\na.txt:3:needle two\n--\nb.txt:9:needle\n";
+    const out = "a.txt:1:1:needle one\na.txt-2-plain\na.txt:3:1:needle two\n--\nb.txt:9:1:needle\n";
     const hits = parseRipgrep(out, "/base", 1, 50);
     expect(hits.map((h) => `${h.file}:${h.line + 1}`)).toEqual(["a.txt:1", "a.txt:3", "b.txt:9"]);
     expect(hits[0]!.text).toBe("needle one\nplain");
@@ -274,7 +274,7 @@ describe("grep backend selection", () => {
 
 describe("parseRipgrep", () => {
   it("parses match lines into base-relative hits", () => {
-    const out = "src/a.ts:10:const x = 1;\nsrc/b.ts:3:const y = 2;\n";
+    const out = "src/a.ts:10:1:const x = 1;\nsrc/b.ts:3:1:const y = 2;\n";
     const hits = parseRipgrep(out, "/work", 0, 100);
     expect(hits).toHaveLength(2);
     expect(hits[0]).toMatchObject({ file: "src/a.ts", line: 9, text: "const x = 1;" });
@@ -285,7 +285,7 @@ describe("parseRipgrep", () => {
     // rg --context output: context lines use `-`, match lines use `:`, groups
     // split by `--`.
     const out =
-      "f.ts-9-before\nf.ts:10:MATCH here\nf.ts-11-after\n--\ng.ts:2:other MATCH\n";
+      "f.ts-9-before\nf.ts:10:1:MATCH here\nf.ts-11-after\n--\ng.ts:2:7:other MATCH\n";
     const hits = parseRipgrep(out, "/work", 1, 100);
     expect(hits).toHaveLength(2);
     expect(hits[0]!.file).toBe("f.ts");
@@ -297,12 +297,12 @@ describe("parseRipgrep", () => {
   });
 
   it("strips the base prefix from absolute rg paths", () => {
-    const hits = parseRipgrep("/work/src/a.ts:1:hi\n", "/work", 0, 100);
+    const hits = parseRipgrep("/work/src/a.ts:1:1:hi\n", "/work", 0, 100);
     expect(hits[0]!.file).toBe("src/a.ts");
   });
 
   it("respects the cap", () => {
-    const out = Array.from({ length: 50 }, (_, i) => `f.ts:${i + 1}:m${i}`).join("\n");
+    const out = Array.from({ length: 50 }, (_, i) => `f.ts:${i + 1}:1:m${i}`).join("\n");
     const hits = parseRipgrep(out, "/work", 0, 10);
     expect(hits).toHaveLength(10);
   });
@@ -361,5 +361,77 @@ describe("grep output_mode", () => {
     await writeFile(join(dir, "a.ts"), "needle\n");
     const res = await grepTool.execute({ pattern: "needle" }, ctx());
     expect(res.content).toMatch(/a\.ts:1:.*needle/);
+  });
+});
+
+describe("windowGrepLine", () => {
+  it("centers the window on a match deep in a long line", async () => {
+    const { windowGrepLine } = await import("../src/tools/grep.js");
+    const pad = "y".repeat(35 * 1024);
+    const line = `${pad}needle${pad}`;
+    const out = windowGrepLine(line, pad.length);
+    expect(out.startsWith("…")).toBe(true);
+    expect(out).toContain("needle");
+    // half the budget of context before the match
+    const before = out.indexOf("needle") - 1; // minus the ellipsis char
+    expect(before).toBeGreaterThan(900);
+    expect(out).toContain("chars truncated");
+  });
+
+  it("keeps the head when the match sits inside the first window", async () => {
+    const { windowGrepLine } = await import("../src/tools/grep.js");
+    const line = `needle${"x".repeat(70 * 1024)}`;
+    const out = windowGrepLine(line, 0);
+    expect(out.startsWith("needle")).toBe(true);
+    expect(out.startsWith("…")).toBe(false);
+  });
+
+  it("head-clamps context lines without a match index", async () => {
+    const { windowGrepLine } = await import("../src/tools/grep.js");
+    const line = `ctx${"z".repeat(70 * 1024)}needle`;
+    const out = windowGrepLine(line, undefined);
+    expect(out.startsWith("ctx")).toBe(true);
+    expect(out).not.toContain("needle");
+  });
+
+  it("never splits a surrogate pair at the window edge", async () => {
+    const { windowGrepLine, byteColumnToCharIndex } = await import("../src/tools/grep.js");
+    void byteColumnToCharIndex;
+    // fill with BMP chars, then place an astral pair straddling the boundary
+    const head = "a".repeat(999);
+    const line = `${head}\u{1f600}${"b".repeat(4000)}needle`;
+    const out = windowGrepLine(line, 0);
+    // output must not end with a lone high surrogate
+    const last = out.charCodeAt(out.length - 1);
+    expect(last >= 0xd800 && last <= 0xdbff).toBe(false);
+  });
+});
+
+describe("byteColumnToCharIndex", () => {
+  it("maps ASCII byte columns one-to-one", async () => {
+    const { byteColumnToCharIndex } = await import("../src/tools/grep.js");
+    expect(byteColumnToCharIndex("hello world", 7)).toBe(6);
+  });
+
+  it("accounts for multi-byte characters before the column", async () => {
+    const { byteColumnToCharIndex } = await import("../src/tools/grep.js");
+    // 'é' is 2 bytes in UTF-8; 'needle' after it starts at byte 3 (1-based), char 1
+    expect(byteColumnToCharIndex("éneedle", 3)).toBe(1);
+    // astral pair: 4 bytes, 2 UTF-16 units — 'x' after it is byte 5, char 2
+    expect(byteColumnToCharIndex("\u{1f600}x", 5)).toBe(2);
+  });
+});
+
+describe("parseRipgrep long lines", () => {
+  it("windows the hit text around the match column", async () => {
+    const { parseRipgrep } = await import("../src/tools/grep.js");
+    const pad = "y".repeat(35 * 1024);
+    const longLine = `${pad}needle${pad}`;
+    // byte column of 'needle' = pad.length + 1 (ASCII so byte == char)
+    const out = `f.ts:1:${pad.length + 1}:${longLine}\n`;
+    const hits = parseRipgrep(out, "/work", 0, 10);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.text).toContain("needle");
+    expect(hits[0]!.text.startsWith("…")).toBe(true);
   });
 });

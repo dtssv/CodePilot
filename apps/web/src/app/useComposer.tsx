@@ -79,7 +79,7 @@ export function useComposer(cp: Codepilot, draft: string, setDraft: (v: string) 
           knownLocalNames: localNames.current,
           setNotice: (n) => cp.notify(n),
           openModelPicker: () => window.dispatchEvent(new Event("codepilot:open-model-picker")),
-          openPanel: (name) => {
+          openPanel: (name, args) => {
             if (name === "sessions") {
               window.dispatchEvent(new Event("codepilot:open-history"));
               return;
@@ -87,7 +87,7 @@ export function useComposer(cp: Codepilot, draft: string, setDraft: (v: string) 
             if (name === "help") {
               cp.notify(
                 t(
-                  "Commands: /model /sessions /mcp /skills /plugins /context /compact /clear /undo /redo /retry /schedule /goal /init /export /mode /preset /resume /hooks /agents /theme /gc-artifacts",
+                  "Commands: /model /sessions /mcp /skills /plugins /context /compact /clear /undo /redo /retry /schedule /tasks /goal /init /export /invocations /mode /preset /resume /hooks /agents /theme /gc-artifacts",
                 ),
               );
               return;
@@ -121,6 +121,18 @@ export function useComposer(cp: Codepilot, draft: string, setDraft: (v: string) 
             if (name === "schedule") {
               window.dispatchEvent(
                 new CustomEvent("codepilot:open-feature", { detail: { section: "schedule" } }),
+              );
+              return;
+            }
+            if (name === "tasks") {
+              window.dispatchEvent(
+                new CustomEvent("codepilot:open-feature", { detail: { section: "subagents" } }),
+              );
+              return;
+            }
+            if (name === "invocations") {
+              window.dispatchEvent(
+                new CustomEvent("codepilot:open-feature", { detail: { section: "invocations", ...(args ? { args } : {}) } }),
               );
               return;
             }

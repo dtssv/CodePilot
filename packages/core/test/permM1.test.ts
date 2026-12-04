@@ -1,5 +1,5 @@
-// M1 permission fixes: read-only classification (P0-3), escalation order
-// (P0-4), bash write targets feeding the .git / sensitive / boundary checks,
+// Permission fixes: read-only classification, escalation order, bash write
+// targets feeding the .git / sensitive / boundary checks,
 // and the dedup cache keyed on the permission policy version.
 import { homedir, tmpdir } from "node:os";
 import { mkdtemp, stat, utimes, writeFile } from "node:fs/promises";

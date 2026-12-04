@@ -445,4 +445,46 @@ describe("task tool scale guards", () => {
     expect(r.content).toMatch(/recovered/);
     tool._spawned = 0;
   });
+
+  it("does not retry a transient failure after the sub-agent already took tool steps", async () => {
+    const tool = taskTool;
+    let attempts = 0;
+    tool.runner = {
+      async run() {
+        attempts++;
+        return { ok: false, steps: 2, conclusion: "OpenAI 429: rate limit" };
+      },
+    };
+    tool._sem = undefined;
+    tool._spawned = 0;
+    tool.maxTotal = undefined;
+    const r = await tool.execute(
+      { objective: "x", agent_type: "explore" } as never,
+      { cwd: "/tmp", subagentDepth: 0 } as never,
+    );
+    expect(attempts).toBe(1);
+    expect(r.isError).toBe(true);
+    tool._spawned = 0;
+  });
+
+  it("does not retry a thrown transient failure at the orchestration layer", async () => {
+    const tool = taskTool;
+    let attempts = 0;
+    tool.runner = {
+      async run() {
+        attempts++;
+        throw new Error("network timeout");
+      },
+    };
+    tool._sem = undefined;
+    tool._spawned = 0;
+    tool.maxTotal = undefined;
+    const r = await tool.execute(
+      { objective: "x", agent_type: "explore" } as never,
+      { cwd: "/tmp", subagentDepth: 0 } as never,
+    );
+    expect(attempts).toBe(1);
+    expect(r.isError).toBe(true);
+    tool._spawned = 0;
+  });
 });

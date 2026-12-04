@@ -420,9 +420,17 @@ describe("mergePluginConfig", () => {
 
     expect(hooks.PreToolUse).toHaveLength(2);
     expect(hooks.PreToolUse[0]).toEqual({ matcher: "bash", command: "lint" });
-    expect(hooks.PreToolUse[1]).toEqual({ matcher: "edit", command: "format" });
+    expect(hooks.PreToolUse[1]).toEqual({
+      matcher: "edit",
+      command: "format",
+      provenance: { kind: "plugin", name: "p1", path: "/tmp/p1" },
+    });
     expect(hooks.PostToolUse).toHaveLength(1);
-    expect(hooks.PostToolUse[0]).toEqual({ matcher: "*", command: "notify" });
+    expect(hooks.PostToolUse[0]).toEqual({
+      matcher: "*",
+      command: "notify",
+      provenance: { kind: "plugin", name: "p1", path: "/tmp/p1" },
+    });
   });
 
   it("merges MCP servers from plugins into config", () => {

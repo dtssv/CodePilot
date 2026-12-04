@@ -302,6 +302,8 @@ vi.mock("@codepilot/core", async (importOriginal) => {
         cwd: s.cwd,
       })),
     ),
+    renameSession: vi.fn(async () => {}),
+    deleteSession: vi.fn(async () => {}),
     loadConfig: vi.fn(async () => ({
       provider: "openai",
       model: "deepseek-chat",
@@ -351,7 +353,7 @@ vi.mock("@codepilot/core", async (importOriginal) => {
 });
 
 // Now we can import the modules under test.
-import { createSession, listSessions, loadConfig, probeImageDimensions, SessionLockedError } from "@codepilot/core";
+import { createSession, deleteSession, listSessions, loadConfig, probeImageDimensions, renameSession, SessionLockedError } from "@codepilot/core";
 import {
   PROTOCOL_VERSION,
   registerServer,
@@ -530,6 +532,31 @@ describe("server / protocol handlers", () => {
     );
   });
 
+  it("initialize advertises fine-grained features and the additive minor (WS11)", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    const res = await client.request<
+      InitializeParams,
+      {
+        protocolVersion: number;
+        protocolMinor?: number;
+        capabilities: { features?: Record<string, boolean> };
+      }
+    >("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      clientInfo: { name: "test", version: "0.0.0" },
+    });
+    expect(res.protocolMinor).toBeGreaterThanOrEqual(1);
+    // The wire actually carries the feature map end-to-end (handler → schema
+    // → NDJSON → client), and every key is a positive boolean.
+    expect(res.capabilities.features).toBeTruthy();
+    expect(res.capabilities.features?.team).toBe(true);
+    expect(res.capabilities.features?.teamIsolation).toBe(true);
+    expect(res.capabilities.features?.backgroundSubagents).toBe(true);
+    for (const v of Object.values(res.capabilities.features ?? {})) {
+      expect(v).toBe(true);
+    }
+  });
+
   it("accepts a minimal initialize (Desktop engine probe shape)", async () => {
     registerServer(server, { defaultCwd: "/tmp" });
     // cwd / permissionMode are optional on the wire: the Desktop app probes a
@@ -562,6 +589,43 @@ describe("server / protocol handlers", () => {
     await expect(
       client.request("session/setModel", { sessionId: "ok-id" }),
     ).rejects.toMatchObject({ code: -32602 });
+  });
+
+  it("session/rename forwards id and name to the core sidecar writer", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "test", version: "0.0.0" },
+    });
+    vi.mocked(renameSession).mockClear();
+    const res = await client.request("session/rename", { sessionId: "some-id", name: "investigation" });
+    expect(res).toEqual({ ok: true });
+    expect(vi.mocked(renameSession)).toHaveBeenCalledWith("some-id", "investigation");
+  });
+
+  it("session/delete removes non-live sessions but refuses live ones", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "test", version: "0.0.0" },
+    });
+    vi.mocked(deleteSession).mockClear();
+    // Non-live: no server-held writer, deletion goes straight through.
+    const res = await client.request("session/delete", { sessionId: "cold-id" });
+    expect(res).toEqual({ ok: true });
+    expect(vi.mocked(deleteSession)).toHaveBeenCalledWith("cold-id");
+    // Live: the server holds the writer — deleting underneath it would let the
+    // writer recreate the transcript, so the request is rejected instead.
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    vi.mocked(deleteSession).mockClear();
+    await expect(client.request("session/delete", { sessionId })).rejects.toMatchObject({
+      code: -32600,
+    });
+    expect(vi.mocked(deleteSession)).not.toHaveBeenCalled();
   });
 
   it("plugins/market returns the bundled discovery list with install-source descriptions", async () => {

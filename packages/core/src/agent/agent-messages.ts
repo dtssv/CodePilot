@@ -10,7 +10,9 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "../providers/types.js";
+import { resolveWireModel } from "../providers/virtualModels.js";
 import { ToolRegistry, type ToolDef } from "../tools/types.js";
+import { userBashWireText } from "../compaction/geometry.js";
 import { toProviderToolDef } from "../tools/schemaCache.js";
 import type {
   AgentDeps,
@@ -116,7 +118,10 @@ export function selectToolsForTurn(
   // deferredWire implies MCP/plugin schemas never ride the wire (even if
   // discovery is "eager"); otherwise honour explicit lazy flags.
   if (opts.deferredWire || opts.lazyMcp) {
-    visible = visible.filter((t) => t.source !== "mcp");
+    // Direct-exposure tools carry the directWire marker and ride the wire
+    // like builtins — the source filter must not swallow them before the
+    // marker is consulted below.
+    visible = visible.filter((t) => t.source !== "mcp" || t.mcpMeta?.directWire === true);
   }
   if (opts.deferredWire || opts.lazyPlugin) {
     visible = visible.filter((t) => t.source !== "plugin");
@@ -381,6 +386,13 @@ export function compactTranscriptToProviderMessages(
   transcript = projectContextEdits(transcript);
   const callsInMessages = new Set<string>();
   const resultEvents = new Set<string>();
+  // Raw streamed tool_call rows cannot be retracted from append-only JSONL
+  // when a retry regenerates an attempt. A direct canonical `superseded`
+  // terminal row is the durable evidence that such a raw row must not re-enter
+  // the model transcript on replay. Assistant-message tool_use blocks are not
+  // filtered here: they are part of the sealed model-visible transcript and
+  // still require pairing.
+  const supersededRawCalls = new Set<string>();
   // Calls that reached execution (a `tool_started` marker was persisted). An
   // orphan with a marker sealed as outcome-unknown; without one, never-started.
   const startedCalls = new Set<string>();
@@ -391,6 +403,13 @@ export function compactTranscriptToProviderMessages(
       resultEvents.add(e.toolCallId);
     } else if (e.type === "tool_started") {
       startedCalls.add(e.toolCallId);
+    } else if (
+      e.type === "tool_invocation" &&
+      e.phase === "finished" &&
+      e.parentToolCallId === undefined &&
+      e.error?.code === "superseded"
+    ) {
+      supersededRawCalls.add(e.invocationId);
     }
   }
 
@@ -416,7 +435,13 @@ export function compactTranscriptToProviderMessages(
       const prior = seenImages.get(key);
       if (prior === undefined) {
         seenImages.set(key, seenImages.size + 1);
-        blocks.push({ type: "image", mediaType: img.mediaType, base64: img.base64 });
+        // Documents (PDFs) ride the same attachment channel as images but
+        // translate to provider-native document parts, not vision input.
+        if (img.mediaType.startsWith("image/")) {
+          blocks.push({ type: "image", mediaType: img.mediaType, base64: img.base64 });
+        } else {
+          blocks.push({ type: "document", mediaType: img.mediaType, base64: img.base64, ...(img.fileName ? { fileName: img.fileName } : {}) });
+        }
       } else {
         blocks.push({
           type: "text",
@@ -471,6 +496,15 @@ export function compactTranscriptToProviderMessages(
   };
 
   for (const e of transcript) {
+    if (e.type === "user_bash") {
+      // Passive context: the shell command the user ran directly. Excluded
+      // entries never reach the model. Included ones become a user-role text
+      // note; they do not pair with any assistant turn.
+      if (!e.excludeFromContext) {
+        push("user", [{ type: "text", text: userBashWireText(e) }]);
+      }
+      continue;
+    }
     if (e.type === "message") {
       if (e.role === "assistant") {
  // A new assistant turn while calls from an earlier one are still
@@ -534,7 +568,7 @@ export function compactTranscriptToProviderMessages(
       continue;
     }
     if (e.type === "tool_call") {
-      if (callsInMessages.has(e.id)) continue;
+      if (callsInMessages.has(e.id) || supersededRawCalls.has(e.id)) continue;
       const call = addCall(e.id, e.name, e.input);
       if (call) push("assistant", [call]);
       continue;
@@ -550,6 +584,11 @@ export function compactTranscriptToProviderMessages(
     if (e.type === "compaction") {
       closeOpenCalls();
       push("user", [{ type: "text", text: `[Earlier conversation summary]\n${e.summary}` }]);
+      continue;
+    }
+    if (e.type === "branch_summary") {
+      closeOpenCalls();
+      push("user", [{ type: "text", text: `[Branch exploration summary]\n${e.summary}` }]);
       continue;
     }
  // message_delta / plan / usage / status / error are ignored here.
@@ -666,7 +705,10 @@ export async function* streamOnce(
   // cuts the provider SSE. The caller distinguishes them after the stream ends:
   // a steer keeps partial text and re-samples; a Stop ends the run.
   const streamSignal = combineAbortSignals(deps.signal, extra.steerSignal);
-  const model = deps.config.model ?? provider.defaultModel;
+  // Virtual selections dispatch per request: the physical model goes on the
+  // wire and drives the reasoning-wire lookup, while the selection stays
+  // virtual in session config.
+  const model = resolveWireModel(deps.config, provider.defaultModel);
   // How this model accepts the level (plain effort field / token budget /
   // toggle) comes from the remote `model-reasoning` catalog. A model with no
   // row leaves this undefined and each adapter keeps its historical default.

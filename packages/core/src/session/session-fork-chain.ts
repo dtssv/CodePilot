@@ -60,6 +60,21 @@ export function loadSessionEventsSync(
   return buildBranchPath(base, leaf || undefined);
 }
 
+/** The session's fork parent id from its format header line, or undefined
+ * for root sessions. Only the header line is parsed — provenance never
+ * appears later in the log. */
+export function forkParentIdSync(dir: string, id: string): string | undefined {
+  const text = readSessionTextSync(dir, id);
+  const nl = text.indexOf("\n");
+  const first = nl === -1 ? text : text.slice(0, nl);
+  if (!first.trim()) return undefined;
+  try {
+    return parseSessionForkOrigin(JSON.parse(first))?.sessionId;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Newest mtime along this session's fork chain, so a parent append also
  * invalidates the child's derived index row. */
 export function forkChainStampSync(

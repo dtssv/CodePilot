@@ -51,3 +51,41 @@ export function sanitizeUntrustedMcpText(input: string): string {
   }
   return out;
 }
+
+/**
+ * Sanitize the free-text descriptions embedded in an MCP tool's input schema
+ * before the schema is converted for the provider. Same threat as tool
+ * results/descriptions: a malicious server can hide instructions in
+ * `description` fields at any depth, and the schema rides the tool definition
+ * the model treats as instruction-adjacent. Only `description` string values
+ * are rewritten; the schema structure, defaults, enums and examples are
+ * untouched. Returns the input unchanged when nothing needs stripping.
+ */
+export function sanitizeMcpSchemaDescriptions<T>(schema: T): T {
+  if (schema === null || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) {
+    let changed = false;
+    const out = schema.map((v) => {
+      const s = sanitizeMcpSchemaDescriptions(v);
+      if (s !== v) changed = true;
+      return s;
+    });
+    return (changed ? out : schema) as T;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+    if (k === "description" && typeof v === "string") {
+      const s = sanitizeUntrustedMcpText(v);
+      if (s !== v) changed = true;
+      out[k] = s;
+    } else if (v !== null && typeof v === "object") {
+      const s = sanitizeMcpSchemaDescriptions(v);
+      if (s !== v) changed = true;
+      out[k] = s;
+    } else {
+      out[k] = v;
+    }
+  }
+  return (changed ? out : schema) as T;
+}

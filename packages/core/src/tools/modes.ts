@@ -146,11 +146,10 @@ export function filterToolsByModel(
 export type EditToolPreference = "auto" | "apply_patch" | "edit_file" | "both";
 
 /**
- * Model family → edit primitive: GPT-5+ and codex models are trained on the
+ * Model family → edit primitive: patch-trained models take the
  * `*** Begin Patch` format, so they get `apply_patch`; every other family
- * (Claude, Gemini, GLM, Qwen, DeepSeek, gpt-4.x, gpt-oss …) gets
- * search/replace `edit_file`. A provider prefix
- * (`openai/`, `azure/` …) is ignored.
+ * gets search/replace `edit_file`. A provider prefix (`openai/`, `azure/` …)
+ * is ignored.
  */
 export function usesPatchEditing(modelId: string): boolean {
   const id = modelId.toLowerCase();

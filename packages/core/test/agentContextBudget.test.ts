@@ -184,6 +184,46 @@ describe("runAgent context window enforcement", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("uses emergency overflow compaction when automatic compaction is disabled", async () => {
+    const provider = new ScriptedProvider([
+      [{ kind: "error", message: "context_length_exceeded" }],
+      [
+        { kind: "text_delta", messageId: "m2", text: "recovered" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const compactNow = vi.fn(async () => [
+      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+    ]);
+    const { deps, dir } = makeDeps(provider, { compactNow });
+    deps.config = { ...deps.config, autoCompact: false };
+    const r = await runAgent({ history: [], userText: "go" }, deps);
+    expect(compactNow).toHaveBeenCalledTimes(1);
+    expect(provider.calls.length).toBe(2);
+    expect(r.finalText).toContain("recovered");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("shrinks overflow without compaction when emergency compaction is explicitly disabled", async () => {
+    const provider = new ScriptedProvider([
+      [{ kind: "error", message: "context_length_exceeded" }],
+      [
+        { kind: "text_delta", messageId: "m2", text: "recovered" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const compactNow = vi.fn(async () => [
+      { type: "compaction" as const, kind: "summary" as const, summary: "summarised" },
+    ]);
+    const { deps, dir } = makeDeps(provider, { compactNow });
+    deps.config = { ...deps.config, autoCompact: false, emergencyCompactOnOverflow: false };
+    const r = await runAgent({ history: [], userText: "go" }, deps);
+    expect(compactNow).not.toHaveBeenCalled();
+    expect(provider.calls.length).toBe(2);
+    expect(r.finalText).toContain("recovered");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("does not loop forever if compaction fails to fix the overflow", async () => {
     // Every stream overflows. The agent applies the bounded shrink steps
     // (compact once + 3 proportional shrinks) then gives up — it must NOT

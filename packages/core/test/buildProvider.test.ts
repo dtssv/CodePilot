@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildProvider } from "../src/session/session-utils.js";
+import { buildProvider, buildSmallProvider } from "../src/session/session-utils.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 // Guards the shared provider factory that both the main session AND sub-agents
@@ -57,5 +57,19 @@ describe("buildProvider fallback chain", () => {
     // Azure reuses the OpenAI provider implementation.
     expect(p.name).toBe("openai");
     expect(p.defaultModel).toBe("my-deploy");
+  });
+});
+
+
+describe("buildSmallProvider", () => {
+  it("uses smallModel as the provider default when configured", () => {
+    const p = buildSmallProvider({
+      provider: "anthropic",
+      model: "claude-large",
+      smallModel: "claude-small",
+      apiKey: "x",
+    } as CodepilotConfig);
+    expect(p.defaultModel).toBe("claude-small");
+    expect(p.smallModel).toBe("claude-small");
   });
 });

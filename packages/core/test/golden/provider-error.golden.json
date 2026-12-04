@@ -1,0 +1,122 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "go"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id1>",
+    "nodeId": "<id2>",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 1,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id4>",
+    "treeParent": "n_test_golden_provider-error_1",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 0,
+    "windDownAt": 3,
+    "maxTurns": 3,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_provider-error_2",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id6>",
+    "treeParent": "n_test_golden_provider-error_3",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": false,
+    "failureKind": "fatal",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id7>",
+    "treeParent": "n_test_golden_provider-error_4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id8>",
+    "role": "assistant",
+    "content": [],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id9>",
+    "nodeId": "<id10>",
+    "treeParent": "n_test_golden_provider-error_5",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "error",
+    "message": "upstream exploded",
+    "recoverable": true,
+    "ts": "<ts>",
+    "parentId": "<id8>",
+    "nodeId": "<id11>",
+    "treeParent": "n_test_golden_provider-error_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_provider-error_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

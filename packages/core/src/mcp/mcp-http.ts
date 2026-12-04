@@ -37,6 +37,7 @@ export class McpHttpClient extends BaseJsonRpcClient {
     ctx?: McpTransportContext,
   ) {
     super();
+    if (config.protocol === "2026-07-28") this.setProtocolMode("stateless");
     if (!config.url) throw new Error(`MCP HTTP server ${serverName}: url is required`);
     this.baseUrl = new URL(config.url);
     this.headers = { ...(config.headers ?? {}) };
@@ -58,6 +59,7 @@ export class McpHttpClient extends BaseJsonRpcClient {
   }
 
   async stop(): Promise<void> {
+    this.stopToolChangeListener();
     this.stopped = true;
     this.connected = false;
     this.failAllPending(new Error(`MCP ${this.serverName} stopped`));
@@ -68,9 +70,13 @@ export class McpHttpClient extends BaseJsonRpcClient {
     }
   }
 
-  protected sendFrame(msg: JsonRpcRequest): void {
+  protected override supportsHeaderMirroring(): boolean {
+    return true;
+  }
+
+  protected sendFrame(msg: JsonRpcRequest, extraHeaders?: Record<string, string>): void {
     if (this.stopped) throw new Error(`MCP ${this.serverName} is stopped`);
-    this.postJson(msg).catch((err) => {
+    this.postJson(msg, extraHeaders).catch((err) => {
       this.connected = false;
       if (msg.id !== undefined && msg.id !== null) {
         const p = this.pending.get(msg.id);
@@ -140,18 +146,18 @@ export class McpHttpClient extends BaseJsonRpcClient {
     return out;
   }
 
-  private postJson(msg: JsonRpcRequest): Promise<void> {
+  private postJson(msg: JsonRpcRequest, extraHeaders?: Record<string, string>): Promise<void> {
     const isNotification = msg.method.startsWith("notifications/");
     const body = JSON.stringify(msg);
     return (async () => {
  // First attempt (with a cached token, if any).
-      const res = await this.doPost(msg, body, isNotification);
+      const res = await this.doPost(msg, body, isNotification, extraHeaders);
       if (res === null) return; // notification sent
  // 401 → OAuth flow + one retry.
       if (res.status === 401 && this.oauth) {
         const newToken = await this.oauth.handle401(res);
         if (newToken) {
-          const retry = await this.doPost(msg, body, isNotification);
+          const retry = await this.doPost(msg, body, isNotification, extraHeaders);
           if (retry === null) return;
  // doPost leaves a 401 for us to handle — the retry still being refused
  // must fail the call instead of leaving it to the request timeout.
@@ -198,8 +204,11 @@ export class McpHttpClient extends BaseJsonRpcClient {
     msg: JsonRpcRequest,
     body: string,
     isNotification: boolean,
+    extraHeaders?: Record<string, string>,
   ): Promise<RawHttpResponse | null> {
-    const headers = await this.outboundHeaders();
+    // Mirrored stateless headers are per-request; their names never collide
+    // with transport or auth headers by design.
+    const headers = { ...(await this.outboundHeaders()), ...extraHeaders };
     const isHttps = this.baseUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
     const res: RawHttpResponse = await new Promise((resolve, reject) => {

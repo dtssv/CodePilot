@@ -7,6 +7,7 @@ import {
   NOT_STARTED_RESULT,
 } from "../agent/agent-messages.js";
 import { effectiveReplayPolicy } from "../tools/types.js";
+import { invocationForTool } from "../tools/toolInvocation.js";
 import { discoverCustomAgents, type CustomAgent } from "../skills/customAgents.js";
 import { discoverSkills } from "../skills/skills.js";
 import { AuditLogger } from "../telemetry/audit.js";
@@ -18,6 +19,7 @@ import {
   readJobLog,
   isJobCompletionSteerSuppressed,
 } from "../tools/bashJobs.js";
+import { onImageJobCompletion } from "../tools/imageJobs.js";
 import { StaticSkillStore, type SkillToolHandle } from "../tools/skill.js";
 import { BackgroundSubagentRegistry } from "../tools/index.js";
 import type { ArtifactStore } from "../tools/artifacts.js";
@@ -27,6 +29,8 @@ import type {
   FollowUpItem,
   InterruptedRunInfo,
   SessionOptions,
+  ToolErrorInfo,
+  ToolInvocationInfo,
 } from "../types.js";
 import type { ResolvedSandbox } from "../sandbox/sandbox.js";
 import type { PersistentShell } from "../sandbox/persistentShell.js";
@@ -46,12 +50,16 @@ import {
   type PersistHost,
 } from "./session-persist.js";
 import { startMcp as startMcpImpl, formatInboundNotification } from "../mcp/sessionBind.js";
+export { sessionReload as sessionReloadImpl, type ReloadHost, type ReloadReport } from "./sessionReload.js";
 import { acquireSessionLock, type SessionLease } from "./sessionLock.js";
 import { persistSessionCwd } from "./session-utils.js";
 import type { BoundedSinkQueue } from "./sessionSink.js";
 import { loadSessionInbox, reconcileClaimedFollowUps, reconcileClaimedSteering } from "./session-inbox.js";
 import { emitFollowUp, type SteeringItem } from "./session-steer.js";
 import { countResume } from "./session-claims.js";
+import { flattenToolInvocationEvents } from "./invocationLedger.js";
+import { staleRunningBackgroundSubagentJobs } from "../subagent/backgroundJobs.js";
+import { visibleHistory } from "../compaction/compaction.js";
 
 export type LifecycleHost = PersistHost & {
   disposed: boolean;
@@ -72,6 +80,7 @@ export type LifecycleHost = PersistHost & {
   checkpointHook: CheckpointHook | null;
   jobListeners: Array<() => void>;
   listeners: Set<(e: Event) => void>;
+  auditLogger: AuditLogger | null;
   interruptedRecovery?: InterruptedRunInfo;
   followUpQueue: FollowUpItem[];
   claimedFollowUps: import("../types.js").ClaimedFollowUpItem[];
@@ -97,15 +106,21 @@ export type LifecycleHost = PersistHost & {
   notify(e: Event): void;
   cancel(): void;
   cancelCacheWarm(): void;
+  cancelPrecompact(): void;
 };
 
 function sessionRegisterBuiltins(host: LifecycleHost): void {
   registerSessionBuiltins(host as unknown as BuiltinHost);
 }
 
-async function sessionStartMcp(host: LifecycleHost): Promise<McpManager | null> {
+/** MCP boot adapter — exported for the reload path's late boot, which passes
+ * the freshly re-read config so servers added mid-session actually start. */
+export async function sessionStartMcp(
+  host: LifecycleHost,
+  configOverride?: LifecycleHost["config"],
+): Promise<McpManager | null> {
   return startMcpImpl({
-    config: host.config,
+    config: configOverride ?? host.config,
     cwd: host.cwd,
     mcpTrustFile: projectStatePath(host.cwd, "mcp-trust.json"),
     onMcpOpenAuthUrl: host.onMcpOpenAuthUrl,
@@ -123,37 +138,123 @@ async function sessionStartMcp(host: LifecycleHost): Promise<McpManager | null> 
     onMcpInboundNotification: (server, method, params) => {
       host.steerSystem(formatInboundNotification(server, method, params));
     },
+    onMcpToolDrift: (_server, notice) => {
+      host.steerSystem(notice);
+    },
     setMcpNotificationCleanup: (unregister) => {
       host.mcpUnregisterNotification = unregister;
     },
   });
 }
 
-async function sessionSealOrphanedToolCalls(host: LifecycleHost): Promise<number> {
+async function sessionSealOrphanedToolCalls(
+  host: LifecycleHost,
+): Promise<{
+  count: number;
+  tools: import("../types.js").InterruptedSealedTool[];
+  nestedInvocations: import("../types.js").InterruptedSealedInvocation[];
+}> {
   const callNames = new Map<string, string>();
+  const assistantCallIds = new Set<string>();
+  const callInvocations = new Map<string, ToolInvocationInfo>();
   const answered = new Set<string>();
+  const toolResults = new Map<string, { isError: boolean; error?: ToolErrorInfo }>();
   const started = new Set<string>();
+  interface InvocationLifecycleRow {
+    invocationId: string;
+    parentToolCallId?: string;
+    subagentSessionId?: string;
+    subagentParentSessionId?: string;
+    subagentParentToolCallId?: string;
+    name: string;
+    invocation?: ToolInvocationInfo;
+  }
+  const invocationStarted = new Map<string, InvocationLifecycleRow>();
+  const invocationFinished = new Map<string, { ok?: boolean; error?: ToolErrorInfo }>();
+  const invocationLifecycleKey = (row: {
+    invocationId: string;
+    parentToolCallId?: string;
+    subagentSessionId?: string;
+  }): string => `${row.subagentSessionId ?? "main"}:${row.parentToolCallId ?? "root"}:${row.invocationId}`;
+  for (const flat of flattenToolInvocationEvents(host.events)) {
+    const event = flat.event;
+    if (event.type !== "tool_invocation") continue;
+    const row = {
+      invocationId: event.invocationId,
+      ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
+      ...(flat.subagentSessionId ? { subagentSessionId: flat.subagentSessionId } : {}),
+      ...(flat.subagentParentSessionId ? { subagentParentSessionId: flat.subagentParentSessionId } : {}),
+      ...(flat.subagentParentToolCallId ? { subagentParentToolCallId: flat.subagentParentToolCallId } : {}),
+      name: event.name,
+      ...(event.invocation ? { invocation: event.invocation } : {}),
+    };
+    const key = invocationLifecycleKey(row);
+    if (event.phase === "started") {
+      invocationStarted.set(key, row);
+    } else {
+      invocationFinished.set(key, {
+        ...(event.ok !== undefined ? { ok: event.ok } : {}),
+        ...(event.error ? { error: event.error } : {}),
+      });
+    }
+  }
   for (const e of host.events) {
     if (e.type === "tool_call") {
       if (!callNames.has(e.id)) callNames.set(e.id, e.name);
+      if (e.invocation && !callInvocations.has(e.id)) callInvocations.set(e.id, e.invocation);
     } else if (e.type === "message" && e.role === "assistant") {
       for (const b of e.content) {
-        if (b.type === "tool_use" && !callNames.has(b.id)) callNames.set(b.id, b.name);
+        if (b.type === "tool_use") {
+          assistantCallIds.add(b.id);
+          if (!callNames.has(b.id)) callNames.set(b.id, b.name);
+        }
       }
     } else if (e.type === "tool_result") {
       answered.add(e.toolCallId);
+      toolResults.set(e.toolCallId, {
+        isError: e.isError === true,
+        ...(e.error ? { error: e.error } : {}),
+      });
     } else if (e.type === "tool_started") {
       started.add(e.toolCallId);
     }
   }
-  let sealed = 0;
+  const sealedTools: import("../types.js").InterruptedSealedTool[] = [];
   for (const [id, name] of callNames) {
     if (answered.has(id)) continue;
+    const canonicalTerminal = invocationFinished.get(`main:root:${id}`);
+    // Retry regeneration discards the partial assistant message but cannot
+    // retract the already appended streamed tool_call row. Its canonical
+    // terminal row is the stronger evidence; without a model-visible tool_use
+    // there is nothing to pair and no new interruption to invent.
+    if (canonicalTerminal?.error?.code === "superseded" && !assistantCallIds.has(id)) continue;
     let content = NOT_STARTED_RESULT;
+    const def = host.toolRegistry.get(name);
+    let error: ToolErrorInfo = {
+      code: "interrupted",
+      retryable: true,
+      origin: "runtime",
+    };
+    if (!started.has(id) && canonicalTerminal?.error) {
+      error = canonicalTerminal.error;
+      if (error.code === "permission_denied") {
+        content = "[interrupted: this tool call was denied by permissions before execution. Do not re-issue it unless the permission decision or approach changes.]";
+      } else if (error.code === "hook_blocked") {
+        content = "[interrupted: this tool call was blocked by a hook before execution. Change the approach instead of re-issuing the same call.]";
+      } else if (error.code === "validation_failed") {
+        content = "[interrupted: this tool call never executed because its arguments were invalid. Correct the arguments before re-issuing it.]";
+      } else if (error.code === "superseded") {
+        content = "[interrupted: this tool call was superseded before execution, so it had no effect. Re-issue it only if it is still needed.]";
+      } else if (error.code === "cancelled") {
+        content = "[interrupted: this tool call was cancelled before execution, so it had no effect. Re-issue it only if the user still wants it.]";
+      }
+    }
     if (started.has(id)) {
-      const def = host.toolRegistry.get(name);
-      content =
-        effectiveReplayPolicy(def) === "safe" ? INTERRUPTED_SAFE_RESULT : INTERRUPTED_RESULT;
+      const safe = effectiveReplayPolicy(def) === "safe";
+      content = safe ? INTERRUPTED_SAFE_RESULT : INTERRUPTED_RESULT;
+      error = safe
+        ? { code: "interrupted", retryable: true, origin: "runtime" }
+        : { code: "outcome_unknown", retryable: false, origin: "runtime" };
     }
     const ev: Event = {
       type: "tool_result",
@@ -161,12 +262,75 @@ async function sessionSealOrphanedToolCalls(host: LifecycleHost): Promise<number
       name,
       content,
       isError: true,
+      error,
+      invocation: callInvocations.get(id) ?? invocationForTool(def),
     };
     host.events.push(ev);
     await sessionPersistEventImpl(host, ev).catch(() => undefined);
-    sealed += 1;
+    host.auditLogger?.onEvent(ev);
+    toolResults.set(id, { isError: true, error });
+    sealedTools.push({
+      toolCallId: id,
+      name,
+      error,
+      ...(ev.invocation ? { invocation: ev.invocation } : {}),
+    });
   }
-  return sealed;
+  const sealedNestedInvocations: import("../types.js").InterruptedSealedInvocation[] = [];
+  for (const [key, row] of invocationStarted) {
+    if (invocationFinished.has(key)) continue;
+    const def = host.toolRegistry.get(row.name);
+    // A canonical started row means execution had begun. A read-safe tool may
+    // be retried; anything else (including a missing registry entry, where we
+    // cannot prove safety) must remain outcome-unknown rather than silently
+    // inviting a duplicate side effect.
+    const safe = def !== undefined && effectiveReplayPolicy(def) === "safe";
+    const error: ToolErrorInfo = safe
+      ? { code: "interrupted", retryable: true, origin: "runtime" }
+      : { code: "outcome_unknown", retryable: false, origin: "runtime" };
+    const invocation = row.invocation ?? invocationForTool(def);
+    // A direct top-level invocation may already have a real (or recovery-sealed)
+    // tool_result even when its canonical finished row never reached disk. That
+    // result is stronger evidence than the conservative fallback; nested rows
+    // have no separate model-visible result and remain replay-policy based.
+    const directResult = row.parentToolCallId === undefined
+      ? toolResults.get(row.invocationId)
+      : undefined;
+    const resultError = directResult?.error;
+    const ev: Event = {
+      type: "tool_invocation",
+      invocationId: row.invocationId,
+      ...(row.parentToolCallId ? { parentToolCallId: row.parentToolCallId } : {}),
+      ...(row.subagentSessionId ? { subagentSessionId: row.subagentSessionId } : {}),
+      ...(row.subagentParentSessionId ? { subagentParentSessionId: row.subagentParentSessionId } : {}),
+      ...(row.subagentParentToolCallId ? { subagentParentToolCallId: row.subagentParentToolCallId } : {}),
+      name: row.name,
+      phase: "finished",
+      invocation,
+      ok: directResult ? !directResult.isError : false,
+      ...(directResult
+        ? resultError
+          ? { error: resultError }
+          : {}
+        : { error }),
+    };
+    host.events.push(ev);
+    await sessionPersistEventImpl(host, ev).catch(() => undefined);
+    host.auditLogger?.onEvent(ev);
+    if (row.parentToolCallId || row.subagentSessionId) {
+      sealedNestedInvocations.push({
+        invocationId: row.invocationId,
+        ...(row.parentToolCallId ? { parentToolCallId: row.parentToolCallId } : {}),
+        ...(row.subagentSessionId ? { subagentSessionId: row.subagentSessionId } : {}),
+        ...(row.subagentParentSessionId ? { subagentParentSessionId: row.subagentParentSessionId } : {}),
+        ...(row.subagentParentToolCallId ? { subagentParentToolCallId: row.subagentParentToolCallId } : {}),
+        name: row.name,
+        error,
+        ...(invocation ? { invocation } : {}),
+      });
+    }
+  }
+  return { count: sealedTools.length, tools: sealedTools, nestedInvocations: sealedNestedInvocations };
 }
 
 /** Count sealed interrupts for the same fingerprint in the last `windowMs`. */
@@ -190,7 +354,7 @@ async function sessionReconcileStaleStatus(host: LifecycleHost): Promise<void> {
     }
   }
   if (lastStatus === "running" || lastStatus === "waiting_permission") {
-    const sealedToolCalls = await sessionSealOrphanedToolCalls(host);
+    const sealed = await sessionSealOrphanedToolCalls(host);
     const ev: Event = { type: "status", status: "idle" };
     host.events.push(ev);
     await sessionPersistEventImpl(host, ev).catch(() => undefined);
@@ -219,7 +383,9 @@ async function sessionReconcileStaleStatus(host: LifecycleHost): Promise<void> {
             },
           }
         : {}),
-      sealedToolCalls,
+      sealedToolCalls: sealed.count,
+      sealedTools: sealed.tools,
+      sealedNestedInvocations: sealed.nestedInvocations,
       ...(restartLimited ? { restartLimited: true } : {}),
     };
     host.notify({ type: "interrupted_run", ...host.interruptedRecovery });
@@ -231,6 +397,33 @@ async function sessionReconcileStaleStatus(host: LifecycleHost): Promise<void> {
     // JSONL stays self-consistent for replay/export and the UI does not show a
     // forever-running row. Not a crash: no interrupted_run is surfaced.
     await sessionSealOrphanedToolCalls(host);
+  }
+}
+
+/** Reconcile persisted background jobs whose process died while they were
+ * still marked running. The writer lease proves no other live writer owns this
+ * session in this process; a live registry entry is the only exception. */
+async function sessionReconcileBackgroundSubagents(host: LifecycleHost): Promise<void> {
+  if (host.readOnly) return;
+  const stale = staleRunningBackgroundSubagentJobs(
+    visibleHistory(host.persisted),
+    host.backgroundSubagents.list(),
+  );
+  for (const job of stale) {
+    const ev: Event = {
+      type: "subagent",
+      parentToolCallId: job.parentToolCallId,
+      index: job.index,
+      objective: job.objective,
+      sessionId: job.sessionId,
+      ...(job.runSeq !== undefined ? { runSeq: job.runSeq } : {}),
+      background: true,
+      state: "interrupted",
+      ts: Date.now(),
+    };
+    host.events.push(ev);
+    await sessionPersistEventImpl(host, ev).catch(() => undefined);
+    host.notify(ev);
   }
 }
 
@@ -257,6 +450,14 @@ async function sessionStartNetProxyIfConfigured(host: LifecycleHost): Promise<vo
   }
 }
 
+function sessionEnsureAuditLogger(host: LifecycleHost): void {
+  if (!host.config.audit || host.auditLogger) return;
+  const dir = typeof host.config.audit === "object" ? host.config.audit.dir : undefined;
+  const logger = new AuditLogger(host.id, { ...(dir ? { dir } : {}), redactPatterns: host.redactPatterns });
+  host.auditLogger = logger;
+  host.listeners.add(logger.onEvent);
+}
+
 export async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
   await ensureProjectState(host.cwd, { sessionId: host.id });
   await host.artifacts.init();
@@ -264,7 +465,9 @@ export async function sessionInitAfterLease(host: LifecycleHost): Promise<void> 
   sessionRegisterBuiltins(host);
   await host.loadFromDisk();
   await sessionLoadInbox(host);
+  sessionEnsureAuditLogger(host);
   await sessionReconcileStaleStatus(host);
+  await sessionReconcileBackgroundSubagents(host);
   await persistSessionCwd(host.id, host.cwd).catch(() => undefined);
   host.gitBranchCache = readGitBranch(host.cwd);
   host.mcpReady = sessionStartMcp(host)
@@ -364,11 +567,28 @@ export async function sessionInitAfterLease(host: LifecycleHost): Promise<void> 
       readJobLog(host.cwd, meta.id, 40).then(emit).catch(() => emit());
     }),
   );
-  if (host.config.audit) {
-    const dir = typeof host.config.audit === "object" ? host.config.audit.dir : undefined;
-    const logger = new AuditLogger(host.id, { ...(dir ? { dir } : {}), redactPatterns: host.redactPatterns });
-    host.listeners.add(logger.onEvent);
-  }
+  host.jobListeners.push(
+    onImageJobCompletion(host.cwd, (meta) => {
+      // Image jobs carry no log to attach: the outcome is the saved file or
+      // the error, both of which fit in the steer itself.
+      const label = meta.kind === "video" ? "Video" : "Image";
+      if (meta.status === "done") {
+        const dims = meta.width !== undefined ? ` (${meta.width}x${meta.height})` : "";
+        const inspect = meta.kind === "video"
+          ? "The user can play it in the workspace."
+          : "The user can preview it in the workspace; read_image the file if you need to inspect it.";
+        host.steerSystem(
+          `${label} job ${meta.id} finished: saved to \`${meta.resultPath ?? meta.outputRel}\`${dims}. ` + inspect,
+        );
+      } else {
+        host.steerSystem(
+          `${label} job ${meta.id} (${meta.promptExcerpt}) failed: ${meta.error ?? "unknown error"}. ` +
+          "Tell the user and ask whether to retry — do not retry on your own.",
+        );
+      }
+    }),
+  );
+  sessionEnsureAuditLogger(host);
 }
 
 export async function sessionInit(host: LifecycleHost): Promise<void> {
@@ -469,7 +689,13 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
     await sink.close().catch(() => undefined);
   }
   host.cancelCacheWarm();
+  host.cancelPrecompact();
   host.cancel();
+  if (host.auditLogger) {
+    const logger = host.auditLogger;
+    host.auditLogger = null;
+    await logger.flushWrites().catch(() => undefined);
+  }
   host.listeners.clear();
   for (const off of host.jobListeners) {
     try {

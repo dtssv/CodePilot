@@ -15,6 +15,19 @@ import type {
   McpToolDescriptor,
 } from "./mcp-types.js";
 import { sanitizeUntrustedMcpText } from "./mcpResultSanitize.js";
+import {
+  MCP_STATELESS_ERROR_CODES,
+  MCP_STATELESS_PROTOCOL_VERSION,
+  McpInitializeRejectedError,
+  classifyInitializeRejection,
+  readStatelessResultType,
+  validateDiscoverResult,
+  withStatelessMeta,
+} from "./mcpStateless.js";
+import { standardRequestHeaders, toolHeaderBindings, toolParamHeaders, type ToolHeaderBinding } from "./mcpHttpHeaders.js";
+
+/** Protocol error for mirrored-header/body mismatch on the stateless revision. */
+const HEADER_MISMATCH_ERROR_CODE = -32020;
 
 // ---------------------------------------------------------------------------
 // JSON-RPC envelope types
@@ -115,6 +128,16 @@ const MCP_LIST_MAX_PAGES = 50;
 /** Soft cap on total listed items across pages (safety against runaway servers). */
 const MCP_LIST_MAX_ITEMS = 10_000;
 
+/** A request that exceeded its wall-clock timeout. Distinguished from server
+ * refusals: a server that never answers `server/discover` ignores requests it
+ * does not know, which is what legacy servers do — not a stateless signal. */
+export class McpRequestTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "McpRequestTimeoutError";
+  }
+}
+
 export abstract class BaseJsonRpcClient implements McpClient {
   abstract readonly serverName: string;
   protected nextId = 1;
@@ -123,6 +146,20 @@ export abstract class BaseJsonRpcClient implements McpClient {
   /** Revision agreed in `initialize` (null before it, or for a server that
    * did not report one). HTTP transports echo it as `MCP-Protocol-Version`. */
   protected protocolVersion: string | null = null;
+ /** True once the server spoke the stateless revision (2026-07-28): no
+  * handshake, every request carries the client metadata in `_meta`. */
+  protected statelessMode = false;
+ /** Configured protocol preference: auto probes legacy first, stateless
+  * skips initialize. Set before start() from the server config. */
+  protected protocolMode: "auto" | "stateless" = "auto";
+ /** Workspace roots this client answers `roots/list` with, when set. */
+  protected clientRoots: Array<{ uri: string; name?: string }> | null = null;
+ /** Abort flag for the subscriptions/listen reopen loop. */
+  protected listenStopped = false;
+ /** Monotonic stamp invalidating older listen loops: a re-handshake starts a
+  * fresh loop, and without this guard the crashed connection's loop and the
+  * new connection's loop would both reopen streams. */
+  private listenGeneration = 0;
   /** Server-provided usage instructions from `initialize` (sanitized). */
   protected instructions: string | null = null;
   protected tools: McpToolDescriptor[] = [];
@@ -132,6 +169,13 @@ export abstract class BaseJsonRpcClient implements McpClient {
   protected supportsPrompts = false;
   /** Per-call (tool/resource/prompt) wall-clock timeout (ms). */
   protected requestTimeoutMs = DEFAULT_MCP_REQUEST_TIMEOUT_MS;
+ /** `Mcp-Param-*` bindings of the tools last listed, for stateless servers. */
+  protected toolHeaders = new Map<string, ToolHeaderBinding[]>();
+
+ /** Whether this transport carries per-request HTTP headers (stdio/sse do not). */
+  protected supportsHeaderMirroring(): boolean {
+    return false;
+  }
   /** Handshake + list discovery wall-clock timeout (ms). */
   protected startupTimeoutMs = DEFAULT_MCP_STARTUP_TIMEOUT_MS;
   /**
@@ -178,16 +222,39 @@ export abstract class BaseJsonRpcClient implements McpClient {
 
   abstract start(): Promise<void>;
   abstract stop(): Promise<void>;
-  protected abstract sendFrame(envelope: JsonRpcRequest): void;
+  protected abstract sendFrame(envelope: JsonRpcRequest, headers?: Record<string, string>): void;
 
   async invokeTool(req: McpInvokeRequest): Promise<McpInvokeResult> {
-    const result = (await this.request("tools/call", {
-      name: req.name,
-      arguments: req.arguments ?? {},
-    })) as {
-      content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-      isError?: boolean;
+    const params = { name: req.name, arguments: req.arguments ?? {} };
+    const call = () => {
+      const bindings = this.toolHeaders.get(req.name);
+      const headers = bindings ? toolParamHeaders(bindings, req.arguments) : undefined;
+      return this.request("tools/call", params, { headers }) as Promise<{
+        content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+        isError?: boolean;
+      }>;
     };
+    let result: { content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
+    try {
+      result = await call();
+    } catch (error) {
+      // -32020 means the mirrored headers no longer match the annotations the
+      // server expects: the tool list is stale. Re-list once, retry once.
+      const mismatch = this.statelessMode && (error as { code?: number }).code === HEADER_MISMATCH_ERROR_CODE;
+      if (!mismatch) throw error;
+      await this.refreshTools();
+      result = await call();
+    }
+    // Stateless servers may pause a call for input (elicitation/sampling)
+    // instead of answering it. This client answers reverse requests only in
+    // sessions that wire a handler, and even those are server-initiated
+    // requests, not the stateless in-call input flow — fail honestly.
+    if (readStatelessResultType(result) === "input_required") {
+      return {
+        content: `MCP tool "${req.name}" requires interactive input (elicitation), which this client does not support.`,
+        isError: true,
+      };
+    }
     if (!result || !Array.isArray(result.content)) {
       return { content: "(empty MCP response)", isError: true };
     }
@@ -259,34 +326,49 @@ export abstract class BaseJsonRpcClient implements McpClient {
   protected async request(
     method: string,
     params: unknown,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; headers?: Record<string, string> },
   ): Promise<unknown> {
     // Transports may transparently re-establish a dropped connection here
     // (default: no-op). This makes a request after a server crash reconnect
     // instead of failing permanently with "not running".
     await this.ensureConnected();
     const id = this.nextId++;
-    const msg: JsonRpcRequest = { jsonrpc: "2.0", id, method, params };
+    const msg: JsonRpcRequest = {
+      jsonrpc: "2.0",
+      id,
+      method,
+      params: this.statelessMode ? withStatelessMeta(params, this.statelessMeta()) : params,
+    };
     const timeoutMs = opts?.timeoutMs ?? this.requestTimeoutMs;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (!this.pending.has(id)) return;
-        this.pending.delete(id);
-        reject(new Error(`MCP request timed out after ${timeoutMs}ms (${method})`));
-      }, timeoutMs);
-      timer.unref?.();
+      // A finite timeout only: long-lived streams (subscriptions/listen) pass
+      // Infinity, and setTimeout would clamp that to 1ms and kill them.
+      const timer = Number.isFinite(timeoutMs)
+        ? setTimeout(() => {
+            if (!this.pending.has(id)) return;
+            this.pending.delete(id);
+            reject(new McpRequestTimeoutError(`MCP request timed out after ${timeoutMs}ms (${method})`));
+          }, timeoutMs)
+        : undefined;
+      timer?.unref?.();
       this.pending.set(id, {
         resolve: (v) => {
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
           resolve(v);
         },
         reject: (e) => {
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
           reject(e);
         },
       });
       try {
-        this.sendFrame(msg);
+        // Stateless-over-HTTP mirrors method metadata into headers so servers
+        // can route without parsing the body; other transports ignore them.
+        const headers =
+          this.statelessMode && this.supportsHeaderMirroring()
+            ? { ...standardRequestHeaders(method, params), ...opts?.headers }
+            : opts?.headers;
+        this.sendFrame(msg, headers);
       } catch (err) {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -307,8 +389,42 @@ export abstract class BaseJsonRpcClient implements McpClient {
     this.sendFrame({
       jsonrpc: "2.0",
       method,
-      params,
+      params: this.statelessMode ? withStatelessMeta(params, this.statelessMeta()) : params,
     });
+  }
+
+ /** Client identity + capabilities every stateless request declares. */
+  private statelessMeta(): {
+    clientInfo: { name: string; version: string };
+    clientCapabilities: Record<string, unknown>;
+  } {
+    return {
+      clientInfo: { name: "codepilot", version: "2.0.0" },
+      clientCapabilities: this.advertisedCapabilities(),
+    };
+  }
+
+ /** Capabilities this client can actually serve: reverse requests only when
+  * the host wired a handler, roots whenever workspace roots are configured. */
+  private advertisedCapabilities(): Record<string, unknown> {
+    const caps: Record<string, unknown> = {};
+    if (this.clientReverseRequests) {
+      caps.elicitation = {};
+      caps.sampling = {};
+    }
+    if (this.clientRoots) caps.roots = { listChanged: false };
+    return caps;
+  }
+
+ /** Configure the protocol preference before start(). */
+  setProtocolMode(mode: "auto" | "stateless"): void {
+    this.protocolMode = mode;
+  }
+
+ /** Workspace roots answered to `roots/list`. Stateless servers may require
+  * the roots capability before serving tool calls at all. */
+  setClientRoots(roots: Array<{ uri: string; name?: string }> | null): void {
+    this.clientRoots = roots;
   }
 
  /** Dispatch a single parsed JSON-RPC envelope. Subclasses call this from
@@ -332,7 +448,9 @@ export abstract class BaseJsonRpcClient implements McpClient {
     if (!p) return;
     this.pending.delete(msg.id);
     if (msg.error) {
-      p.reject(new Error(`MCP error ${msg.error.code}: ${msg.error.message}`));
+      const err = new Error(`MCP error ${msg.error.code}: ${msg.error.message}`) as Error & { code?: number };
+      err.code = msg.error.code;
+      p.reject(err);
     } else {
       p.resolve(msg.result);
     }
@@ -359,6 +477,10 @@ export abstract class BaseJsonRpcClient implements McpClient {
  /* best-effort */
       }
     };
+    if (method === "roots/list" && this.clientRoots) {
+      respond({ roots: this.clientRoots });
+      return;
+    }
     if (!this.serverRequestHandler) {
       respond(null, { code: -32601, message: "method not found" });
       return;
@@ -403,22 +525,56 @@ export abstract class BaseJsonRpcClient implements McpClient {
     this.notificationHandler?.(this.serverName, method, params);
   }
 
- /** Run the standard `initialize` handshake + capability probe. Subclasses
- * call this once the transport is up. */
+ /** Connect negotiation entry point. Subclasses call this once the transport
+ * is up. Forced-stateless configs skip the handshake; auto mode runs the
+ * legacy `initialize` first — servers of every earlier revision see what they
+ * always saw — and only a server that rejects it is probed with
+ * `server/discover`. */
   protected async handshakeAndDiscover(): Promise<void> {
-    const startup = { timeoutMs: this.startupTimeoutMs };
-    const caps: Record<string, unknown> = {};
-    if (this.clientReverseRequests) {
-      caps.elicitation = {};
-      caps.sampling = {};
+    if (this.protocolMode === "stateless") {
+      await this.discoverStateless(this.startupTimeoutMs);
+      await this.discoverLists();
+      return;
     }
+    try {
+      await this.initializeLegacy();
+    } catch (error) {
+      const rejection = classifyInitializeRejection(error);
+      if (rejection === undefined) throw error;
+      // A rejection is the only sign a stateless-only server gives. Probe
+      // with server/discover on the same connection — a legacy server that
+      // ignores unknown requests must not hold up the error, so the probe is
+      // bounded tighter than startup unless the rejection proved stateless.
+      const probeMs =
+        rejection === "stateless"
+          ? this.startupTimeoutMs
+          : Math.min(this.startupTimeoutMs, 10_000);
+      try {
+        await this.discoverStateless(probeMs);
+      } catch (discoverError) {
+        const answered = typeof (discoverError as { code?: unknown })?.code === "number";
+        if (rejection === "stateless" && !answered) throw discoverError;
+        const message =
+          rejection === "stateless" && answered
+            ? (discoverError as Error).message
+            : (error as Error).message;
+        throw new McpInitializeRejectedError(message, rejection, discoverError);
+      }
+    }
+    await this.discoverLists();
+  }
+
+ /** The standard `initialize` handshake of the stateful revisions. */
+  private async initializeLegacy(): Promise<void> {
+    const startup = { timeoutMs: this.startupTimeoutMs };
     // Re-negotiate on every (re)connect: initialize itself carries no header.
     this.protocolVersion = null;
+    this.statelessMode = false;
     const init = (await this.request(
       "initialize",
       {
         protocolVersion: MCP_LATEST_PROTOCOL_VERSION,
-        capabilities: caps,
+        capabilities: this.advertisedCapabilities(),
         clientInfo: { name: "codepilot", version: "2.0.0" },
       },
       startup,
@@ -440,10 +596,92 @@ export abstract class BaseJsonRpcClient implements McpClient {
 
     // notifications/initialized: notification → no id, no response.
     this.notify("notifications/initialized", {});
+  }
 
+ /** Speak the stateless revision: no handshake — `server/discover` tells what
+ * the server offers, and every later request redeclares the client in `_meta`. */
+  private async discoverStateless(timeoutMs: number): Promise<void> {
+    this.statelessMode = true;
+    this.protocolVersion = MCP_STATELESS_PROTOCOL_VERSION;
+    const raw = await this.request("server/discover", undefined, { timeoutMs });
+    const result = validateDiscoverResult(raw);
+    if (!result.supportedVersions.includes(MCP_STATELESS_PROTOCOL_VERSION)) {
+      throw new Error(
+        `MCP server supports none of this client's protocol versions: ${result.supportedVersions.join(", ")}`,
+      );
+    }
+    if (result.serverInfo) this.serverInfo = result.serverInfo;
+    this.supportsResources = Boolean(result.capabilities.resources);
+    this.supportsPrompts = Boolean(result.capabilities.prompts);
+    if (typeof result.instructions === "string" && result.instructions.trim()) {
+      this.instructions = sanitizeUntrustedMcpText(result.instructions.trim());
+    } else {
+      this.instructions = null;
+    }
+    this.statelessToolsListChanged = result.capabilities.tools?.listChanged === true;
+  }
+
+ /** Whether the server (stateless revision) announced tools.listChanged —
+ * its list changes arrive only on a subscriptions/listen stream. */
+  private statelessToolsListChanged = false;
+
+ /** Capability-probed list discovery shared by both revisions. */
+  private async discoverLists(): Promise<void> {
     await this.refreshTools();
     if (this.supportsResources) await this.refreshResources().catch(() => undefined);
     if (this.supportsPrompts) await this.refreshPrompts().catch(() => undefined);
+    if (this.statelessMode && this.statelessToolsListChanged) {
+      this.listenStopped = false;
+      const generation = ++this.listenGeneration;
+      void this.toolChangeListenLoop(generation);
+    }
+  }
+
+ /** Delays before reopening a subscriptions/listen stream that ended, by the
+ * number of ends in a row. A stream open longer than the last delay resets
+ * the count; after the last delay, tool changes are not followed until the
+ * next connect. */
+  private static readonly LISTEN_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
+
+ /** Stateless servers deliver notifications only on an open
+ * subscriptions/listen stream. Keep one open for the connection's lifetime,
+ * reopen it when it ends, and refresh the tools after reopening: changes in
+ * between were missed. */
+  private async toolChangeListenLoop(generation: number): Promise<void> {
+    const delays = BaseJsonRpcClient.LISTEN_RETRY_DELAYS_MS;
+    const lastDelay = delays[delays.length - 1]!;
+    let ends = 0;
+    const current = () => !this.listenStopped && this.listenGeneration === generation;
+    for (let opened = 0; current(); opened++) {
+      const openedAt = Date.now();
+      try {
+        await this.request(
+          "subscriptions/listen",
+          { notifications: { toolsListChanged: true } },
+          { timeoutMs: Number.POSITIVE_INFINITY },
+        );
+      } catch {
+        // A failed subscription is reopened below, like one that ended.
+      }
+      if (!current()) return;
+      ends = Date.now() - openedAt > lastDelay ? 1 : ends + 1;
+      const delay = delays[ends - 1];
+      if (delay === undefined) return;
+      if (opened >= 0) {
+        // Any gap between streams may have missed a change; resynchronize.
+        void this.refreshTools()
+          .then(() => this.toolsChangedHandler?.(this.serverName))
+          .catch(() => undefined);
+      }
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+
+ /** End the subscriptions/listen reopen loop. Transports call this from
+ * stop(); the in-flight stream request dies with the connection. */
+  protected stopToolChangeListener(): void {
+    this.listenStopped = true;
+    this.listenGeneration += 1;
   }
 
   /** Follow `nextCursor` pages until exhausted or safety caps hit. */
@@ -483,13 +721,32 @@ export abstract class BaseJsonRpcClient implements McpClient {
       };
     };
     const raw = await this.listAllPages<RawTool>("tools/list", "tools");
-    this.tools = raw.map((t) => ({
-      server: this.serverName,
-      name: t.name,
-      description: t.description ?? "",
-      inputSchema: t.inputSchema ?? { type: "object", properties: {} },
-      annotations: pickBoolHints(t.annotations),
-    }));
+    const headers = new Map<string, ToolHeaderBinding[]>();
+    const mirror = this.statelessMode && this.supportsHeaderMirroring();
+    const tools: McpToolDescriptor[] = [];
+    for (const t of raw) {
+      const schema = t.inputSchema ?? { type: "object", properties: {} };
+      if (mirror) {
+        // Servers may reject calls whose mirrored headers would be malformed,
+        // so tools with invalid annotations are unusable over HTTP.
+        const checked = toolHeaderBindings(schema);
+        if (checked.kind === "invalid") {
+          process.stderr.write(`[mcp:${this.serverName}] tool "${t.name}" dropped: ${checked.reason}
+`);
+          continue;
+        }
+        if (checked.bindings.length > 0) headers.set(t.name, checked.bindings);
+      }
+      tools.push({
+        server: this.serverName,
+        name: t.name,
+        description: t.description ?? "",
+        inputSchema: schema,
+        annotations: pickBoolHints(t.annotations),
+      });
+    }
+    this.toolHeaders = headers;
+    this.tools = tools;
   }
 
   private async refreshResources(): Promise<void> {

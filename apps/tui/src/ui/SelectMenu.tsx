@@ -12,18 +12,38 @@ export interface SelectOption {
   description?: string;
 }
 
+/** Extra keybinding inside the menu: fires on the highlighted value and is
+ * shown in the footer hint. `input`/`ctrl` describe the keystroke exactly as
+ * ink delivers it. */
+export interface SelectAction {
+  input: string;
+  ctrl?: boolean;
+  hint: string;
+  run: (value: string) => void;
+}
+
+export interface SelectMenuSearch {
+  query: string;
+  onQuery: (q: string) => void;
+  placeholder?: string;
+}
+
 export interface SelectMenuProps {
   title: string;
   options: readonly SelectOption[];
  /** Currently active value (shown with *). */
   current?: string;
   emptyText?: string;
+  actions?: readonly SelectAction[];
+ /** When present, printable keystrokes edit the query instead of triggering
+  * digit-select; filtering itself is the caller's job (controlled). */
+  search?: SelectMenuSearch;
   onPick: (value: string) => void;
   onCancel: () => void;
 }
 
 export function SelectMenu(props: SelectMenuProps): React.ReactElement {
-  const { title, options, current, emptyText, onPick, onCancel } = props;
+  const { title, options, current, emptyText, actions, search, onPick, onCancel } = props;
   const initial = Math.max(
     0,
     options.findIndex((o) => o.value === current),
@@ -44,14 +64,35 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
       setCursor((i) => (i + 1) % options.length);
       return;
     }
+    if (search) {
+      if (key.backspace || key.delete) {
+        if (search.query) search.onQuery(search.query.slice(0, -1));
+        return;
+      }
+      // Bare printable characters (space included) extend the query; control
+      // chords reach navigation/actions, and control bytes like \r or \t
+      // must never land in the query — enter still picks.
+      if (!key.ctrl && !key.meta && input.length >= 1 && !/[\x00-\x1f\x7f]/.test(input)) {
+        search.onQuery(search.query + input);
+        return;
+      }
+    }
     const n = Number.parseInt(input, 10);
-    if (!Number.isNaN(n) && n >= 1 && n <= options.length && String(n) === input) {
+    if (!Number.isNaN(n) && n >= 1 && n <= options.length && String(n) === input && !search) {
       onPick(options[n - 1]!.value);
       return;
     }
     if (key.return) {
       const opt = options[Math.min(cursor, options.length - 1)];
       if (opt) onPick(opt.value);
+      return;
+    }
+    if (actions) {
+      const hit = actions.find((a) => input === a.input && Boolean(key.ctrl) === Boolean(a.ctrl));
+      if (hit) {
+        const opt = options[Math.min(cursor, options.length - 1)];
+        if (opt) hit.run(opt.value);
+      }
     }
   });
 
@@ -70,8 +111,17 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
           {title}{" "}
         </Text>
         <Box flexGrow={1} />
-        <Text dimColor>↑↓ · ↵ · Esc</Text>
+        <Text dimColor>
+          ↑↓ · ↵{actions?.length ? ` · ${actions.map((a) => a.hint).join(" · ")}` : ""} · Esc
+        </Text>
       </Box>
+      {search ? (
+        <Box>
+          <Text color={palette.accent}>{"/ "}</Text>
+          <Text>{search.query}</Text>
+          <Text dimColor>{search.query ? "" : (search.placeholder ?? "type to filter…")}</Text>
+        </Box>
+      ) : null}
       {options.length === 0 ? (
         <Box marginTop={1}>
           <Text dimColor>{emptyText ?? "Nothing to choose."}</Text>
@@ -110,11 +160,17 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
 export function TextPrompt(props: {
   title: string;
   placeholder?: string;
+  /** Pre-filled text (rename opens with the current name). The editor is
+   * append-only, so the insertion point inherently sits after the text. */
+  initialValue?: string;
+  /** Submit even when the text is empty — empty is meaningful for clearing
+   * flows (e.g. removing a session's custom name). */
+  allowEmptySubmit?: boolean;
   onSubmit: (text: string) => void;
   onCancel: () => void;
 }): React.ReactElement {
-  const { title, placeholder, onSubmit, onCancel } = props;
-  const [value, setValue] = React.useState("");
+  const { title, placeholder, initialValue, allowEmptySubmit, onSubmit, onCancel } = props;
+  const [value, setValue] = React.useState(initialValue ?? "");
 
   useInput((input, key) => {
     if (isCancel(input, key)) {
@@ -123,7 +179,7 @@ export function TextPrompt(props: {
     }
     if (key.return) {
       const text = value.trim();
-      if (text.length === 0) return;
+      if (text.length === 0 && !allowEmptySubmit) return;
       onSubmit(text);
       return;
     }

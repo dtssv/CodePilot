@@ -319,7 +319,8 @@ export function App(): React.ReactElement {
             section === "custom-mcp" ||
             section === "skills" ||
             section === "remote" ||
-            section === "schedule"
+            section === "schedule" ||
+            section === "invocations"
           ) {
             window.dispatchEvent(
               new CustomEvent("codepilot:open-feature", { detail: { section } }),

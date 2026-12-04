@@ -8,6 +8,7 @@ import type {
   PermissionResolution,
   PermissionRequest,
   SessionOptions,
+  SystemNoticeEvent,
 } from "../types.js";
 import type { HookEngine } from "../hooks/hooks.js";
 import type { McpManager } from "../mcp/mcp.js";
@@ -47,6 +48,9 @@ export type RuntimeHost = {
   mcp: McpManager | null;
   mcpRequestHandler: McpServerRequestHandler | null;
   steerSystem(text: string): void;
+  /** Persist an engine-generated notice for at-least-once runtime_context
+   * delivery. Implementations dedupe by id and never turn it into user input. */
+  emitSystemNotice(input: Omit<SystemNoticeEvent, "type">): void;
 };
 
 /** The long-lived shell for foreground bash, started inside the sandbox.
@@ -112,11 +116,13 @@ export function livePersistentShellHandle(
 
 /**
  * Deliver a background sub-agent's one-time completion summary to the parent.
- * Rides the same out-of-band system-steer channel as other background-job
- * notices (bash jobs, MCP notifications): it lands in the current turn when
- * busy, or is picked up at the start of the next turn when idle. This is a
- * single notice, not a chat channel — to iterate with the sub-agent the model
- * re-dispatches with `continue_session_id`.
+ * The notice is persisted as a durable system_notice and injected through
+ * runtime_context: it lands in the current run when busy, or is picked up at
+ * the start of the next turn when idle. A successful provider request carrying
+ * its id is the delivery receipt, so restart/failure redelivers instead of
+ * silently dropping the result. This is a single notice, not a chat channel —
+ * to iterate with the sub-agent the model re-dispatches with
+ * `continue_session_id`.
  */
 export function deliverBackgroundCompletion(
   host: RuntimeHost,
@@ -131,11 +137,18 @@ export function deliverBackgroundCompletion(
       : meta.status === "failed"
         ? "failed"
         : "finished";
-  host.steerSystem(
+  const text =
     `[background sub-agent ${meta.sessionId} ${verb}] objective: ${obj}` +
-      `${summary}\n\n(To continue this sub-agent, dispatch task with ` +
-      `continue_session_id: "${meta.sessionId}".)`,
-  );
+    `${summary}\n\n(To continue this sub-agent, dispatch task with ` +
+    `continue_session_id: "${meta.sessionId}".)`;
+  host.emitSystemNotice({
+    id: `bg_${meta.runSeq}_${meta.sessionId}_${meta.finishedAt ?? Date.now()}`,
+    kind: "background_subagent_completion",
+    text,
+    subagentSessionId: meta.sessionId,
+    subagentRunSeq: meta.runSeq,
+    subagentStatus: meta.status,
+  });
 }
 
 /**
@@ -180,6 +193,9 @@ export function wireHookResolvers(
   host: RuntimeHost,
   subagentRunner: ReturnType<typeof createSubagentRunner> | undefined,
 ): void {
+  // Remembered on the host so a reload-time engine rebind replays the same
+  // resolvers — the runner instance is stable for the session's lifetime.
+  (host as { hookSubagentRunner?: typeof subagentRunner }).hookSubagentRunner = subagentRunner;
   host.hooks.setResolvers({
     prompt: async (prompt, payload) => {
       const provider = buildSmallProvider(host.config);

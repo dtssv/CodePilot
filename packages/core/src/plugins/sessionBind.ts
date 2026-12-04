@@ -62,7 +62,7 @@ export function registerPluginEventSink(
  * tool of the same name — the first registration wins and later ones are
  * rejected with a warning, so a plugin cannot silently hijack `bash`/`read_file`.
  */
-export function registerPluginTool(host: PluginHost, def: PluginToolDef): void {
+export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: { pluginName?: string } = {}): void {
   const name = typeof def?.name === "string" ? def.name.trim() : "";
   if (!name) throw new Error("plugin tool is missing a name");
   if (host.toolRegistry.get(name)) {
@@ -81,6 +81,7 @@ export function registerPluginTool(host: PluginHost, def: PluginToolDef): void {
     inputSchema: jsonSchemaToZod(schema as Record<string, unknown>),
     permission: def.permission ?? "execute",
     source: "plugin",
+    ...(opts.pluginName ? { pluginMeta: { pluginName: opts.pluginName } } : {}),
     execute: async (input, ctx) => {
       // Run the plugin's handler with an ABI-safe context subset. Any throw
       // or wall-clock timeout becomes an error tool_result, never a crash.

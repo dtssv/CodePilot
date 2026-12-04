@@ -9,6 +9,7 @@ import {
   removeWorktree,
   resolveRepoRoot,
   worktreeDiffStat,
+  snapshotWorktreeChanges,
   attachWorktree,
   isGitAvailable,
 } from "../src/workspace/worktree.js";
@@ -191,6 +192,41 @@ describe("worktreeDiffStat", () => {
     );
     expect(parentReadme).toBe("# test\n");
     await removeWorktree(wt);
+  });
+});
+
+describe("snapshotWorktreeChanges", () => {
+  beforeEach(() => initRepo(repo));
+
+  it("commits modified and untracked deliverables onto the harness branch", async () => {
+    const r = await createWorktree({ cwd: repo, label: "snap" });
+    if (!r.ok) throw new Error("create failed");
+    const wt = r.worktree;
+    writeFileSync(join(wt.path, "README.md"), "# changed\n");
+    writeFileSync(join(wt.path, "new-file.ts"), "export const x = 1;\n");
+
+    const snap = await snapshotWorktreeChanges(wt);
+    expect(snap).toMatchObject({ changed: true, snapshotCreated: true });
+    expect(snap.commitSha).toBeTruthy();
+    expect(snap.diffStat).toContain("README.md");
+    expect(snap.diffStat).toContain("new-file.ts");
+
+    await removeWorktree(wt, { keepBranch: true });
+    expect(execFileSync("git", ["show", `${wt.branch}:new-file.ts`], { cwd: repo }).toString())
+      .toContain("export const x");
+    expect(execFileSync("git", ["show", `${wt.branch}:README.md`], { cwd: repo }).toString())
+      .toContain("# changed");
+  });
+
+  it("does not create an empty snapshot commit for a clean worktree", async () => {
+    const r = await createWorktree({ cwd: repo, label: "clean-snap" });
+    if (!r.ok) throw new Error("create failed");
+    const before = execFileSync("git", ["rev-parse", "HEAD"], { cwd: r.worktree.path }).toString().trim();
+    const snap = await snapshotWorktreeChanges(r.worktree);
+    expect(snap).toMatchObject({ changed: false, snapshotCreated: false, diffStat: "" });
+    const after = execFileSync("git", ["rev-parse", "HEAD"], { cwd: r.worktree.path }).toString().trim();
+    expect(after).toBe(before);
+    await removeWorktree(r.worktree);
   });
 });
 

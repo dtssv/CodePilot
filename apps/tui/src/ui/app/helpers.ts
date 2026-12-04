@@ -78,6 +78,14 @@ export function rowHeight(
       // viewport and the caret. The row prints a bullet before the text, and
       // that bullet wraps with it, so it counts toward the measured width.
       return 1 + wrappedHeight(`${glyph.dot} ${row.text}`, width) + focusPad;
+    case "system_notice": {
+      const lines = row.text.split("\n").filter((line) => line.trim().length > 0);
+      const cap = view?.open === true ? 24 : 4;
+      const preview = lines.slice(0, cap);
+      const more = lines.length > preview.length ? 1 : 0;
+      const body = preview.reduce((n, line) => n + wrappedHeight(line, width), 0);
+      return 4 + body + more + focusPad;
+    }
     default:
       return 4 + focusPad;
   }

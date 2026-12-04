@@ -319,7 +319,7 @@ function acceptHeader(format: FetchFormat): string {
  * Resolve hostname and refuse private/local destinations unless allowLocal.
  * Preflight only — fetch still uses the hostname (DNS-rebinding residual OK).
  */
-async function privateNetGate(url: string, cfg?: WebFetchConfig): Promise<string | null> {
+export async function privateNetGate(url: string, cfg?: WebFetchConfig): Promise<string | null> {
   if (cfg?.allowLocal === true) return null;
   let host: string;
   try {

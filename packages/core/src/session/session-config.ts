@@ -1,6 +1,7 @@
 // Model / provider / mode / endpoint configuration surface. Extracted from Session (move-only split).
 
 import type { AgentMode, CodepilotConfig, Event } from "../types.js";
+import { assertVirtualModelConfig } from "../providers/virtualModels.js";
 import type { OutputStyle } from "../systemPrompt/index.js";
 import type { PermissionEngine } from "../permissions/permissions.js";
 import { ToolRegistry } from "../tools/types.js";
@@ -162,6 +163,9 @@ export async function setModel(
     await setEndpoint(host, { model, providerId });
     return;
   }
+  // A virtual selection must resolve before it reaches the wire — validate
+  // here so a typo fails the switch instead of the next provider request.
+  assertVirtualModelConfig({ model, virtualModels: host.config.virtualModels });
   const resolved = resolveModelAlias({ ...host.config, model }) ?? model;
   if (resolved === host.model && !providerId) return;
   // Apply per-model capabilities (contextWindow, maxOutputTokens) from the

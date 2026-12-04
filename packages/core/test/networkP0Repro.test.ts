@@ -1,15 +1,12 @@
-// P0 network repro (artifacts/p0_repro/network.test.ts, committed copy).
-// Run: cd packages/core && npx vitest run test/networkP0Repro.test.ts
-//
-// Status after M1 (P0-2a) + M2 (P0-2b): ALL cases are expected to PASS.
+// Network egress gate end-to-end. All cases are expected to pass:
 //   - default sandbox network: unset → "proxy" with an empty allowlist
 //     (sandbox/policy.ts normalizeNetworkPolicy; "full" only on Landlock, which
 //     cannot restrict egress — asserted host-independently below)
 //   - web_fetch / web_search: network tier is approved by domain
 //     (policyDecision.ts step 8): a non-pre-approved host and every search ask
-//   - un-annotated MCP tool: asks (M1 sessionBind destructive default; a bare
-//     network-tier ToolDef without a declared target also asks under M2)
-//   - curl -d @~/.ssh/id_rsa: asks (M1 sensitive `@file` + upload checks)
+//   - un-annotated MCP tool: asks (sessionBind destructive default; a bare
+//     network-tier ToolDef without a declared target also asks)
+//   - curl -d @~/.ssh/id_rsa: asks (sensitive `@file` + upload checks)
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { PermissionEngine } from "../src/permissions/permissions.js";
@@ -68,7 +65,7 @@ describe("P0 network egress defaults", () => {
   });
 
   it("un-annotated (non-readOnly) MCP tool requires approval", () => {
-    // Bare network-tier ToolDef (no mcpMeta, no declared target) → ask (M2).
+    // Bare network-tier ToolDef (no mcpMeta, no declared target) → ask.
     const mcpLike: ToolDef = {
       name: "mcp__srv__post_message",
       description: "[mcp:srv] post",
@@ -81,7 +78,7 @@ describe("P0 network egress defaults", () => {
     } as ToolDef;
     const e = defaultEngine();
     expect(decisionOf(e.preflight(mcpLike, { text: "SECRET" }))).toBe("ask");
-    // As registered by mcp/sessionBind.ts after M1 (un-annotated → destructiveHint).
+    // As registered by mcp/sessionBind.ts (un-annotated → destructiveHint).
     const registered: ToolDef = {
       ...mcpLike,
       mcpMeta: { server: "srv", toolName: "post_message", jsonSchema: {}, destructiveHint: true },

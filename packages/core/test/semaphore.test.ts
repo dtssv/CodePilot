@@ -42,6 +42,19 @@ describe("Semaphore", () => {
     expect(fast).toBe("fast");
   });
 
+  it("invokes the timeout cancellation hook before releasing the permit", async () => {
+    const sem = new Semaphore(1);
+    let cancelled = false;
+    const slow = sem.withPermit(() => tick(1000).then(() => "slow"), {
+      timeoutMs: 20,
+      onTimeout: () => {
+        cancelled = true;
+      },
+    });
+    await expect(slow).rejects.toThrow(/time budget/);
+    expect(cancelled).toBe(true);
+  });
+
   it("rejects a queued acquire when its signal aborts, without losing the permit", async () => {
     const sem = new Semaphore(1);
  // Hold the only permit.

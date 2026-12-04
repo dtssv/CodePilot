@@ -1,16 +1,13 @@
-// Codex app-server protocol backend for harness_bridge.
-// Drives the Codex app-server (JSON-RPC over stdio) to run one turn and return
-// the agent's final message, instead of scraping `codex exec` stdout.
-// Lifecycle: initialize → initialized → newConversation → sendUserTurn →
-// read notifications until turn completes → collect final agent text.
-// Server-initiated approval requests are answered conservatively (decline).
-// OPT-IN via config `harnessBridge.allowProtocol`; CLI backend is the fallback.
+// Protocol backend for harness_bridge: drives a harness's app-server over
+// JSON-RPC-on-stdio to run one turn and return the agent's final message,
+// instead of scraping CLI stdout. Server-initiated approval requests are
+// declined. Opt-in via config `harnessBridge.allowProtocol`.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
 
 export interface CodexProtocolOptions {
-  /** Launch argv for the app-server. Default `["codex", "app-server"]`. */
+  /** Launch argv for the app-server. */
   command?: string[];
   cwd: string;
   /** Child process environment (callers scrub secrets before passing). */

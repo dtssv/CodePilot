@@ -1,89 +1,83 @@
 // Layered compaction barrel — re-exports the split modules so existing
 // `compaction.js` import paths keep working.
 
-export type {
-  CacheFriendlySummaryPrefix,
-  CompactionOptions,
-  CompactionDecision,
-  CompactionGeometry,
-  CompactionPolicy,
-  CompactionHardTrigger,
-  SendHardBudget,
-} from "./geometry.js";
-export {
-  shouldCompact,
-  DEFAULT_COMPACTION_FRACTION,
-  SOFT_COMPACTION_RATIO,
-  PROVIDER_INPUT_COMPACTION_RATIO,
-  HARD_TRIM_RATIO,
-  FORCED_SHRINK_RATIO,
-  ESTIMATOR_CALIBRATION_RATIO,
-  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
-  compactionGeometry,
-  resolveCompactionPolicy,
-  asCompactionHardTrigger,
-  asSendHardBudget,
-  estimateEventTokens,
-  usageSignalsCompact,
-  midRunCompactPressure,
-} from "./geometry.js";
-
-export type { CompactionResult, FoldOptions, CutoffOptions } from "./fold.js";
-export {
-  FOLD_DEFER_TOOLS,
-  DEFAULT_MAX_TOOL_RESULTS_IN_CONTEXT,
-  KEEP_RECENT_TOKENS_RATIO,
-  MIN_KEEP_RECENT_TOKENS,
-  MIN_KEEP_RECENT_MESSAGES,
-  defaultKeepRecentTokens,
-  foldToolResults,
-  findCutoff,
-  snapCutoffToToolPairs,
-  buildToolResultStub,
-} from "./fold.js";
-
-export type { ToolResultFold, PrunePlan, PlanToolResultPruneOptions } from "./prune.js";
-export {
-  DEFAULT_PRUNE_MIN_CHARS,
-  DEFAULT_PRUNE_KEEP_MESSAGES,
-  DEFAULT_PRUNE_TRIGGER_CHARS,
-  planToolResultPrune,
-  applyToolResultPruneOverlays,
-  collectPruneOverlays,
-  microFoldEventFromPlan,
-} from "./prune.js";
-
-export { SUMMARY_SYSTEM_PROMPT } from "./summarize.js";
-export {
-  renderTranscriptArchive,
-  liveTranscript,
-  rewoundIndices,
-  visibleHistory,
-  trimEventsToBudget,
-  buildLocalHandoffSummary,
-  compact,
-  composeSummaryPrompt,
-  mergeCompactInstructions,
-  extractPlan,
-  serializeForSummary,
-  serializeEventsForSummary,
-  serializeEventsForSummaryWithinBudget,
-  hasSummaryStructure,
-} from "./summarize.js";
-
-export {
-  TOOL_INPUT_SPILL_CHARS,
-  TOOL_INPUT_FIELD_HEAD,
-  TOOL_INPUT_FIELD_TAIL,
-  measureToolInputChars,
-  truncateToolCallInput,
-  spillToolCallInputForContext,
-} from "./toolInput.js";
 
 export {
   extractFileLedger,
+  type FileLedger,
   formatFileLedger,
   mergeFileLedgers,
-  type FileLedger,
 } from "./fileLedger.js";
+export type { CompactionResult, CutoffOptions, FoldOptions } from "./fold.js";
+export {
+  buildToolResultStub,
+  DEFAULT_MAX_TOOL_RESULTS_IN_CONTEXT,
+  defaultKeepRecentTokens,
+  FOLD_DEFER_TOOLS,
+  findCutoff,
+  foldToolResults,
+  KEEP_RECENT_TOKENS_RATIO,
+  MIN_KEEP_RECENT_MESSAGES,
+  MIN_KEEP_RECENT_TOKENS,
+  snapCutoffToToolPairs,
+} from "./fold.js";
+export type {
+  CacheFriendlySummaryPrefix,
+  CompactionDecision,
+  CompactionGeometry,
+  CompactionHardTrigger,
+  CompactionOptions,
+  CompactionPolicy,
+  SendHardBudget,
+} from "./geometry.js";
+export {
+  asCompactionHardTrigger,
+  asSendHardBudget,
+  compactionGeometry,
+  DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
+  DEFAULT_COMPACTION_FRACTION,
+  ESTIMATOR_CALIBRATION_RATIO,
+  estimateEventTokens,
+  FORCED_SHRINK_RATIO,
+  HARD_TRIM_RATIO,
+  midRunCompactPressure,
+  PROVIDER_INPUT_COMPACTION_RATIO,
+  resolveCompactionPolicy,
+  SOFT_COMPACTION_RATIO,
+  shouldCompact,
+  usageSignalsCompact,
+} from "./geometry.js";
+export type { PlanToolResultPruneOptions, PrunePlan, ToolResultFold } from "./prune.js";
+export {
+  applyToolResultPruneOverlays,
+  collectPruneOverlays,
+  DEFAULT_PRUNE_KEEP_MESSAGES,
+  DEFAULT_PRUNE_MIN_CHARS,
+  DEFAULT_PRUNE_TRIGGER_CHARS,
+  microFoldEventFromPlan,
+  planToolResultPrune,
+} from "./prune.js";
+export { 
+  buildLocalHandoffSummary,
+  compact,
+  composeSummaryPrompt,
+  extractPlan,
+  hasSummaryStructure,
+  liveTranscript,
+  mergeCompactInstructions,
+  renderTranscriptArchive,
+  rewoundIndices,SUMMARY_SYSTEM_PROMPT, 
+  serializeEventsForSummary,
+  serializeEventsForSummaryWithinBudget,
+  serializeForSummary,
+  trimEventsToBudget,
+  visibleHistory,} from "./summarize.js";
 export type { SpillToolCallInputResult } from "./toolInput.js";
+export {
+  measureToolInputChars,
+  spillToolCallInputForContext,
+  TOOL_INPUT_FIELD_HEAD,
+  TOOL_INPUT_FIELD_TAIL,
+  TOOL_INPUT_SPILL_CHARS,
+  truncateToolCallInput,
+} from "./toolInput.js";

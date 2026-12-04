@@ -78,6 +78,45 @@ export interface PolicyDecisionInput {
   networkApproval?: NetworkApproval;
 }
 
+/** Machine-readable cause of a policy decision: which input determined the
+ * outcome. `kind` is the deciding factor class; `detail` carries the matched
+ * rule pattern, floor id, policy id, or mode; `subject` the path/host the
+ * decision hinged on. Unlike the human-readable `reason`, this is stable
+ * API — downstream audit, severity derivation, and UI grouping key off it. */
+export interface PolicyProvenance {
+  kind:
+    | "deny-rule"
+    | "ask-rule"
+    | "allow-rule"
+    | "sensitive-floor"
+    | "workspace-boundary"
+    | "sandbox-expand"
+    | "escalation"
+    | "mode"
+    | "tool-policy"
+    | "network"
+    | "sandbox-confined"
+    | "read-only"
+    | "default";
+  detail?: string;
+  subject?: string;
+}
+
+/** Fully structured decision: the terminal verdict plus its provenance and
+ * the severity-relevant dangerous-command flag (a dangerous bash command is a
+ * hard floor for `auto`-mode adjudication even when the ask tripped on a soft
+ * terminal default — see {@link PermissionEngine.askSeverity}). */
+export interface PolicyDecisionDetailed {
+  decision: PermissionDecision | "ask";
+  reason: string;
+  provenance: PolicyProvenance;
+  dangerousCommand?: boolean;
+  /** Auto-mode adjudication severity, present on `"ask"` outcomes. Computed
+   * by {@link scanAskSeverity} — the single orchestration home for hard-floor
+   * scanning, so the severity can never drift from the decision logic. */
+  severity?: "hard" | "soft";
+}
+
 export type PolicyDecisionResult =
   | { decision: PermissionDecision; reason: string }
   | "ask";
@@ -97,6 +136,83 @@ function safeNetworkTarget(
 }
 const SENSITIVE_SYSTEM_ROOTS = ["/etc", "/boot", "/System", "/usr/bin", "/usr/sbin", "/bin", "/sbin"];
 
+/** Hard/soft severity scan for ask adjudication. Consolidated home of what
+ * used to be `PermissionEngine.askSeverity`: every hard-floor condition is
+ * scanned here exactly once — sensitive/git-metadata write floors, system
+ * roots, out-of-sandbox expansion, explicit ask rules, sandbox escalation,
+ * and dangerous commands. Decision-independent: a soft-cause ask (workspace
+ * boundary, terminal default) is still hard when any hard condition coexists,
+ * which is exactly the multi-cause case a first-cause derivation would miss. */
+export function scanAskSeverity(req: PolicyDecisionInput): "hard" | "soft" {
+  const { tool, input, cwd } = req;
+  const primary = extractPrimaryArg(tool.name, input);
+  const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
+
+  // Sensitive / git-metadata write floor (file tools).
+  if (tool.permission === "write" && tool.name !== "bash") {
+    const writePaths = extractWritePaths(tool.name, input);
+    const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
+    for (const p of candidates) {
+      if (sensitivePathHit(p, "write", cwd) || gitMetadataWriteHit(p, cwd)) return "hard";
+    }
+  }
+
+  // Same floor for what a bash command writes (redirections, cp/mv/tee/… destinations).
+  if (bash && primary) {
+    const bashCwd = effectiveBashCwd(input, cwd);
+    for (const p of extractBashWriteTargets(primary, bash)) {
+      if (sensitivePathHit(p, "write", bashCwd) || gitMetadataWriteHit(p, bashCwd)) return "hard";
+    }
+    if (gitConfigMutationHit(bash)) return "hard";
+  }
+
+  // Bash command touching a sensitive system root with a mutating/dangerous verb.
+  if (bash && primary) {
+    for (const root of SENSITIVE_SYSTEM_ROOTS) {
+      if (new RegExp(`(^|\\s|=|"|')${root}(/|\\s|$)`).test(primary)) {
+        const danger = checkDangerousCommand(primary);
+        if (!isReadOnlyCommand(primary) || danger.dangerous) return "hard";
+        break;
+      }
+    }
+  }
+
+  // Out-of-sandbox write (needs an explicit folder grant).
+  {
+    const writePaths = extractWritePaths(tool.name, input);
+    const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
+    for (const p of candidates) {
+      if (req.sandboxExpandFor?.(p)) return "hard";
+    }
+  }
+
+  // An explicit `ask` rule the user authored is their deliberate intent.
+  // A multi-host call (search with fallbacks) asks when ANY host matches.
+  const askRules = req.rules?.ask ?? [];
+  const scanHosts =
+    req.networkTarget?.hosts ??
+    (req.networkTarget === undefined ? (safeNetworkTarget(tool, input)?.hosts ?? []) : []);
+  const ask = bash
+    ? firstSegmentMatch(askRules, primary!, bash)
+    : (firstMatch(askRules, tool.name, primary, input) ??
+      firstDomainRuleMatchAnyHost(askRules, tool.name, scanHosts));
+  if (ask) return "hard";
+
+  // Per-command sandbox escalation is a hard floor unless the user already
+  // Always-allowed a matching escalation pattern this session. A granted
+  // escalation that still asked because of a sensitive path stays hard: it
+  // would run outside the jail.
+  if (bash && isSandboxEscalation(input)) {
+    if (!req.escalationGranted) return "hard";
+    if (primary && bashSensitiveReadHit(primary, cwd)) return "hard";
+  }
+
+  // Any dangerous command is a hard floor, matched allow rule or not.
+  if (bash && primary && checkDangerousCommand(primary).dangerous) return "hard";
+
+  return "soft";
+}
+
 /**
  * Pure policy evaluation for one tool call:
  * 1. deny rules (absolute, with bash subcommand expansion)
@@ -107,10 +223,10 @@ const SENSITIVE_SYSTEM_ROOTS = ["/etc", "/boot", "/System", "/usr/bin", "/usr/sb
  * 6. allow rules (dangerous bash commands still prompt unless precisely matched)
  * 7. collaboration-mode switches & memory_write policy
  * 8. mode defaults & sandbox-confined auto-allows; network-tier tools allow a
- *    pre-approved GET host and otherwise ask (P0-2b)
+ *    pre-approved GET host and otherwise ask
  * Network-tier tools also match `<tool>(domain:<host>)` rules in 1 / 4 / 6.
  */
-export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisionResult {
+export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDetailed {
   const { tool, input, cwd } = req;
   const mode: PermissionMode = req.mode ?? "ask";
   const allowRules = req.rules?.allow ?? [];
@@ -123,6 +239,27 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
 
   const primary = extractPrimaryArg(tool.name, input);
   const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
+  // Dangerousness is severity-relevant independent of which step decides: an
+  // ask that tripped on a soft terminal default is still a hard floor when the
+  // command is dangerous (auto-mode must never silently adjudicate it).
+  const dangerousCommand = bash && primary ? checkDangerousCommand(primary).dangerous : false;
+  const askAt = (reason: string, provenance: PolicyProvenance): PolicyDecisionDetailed => ({
+    decision: "ask",
+    reason,
+    provenance,
+    severity: scanAskSeverity(req),
+    ...(dangerousCommand ? { dangerousCommand } : {}),
+  });
+  const decide = (
+    decision: PermissionDecision,
+    reason: string,
+    provenance: PolicyProvenance,
+  ): PolicyDecisionDetailed => ({
+    decision,
+    reason,
+    provenance,
+    ...(dangerousCommand ? { dangerousCommand } : {}),
+  });
 
   // Network-tier target (web_fetch URL host / web_search provider). MCP tools
   // name no URL; they keep the destructiveHint rule in step 8.
@@ -141,7 +278,7 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
     ? firstSegmentMatch(denyRules, primary!, bash)
     : (firstMatch(denyRules, tool.name, primary, input) ??
       firstDomainRuleMatchAnyHost(denyRules, tool.name, netHosts));
-  if (deny) return { decision: "deny", reason: `matched deny rule "${deny}"` };
+  if (deny) return decide("deny", `matched deny rule "${deny}"`, { kind: "deny-rule", detail: deny });
 
   const bashCwd = bash ? effectiveBashCwd(input, cwd) : cwd;
   // Files a bash command writes: redirections plus file-copy/download/edit/extraction destinations.
@@ -152,19 +289,35 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
     const writePaths = extractWritePaths(tool.name, input);
     const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
     for (const p of candidates) {
-      if (sensitivePathHit(p, "write", cwd) || gitMetadataWriteHit(p, cwd)) return "ask";
+      if (sensitivePathHit(p, "write", cwd)) {
+        return askAt("write target is a sensitive path", { kind: "sensitive-floor", detail: "sensitive-path", subject: p });
+      }
+      if (gitMetadataWriteHit(p, cwd)) {
+        return askAt("write target is inside .git metadata", { kind: "sensitive-floor", detail: "git-metadata", subject: p });
+      }
     }
   }
   for (const p of bashWrites) {
-    if (sensitivePathHit(p, "write", bashCwd) || gitMetadataWriteHit(p, bashCwd)) return "ask";
+    if (sensitivePathHit(p, "write", bashCwd)) {
+      return askAt("bash write target is a sensitive path", { kind: "sensitive-floor", detail: "sensitive-path", subject: p });
+    }
+    if (gitMetadataWriteHit(p, bashCwd)) {
+      return askAt("bash write target is inside .git metadata", { kind: "sensitive-floor", detail: "git-metadata", subject: p });
+    }
   }
-  if (bash && gitConfigMutationHit(bash)) return "ask";
-  if (bash && primary && bashSensitiveReadHit(primary, bashCwd)) return "ask";
+  if (bash && gitConfigMutationHit(bash)) {
+    return askAt("bash command mutates git configuration", { kind: "sensitive-floor", detail: "git-config" });
+  }
+  if (bash && primary && bashSensitiveReadHit(primary, bashCwd)) {
+    return askAt("bash command reads a sensitive path", { kind: "sensitive-floor", detail: "sensitive-read" });
+  }
   if (bash && primary) {
     for (const root of SENSITIVE_SYSTEM_ROOTS) {
       if (new RegExp(`(^|\\s|=|"|')${root}(/|\\s|$)`).test(primary)) {
         const danger = checkDangerousCommand(primary);
-        if (!isReadOnlyCommand(primary) || danger.dangerous) return "ask";
+        if (!isReadOnlyCommand(primary) || danger.dangerous) {
+          return askAt("command mutates a sensitive system root", { kind: "sensitive-floor", detail: "system-root", subject: root });
+        }
         break;
       }
     }
@@ -182,17 +335,19 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
         : [];
     for (const p of [...writePaths, ...bashWrites]) {
       if (outside(p)) {
-        return {
-          decision: "deny",
-          reason: `write outside the workspace boundary (${boundary}): ${p}`,
-        };
+        return decide("deny", `write outside the workspace boundary (${boundary}): ${p}`, {
+          kind: "workspace-boundary",
+          detail: boundary,
+          subject: p,
+        });
       }
     }
     if (boundary === "deny-read-write" && tool.permission === "read" && primary && outside(primary)) {
-      return {
-        decision: "deny",
-        reason: `read outside the workspace boundary (deny-read-write): ${primary}`,
-      };
+      return decide("deny", `read outside the workspace boundary (deny-read-write): ${primary}`, {
+        kind: "workspace-boundary",
+        detail: "deny-read-write",
+        subject: primary,
+      });
     }
   }
   if (
@@ -203,7 +358,7 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
     primary &&
     !isInsideWorkingSet(primary, cwd, roots)
   ) {
-    return "ask";
+    return askAt("read outside the workspace boundary", { kind: "workspace-boundary", detail: "read-ask", subject: primary });
   }
 
   // Out-of-sandbox writes always ask so the user can grant the folder before
@@ -215,7 +370,9 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
     for (const p of candidates) {
       const abs = isAbsolute(p) ? resolve(p) : resolve(bashCwd, p);
       if (isInsideWorkingSet(abs, cwd, roots)) continue;
-      if (req.sandboxExpandFor(p)) return "ask";
+      if (req.sandboxExpandFor(p)) {
+        return askAt("write target is outside the sandbox", { kind: "sandbox-expand", subject: p });
+      }
     }
   }
 
@@ -224,16 +381,16 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
     ? firstSegmentMatch(askRules, primary!, bash)
     : (firstMatch(askRules, tool.name, primary, input) ??
       firstDomainRuleMatchAnyHost(askRules, tool.name, netHosts));
-  if (ask) return "ask";
+  if (ask) return askAt(`matched ask rule "${ask}"`, { kind: "ask-rule", detail: ask });
 
   // 5. Per-command sandbox escalation. Runs only after deny, the sensitive-path
   // / .git floor, the workspace boundary and explicit ask rules: a session
   // grant drops the jail, so it must never vouch for a call those would stop.
   if (bash && isSandboxEscalation(input)) {
     if (req.escalationGranted) {
-      return { decision: "allow", reason: "matched session escalation grant" };
+      return decide("allow", "matched session escalation grant", { kind: "escalation", detail: "granted" });
     }
-    return "ask";
+    return askAt("sandbox escalation needs approval", { kind: "escalation", detail: "ungranted" });
   }
 
   // 6. Explicit allow rules (dangerous bash commands require a precise
@@ -249,81 +406,90 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
   if (allow) {
     if (bash && checkDangerousCommand(primary!).dangerous) {
       const precise = allow !== "bash" && allow !== READ_ONLY_RULE && bash.segments.length === 1;
-      if (!precise) return "ask";
+      if (!precise) {
+        return askAt("dangerous command requires a precise single-command allow rule", {
+          kind: "sensitive-floor",
+          detail: "dangerous-command",
+        });
+      }
     }
-    return { decision: "allow", reason: `matched allow rule "${allow}"` };
+    return decide("allow", `matched allow rule "${allow}"`, { kind: "allow-rule", detail: allow });
   }
 
   // 7. Collaboration-mode switches & memory_write policy.
   if (tool.name === "suggest_mode") {
     if (req.autoAcceptModeSuggestions) {
-      return { decision: "allow", reason: "auto-accept mode suggestions" };
+      return decide("allow", "auto-accept mode suggestions", { kind: "tool-policy", detail: "suggest-mode-auto-accept" });
     }
     if (mode === "yolo") {
-      return { decision: "allow", reason: "permission mode is yolo" };
+      return decide("allow", "permission mode is yolo", { kind: "mode", detail: "yolo" });
     }
-    return "ask";
+    return askAt("mode switch suggestion needs approval", { kind: "tool-policy", detail: "suggest-mode" });
   }
   if (tool.name === "plan" && (input as { action?: unknown } | null)?.action === "done") {
     if (mode === "yolo") {
-      return { decision: "allow", reason: "permission mode is yolo" };
+      return decide("allow", "permission mode is yolo", { kind: "mode", detail: "yolo" });
     }
-    return "ask";
+    return askAt("plan completion needs approval", { kind: "tool-policy", detail: "plan-done" });
   }
   if (tool.name === "memory_write") {
     if (mode === "yolo") {
-      return { decision: "allow", reason: "memory_write allowed under yolo" };
+      return decide("allow", "memory_write allowed under yolo", { kind: "mode", detail: "yolo" });
     }
     if (memoryAgentWrite === "explicit") {
-      return "ask";
+      return askAt("memory_write requires explicit approval", { kind: "tool-policy", detail: "memory-write-explicit" });
     }
     const scope = (input as { scope?: unknown } | null)?.scope;
     if (scope === "user") {
-      return "ask";
+      return askAt("user-scope memory_write requires approval", { kind: "tool-policy", detail: "memory-write-user-scope" });
     }
-    return { decision: "allow", reason: "memory_write (project scope) is silent and auto-allowed" };
+    return decide("allow", "memory_write (project scope) is silent and auto-allowed", { kind: "tool-policy", detail: "memory-write-project" });
   }
 
   // 8. Mode defaults.
-  if (tool.permission === "read") return { decision: "allow", reason: "read-only tool" };
+  if (tool.permission === "read") {
+    return decide("allow", "read-only tool", { kind: "read-only", detail: "tool" });
+  }
   // Container tools (code_mode) execute no side effect of their own: every call
   // they make is re-run through this same policy (mode → permission → hooks) by
   // the agent loop's nested runner. Prompting for the wrapper would only stack a
   // second, contentless approval on top of the real per-call one. Deny / ask
   // rules and the floors above already had their say for the container name.
   if (tool.container === true) {
-    return { decision: "allow", reason: "container tool: nested calls are gated individually" };
+    return decide("allow", "container tool: nested calls are gated individually", { kind: "tool-policy", detail: "container" });
   }
-  if (tool.mcpMeta?.destructiveHint === true && mode !== "yolo") return "ask";
+  if (tool.mcpMeta?.destructiveHint === true && mode !== "yolo") {
+    return askAt("MCP tool declares itself destructive", { kind: "tool-policy", detail: "mcp-destructive-hint" });
+  }
   if (tool.permission === "network") {
     // MCP tools and the `mcp` meta-tool name no URL: destructive MCP tools
     // asked just above, and the meta-tool gates every target it calls.
     if (tool.mcpMeta || tool.name === "mcp") {
-      return { decision: "allow", reason: "network tool (no local side effects)" };
+      return decide("allow", "network tool (no local side effects)", { kind: "network", detail: "no-local-effects" });
     }
-    if (mode === "yolo") return { decision: "allow", reason: "permission mode is yolo" };
+    if (mode === "yolo") return decide("allow", "permission mode is yolo", { kind: "mode", detail: "yolo" });
     if (req.networkApproval === "full") {
-      return { decision: "allow", reason: "network tool (permissions.network: full)" };
+      return decide("allow", "network tool (permissions.network: full)", { kind: "network", detail: "full-approval" });
     }
     // Only a single-host GET fetch of a documentation / registry host skips
     // the prompt; any other host, every search query and an unknown target
     // ask (the request card offers once / this domain for the session / save).
     if (isPreapprovedTarget(netTarget)) {
-      return { decision: "allow", reason: `pre-approved domain ${netHost}` };
+      return decide("allow", `pre-approved domain ${netHost}`, { kind: "network", detail: "preapproved-host", subject: netHost });
     }
-    return "ask";
+    return askAt("network target is not pre-approved", { kind: "network", detail: "unapproved-target", ...(netHost ? { subject: netHost } : {}) });
   }
   if (bash && isReadOnlyCommand(primary!) && !checkDangerousCommand(primary!).dangerous) {
-    return { decision: "allow", reason: "read-only command" };
+    return decide("allow", "read-only command", { kind: "read-only", detail: "command" });
   }
   if (mode === "yolo") {
     if (tool.name === "bash" && primary && checkDangerousCommand(primary).dangerous) {
-      return "ask";
+      return askAt("dangerous command asks even under yolo", { kind: "sensitive-floor", detail: "dangerous-command" });
     }
-    return { decision: "allow", reason: "permission mode is yolo" };
+    return decide("allow", "permission mode is yolo", { kind: "mode", detail: "yolo" });
   }
   if (tool.permission === "write" && mode === "auto-edit") {
-    return { decision: "allow", reason: "auto-edit mode" };
+    return decide("allow", "auto-edit mode", { kind: "mode", detail: "auto-edit" });
   }
 
   // Sandbox-confined writes: auto-allow when every write target resolves inside
@@ -332,7 +498,7 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
     const writePaths = extractWritePaths(tool.name, input);
     const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
     if (candidates.length > 0 && candidates.every((p) => req.sandboxWriteAllowed!(p))) {
-      return { decision: "allow", reason: "write confined to sandbox writable roots" };
+      return decide("allow", "write confined to sandbox writable roots", { kind: "sandbox-confined", detail: "write-roots" });
     }
   }
 
@@ -341,10 +507,27 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
   // that uploads a body or file can still ship readable data off the machine,
   // so it falls through to an ask instead of riding the auto-allow.
   if (tool.name === "bash" && req.sandboxOsEnforced && primary !== undefined) {
-    if (checkDangerousCommand(primary).dangerous) return "ask";
-    if (!req.sandboxNetworkRestricted && checkNetworkUpload(primary).upload) return "ask";
-    return { decision: "allow", reason: "command confined to active sandbox" };
+    if (checkDangerousCommand(primary).dangerous) {
+      return askAt("dangerous command asks even inside the sandbox", { kind: "sensitive-floor", detail: "dangerous-command" });
+    }
+    if (!req.sandboxNetworkRestricted && checkNetworkUpload(primary).upload) {
+      return askAt("command can upload data past the sandbox", { kind: "sensitive-floor", detail: "network-upload" });
+    }
+    return decide("allow", "command confined to active sandbox", { kind: "sandbox-confined", detail: "os-jail" });
   }
 
-  return "ask";
+  return askAt("no rule or mode covers this call", { kind: "default" });
+}
+
+/**
+ * Legacy-shape wrapper over {@link evaluatePermissionPolicy}: strips the
+ * structured provenance and maps ask objects back to the bare `"ask"` sentinel
+ * so existing consumers and table-driven policy tests keep their contract.
+ * New consumers that want machine-readable causes should call
+ * `evaluatePermissionPolicyDetailed` (or `PermissionEngine.preflightDetailed`).
+ */
+export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisionResult {
+  const detailed = evaluatePermissionPolicyDetailed(req);
+  if (detailed.decision === "ask") return "ask";
+  return { decision: detailed.decision, reason: detailed.reason };
 }

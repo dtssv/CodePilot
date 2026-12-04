@@ -60,11 +60,19 @@ export interface ScheduledTask {
    * session registry (same as a normal agent chat). `"chat"` / `"plan"` narrow tools.
    */
   agentMode?: "chat" | "plan" | "agent";
+  /** When set, the run executes this shell command in `cwd` instead of
+   * prompting a session — for automations that need no agent (nightly tests,
+   * backups, polling a status endpoint). Output capture is exact. */
+  shellCommand?: string;
   enabled: boolean;
   createdAt: number;
   lastRunAt?: number;
   lastStatus?: "ok" | "error" | "skipped";
   lastError?: string;
+  /** Excerpt of what the run produced — final assistant text for prompt
+   * tasks, output tail for shell tasks. Lets later inspections (and the
+   * model itself) see what the automation actually did. */
+  lastOutput?: string;
   /** How many times this task has run (for the execution-history view). */
   runCount?: number;
 }
@@ -150,7 +158,7 @@ export interface SchedulerTickContext {
   /** How long the host has been idle (ms). */
   idleForMs: number;
   /** Run the task prompt; return ok/error. */
-  run: (task: ScheduledTask) => Promise<{ ok: boolean; error?: string }>;
+  run: (task: ScheduledTask) => Promise<{ ok: boolean; error?: string; output?: string }>;
 }
 
 /** Calendar fields of an instant, in a given IANA timezone (or host-local when
@@ -362,6 +370,10 @@ export async function schedulerTick(ctx: SchedulerTickContext): Promise<string[]
       task.lastRunAt = now;
       task.lastStatus = r.ok ? "ok" : "error";
       task.lastError = r.error;
+      if (r.output !== undefined) {
+        // Excerpts bound the store: a chatty run must not bloat every load.
+        task.lastOutput = r.output.slice(-2000);
+      }
       task.runCount = (task.runCount ?? 0) + 1;
     } catch (err) {
       task.lastRunAt = now;
@@ -387,7 +399,7 @@ export function startSchedulerWatcher(
   opts: {
     isIdle: () => boolean;
     idleForMs: () => number;
-    run: (task: ScheduledTask) => Promise<{ ok: boolean; error?: string }>;
+    run: (task: ScheduledTask) => Promise<{ ok: boolean; error?: string; output?: string }>;
     intervalMs?: number;
   },
 ): SchedulerWatcherHandle {

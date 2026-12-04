@@ -16,7 +16,7 @@ import {
   type McpOAuthServerConfig,
 } from "../src/mcp/mcpOAuth.js";
 
-// M2 §4.3: RFC 8707 `resource` on authorize/token/refresh, PRM resource
+// RFC 8707 `resource` on authorize/token/refresh, PRM resource
 // validation, and MCP protocol-version negotiation.
 
 describe("resource indicator helpers", () => {

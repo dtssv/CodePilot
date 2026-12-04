@@ -1,22 +1,20 @@
 // image_gen: generate an image from a text prompt, or edit/transform existing
 // image(s) when inputs are supplied, via a configurable image model
-// (config.imageGen). Registered only when that endpoint is configured. Output
-// lands in the workspace (default `generated-images/`); the tool returns the
-// relative path for web/remote clients to preview over the protocol.
+// (config.imageGen). Registered only when that endpoint is configured.
+// Generation takes tens of seconds on current image models, so the call
+// spawns a background job and returns immediately; completion is steered
+// back into the loop automatically. Output lands in the workspace (default
+// `generated-images/`).
 
 import { z } from "zod";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { ToolDef } from "./types.js";
 import { guardDeliveryWrite, guardPath } from "./_shared.js";
-import {
-  maybeDownsampleImage,
-  mediaTypeForImageBuffer,
-  probeImageDimensions,
-  type ImageDimensions,
-} from "./imageDownsample.js";
-import type { ImageAttachment, ImageGenConfig } from "../types.js";
+import { probeImageDimensions } from "./imageDownsample.js";
+import type { ImageGenConfig } from "../types.js";
 import { editImage, generateImage, type ImageGenEndpoint } from "../providers/image.js";
+import { spawnImageJob } from "./imageJobs.js";
 
 const schema = z.object({
   prompt: z.string().describe("Required. Text description of the image to generate or the edit to apply."),
@@ -60,9 +58,9 @@ export function resolveImageEndpoint(cfg: ImageGenConfig | undefined): ImageGenE
   return { baseURL, apiKey, model: cfg.model?.trim() || "gpt-image-1" };
 }
 
-async function loadInputImage(ref: string, ctx: { cwd: string }, signal?: AbortSignal): Promise<string> {
+async function loadInputImage(ref: string, ctx: { cwd: string }): Promise<string> {
   if (/^https?:\/\//i.test(ref)) {
-    const res = await fetch(ref, { signal });
+    const res = await fetch(ref);
     if (!res.ok) throw new Error(`failed to fetch input image ${ref}: HTTP ${res.status}`);
     const buf = Buffer.from(await res.arrayBuffer());
     return buf.toString("base64");
@@ -81,9 +79,11 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
   name: "image_gen",
   description:
     "Generate an image from a text description, or edit/transform existing image(s) when `image1` is provided. " +
-    "Image generation uses a separate image model and may incur additional cost — tell the user about the likely " +
-    "credit/cost before generating. Output is saved into the workspace (default `generated-images/`) and the " +
-    "relative path is returned so it can be previewed.",
+    "Only call this when the user asks you to create or edit an image; if you think an image would help but the " +
+    "user did not ask, ask them first. Image generation uses a separate image model and may incur additional " +
+    "cost — tell the user about the likely credit/cost before generating. " +
+    "It runs in the background: the call starts a job and returns right away, and you are notified automatically " +
+    "when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
   inputSchema: schema,
   permission: "write",
   async execute(input, ctx) {
@@ -104,79 +104,57 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
       (x): x is string => typeof x === "string" && x.trim().length > 0,
     );
 
-    // Destination path (write-guarded like any other workspace write).
+    // Permission and destination validation happen synchronously, at call
+    // time — a job that fails its write guard minutes later would waste the
+    // whole generation spend.
     const guard = await guardPath(ctx, outDir, "write");
     if (guard) return guard;
-
-    let result: { base64: string; mediaType: string };
-    const action = inputRefs.length > 0 ? "edit" : "generation";
-    try {
-      if (inputRefs.length > 0) {
-        const images = await Promise.all(inputRefs.map((r) => loadInputImage(r, ctx, ctx.signal)));
-        result = await editImage(endpoint, {
-          prompt: input.prompt,
-          size: input.size,
-          quality: input.quality,
-          background: input.background,
-          images,
-          signal: ctx.signal,
-        });
-      } else {
-        result = await generateImage(endpoint, {
-          prompt: input.prompt,
-          size: input.size,
-          quality: input.quality,
-          style: input.style,
-          background: input.background,
-          signal: ctx.signal,
-        });
-      }
-    } catch (err) {
-      return { content: `image ${action} failed: ${(err as Error).message}`, isError: true };
-    }
-
-    const ext = extForMedia(result.mediaType);
-    const fileRel = join(outDir, `image-${Date.now()}${ext}`);
-    const abs = resolve(ctx.cwd, fileRel);
-    const delivery = await guardDeliveryWrite(ctx, fileRel);
+    const stemRel = join(outDir, `image-${Date.now()}`);
+    const delivery = await guardDeliveryWrite(ctx, `${stemRel}.png`);
     if (delivery) return delivery;
-    let dims: ImageDimensions | null = null;
-    let buf: Buffer;
-    try {
-      buf = Buffer.from(result.base64, "base64");
-      dims = probeImageDimensions(buf);
-      await mkdir(dirname(abs), { recursive: true });
-      await writeFile(abs, buf);
-    } catch (err) {
-      return { content: `failed to save generated image: ${(err as Error).message}`, isError: true };
-    }
 
-    // Attach a display copy so the chat UI renders the image inline.
-    // `displayOnly`: the model just created this image and doesn't need it
-    // back in context every turn — read_image the saved path to inspect it.
-    // Downscaled to the standard cap so a multi-MB generation doesn't ride
-    // the event log / wire at full size. Best-effort: never fail the tool
-    // over a preview copy.
-    let images: ImageAttachment[] | undefined;
-    try {
-      const display = await maybeDownsampleImage(buf, fileRel, 512 * 1024);
-      images = [
-        {
-          mediaType: mediaTypeForImageBuffer(display.buf, result.mediaType),
-          base64: display.buf.toString("base64"),
-          displayOnly: true,
-        },
-      ];
-    } catch {
-      /* preview copy is best-effort */
-    }
+    const action = inputRefs.length > 0 ? "edit" : "generation";
+    const job = spawnImageJob(ctx.cwd, {
+      prompt: input.prompt,
+      outputRel: stemRel,
+      work: async (jobId) => {
+        let result: { base64: string; mediaType: string };
+        if (inputRefs.length > 0) {
+          const images = await Promise.all(inputRefs.map((r) => loadInputImage(r, ctx)));
+          result = await editImage(endpoint, {
+            prompt: input.prompt,
+            size: input.size,
+            quality: input.quality,
+            background: input.background,
+            images,
+          });
+        } else {
+          result = await generateImage(endpoint, {
+            prompt: input.prompt,
+            size: input.size,
+            quality: input.quality,
+            style: input.style,
+            background: input.background,
+          });
+        }
+        const ext = extForMedia(result.mediaType);
+        const fileRel = `${stemRel}-${jobId}${ext}`;
+        const abs = resolve(ctx.cwd, fileRel);
+        const buf = Buffer.from(result.base64, "base64");
+        const dims = probeImageDimensions(buf);
+        await mkdir(dirname(abs), { recursive: true });
+        await writeFile(abs, buf);
+        return {
+          resultPath: fileRel,
+          ...(dims ? { width: dims.width, height: dims.height } : {}),
+        };
+      },
+    });
 
-    // Report the real dimensions so the model doesn't need a second round
-    // (e.g. probing with sips) to learn what size it actually got back.
-    const dimsNote = dims ? ` (${dims.width}x${dims.height})` : "";
     return {
-      content: `Image ${action === "edit" ? "edited" : "generated"} and saved to \`${fileRel}\`${dimsNote}. Open it in the workspace to preview.`,
-      ...(images ? { images } : {}),
+      content:
+        `Image ${action} started as background job ${job.id} (output \`${stemRel}-*\`). ` +
+        "You will be notified automatically when it completes — do not poll or check for the file.",
     };
   },
 };

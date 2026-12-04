@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   SessionSetModelParamsSchema,
+  SessionInvocationLedgerParamsSchema,
   SessionResumeParamsSchema,
 } from "../src/server/wireSchemas.js";
 
@@ -21,6 +22,13 @@ describe("wire sessionId validation", () => {
       const r = SessionSetModelParamsSchema.safeParse({ sessionId: bad, model: "m" });
       expect(r.success).toBe(false);
     }
+  });
+
+  it("validates invocation ledger params at the wire boundary", () => {
+    expect(SessionInvocationLedgerParamsSchema.safeParse({
+      sessionId: "2026-11-29T04-14-50-037Z_ab43aedf",
+    }).success).toBe(true);
+    expect(SessionInvocationLedgerParamsSchema.safeParse({ sessionId: "../x" }).success).toBe(false);
   });
 
   it("rejects on optional-sessionId schemas too", () => {

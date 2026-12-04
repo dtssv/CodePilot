@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import { summarizeInterruptedToolCheckpoint } from "../src/session/session-claims.js";
+import { interruptedClaimResumeNote, summarizeInterruptedToolCheckpoint } from "../src/session/session-claims.js";
 import { sessionPath, SESSIONS_DIR } from "../src/session/session-utils.js";
 import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
 import type { Event } from "../src/types.js";
@@ -183,5 +183,45 @@ describe("Session.resumeInterrupted", () => {
     );
     expect(summary.replaySafe.map((c) => c.id)).toEqual(["c1"]);
     expect(summary.needsVerify.map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("classifies nested canonical invocations for interrupted-run resume context", () => {
+    const events: Event[] = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      { type: "tool_invocation", invocationId: "n_done", parentToolCallId: "outer", name: "write_file", phase: "started" },
+      { type: "tool_invocation", invocationId: "n_done", parentToolCallId: "outer", name: "write_file", phase: "finished", ok: true },
+      { type: "tool_invocation", invocationId: "n_read", parentToolCallId: "outer", name: "read_file", phase: "started" },
+      {
+        type: "tool_invocation",
+        invocationId: "n_read",
+        parentToolCallId: "outer",
+        name: "read_file",
+        phase: "finished",
+        ok: false,
+        error: { code: "interrupted", retryable: true, origin: "runtime" },
+      },
+      { type: "tool_invocation", invocationId: "n_write", parentToolCallId: "outer", name: "write_file", phase: "started" },
+      {
+        type: "tool_invocation",
+        invocationId: "n_write",
+        parentToolCallId: "outer",
+        name: "write_file",
+        phase: "finished",
+        ok: false,
+        error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+      },
+    ];
+    const summary = summarizeInterruptedToolCheckpoint(events, (name) =>
+      name === "read_file" ? "safe" : "verify",
+    );
+    expect(summary.nestedCompleted.map((c) => c.id)).toEqual(["n_done"]);
+    expect(summary.nestedReplaySafe.map((c) => c.id)).toEqual(["n_read"]);
+    expect(summary.nestedNeedsVerify.map((c) => c.id)).toEqual(["n_write"]);
+
+    const note = interruptedClaimResumeNote(undefined, summary);
+    expect(note).toContain("Completed nested invocations");
+    expect(note).toContain("write_file[n_done←outer]");
+    expect(note).toContain("read_file[n_read←outer]");
+    expect(note).toContain("write_file[n_write←outer]");
   });
 });

@@ -1,0 +1,392 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "go"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id1>",
+    "nodeId": "<id2>",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 1,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id4>",
+    "treeParent": "n_test_golden_multi-tool-batch_1",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 0,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_multi-tool-batch_2",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id6>",
+    "treeParent": "n_test_golden_multi-tool-batch_3",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id7>",
+    "name": "write_file",
+    "input": {
+      "path": "x.txt",
+      "content": "x"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id8>",
+    "treeParent": "n_test_golden_multi-tool-batch_4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id9>",
+    "name": "write_file",
+    "input": {
+      "path": "y.txt",
+      "content": "y"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id7>",
+    "nodeId": "<id10>",
+    "treeParent": "n_test_golden_multi-tool-batch_5",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id7>",
+    "name": "write_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id9>",
+    "nodeId": "<id11>",
+    "treeParent": "n_test_golden_multi-tool-batch_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_multi-tool-batch_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id7>",
+    "name": "write_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id14>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_multi-tool-batch_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id16>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id7>",
+        "name": "write_file",
+        "input": {
+          "path": "x.txt",
+          "content": "x"
+        }
+      },
+      {
+        "type": "tool_use",
+        "id": "<id9>",
+        "name": "write_file",
+        "input": {
+          "path": "y.txt",
+          "content": "y"
+        }
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id14>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_multi-tool-batch_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 10,
+      "phase": "tools"
+    },
+    "ts": "<ts>",
+    "parentId": "<id16>",
+    "nodeId": "<id18>",
+    "treeParent": "n_test_golden_multi-tool-batch_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id7>",
+    "name": "write_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": true,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id16>",
+    "nodeId": "<id19>",
+    "treeParent": "n_test_golden_multi-tool-batch_11",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id9>",
+    "name": "write_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id16>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_multi-tool-batch_12",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id9>",
+    "name": "write_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id21>",
+    "nodeId": "<id22>",
+    "treeParent": "n_test_golden_multi-tool-batch_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id9>",
+    "name": "write_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": true,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id21>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_multi-tool-batch_14",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id7>",
+    "name": "write_file",
+    "content": "wrote <cwd>/x.txt (1 bytes, 1 lines)",
+    "isError": false,
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id21>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_multi-tool-batch_15",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id9>",
+    "name": "write_file",
+    "content": "wrote <cwd>/y.txt (1 bytes, 1 lines)",
+    "isError": false,
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id25>",
+    "nodeId": "<id26>",
+    "treeParent": "n_test_golden_multi-tool-batch_16",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 1,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id28>",
+    "treeParent": "n_test_golden_multi-tool-batch_17",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id29>",
+    "treeParent": "n_test_golden_multi-tool-batch_18",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id30>",
+    "treeParent": "n_test_golden_multi-tool-batch_19",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id31>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Both files written."
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id32>",
+    "nodeId": "<id33>",
+    "treeParent": "n_test_golden_multi-tool-batch_20",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id31>",
+    "nodeId": "<id34>",
+    "treeParent": "n_test_golden_multi-tool-batch_21",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "undo_boundary",
+    "action": "push",
+    "baselineId": "<id35>",
+    "afterId": "<id36>",
+    "label": "turn 1",
+    "ts": "<ts>",
+    "parentId": "<id31>",
+    "nodeId": "<id37>",
+    "treeParent": "n_test_golden_multi-tool-batch_22",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

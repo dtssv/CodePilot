@@ -5,6 +5,7 @@ import type { ReviewEvidence } from "../../permissions/permissionClassifier.js";
 import { redactSecrets } from "../../permissions/redact.js";
 import { enforceToolResultBudget } from "../agent-toolBudget.js";
 import { runOneTool, type ToolExecResult } from "../agent-tools.js";
+import { invocationForTool, unexecutedInvocationFinished } from "../../tools/toolInvocation.js";
 import {
   DURABLE_PROGRESS_TOOLS,
   isNewReadEvidence,
@@ -89,6 +90,9 @@ export async function executeTurnTools(
   const stubForUnparsed = (_tc: ToolUseBlock): ToolExecResult => ({
     content: truncated ? TRUNCATED_CALL : MALFORMED_CALL,
     isError: true,
+    error: truncated
+      ? { code: "interrupted", retryable: true, origin: "runtime" }
+      : { code: "validation_failed", retryable: true, origin: "runtime" },
   });
   const scheduler =
     toolScheduler ??
@@ -110,13 +114,14 @@ export async function executeTurnTools(
     // TRUNCATED_CALL; running ones are aborted and reported as outcome
     // UNKNOWN; settled ones keep their REAL result (sealTruncatedResult) —
     // early-started calls may already have had side effects.
-    scheduler.discard(TRUNCATED_CALL);
+    scheduler.discard(TRUNCATED_CALL, { code: "interrupted", retryable: true, origin: "runtime" });
   } else {
     // Never execute calls whose JSON arguments failed to parse (they never
     // early-start, so they are still pending here).
     scheduler.stubMatching(hasUnparsedInput, {
       content: MALFORMED_CALL,
       isError: true,
+      error: { code: "validation_failed", retryable: true, origin: "runtime" },
     });
   }
   const steerAtBoundary = deps.config.steerLandsAtToolBoundary === true;
@@ -129,6 +134,7 @@ export async function executeTurnTools(
         }
       : {}),
   });
+  const postDrain = scheduler.snapshot();
   const toolResults = truncated
     ? drained.map((res, i) => sealTruncatedResult(res, atSeal[i]))
     : drained;
@@ -197,12 +203,24 @@ export async function executeTurnTools(
   for (let i = 0; i < prepared.length; i++) {
     const p = prepared[i]!;
     const b = budgeted[i]!;
+    // Slots completed by the scheduler itself (truncation, malformed JSON,
+    // steer skip, user stop) never entered runOneTool, so runOneTool cannot
+    // write their canonical terminal row. Write it here without copying input.
+    if (postDrain[i]?.ran !== true || hasUnparsedInput(p.tc)) {
+      await emit(unexecutedInvocationFinished(
+        p.tc,
+        deps.tools.get(p.tc.name),
+        p.r.error ?? { code: "superseded", retryable: true, origin: "runtime" },
+      )).catch(() => undefined);
+    }
     await emit({
       type: "tool_result",
       toolCallId: p.tc.id,
       name: p.tc.name,
       content: b.content,
       isError: p.r.isError,
+      ...(p.r.error ? { error: p.r.error } : {}),
+      invocation: invocationForTool(deps.tools.get(p.tc.name)),
       artifactRef: b.artifactRef,
       images: p.r.images,
     });

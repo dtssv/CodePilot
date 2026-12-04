@@ -28,8 +28,10 @@ import { type WorkspaceTracker } from "../workspace/workspaceTracker.js";
 import { type PostWrite } from "../workspace/postWrite.js";
 import { type DedupCache } from "../agent/doomLoop.js";
 import { type FileObservationStore } from "../workspace/fsObservation.js";
+import { withProviderErrorTaxonomy } from "../providers/errorTaxonomy.js";
 import { type ChatProvider } from "../providers/types.js";
 import type { CacheTurn } from "../compaction/cacheStats.js";
+import { visibleHistory } from "../compaction/compaction.js";
 import { firstTitleWorthyUserText, isWeakTitleSource } from "./sessionTitle.js";
 import { startPromptSpan, endPromptSpan, type PromptSpan } from "./session-telemetry.js";
 import { resolveSessionMcpReferences } from "../mcp/sessionBind.js";
@@ -72,11 +74,13 @@ import {
   type SteeringItem,
 } from "./session-steer.js";
 import { buildProvider } from "./session-utils.js";
+import { pendingSystemNotices } from "./systemNotices.js";
 import {
   DEFAULT_STOP_HOOK_BLOCK_CAP,
   DEFAULT_STOP_VERIFY_FORCE_CAP,
   NON_MUTATING_TOOLS,
   persistAutoAcceptModeSuggestions,
+  isReplayableSubagentInnerType,
   slimSubagentEvent,
 } from "./session-helpers.js";
 
@@ -414,9 +418,9 @@ export async function sessionPrompt(host: PromptHost,
   // Lane selection is part of admission, not of the transport or UI. An
   // explicit queue never bypasses earlier parked input; an explicit steer may
   // start immediately while idle because steer lanes have priority over
-  // next-turn input in the runner. Auto is the interactive default used by
-  // opencode/pi/codex-style composers: while a turn is busy it means steer;
-  // automation that wants a next turn must say queue explicitly.
+  // next-turn input in the runner. Auto is the interactive default: while a
+  // turn is busy, input means steer; automation that wants a next turn must
+  // say queue explicitly.
   const startsDirectly = isFreshInput
     && delivery !== "queue"
     && !host.isBusy()
@@ -547,9 +551,9 @@ async function sessionPromptInner(host: PromptHost,
       const ok = convertClaimedFollowUpToSteer(host, claim.id, prepared);
       if (ok && !host.isBusy()) {
         // Pre-admission race: the turn ended while hooks/uploads were running.
-        // pi re-checks liveness after preparation and dsh converges QueueDock
-        // steer races to queue delivery; the input therefore becomes prepared
-        // next-turn work and this waking submission starts it immediately.
+        // Liveness is re-checked after preparation precisely so this race is
+        // caught: convert the unconsumed steer back into queued follow-ups and
+        // drain them — the input becomes next-turn work and starts immediately.
         convertUnconsumedSteeringToFollowUps(host);
         void host.drainFollowUps();
         opts?.onAccepted?.("started");
@@ -739,7 +743,7 @@ async function sessionPromptInner(host: PromptHost,
     } catch (err) {
       // Bounded preparation retry: the admission-time attempt already marked
       // the durable item, so a second failure is permanent for this input.
-      // Consuming it is the durability-first analog of opencode rejecting a
+      // Consuming it is the durability-first analog of rejecting a
       // prompt whose preparation fails — the transcript error is the durable
       // record — instead of letting a poisoned item starve the FIFO behind it.
       const retriedBefore = inboxItemId !== undefined
@@ -781,7 +785,7 @@ async function sessionPromptInner(host: PromptHost,
   }
 
   try {
- // Liveness re-check after the asynchronous preparation (pi prepares input,
+ // Liveness re-check after the asynchronous preparation (input prepared,
  // then re-checks before starting a run). Cancellation that crossed hooks /
  // mentions / uploads means the user already said stop: starting now would
  // consume the input into the transcript only to abort the first provider
@@ -798,6 +802,46 @@ async function sessionPromptInner(host: PromptHost,
       }
       return "started";
     }
+    // Resolve the runtime before the first durable append. Resolution only
+    // assembles tools/transforms/sinks; it does not sample the provider or run
+    // a tool. Plugin event sinks must exist before input admission so the
+    // additive mirror sees the complete JSONL stream from its first line.
+    const runtime = host.getRuntime();
+
+    // Append the authoritative user input before opening the execution claim.
+    // Input admission and execution ownership are separate write-ahead facts:
+    // if claim publication fails, the user's input must still survive instead
+    // of being silently consumed by a run that never started. Persisting is
+    // fail-closed; a prompt whose input cannot be admitted must not execute.
+    const userEmittedEarly = !resume;
+    if (userEmittedEarly) {
+      const userEvent: Event = {
+        type: "message",
+        id: userEventId,
+        role: "user",
+        content: [{ type: "text", text: effectivePrompt }],
+        ts: Date.now(),
+        turnStart: true,
+        ...(inboxItemId ? { inboxItemId } : {}),
+        ...(attachedImages.length > 0 ? { images: attachedImages } : {}),
+        ...(savedUploads.length > 0 ? { files: savedUploads } : {}),
+      };
+      try {
+        await host.persistEvent(userEvent);
+      } catch (err) {
+        if (inboxItemId && convertClaimedFollowUpToFollowUp(host, inboxItemId, {
+          text: effectivePrompt,
+          ...(attachedImages.length ? { images: attachedImages } : {}),
+          savedFiles: savedUploads,
+        })) {
+          return "started";
+        }
+        throw err;
+      }
+      host.events.push(userEvent);
+      host.notify(userEvent);
+    }
+
  // Durable-execution claim: atomically append a `running` status carrying the
  // execution identity BEFORE the agent loop starts. If the process dies mid-run
  // this claim is the tail of the JSONL; the crash-recovery sweep finds it, seals
@@ -818,8 +862,8 @@ async function sessionPromptInner(host: PromptHost,
         phase: "sampling",
       },
     };
+    await host.persistEvent(claimStatus);
     host.events.push(claimStatus);
-    await host.persistEvent(claimStatus).catch(() => undefined);
     host.notify(claimStatus);
  // Persistent shell is not started here: foreground `bash` uses a dedicated
  // child so timeout can detach into bashJobs. Starting a unused shell would
@@ -831,10 +875,6 @@ async function sessionPromptInner(host: PromptHost,
     const effectiveModel = host.turnOverrideModel ?? host.model;
     // Shrink an already-oversize resumed transcript before the first send.
     await host.ensureContextUnderWindow();
-    // Resolve the agent runtime now (memoized). A plugin runtime installs
-    // its tools / context transform during resolution, so this must happen
-    // before we build `deps` that reads `host.pluginContextTransform`.
-    const runtime = host.getRuntime();
     // Lazily ensure the system prompt exists. Resume defers the init-time
     // build (to return history faster), so build on first use if needed.
     // Also rebuild when a background consolidation updated the memory index,
@@ -847,9 +887,10 @@ async function sessionPromptInner(host: PromptHost,
     // (tool iterations reuse deps.systemPrompt and must not re-stamp now).
     host.refreshRuntimeClock();
     const deps: AgentDeps = {
-      provider:
+      provider: withProviderErrorTaxonomy(
         host.providerOverride ??
-        buildProvider({ ...host.config, model: effectiveModel }),
+          buildProvider({ ...host.config, model: effectiveModel }),
+      ),
       tools: host.toolRegistry,
       advertisedToolNames: host.advertisedToolNames,
       artifacts: host.artifacts,
@@ -884,6 +925,16 @@ async function sessionPromptInner(host: PromptHost,
       relevantMemories: host.pendingRelevantMemories ?? undefined,
       drainSteering: (opts) => {
         const scope = opts?.scope ?? "all";
+        // Durable system notices live in the authoritative event log, not the
+        // volatile steering queue. They repeat until a successful provider
+        // request carries their ids as a delivery receipt.
+        const durableSystem = pendingSystemNotices(visibleHistory(host.persisted)).map((notice) => ({
+          id: notice.id,
+          source: "system" as const,
+          text: notice.text,
+          durable: true,
+          delivery: "steer" as const,
+        }));
         // Any drain that consumes user steers rotates the steer controller so
         // the next provider request starts with a fresh (un-aborted) signal.
         const rotate = (): void => {
@@ -897,7 +948,7 @@ async function sessionPromptInner(host: PromptHost,
           claimSteeringItems(host, q);
           rotate();
           host.persistInbox();
-          return q;
+          return [...durableSystem, ...q];
         }
         // scope === "steer": take steer-delivery items + all system notices;
         // leave followup items queued for the next top-level turn.
@@ -911,14 +962,38 @@ async function sessionPromptInner(host: PromptHost,
         claimSteeringItems(host, take);
         rotate();
         host.persistInbox();
-        return take;
+        return [...durableSystem, ...take];
       },
       confirmSteeringConsumed: (ids) => confirmSteeringConsumedItems(host, ids),
       releaseSteeringClaims: (ids) => releaseSteeringClaimItems(host, ids),
-      peekSteering: () =>
-        host.steeringQueue.some(
-          (i) => i.source === "user" && i.delivery === "steer",
-        ),
+      peekSteering: (() => {
+        // Tool scheduling can ask this predicate repeatedly. Pending-notice
+        // scanning is transcript-linear, so memoize on the exact append-only
+        // persisted-log state observed inside this run; branch movement replaces
+        // the array and new events increase length, both invalidating the cache.
+        // visibleHistory (not the compacted live transcript) is the correct
+        // source: a summary compaction must not erase delivery evidence.
+        let scannedEvents: readonly Event[] | null = null;
+        let scannedLength = -1;
+        let scannedLast: Event | undefined;
+        let scannedPending = false;
+        const hasPendingDurableSystemNotice = () => {
+          const events = host.persisted;
+          const last = events[events.length - 1];
+          if (events === scannedEvents && events.length === scannedLength && last === scannedLast) {
+            return scannedPending;
+          }
+          scannedEvents = events;
+          scannedLength = events.length;
+          scannedLast = last;
+          scannedPending = pendingSystemNotices(visibleHistory(events)).length > 0;
+          return scannedPending;
+        };
+        return () =>
+          host.steeringQueue.some(
+            (i) => i.source === "system" || (i.source === "user" && i.delivery === "steer"),
+          ) || hasPendingDurableSystemNotice();
+      })(),
       getSteerSignal: () => host.steerController?.signal,
       onClaimProgress: async ({ phase }) => {
         let lastClaim: Extract<Event, { type: "status" }>["claim"] | undefined;
@@ -955,7 +1030,7 @@ async function sessionPromptInner(host: PromptHost,
           }
           host.pendingWritePaths.delete(e.toolCallId);
         }
-        if (e.type === "retry" || e.type === "activity" || e.type === "edit_delta") {
+        if (e.type === "retry" || e.type === "activity" || e.type === "edit_delta" || e.type === "bash_output") {
  // Transient UI notice — never part of the transcript. `edit_delta`
  // is live edit progress; the tool_result holds the final outcome.
           host.notify(e);
@@ -973,8 +1048,7 @@ async function sessionPromptInner(host: PromptHost,
           const inner = e.event?.type;
           // Persist usage so sub-agent token totals survive resume and can
           // be shown separately from the parent until rollup.
-          const replayable = inner === undefined || inner === "message" || inner === "tool_call" ||
-            inner === "tool_result" || inner === "plan" || inner === "error" || inner === "usage";
+          const replayable = isReplayableSubagentInnerType(inner);
           if (!replayable) {
             host.notify(e);
             return;
@@ -1124,33 +1198,6 @@ async function sessionPromptInner(host: PromptHost,
     let turnText = effectivePrompt;
     let turnImages = attachedImages;
     let turnFiles = savedUploads;
-
-    // Append the authoritative user message now that preprocessing is done,
-    // so the transcript the model sees carries the final content (@mcp
-    // rewrite, mentioned images, upload note). On a fresh prompt (not resume)
-    // this is appended/persisted/notified ONCE, reusing the id of the
-    // placeholder bubble notified at the top of prompt(): persisting is
-    // deferred to here (the JSONL has no by-id dedup, so this stays a single
-    // line) and the final notify upserts the live bubble in place with the
-    // final content. The agent loop is told it is already in history
-    // (userAlreadyEmitted) so it does not emit a duplicate.
-    const userEmittedEarly = !resume;
-    if (userEmittedEarly) {
-      const userEvent: Event = {
-        type: "message",
-        id: userEventId,
-        role: "user",
-        content: [{ type: "text", text: turnText }],
-        ts: Date.now(),
-        turnStart: true,
-        ...(inboxItemId ? { inboxItemId } : {}),
-        ...(turnImages.length > 0 ? { images: turnImages } : {}),
-        ...(turnFiles.length > 0 ? { files: turnFiles } : {}),
-      };
-      host.events.push(userEvent);
-      await host.persistEvent(userEvent).catch(() => undefined);
-      host.notify(userEvent);
-    }
 
     let firstPass = true;
     for (;;) {

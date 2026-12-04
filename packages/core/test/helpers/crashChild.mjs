@@ -1,0 +1,168 @@
+// Crash-matrix child process. Plain JS so it runs under plain node against the
+// COMPILED core (dist/) — a real process we can SIGKILL mid-execution, which is
+// the only faithful way to test crash recovery: the writer lease keys on pid
+// liveness, and in-process simulation can never reclaim it.
+//
+// Usage: node crashChild.mjs '<scenario-json>'
+// Scenario: { sessionId, cwd, scenario, prompt? }
+// Prints lifecycle markers to stdout (READY, PROMPT_ACCEPTED). Death by SIGKILL
+// is the expected end state for every scenario; exiting 0 or 3 = harness failure.
+
+import { Session } from "../../dist/index.js";
+
+const cfg = JSON.parse(process.argv[2]);
+const { sessionId, cwd, scenario } = cfg;
+const selfPid = process.pid;
+
+function die() {
+  // SIGKILL: no finally, no cleanup handlers, no lease release — exactly what
+  // a real crash/power-loss looks like to the rest of the system.
+  process.kill(selfPid, "SIGKILL");
+  // Unreachable, but keep the generator suspended if signal delivery is async.
+  return new Promise(() => {});
+}
+
+class CrashScriptedProvider {
+  constructor() {
+    this.name = "crash-scripted";
+    this.defaultModel = "mock";
+    this.smallModel = "mock";
+    this.calls = 0;
+  }
+  async *stream() {
+    this.calls += 1;
+    const n = this.calls;
+    const mid = `m${n}`;
+    if (scenario === "before-first-byte") {
+      // Crash after durable input admission + execution claim, before the
+      // provider produces a single byte.
+      await die();
+    }
+    if (scenario === "mid-first-stream") {
+      yield { kind: "text_delta", messageId: mid, text: "partial answer" };
+      await die();
+    }
+    if (scenario === "mid-second-stream") {
+      if (n === 1) {
+        yield {
+          kind: "tool_call",
+          messageId: mid,
+          toolCall: { type: "tool_use", id: "call_write", name: "write_file", input: { path: "note.txt", content: "hello crash\n" } },
+        };
+        yield { kind: "done", finishReason: "tool_use" };
+        return;
+      }
+      yield { kind: "text_delta", messageId: mid, text: "second turn partial" };
+      await die();
+    }
+    if (scenario === "mid-bash-side-effect") {
+      if (n === 1) {
+        // The counter line is cross-process side-effect evidence; the kill
+        // lands after the write but before bash (and therefore the tool
+        // result) can complete.
+        yield {
+          kind: "tool_call",
+          messageId: mid,
+          toolCall: {
+            type: "tool_use",
+            id: "call_bash",
+            name: "bash",
+            input: { command: `echo ran >> counter.txt; kill -9 ${selfPid}` },
+          },
+        };
+        yield { kind: "done", finishReason: "tool_use" };
+        return;
+      }
+      yield { kind: "text_delta", messageId: mid, text: "unreachable" };
+      yield { kind: "done", finishReason: "stop" };
+      return;
+    }
+    if (scenario === "mid-foreground-subagent") {
+      if (n === 1) {
+        // Dispatch a foreground sub-agent. Its runner builds its provider from
+        // config — pointed at a blackhole server that accepts and never
+        // responds — so the member is deterministically still running when the
+        // timed kill lands.
+        yield {
+          kind: "tool_call",
+          messageId: mid,
+          toolCall: {
+            type: "tool_use",
+            id: "call_task",
+            name: "task",
+            input: { objective: "inspect the repo forever" },
+          },
+        };
+        yield { kind: "done", finishReason: "tool_use" };
+        return;
+      }
+      yield { kind: "text_delta", messageId: mid, text: "unreachable" };
+      yield { kind: "done", finishReason: "stop" };
+      return;
+    }
+    if (scenario === "mid-background-subagent") {
+      if (n === 1) {
+        // Dispatch a BACKGROUND sub-agent: the tool returns immediately while
+        // the job keeps running detached. Its provider points at the blackhole
+        // server, so the job is deterministically in flight when the timed
+        // SIGKILL lands — exactly the stale-running shape reload must seal.
+        yield {
+          kind: "tool_call",
+          messageId: mid,
+          toolCall: {
+            type: "tool_use",
+            id: "call_bg",
+            name: "task",
+            input: { objective: "watch the repo forever", run: "background" },
+          },
+        };
+        yield { kind: "done", finishReason: "tool_use" };
+        return;
+      }
+      // The turn after dispatch: answer normally so the parent turn completes
+      // cleanly and only the background job is in flight at kill time.
+      yield { kind: "text_delta", messageId: mid, text: "background job dispatched" };
+      yield { kind: "done", finishReason: "stop" };
+      return;
+    }
+    // Unknown scenario: fail loudly rather than silently pass.
+    console.error(`unknown scenario ${scenario}`);
+    process.exit(3);
+  }
+}
+
+const session = new Session(sessionId, {
+  cwd,
+  config: {
+    provider: "openai",
+    model: "mock",
+    apiKey: "x",
+    baseURL: cfg.blackholePort ? `http://127.0.0.1:${cfg.blackholePort}/v1` : "http://127.0.0.1:9/v1",
+    permissionMode: "yolo",
+    sandbox: { mode: "off" },
+    autoMemoryEnabled: false,
+    stopVerify: "off",
+    turnRetries: 2,
+  },
+  model: "mock",
+  provider: new CrashScriptedProvider(),
+  pluginRuntimes: false,
+});
+
+await session.init();
+console.log("READY");
+
+// Safety net: if the tripwire never fires, fail loudly instead of hanging.
+setTimeout(() => {
+  console.error("TRIPWIRE_TIMEOUT");
+  process.exit(3);
+}, 15000).unref();
+
+if (cfg.killAfterMs) {
+  setTimeout(() => { void die(); }, cfg.killAfterMs);
+}
+
+session.prompt(cfg.prompt ?? "do the work").then(
+  () => console.log("PROMPT_ACCEPTED"),
+  (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
+);

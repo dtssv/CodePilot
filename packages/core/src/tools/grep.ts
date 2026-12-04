@@ -8,6 +8,10 @@ import { z } from "zod";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
+import { windowGrepLine, clampGrepLine, MAX_GREP_LINE_CHARS } from "./grepWindow.js";
+import { parseRipgrep, relativeToBase } from "./grepRipgrep.js";
+export { parseRipgrep } from "./grepRipgrep.js";
+export { windowGrepLine, byteColumnToCharIndex } from "./grepWindow.js";
 import type { ToolDef } from "./types.js";
 import {
   shouldSkipWalkDir,
@@ -50,8 +54,6 @@ export function formatWalkerLimitFooter(notes: WalkerLimitNotes): string | null 
  * tokens and slowing the whole session. */
 const HEAD_CHARS = 6_000;
 
-/** Per-line clamp for match text (rg `--max-columns` + walker truncate). */
-const MAX_GREP_LINE_CHARS = 2000;
 
 /** Wall-clock cap for a ripgrep child. */
 const RG_TIMEOUT_MS = 30_000;
@@ -591,11 +593,6 @@ async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
     "--color=never",
     "--max-filesize",
     "2M",
-    // Clamp pathological minified lines to the walker's MAX_LINE_CHARS.
-    "--max-columns",
-    String(MAX_GREP_LINE_CHARS),
-    // Keep a truncated preview instead of dropping the whole match line.
-    "--max-columns-preview",
   ];
   if (mode === "files_with_matches") {
     args.push("--files-with-matches");
@@ -603,6 +600,11 @@ async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
     args.push("--count");
   } else {
     args.push("--line-number");
+    // First-match byte column per hit line, used to center the preview window
+    // on the match instead of the line head. Full lines stream (no column
+    // clamp): a window cut at the client keeps the match visible even when it
+    // sits deep inside a minified line.
+    args.push("--column");
     if (ctxLines > 0) args.push("--context", String(ctxLines));
   }
   if (!caseSensitive) args.push("--ignore-case");
@@ -738,89 +740,7 @@ async function runRipgrep(opts: RipgrepOpts): Promise<RipgrepOutcome> {
   });
 }
 
-/** Parse ripgrep `--context` output into {@link GrepHit}s relative to `base`.
- * Match lines are `path:line:text`; context lines are `path-line-text`; `--`
- * separates hit groups. Each match + its surrounding context collapses into one
- * hit, mirroring the walker (context lines are already supplied by rg). */
-export function parseRipgrep(out: string, base: string, ctxLines: number, cap: number): GrepHit[] {
-  const hits: GrepHit[] = [];
-  if (out.length === 0) return hits;
-  let entries: { file: string; line: number; raw: string; isMatch: boolean }[] = [];
-  for (const rawLine of out.split("\n")) {
-    if (rawLine === "") continue;
-    if (rawLine === "--") {
-      finalizeGroup(entries, hits, base, ctxLines);
-      entries = [];
-      if (hits.length >= cap) break;
-      continue;
-    }
-    const parsed = parseRgLine(rawLine);
-    if (parsed) entries.push(parsed);
-  }
-  if (hits.length < cap) finalizeGroup(entries, hits, base, ctxLines);
-  return hits.slice(0, cap);
-}
 
-/** One rg output line: `path:line:text` (match) or `path-line-text` (context). */
-function parseRgLine(
-  line: string,
-): { file: string; line: number; raw: string; isMatch: boolean } | null {
-  // Match line: first `:` after a line number. rg prints `file:lineno:text`.
-  const mMatch = /^(.*?):(\d+):(.*)$/.exec(line);
-  const mCtx = /^(.*?)-(\d+)-(.*)$/.exec(line);
-  const m = mMatch ?? mCtx;
-  if (!m) return null;
-  return {
-    file: m[1]!,
-    line: Number(m[2]!) - 1,
-    raw: clampGrepLine(m[3]!),
-    isMatch: mMatch !== null,
-  };
-}
-
-/** Turn a group of rg lines into GrepHit(s). rg merges overlapping context
- * windows, so one `--`-delimited group can hold several matches; each match
- * becomes its own hit carrying `ctxLines` of context, and a match already
- * inside the previous hit's window is skipped — the walker's exact behaviour. */
-function finalizeGroup(
-  entries: { file: string; line: number; raw: string; isMatch: boolean }[],
-  hits: GrepHit[],
-  base: string,
-  ctxLines: number,
-): void {
-  let windowEnd = -1;
-  let windowFile = "";
-  for (const m of entries) {
-    if (!m.isMatch) continue;
-    if (m.file === windowFile && m.line < windowEnd) continue;
-    const lo = m.line - ctxLines;
-    const hi = m.line + ctxLines;
-    const text = entries
-      .filter((e) => e.file === m.file && e.line >= lo && e.line <= hi)
-      .map((e) => e.raw)
-      .join("\n");
-    hits.push({ file: relativeToBase(m.file, base), line: m.line, text });
-    windowFile = m.file;
-    windowEnd = hi + 1;
-  }
-}
-
-/** rg may print absolute or base-relative paths; normalize to base-relative. */
-function relativeToBase(file: string, base: string): string {
-  if (file.startsWith(base + sep)) return file.slice(base.length + 1);
-  const r = relative(base, file);
-  let out = r && !r.startsWith("..") ? r : file;
-  if (out.startsWith("./")) out = out.slice(2);
-  return out;
-}
-
-function clampGrepLine(text: string): string {
-  if (text.length <= MAX_GREP_LINE_CHARS) return text;
-  return (
-    text.slice(0, MAX_GREP_LINE_CHARS) +
-    `… [${text.length - MAX_GREP_LINE_CHARS} chars truncated]`
-  );
-}
 
 async function searchFile(
   abs: string,
@@ -847,10 +767,16 @@ async function searchFile(
       if (re.test(lines[i]!)) {
         const start = Math.max(0, i - ctxLines);
         const end = Math.min(lines.length, i + ctxLines + 1);
+        // The match line windows around its first hit; context lines keep
+        // head clamping since they carry no hit of their own.
+        const hitAt = re.exec(lines[i]!)?.index;
         out.push({
           file: rel,
           line: i,
-          text: lines.slice(start, end).map(clampGrepLine).join("\n"),
+          text: lines
+            .slice(start, end)
+            .map((text, k) => (start + k === i ? windowGrepLine(text, hitAt) : clampGrepLine(text)))
+            .join("\n"),
         });
         if (out.length >= cap) notes.hitResultCap = true;
         i = end - 1;

@@ -4,7 +4,7 @@
  * terminal, no light/dark pair). Sync with THEME_NAMES in apps/web/src/surface.ts.
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 
@@ -227,6 +227,173 @@ export const THEME_LABELS: Record<ThemeName, string> = {
   gruvbox: "Gruvbox",
 };
 
+// --- custom themes (~/.codepilot/themes/*.json user themes) -----------------
+//
+// Users drop `<name>.json` files shaped as a ThemeDefinition — the 8 base
+// colours required, semantic roles optional (the same derivation that backs
+// the built-ins fills them). Files are validated strictly: a malformed theme
+// is skipped with a warning and never blocks startup. Custom names may not
+// shadow a built-in — silently repainting "nord" would be confusing.
+
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+const BASE_KEYS = [
+  "accent",
+  "accentStrong",
+  "info",
+  "add",
+  "remove",
+  "warn",
+  "faint",
+  "edge",
+] as const;
+
+const SEMANTIC_KEYS = [
+  "textMuted",
+  "surface",
+  "selection",
+  "borderFocus",
+  "success",
+  "error",
+  "diffAddedBg",
+  "diffRemovedBg",
+  "diffHunk",
+] as const;
+
+export interface CustomThemeLoadResult {
+  /** Validated themes by file basename (without .json). */
+  themes: Map<string, TuiPalette>;
+  /** One entry per rejected file — surfaced to the user, never fatal. */
+  errors: { file: string; reason: string }[];
+}
+
+/** Validate one parsed JSON value as a ThemeDefinition. Returns the reason
+ * string when invalid. Hex-only: the semantic derivation math (blendHex)
+ * parses hex, so palette indices / colour names cannot be accepted here. */
+export function validateThemeDefinition(value: unknown): string | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return "theme file must be a JSON object";
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (
+      !(BASE_KEYS as readonly string[]).includes(key) &&
+      !(SEMANTIC_KEYS as readonly string[]).includes(key)
+    ) {
+      return `unknown token "${key}" — valid tokens: ${[...BASE_KEYS, ...SEMANTIC_KEYS].join(", ")}`;
+    }
+  }
+  for (const key of BASE_KEYS) {
+    const v = obj[key];
+    if (typeof v !== "string" || !HEX_COLOR.test(v)) {
+      return `base token "${key}" must be a hex colour (#RGB or #RRGGBB)`;
+    }
+  }
+  for (const key of SEMANTIC_KEYS) {
+    const v = obj[key];
+    if (v !== undefined && (typeof v !== "string" || !HEX_COLOR.test(v))) {
+      return `token "${key}" must be a hex colour when present`;
+    }
+  }
+  return null;
+}
+
+/** Parse and validate one theme file's text. Exported for tests. */
+export function parseCustomTheme(
+  text: string,
+): { palette: TuiPalette } | { error: string } {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (err) {
+    return { error: `invalid JSON — ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const invalid = validateThemeDefinition(value);
+  if (invalid) return { error: invalid };
+  return { palette: defineTheme(value as ThemeDefinition) };
+}
+
+/** Load user themes from a directory (default `~/.codepilot/themes`). Sync +
+ * fail-soft: a missing/unreadable directory is simply "no custom themes". */
+export function loadCustomThemes(dir: string = defaultThemesDir()): CustomThemeLoadResult {
+  const themes = new Map<string, TuiPalette>();
+  const errors: { file: string; reason: string }[] = [];
+  let files: string[] = [];
+  try {
+    files = readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .sort();
+  } catch {
+    return { themes, errors };
+  }
+  for (const file of files) {
+    const name = file.slice(0, -".json".length);
+    if (name.length === 0) continue;
+    if ((THEME_NAMES as readonly string[]).includes(name)) {
+      errors.push({ file, reason: `"${name}" shadows a built-in theme — rename the file` });
+      continue;
+    }
+    let text: string;
+    try {
+      text = readFileSync(join(dir, file), "utf-8");
+    } catch (err) {
+      errors.push({ file, reason: `unreadable — ${err instanceof Error ? err.message : String(err)}` });
+      continue;
+    }
+    const parsed = parseCustomTheme(text);
+    if ("error" in parsed) {
+      errors.push({ file, reason: parsed.error });
+    } else {
+      themes.set(name, parsed.palette);
+    }
+  }
+  return { themes, errors };
+}
+
+export function defaultThemesDir(home: string = homedir()): string {
+  return join(home, ".codepilot", "themes");
+}
+
+/** Live registry of loaded custom themes — populated once at startup via
+ * `registerCustomThemes`. Kept mutable-module-state on purpose: the palette
+ * lookup path (`theme.ts`) is sync and hot, so async discovery cannot happen
+ * per render. */
+let customThemes: Map<string, TuiPalette> = new Map();
+let customThemeErrors: { file: string; reason: string }[] = [];
+
+/** Load + install user themes. Returns the load result so the caller can
+ * surface rejected files. Idempotent — later calls replace the registry. */
+export function registerCustomThemes(dir?: string): CustomThemeLoadResult {
+  const result = loadCustomThemes(dir);
+  customThemes = result.themes;
+  customThemeErrors = result.errors;
+  return result;
+}
+
+/** Rejected custom theme files from the last registration, for display. */
+export function customThemeLoadErrors(): readonly { file: string; reason: string }[] {
+  return customThemeErrors;
+}
+
+/** Every selectable theme name — built-ins first, then customs in sorted order. */
+export function listThemeNames(): string[] {
+  return [...THEME_NAMES, ...[...customThemes.keys()].sort()];
+}
+
+/** Resolve a palette by name, custom themes included. Falls back to default
+ * for unknown names (a deleted custom file must not crash the session). */
+export function resolveTheme(name: string): TuiPalette {
+  if ((THEME_NAMES as readonly string[]).includes(name)) {
+    return THEMES[name as ThemeName];
+  }
+  return customThemes.get(name) ?? THEMES.default;
+}
+
+/** Display label — built-ins have curated labels, customs use their file name. */
+export function themeLabel(name: string): string {
+  return (THEME_LABELS as Record<string, string>)[name] ?? name;
+}
+
 // --- persistence (a single value at ~/.codepilot/tui-theme) --------------
 
 export function defaultThemePrefPath(home: string = homedir()): string {
@@ -234,17 +401,17 @@ export function defaultThemePrefPath(home: string = homedir()): string {
 }
 
 /** The saved palette name, or "default" when none/unknown. Sync + fail-soft. */
-export function loadThemePref(path: string = defaultThemePrefPath()): ThemeName {
+export function loadThemePref(path: string = defaultThemePrefPath()): string {
   try {
     const raw = readFileSync(path, "utf-8").trim();
-    return (THEME_NAMES as readonly string[]).includes(raw) ? (raw as ThemeName) : "default";
+    return listThemeNames().includes(raw) ? raw : "default";
   } catch {
     return "default";
   }
 }
 
 /** Persist the palette name. Fail-soft (a read-only home must not crash). */
-export function saveThemePref(name: ThemeName, path: string = defaultThemePrefPath()): void {
+export function saveThemePref(name: string, path: string = defaultThemePrefPath()): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, name, "utf-8");

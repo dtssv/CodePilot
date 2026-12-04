@@ -7,6 +7,8 @@ import type {
   QuestionAnswers,
   ReasoningEffort,
   SessionSummary,
+  ToolInvocationLedgerEntry,
+  BackgroundSubagentJob,
 } from "@codepilot/core";
 import type { SessionResumeResult } from "@codepilot/protocol";
 
@@ -49,6 +51,38 @@ export async function sessionHistory(
     before,
     ...(limit !== undefined ? { limit } : {}),
   });
+}
+
+/** Canonical tool invocation ledger for live or cold sessions. */
+export async function sessionInvocationLedger(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<{ entries: ToolInvocationLedgerEntry[] }> {
+  return host.call("session/invocationLedger", { sessionId });
+}
+
+/** Durable/live background sub-agent jobs for the session task center. */
+export async function sessionSubagentList(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<{ jobs: BackgroundSubagentJob[] }> {
+  return host.call("session/subagents/list", { sessionId });
+}
+
+export async function sessionSubagentWait(
+  host: ClientRpcHost,
+  sessionId: string,
+  subagentSessionId: string,
+): Promise<{ job: BackgroundSubagentJob | null }> {
+  return host.call("session/subagents/wait", { sessionId, subagentSessionId });
+}
+
+export async function sessionSubagentInterrupt(
+  host: ClientRpcHost,
+  sessionId: string,
+  subagentSessionId: string,
+): Promise<{ interrupted: boolean; job: BackgroundSubagentJob | null }> {
+  return host.call("session/subagents/interrupt", { sessionId, subagentSessionId });
 }
 
 /** Manual compaction (`/compact`): summarise now, keep going on the task. */
@@ -129,8 +163,8 @@ export async function gcSessionArtifacts(
 export async function exportSessionTranscript(
   host: ClientRpcHost,
   sessionId: string,
-  format?: "markdown" | "jsonl",
-): Promise<{ format: "markdown" | "jsonl"; body: string; suggestedName: string }> {
+  format?: "markdown" | "jsonl" | "invocations" | "html",
+): Promise<{ format: "markdown" | "jsonl" | "invocations" | "html"; body: string; suggestedName: string }> {
   return host.call("session/export", { sessionId, format });
 }
 

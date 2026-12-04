@@ -66,6 +66,23 @@ describe("groupRows", () => {
     expect(steps?.kind === "steps" && steps.tools.map((t) => t.id)).toEqual(["t1", "t2"]);
   });
 
+  it("keeps system notices outside the assistant turn attribution", () => {
+    const s = play([
+      user("u1", "go"),
+      assistant("a1", "working"),
+      {
+        type: "system_notice",
+        id: "notice_1",
+        kind: "background_subagent_completion",
+        text: "[background sub-agent sub_1 finished] objective: inspect",
+      },
+      assistant("a2", "done"),
+    ]);
+    const blocks = groupRows(s.rows);
+    expect(blocks.map((b) => b.kind)).toEqual(["message", "assistant_turn", "row", "assistant_turn"]);
+    expect(blocks[2]?.kind === "row" && blocks[2].row.kind).toBe("system_notice");
+  });
+
   it("renders only the latest plan in full and hides plan tool steps", () => {
     const plan = (status: "pending" | "completed"): Event => ({
       type: "plan",

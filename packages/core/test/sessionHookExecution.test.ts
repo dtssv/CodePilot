@@ -1,0 +1,73 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { hashCommand } from "../src/hooks/hooks.js";
+import { Session } from "../src/session/session.js";
+import { sessionPath } from "../src/session/session-utils.js";
+import { projectStatePath, projectStateRoot } from "../src/workspace/projectState.js";
+import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
+
+describe("session hook execution audit", () => {
+  let dir = "";
+  let session: Session | undefined;
+
+  afterEach(async () => {
+    await session?.dispose().catch(() => undefined);
+    if (session) rmSync(sessionPath(session.id), { force: true });
+    if (dir) {
+      rmSync(projectStateRoot(dir), { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("persists hook execution outcomes without copying the raw hook command", async () => {
+    dir = mkdtempSync(join(tmpdir(), "session-hook-exec-"));
+    const script = join(dir, "prompt-hook.sh");
+    writeFileSync(script, "#!/bin/sh\nexit 0\n", "utf8");
+    chmodSync(script, 0o755);
+    const trustFile = projectStatePath(dir, "hook_trust.json");
+    mkdirSync(dirname(trustFile), { recursive: true });
+    writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(script)] }), "utf8");
+
+    session = new Session(`test_hook_exec_${randomUUID().slice(0, 8)}`, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        autoMemoryEnabled: false,
+        hooks: {
+          UserPromptSubmit: [{
+            matcher: "*",
+            command: script,
+            provenance: { kind: "config", layer: "repo", path: join(dir, "config.json") },
+          }],
+        },
+      },
+      model: "mock",
+      provider: new ScriptedChatProvider([textTurn("ok")]),
+      pluginRuntimes: false,
+    });
+    await session.init();
+    await session.setTitle("test");
+    expect(await session.prompt("run")).toBe("started");
+
+    const events = readPersistedEvents(session.id);
+    const audit = events.find((e) => e.type === "hook_execution");
+    expect(audit).toMatchObject({
+      hookEvent: "UserPromptSubmit",
+      handlerType: "command",
+      outcome: "ok",
+      exitCode: 0,
+      provenance: { kind: "config", layer: "repo" },
+    });
+    expect(audit?.type === "hook_execution" ? audit.subjectHash : undefined).toBe(hashCommand(script));
+    expect(JSON.stringify(audit)).not.toContain(script);
+  });
+});

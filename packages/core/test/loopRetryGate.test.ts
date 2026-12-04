@@ -1,8 +1,6 @@
-// P0-1 regression (M1): tools that early-started during the provider stream
-// must keep their real results — on finishReason=length (stubMatching no
-// longer overwrites) and on a failed stream (retryGate seals instead of
-// regenerating). Mirrors artifacts/p0_repro/loop.test.ts with the expected
-// behaviour as plain `it`.
+// Tools that early-started during the provider stream keep their real results —
+// on finishReason=length (stubMatching does not overwrite) and on a failed
+// stream (retryGate seals instead of regenerating).
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,6 +115,15 @@ describe("P0-1 length truncation keeps results of calls that already ran", () =>
       const t2 = toolResultOf(r.events, "t2");
       expect(t2?.isError).toBe(true);
       expect(t2?.content).toMatch(/cut off by the output-token limit.*never started/s);
+      expect((t2 as { error?: { code?: string } } | undefined)?.error?.code).toBe("interrupted");
+      const audit = r.events.filter(
+        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
+      );
+      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      expect(audit[0]).toMatchObject({
+        ok: false,
+        error: { code: "interrupted", retryable: true, origin: "runtime" },
+      });
       expect(JSON.stringify(provider.calls[1]!.messages)).toContain("appended:A#1");
       expect(counter.n).toBe(1);
     } finally {
@@ -152,6 +159,11 @@ describe("P0-1 length truncation keeps results of calls that already ran", () =>
       expect(t1?.isError).toBe(true);
       expect(t1?.content).toMatch(/outcome\s+is UNKNOWN/);
       expect(t1?.content ?? "").not.toMatch(/NOT executed/);
+      expect((t1 as { error?: unknown } | undefined)?.error).toEqual({
+        code: "outcome_unknown",
+        retryable: false,
+        origin: "runtime",
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -188,6 +200,15 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       const t2 = toolResultOf(r.events, "t2");
       expect(t2?.isError).toBe(true);
       expect(t2?.content).toMatch(/before this tool started/);
+      expect((t2 as { error?: { code?: string } } | undefined)?.error?.code).toBe("interrupted");
+      const audit = r.events.filter(
+        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
+      );
+      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      expect(audit[0]).toMatchObject({
+        ok: false,
+        error: { code: "interrupted", retryable: true, origin: "runtime" },
+      });
       // The follow-up request carries the real result instead of re-sending the original.
       expect(s.provider.calls.length).toBe(2);
       expect(JSON.stringify(s.provider.calls[1]!.messages)).toContain("appended:A#1");
@@ -294,6 +315,48 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       expect(provider.calls.length).toBe(2);
       expect(toolCallIn(r.events, "t1")).toBe(false);
       expect(toolResultOf(r.events, "t1")).toBeUndefined();
+      const audit = r.events.filter(
+        (e) => e.type === "tool_invocation" && e.invocationId === "t1",
+      );
+      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      expect(audit[0]).toMatchObject({
+        ok: false,
+        error: { code: "superseded", retryable: true, origin: "runtime" },
+      });
+      expect(counter.n).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("malformed arguments at a clean stop are terminally audited as validation failures", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "m1-malformed-"));
+    const counter = { n: 0 };
+    const log: string[] = [];
+    const provider = new SlowMockProvider(counter);
+    provider.responses = [
+      [
+        call("m1", "t_bad", { __raw: '{"x": "unfinished' }),
+        { kind: "done", finishReason: "stop" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ];
+    try {
+      const r = await runAgent({ history: [], userText: "go" }, makeDeps(dir, provider, counter, log)());
+      const result = toolResultOf(r.events, "t_bad");
+      expect(result?.isError).toBe(true);
+      expect((result as { error?: { code?: string } } | undefined)?.error?.code).toBe("validation_failed");
+      const audit = r.events.filter(
+        (e) => e.type === "tool_invocation" && e.invocationId === "t_bad",
+      );
+      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      expect(audit[0]).toMatchObject({
+        ok: false,
+        error: { code: "validation_failed", retryable: true, origin: "runtime" },
+      });
       expect(counter.n).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });

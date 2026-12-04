@@ -17,7 +17,7 @@
  // stub: once `run()` was invoked its side effects may have happened, and the
  // transcript must carry its real result (see {@link retryGate}).
 
-import type { ToolUseBlock } from "../types.js";
+import type { ToolErrorInfo, ToolUseBlock } from "../types.js";
 import {
   isParallelSafeTool,
   normalizeToolConcurrency,
@@ -108,7 +108,7 @@ export type RetryGateDecision =
 
 /**
  * Single retry gate for every recovery path of a failed attempt (payload
- * shrink, context-overflow shrink, transient regenerate). Mirrors opencode's
+ * shrink, context-overflow shrink, transient regenerate). The gate enforces
  * "output already started → do not retry transparently": regenerating after a
  * tool ran would erase the evidence of its side effect and invite the model to
  * run it again.
@@ -281,6 +281,7 @@ export class ToolScheduler {
           content:
             "[interrupted: tool batch was discarded before this call started.]",
           isError: true,
+          error: { code: "superseded", retryable: true, origin: "runtime" },
         },
       });
       return;
@@ -296,6 +297,7 @@ export class ToolScheduler {
    */
   discard(
     message = "[interrupted: tool batch discarded.]",
+    error?: ToolErrorInfo,
   ): void {
     if (!this.siblingAbort.signal.aborted) this.siblingAbort.abort();
     this.discarded = true;
@@ -304,7 +306,7 @@ export class ToolScheduler {
       if (slot.state === "pending") {
         slot.state = "settled";
         slot.discarded = true;
-        slot.result = { content: message, isError: true };
+        slot.result = { content: message, isError: true, ...(error ? { error } : {}) };
       } else {
         slot.discarded = true;
       }
@@ -368,6 +370,7 @@ export class ToolScheduler {
             "[interrupted: a user message was injected before this tool started, so it had no effect. " +
             "It is safe to re-issue the call if still needed.]",
           isError: true,
+          error: { code: "superseded", retryable: true, origin: "user" },
         };
         for (const i of unstartedIdx) {
           this.slots[i]!.state = "settled";

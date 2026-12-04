@@ -299,15 +299,19 @@ describe("code_mode", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("has no access to fetch", async () => {
+  it("fetch exists but is the permissioned parent-mediated one, not a raw socket", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "cm-"));
     const ctx = makeCtx(dir);
+    // The global is present — scripts compose APIs through it — but every
+    // request rides the api_request leaf: permission-tiered per host in wired
+    // sessions, domain/SSRF-guarded everywhere. The guard evidence a script
+    // can observe: non-http protocols never leave the process.
     const r = await codeModeTool.execute(
-      { code: "return typeof fetch;" },
+      { code: 'const t = typeof fetch; try { await fetch("file:///etc/passwd"); return t + ":unguarded"; } catch (e) { return t + ":" + (/http\\(s\\)|refused|protocol/i.test(e.message) ? "guarded" : "other"); }' },
       ctx
     );
     expect(r.isError).toBeFalsy();
-    expect(r.content).toBe("undefined");
+    expect(r.content).toBe("function:guarded");
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -321,7 +325,6 @@ describe("code_mode", () => {
           '  typeof global,',
           '  typeof process,',
           '  typeof require,',
-          '  typeof fetch,',
           '  typeof Buffer,',
           '  typeof setTimeout,',
           '  typeof setInterval,',
@@ -797,6 +800,139 @@ describe("code_mode vm runtime limits", () => {
     );
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/timed? ?out|Script execution/i);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("code_mode script store", () => {
+  function makeSessionCtx(cwd: string, sessionId: string, config?: ToolContext["config"]): ToolContext {
+    return { ...makeCtx(cwd), sessionId, config };
+  }
+
+  it("store/load round-trips values inside one execution", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-1");
+    const r = await codeModeTool.execute(
+      { code: 'store("k", { a: 1 }); const v = load("k"); return v.a + 1;' },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toBe("2");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("values persist across executions of the same session", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-2");
+    await codeModeTool.execute({ code: 'store("runs", 41);' }, ctx);
+    const r = await codeModeTool.execute(
+      { code: 'return (load("runs") ?? 0) + 1;' },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toBe("42");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("load returns a copy — mutating it does not change the store", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-3");
+    await codeModeTool.execute({ code: 'store("obj", { n: 1 });' }, ctx);
+    await codeModeTool.execute({ code: 'const o = load("obj"); o.n = 999;' }, ctx);
+    const r = await codeModeTool.execute({ code: 'return load("obj").n;' }, ctx);
+    expect(r.content).toBe("1");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("store(key, undefined) deletes the key", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-4");
+    await codeModeTool.execute({ code: 'store("temp", 1);' }, ctx);
+    await codeModeTool.execute({ code: 'store("temp", undefined);' }, ctx);
+    const r = await codeModeTool.execute({ code: 'return load("temp") === undefined ? "gone" : "present";' }, ctx);
+    expect(r.content).toBe("gone");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a throwing script persists nothing — writes are transactional", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-5");
+    const bad = await codeModeTool.execute(
+      { code: 'store("half", "written"); throw new Error("boom");' },
+      ctx,
+    );
+    expect(bad.isError).toBeTruthy();
+    const r = await codeModeTool.execute({ code: 'return load("half") === undefined ? "clean" : "dirty";' }, ctx);
+    expect(r.content).toBe("clean");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("exit() ends the script successfully and keeps output plus store writes", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-6");
+    const r = await codeModeTool.execute(
+      { code: 'console.log("before"); store("kept", true); exit(); console.log("after"); throw new Error("never");' },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toContain("before");
+    expect(r.content).not.toContain("after");
+    const check = await codeModeTool.execute({ code: 'return load("kept") === true ? "persisted" : "lost";' }, ctx);
+    expect(check.content).toBe("persisted");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("oversized values are rejected with a RangeError inside the script", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-7");
+    const r = await codeModeTool.execute(
+      { code: 'store("big", "x".repeat(300 * 1024));' },
+      ctx,
+    );
+    expect(r.isError).toBeTruthy();
+    expect(r.content).toMatch(/256 Ki/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("writes drop without a session id instead of failing", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeCtx(dir);
+    const r = await codeModeTool.execute({ code: 'store("k", 1); return "ok";' }, ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toBe("ok");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("enforces maxToolCalls — further calls reject inside the script", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-8", { codeMode: { maxToolCalls: 2 } } as ToolContext["config"]);
+    const r = await codeModeTool.execute(
+      { code: 'await ls(); await ls(); await ls(); return "unreached";' },
+      ctx,
+    );
+    expect(r.isError).toBeTruthy();
+    expect(r.content).toMatch(/tool-call limit of 2/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("vm runtime shares the store semantics", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-9", { codeMode: { runtime: "vm" } } as ToolContext["config"]);
+    await codeModeTool.execute({ code: 'store("v", "vm-value");' }, ctx);
+    const r = await codeModeTool.execute({ code: 'return load("v");' }, ctx);
+    expect(r.content).toBe("vm-value");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("vm runtime treats exit() as success", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-"));
+    const ctx = makeSessionCtx(dir, "store-test-10", { codeMode: { runtime: "vm" } } as ToolContext["config"]);
+    const r = await codeModeTool.execute(
+      { code: 'console.log("out"); exit(); throw new Error("never");' },
+      ctx,
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toContain("out");
     rmSync(dir, { recursive: true, force: true });
   });
 });

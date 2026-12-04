@@ -2,30 +2,29 @@
 // expansion. Permission preset/rules live in `../permissions/sessionBind.js`.
 
 import { resolve } from "node:path";
-import type {
-  PermissionDecision,
-  PermissionResolution,
-  PermissionRequest,
-} from "../types.js";
-import type { PermissionEngine } from "../permissions/permissions.js";
 import type { HookEngine } from "../hooks/hooks.js";
-import type { CodepilotConfig } from "../types.js";
-import type { PersistentShell } from "./persistentShell.js";
-import {
-  resolveSandbox,
-  detectSandboxBackend,
-  detectSandboxEnforcement,
-  buildSandboxUnavailable,
-  addWritableRoot,
-  isWriteOutsideSandbox,
-  type ResolvedSandbox,
-  type SandboxBackend,
-  type SandboxUnavailable,
-} from "./sandbox.js";
+import type { PermissionEngine } from "../permissions/permissions.js";
+import { persistSandboxWritablePath } from "../session/session-helpers.js";
+import type {CodepilotConfig, 
+  PermissionDecision,
+  PermissionRequest,
+  PermissionResolution
+} from "../types.js";
 import {
   mergeDeliveryRoots,
 } from "../workspace/deliveryRoots.js";
-import { persistSandboxWritablePath } from "../session/session-helpers.js";
+import type { PersistentShell } from "./persistentShell.js";
+import {
+  addWritableRoot,
+  buildSandboxUnavailable,
+  detectSandboxBackend,
+  detectSandboxEnforcement,
+  isWriteOutsideSandbox,
+  type ResolvedSandbox,
+  resolveSandbox,
+  type SandboxBackend,
+  type SandboxUnavailable,
+} from "./sandbox.js";
 
 /** Sandbox availability status returned by {@link getSandboxStatus} and
  * {@link setSandboxMode}. When `unavailable` is true the active sandbox

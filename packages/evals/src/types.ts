@@ -22,7 +22,7 @@ export interface EvalUsage {
   costUsd?: number;
 }
 
-/** USD per million tokens (same shape as pi's `model.cost`). */
+/** USD per million tokens. */
 export interface ModelPricing {
   inputPerMTok: number;
   outputPerMTok: number;

@@ -3,11 +3,12 @@
  // execute → PostToolUse), without doom-loop / tool_started transcript noise.
 
 import { randomUUID } from "node:crypto";
-import type { AgentMode, PermissionDecision, PermissionRequest, PermissionResolution } from "../types.js";
+import type { AgentMode, PermissionDecision, PermissionRequest, PermissionResolution, ToolErrorInfo } from "../types.js";
 import { filterToolsByMode } from "./modes.js";
 import { PermissionEngine } from "../permissions/permissions.js";
 import type { HookEngine } from "../hooks/hooks.js";
 import { validateToolOutput, type ToolContext, type ToolDef, type ToolRegistry, type ToolResult } from "./types.js";
+import { invocationForTool } from "./toolInvocation.js";
 
 export interface LeafExecuteDeps {
   tools: ToolRegistry;
@@ -30,20 +31,66 @@ export async function executeLeafTool(
   input: unknown,
   deps: LeafExecuteDeps,
 ): Promise<ToolResult> {
+  const invocationId = `nested_${randomUUID()}`;
+  const parentToolCallId = deps.ctx.toolCallId;
+  const beganAt = Date.now();
+  const invocationSource = invocationForTool(deps.tools.get(name));
+  // For nested invocations these rows are the only execution ledger: there is
+  // no separate model-visible tool_result. `started` is therefore a write-ahead
+  // dispatch fact and must be durable before the tool body runs. Once execution
+  // has started, terminal publication is likewise fail-closed: an execution whose
+  // outcome cannot be recorded must not masquerade as a successful invocation.
+  let executionStarted = false;
+  const emitLifecycle = async (
+    phase: "started" | "finished",
+    outcome?: { ok: boolean; error?: ToolErrorInfo },
+  ): Promise<void> => {
+    if (!deps.ctx.emitEvent) return;
+    await deps.ctx.emitEvent({
+      type: "tool_invocation",
+      invocationId,
+      ...(parentToolCallId ? { parentToolCallId } : {}),
+      name,
+      phase,
+      invocation: invocationSource,
+      ...(outcome?.ok !== undefined ? { ok: outcome.ok } : {}),
+      ...(outcome?.error ? { error: outcome.error } : {}),
+      ...(phase === "finished" ? { durationMs: Date.now() - beganAt } : {}),
+    });
+  };
+  const finish = async (result: ToolResult, error?: ToolErrorInfo): Promise<ToolResult> => {
+    try {
+      await emitLifecycle("finished", { ok: result.isError !== true, error });
+    } catch (err) {
+      // A pre-execution rejection (permission/hook/validation) had no side
+      // effect; its audit row is valuable but not worth turning a safe denial
+      // into an execution failure. After `started`, by contrast, the row is the
+      // only terminal evidence and publication failure must propagate.
+      if (executionStarted) throw err;
+    }
+    return result;
+  };
+
   const tool = deps.tools.get(name);
   if (!tool) {
-    return { content: `unknown tool: ${name}`, isError: true };
+    return finish(
+      { content: `unknown tool: ${name}`, isError: true },
+      { code: "unknown_tool", retryable: false, origin: "runtime" },
+    );
   }
 
   if (filterToolsByMode([tool], deps.mode).length === 0) {
-    return {
-      content: `tool ${name} is not allowed in ${deps.mode} mode`,
-      isError: true,
-    };
+    return finish(
+      {
+        content: `tool ${name} is not allowed in ${deps.mode} mode`,
+        isError: true,
+      },
+      { code: "permission_denied", retryable: false, origin: "permission" },
+    );
   }
 
   let effectiveInput: unknown = input ?? {};
-  const check = deps.permissions.preflight(tool, effectiveInput);
+  const check = deps.permissions.preflightDetailed(tool, effectiveInput);
   let decision: PermissionDecision = "allow";
   let denyFeedback: string | undefined;
   let denyFeedbackIsSystem = false;
@@ -51,7 +98,7 @@ export async function executeLeafTool(
   let permScope: "once" | "session" | "project" | "auto" | "rule" = "once";
   let permReason: string | undefined;
 
-  if (check === "ask") {
+  if (check.decision === "ask") {
     const permMode = deps.permissions.getMode();
     if (permMode === "dont-ask") {
       decision = "deny";
@@ -133,12 +180,15 @@ export async function executeLeafTool(
             persist: persistExpand,
           });
         } catch (err) {
-          return {
-            content:
-              `failed to expand sandbox writable path ` +
-              `${req.sandboxExpand.path}: ${(err as Error).message}`,
-            isError: true,
-          };
+          return finish(
+            {
+              content:
+                `failed to expand sandbox writable path ` +
+                `${req.sandboxExpand.path}: ${(err as Error).message}`,
+              isError: true,
+            },
+            { code: "sandbox_denied", retryable: true, origin: "sandbox" },
+          );
         }
       }
     }
@@ -158,6 +208,7 @@ export async function executeLeafTool(
         decision: permRecorded,
         reason: permReason,
         scope: permScope,
+        cause: check.provenance,
         input: effectiveInput,
       })
       .catch(() => undefined);
@@ -169,29 +220,39 @@ export async function executeLeafTool(
         input: effectiveInput,
         reason: permReason,
         scope: permScope,
+        cause: check.provenance,
       })
       .catch(() => undefined);
   }
 
   if (decision === "deny") {
     if (denyFeedback?.trim()) {
-      return {
-        content: denyFeedbackIsSystem
-          ? denyFeedback.trim()
-          : `The user declined \`${name}\` and left this instruction: ${denyFeedback.trim()}`,
-        isError: true,
-      };
+      return finish(
+        {
+          content: denyFeedbackIsSystem
+            ? denyFeedback.trim()
+            : `The user declined \`${name}\` and left this instruction: ${denyFeedback.trim()}`,
+          isError: true,
+        },
+        { code: "permission_denied", retryable: false, origin: "user" },
+      );
     }
-    return { content: `permission denied for tool ${name}`, isError: true };
+    return finish(
+      { content: `permission denied for tool ${name}`, isError: true },
+      { code: "permission_denied", retryable: false, origin: "permission" },
+    );
   }
 
   if (deps.hooks?.hasHooks("PreToolUse")) {
     const pre = await deps.hooks.runPreToolUse(name, effectiveInput);
     if (pre.action === "block") {
-      return {
-        content: `blocked by PreToolUse hook: ${pre.reason}`,
-        isError: true,
-      };
+      return finish(
+        {
+          content: `blocked by PreToolUse hook: ${pre.reason}`,
+          isError: true,
+        },
+        { code: "hook_blocked", retryable: false, origin: "hook" },
+      );
     }
     if (pre.updatedInput !== undefined) effectiveInput = pre.updatedInput;
   }
@@ -202,10 +263,13 @@ export async function executeLeafTool(
       .slice(0, 5)
       .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
       .join("\n");
-    return {
-      content: `invalid arguments for tool ${name}:\n${issues}`,
-      isError: true,
-    };
+    return finish(
+      {
+        content: `invalid arguments for tool ${name}:\n${issues}`,
+        isError: true,
+      },
+      { code: "validation_failed", retryable: true, origin: "runtime" },
+    );
   }
 
   const nestedCtx: ToolContext = {
@@ -216,8 +280,12 @@ export async function executeLeafTool(
     signal: deps.signal ?? deps.ctx.signal,
   };
 
+  await emitLifecycle("started");
+  executionStarted = true;
+  let result: ToolResult;
+  let resultError: ToolErrorInfo | undefined;
   try {
-    let result = validateToolOutput(
+    result = validateToolOutput(
       tool,
       await (tool as ToolDef).execute(safe.data as never, nestedCtx),
     );
@@ -228,7 +296,10 @@ export async function executeLeafTool(
       if (post) {
         let content = result.content;
         if (post.updatedResult !== undefined) content = post.updatedResult;
-        if (post.feedback) content += `\n\n[hook feedback]\n${post.feedback}`;
+        if (post.feedback) content += `
+
+[hook feedback]
+${post.feedback}`;
         result = { ...result, content };
       }
     }
@@ -239,11 +310,13 @@ export async function executeLeafTool(
       if (fail) {
         let content = result.content;
         if (fail.updatedResult !== undefined) content = fail.updatedResult;
-        if (fail.feedback) content += `\n\n[hook feedback]\n${fail.feedback}`;
+        if (fail.feedback) content += `
+
+[hook feedback]
+${fail.feedback}`;
         result = { ...result, content };
       }
     }
-    return result;
   } catch (err) {
     let content = err instanceof Error ? err.message : String(err);
     if (deps.hooks?.hasHooks("PostToolUseFailure")) {
@@ -252,12 +325,14 @@ export async function executeLeafTool(
         .catch(() => null);
       if (fail) {
         if (fail.updatedResult !== undefined) content = fail.updatedResult;
-        if (fail.feedback) content += `\n\n[hook feedback]\n${fail.feedback}`;
+        if (fail.feedback) content += `
+
+[hook feedback]
+${fail.feedback}`;
       }
     }
-    return {
-      content,
-      isError: true,
-    };
+    result = { content, isError: true };
+    resultError = { code: "tool_crash", retryable: true, origin: "tool" };
   }
+  return finish(result, resultError);
 }

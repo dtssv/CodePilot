@@ -15,7 +15,7 @@ import React from "react";
 import { Box, Text, useInput } from "ink";
 
 import { helpSections, type CommandInfo } from "./commands.js";
-import { KEYMAP } from "./keymap.js";
+import { KEYMAP, displayKeys } from "./keymap.js";
 import { isEscape } from "./keys.js";
 import { onTermMouse, type TermMouseEvent } from "./mouse.js";
 import { color, glyph } from "./theme.js";
@@ -102,7 +102,7 @@ function shortcutRows(inner: number): Row[] {
       const cells: { keys: string; what: string }[] = [];
       for (let c = 0; c < columns; c++) {
         const item = group.items[i + c];
-        if (item) cells.push({ keys: item.keys, what: item.what });
+        if (item) cells.push({ keys: displayKeys(item.id), what: item.what });
       }
       rows.push({ kind: "keys", cells });
     }

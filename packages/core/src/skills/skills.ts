@@ -1,7 +1,7 @@
 // Skill system: discovers SKILL.md folders (frontmatter + markdown body),
 // advertises name + description in the system prompt, and loads the full body
 // on demand via the `skill` tool (progressive disclosure). Source priority:
-// project, user, ecosystem-compat (.Claude/.Agents/.Codex), extra, built-in.
+// project, user, other-agent compatibility dirs, extra, built-in.
 // `config.skills.enabled:false` disables all; `disabled` omits named skills.
 
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -10,6 +10,7 @@ import { join, dirname, isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../telemetry/logger.js";
+import { openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
 
 const log = createLogger("skills");
 
@@ -47,6 +48,8 @@ export type SkillSource = "project" | "user" | "builtin" | "compat";
 export interface DiscoverOptions {
   /** Override the project-local skills directory (defaults to `<cwd>/.codepilot/skills`). */
   projectDir?: string;
+  /** Pre-resolved project trust — when absent, discovery self-resolves. */
+  trusted?: boolean;
   /** Override the user-global skills directory (defaults to `~/.codepilot/skills`). */
   userDir?: string;
   /** Override the built-in skills directory. Defaults to the directory shipped
@@ -331,18 +334,26 @@ export async function discoverSkills(
     collected.push(s);
   };
 
-  const projectSkills = await scanDirForSkills(projectDir, "project");
-  for (const s of projectSkills) add(s);
+  // Project-source skills are instruction injection: the whole class — the
+  // project dir and every project-local compat dir — loads only for trusted
+  // projects. Self-resolved so a mid-session trust grant applies on rediscovery.
+  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  if (projectTrusted) {
+    const projectSkills = await scanDirForSkills(projectDir, "project");
+    for (const s of projectSkills) add(s);
+  }
   const userSkills = await scanDirForSkills(userDir, "user");
   for (const s of userSkills) add(s);
 
   // Ecosystem-compatible skill roots.
   if (opts.includeCompatDirs !== false) {
     const home = homedir();
+    // Only project-local compat dirs are gated — home-directory skills are
+    // user-controlled regardless of project trust.
     const compatDirs = [
-      join(cwd, ".claude", "skills"),
-      join(cwd, ".agents", "skills"),
-      join(cwd, ".opencode", "skills"),
+      ...(projectTrusted
+        ? [join(cwd, ".claude", "skills"), join(cwd, ".agents", "skills"), join(cwd, ".opencode", "skills")]
+        : []),
       join(home, ".claude", "skills"),
       join(home, ".agents", "skills"),
       join(home, ".config", "opencode", "skills"),

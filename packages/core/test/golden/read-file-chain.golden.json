@@ -1,0 +1,465 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "go"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id1>",
+    "nodeId": "<id2>",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 1,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id4>",
+    "treeParent": "n_test_golden_read-file-chain_1",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 0,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_read-file-chain_2",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id6>",
+    "treeParent": "n_test_golden_read-file-chain_3",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id7>",
+    "name": "write_file",
+    "input": {
+      "path": "a.txt",
+      "content": "content-a"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id8>",
+    "treeParent": "n_test_golden_read-file-chain_4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id7>",
+    "nodeId": "<id9>",
+    "treeParent": "n_test_golden_read-file-chain_5",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id7>",
+    "name": "write_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id10>",
+    "nodeId": "<id11>",
+    "treeParent": "n_test_golden_read-file-chain_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id12>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id7>",
+        "name": "write_file",
+        "input": {
+          "path": "a.txt",
+          "content": "content-a"
+        }
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id13>",
+    "nodeId": "<id14>",
+    "treeParent": "n_test_golden_read-file-chain_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id7>",
+    "name": "write_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_read-file-chain_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 9,
+      "phase": "tools"
+    },
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id16>",
+    "treeParent": "n_test_golden_read-file-chain_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id7>",
+    "name": "write_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": true,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_read-file-chain_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id7>",
+    "name": "write_file",
+    "content": "wrote <cwd>/a.txt (9 bytes, 1 lines)",
+    "isError": false,
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id18>",
+    "treeParent": "n_test_golden_read-file-chain_11",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 1,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id19>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_read-file-chain_12",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id19>",
+    "nodeId": "<id21>",
+    "treeParent": "n_test_golden_read-file-chain_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id22>",
+    "name": "read_file",
+    "input": {
+      "path": "a.txt"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id19>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_read-file-chain_14",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id22>",
+    "name": "read_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id22>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_read-file-chain_15",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id25>",
+    "nodeId": "<id26>",
+    "treeParent": "n_test_golden_read-file-chain_16",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id22>",
+    "name": "read_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id28>",
+    "treeParent": "n_test_golden_read-file-chain_17",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id29>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id22>",
+        "name": "read_file",
+        "input": {
+          "path": "a.txt"
+        }
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id30>",
+    "treeParent": "n_test_golden_read-file-chain_18",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id22>",
+    "name": "read_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": true,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id29>",
+    "nodeId": "<id31>",
+    "treeParent": "n_test_golden_read-file-chain_19",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 20,
+      "phase": "tools"
+    },
+    "ts": "<ts>",
+    "parentId": "<id29>",
+    "nodeId": "<id32>",
+    "treeParent": "n_test_golden_read-file-chain_20",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id22>",
+    "name": "read_file",
+    "content": "(1 lines, 9 bytes)\n\n1\tcontent-a",
+    "isError": false,
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id29>",
+    "nodeId": "<id33>",
+    "treeParent": "n_test_golden_read-file-chain_21",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 2,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id34>",
+    "nodeId": "<id35>",
+    "treeParent": "n_test_golden_read-file-chain_22",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id34>",
+    "nodeId": "<id36>",
+    "treeParent": "n_test_golden_read-file-chain_23",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id34>",
+    "nodeId": "<id37>",
+    "treeParent": "n_test_golden_read-file-chain_24",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id38>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Verified the file contents."
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id39>",
+    "nodeId": "<id40>",
+    "treeParent": "n_test_golden_read-file-chain_25",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id38>",
+    "nodeId": "<id41>",
+    "treeParent": "n_test_golden_read-file-chain_26",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "undo_boundary",
+    "action": "push",
+    "baselineId": "<id42>",
+    "afterId": "<id43>",
+    "label": "turn 1",
+    "ts": "<ts>",
+    "parentId": "<id38>",
+    "nodeId": "<id44>",
+    "treeParent": "n_test_golden_read-file-chain_27",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

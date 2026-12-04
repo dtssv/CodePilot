@@ -1,5 +1,5 @@
-// M2 regression: the user-stop and mid-stream-steer paths follow the same
-// retryGate seal semantics as M1's failed-stream path (a call that started
+// User-stop and mid-stream-steer paths follow the same retryGate seal semantics
+// as the failed-stream path (a call that started
 // keeps its real result, unstarted calls get a not-started stub, every
 // persisted tool_use is paired), and a transient failure that was sealed backs
 // off before the follow-up request, with back-to-back seals bounded.
@@ -161,6 +161,15 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
       const t2 = resultOf(r.events, "t2");
       expect(t2?.isError).toBe(true);
       expect(t2?.content).toMatch(/user stopped the turn before this tool started/);
+      expect(t2?.error?.code).toBe("cancelled");
+      const audit = r.events.filter(
+        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
+      );
+      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      expect(audit[0]).toMatchObject({
+        ok: false,
+        error: { code: "cancelled", retryable: true, origin: "user" },
+      });
       expect(s.counter.n).toBe(1);
       expect(s.provider.calls.length).toBe(1);
       expectPaired(r.events);
@@ -183,6 +192,7 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
       expect(t1?.isError).toBe(true);
       expect(t1?.content).toMatch(/outcome is UNKNOWN/);
       expect(t1?.content ?? "").not.toMatch(/before this tool started/);
+      expect(t1?.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "user" });
       expect(s.counter.n).toBe(1);
       expectPaired(r.events);
     } finally {
@@ -200,6 +210,7 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
       const t1 = resultOf(r.events, "t1");
       expect(t1?.isError).toBe(true);
       expect(t1?.content).toMatch(/outcome is UNKNOWN/);
+      expect(t1?.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "user" });
       expect(s.counter.n).toBe(0);
       expectPaired(r.events);
     } finally {
@@ -240,6 +251,15 @@ describe("M2 mid-stream steer keeps started results", () => {
       const r = await runAgent({ history: [], userText: "go" }, s.deps);
       expect(resultOf(r.events, "t1")?.content).toContain("appended:A#1");
       expect(resultOf(r.events, "t2")?.content).toMatch(/user message was injected before this tool started/);
+      expect(resultOf(r.events, "t2")?.error?.code).toBe("superseded");
+      const audit = r.events.filter(
+        (e) => e.type === "tool_invocation" && e.invocationId === "t2",
+      );
+      expect(audit.map((e) => e.type === "tool_invocation" ? e.phase : "")).toEqual(["finished"]);
+      expect(audit[0]).toMatchObject({
+        ok: false,
+        error: { code: "superseded", retryable: true, origin: "user" },
+      });
       expect(s.counter.n).toBe(1);
       expect(s.log).toEqual(["A"]);
       expect(s.provider.calls.length).toBe(2);

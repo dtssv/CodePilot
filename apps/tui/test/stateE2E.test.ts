@@ -38,6 +38,77 @@ function findToolRows(rows: Row[]): Extract<Row, { kind: "tool" }>[] {
   >[];
 }
 
+describe("TUI durable system notices", () => {
+  it("renders a system_notice as operational evidence exactly once", () => {
+    let state: TuiState = initialState({
+      sessionId: "s1",
+      cwd: "/tmp/proj",
+      model: "mock",
+      permissionMode: "ask",
+      agentMode: "agent",
+    });
+    const event: Event = {
+      type: "system_notice",
+      id: "notice_1",
+      kind: "background_subagent_completion",
+      text: "[background sub-agent sub_1 finished] objective: inspect\n\nresult body",
+      ts: 1234,
+    };
+    state = reducer(state, { type: "event", event });
+    state = reducer(state, { type: "event", event });
+    const rows = state.rows.filter((r) => r.kind === "system_notice");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: "notice_1",
+      noticeKind: "background_subagent_completion",
+      at: 1234,
+    });
+    expect(state.rows.some((r) => r.kind === "user" || r.kind === "assistant")).toBe(false);
+    expect(state.notice).toBe("Background sub-agent updated");
+  });
+});
+
+describe("TUI interrupted recovery notice", () => {
+  it("shows non-sensitive sealed tool names from recovery metadata", () => {
+    let state: TuiState = initialState({
+      sessionId: "s1",
+      cwd: "/tmp/proj",
+      model: "mock",
+      permissionMode: "ask",
+      agentMode: "agent",
+    });
+    state = reducer(state, {
+      type: "event",
+      event: {
+        type: "interrupted_run",
+        sessionId: "s1",
+        sealedToolCalls: 2,
+        sealedTools: [
+          {
+            toolCallId: "call_1",
+            name: "bash",
+            error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+          },
+          {
+            toolCallId: "call_2",
+            name: "write_file",
+            error: { code: "interrupted", retryable: true, origin: "runtime" },
+          },
+        ],
+        sealedNestedInvocations: [
+          {
+            invocationId: "nested_1",
+            parentToolCallId: "call_2",
+            name: "read_file",
+            error: { code: "interrupted", retryable: true, origin: "runtime" },
+          },
+        ],
+      },
+    });
+    expect(state.notice).toContain("sealed 2 tool calls: bash, write_file, read_file");
+  });
+});
+
 describe("TUI state machine — end-to-end session lifecycle", () => {
   it("drives a full prompt → stream → tool → result → idle cycle", () => {
     let state: TuiState = initialState({

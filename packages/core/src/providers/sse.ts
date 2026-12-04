@@ -29,9 +29,26 @@ export class StreamTruncatedError extends Error {
   }
 }
 
+/** No bytes arrived within the idle budget. Distinct from a read error (the
+ * transport is not broken — it is silent): half-open TCP, a stalled provider
+ * or a hung gateway otherwise parks `reader.read` forever and the session
+ * looks alive but never progresses. Classified as transient like a read
+ * error — a stall on one attempt is exactly what retry/failover exists for. */
+export class StreamStallError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StreamStallError";
+  }
+}
+
+/** Default idle budget: generous enough for first-token latency on huge
+ * cached prompts and extended-thinking pauses, fatal only to true stalls. */
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+
 export async function* parseSse(
   stream: ReadableStream<Uint8Array>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  opts?: { idleTimeoutMs?: number }
 ): AsyncIterable<SseFrame> {
   const reader = stream.getReader();
   let buffer = "";
@@ -73,9 +90,26 @@ export async function* parseSse(
       }
       let value: Uint8Array | undefined;
       let done = false;
+      // Idle watchdog: one timer per read window, reset by the next iteration
+      // when a chunk arrives. Fires only when the stream goes completely
+      // silent — in-progress generation (token drip) resets it continuously.
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      const stallPromise =
+        opts?.idleTimeoutMs !== undefined
+          ? new Promise<never>((_, reject) => {
+              stallTimer = setTimeout(() => {
+                reject(new StreamStallError(`stream stalled: no bytes for ${opts.idleTimeoutMs}ms`));
+              }, opts.idleTimeoutMs);
+            })
+          : null;
+      // Same unhandled-rejection guard as abortPromise: the losing promise of
+      // the race must never surface as an unhandled rejection.
+      stallPromise?.catch(() => {});
       try {
- // Whichever settles first: the next chunk, or an abort.
-        const r = await Promise.race([reader.read(), abortPromise]);
+ // Whichever settles first: the next chunk, an abort, or the stall watchdog.
+        const r = await Promise.race(
+          stallPromise ? [reader.read(), abortPromise, stallPromise] : [reader.read(), abortPromise],
+        );
         value = r.value;
         done = r.done;
       } catch (err) {
@@ -91,10 +125,15 @@ export async function* parseSse(
         } catch {
           /* ignore */
         }
+        // A stall is already the diagnostic error — do not rewrap it as a
+        // generic read failure (its identity drives transient classification).
+        if (err instanceof StreamStallError) throw err;
         throw new StreamReadError(
           `stream read failed: ${err instanceof Error ? err.message : String(err)}`,
           { cause: err },
         );
+      } finally {
+        if (stallTimer) clearTimeout(stallTimer);
       }
       if (done) break;
       buffer += decoder.decode(value, { stream: true });

@@ -701,10 +701,34 @@ export class CodepilotClient {
     return clientSession.gcSessionArtifacts(this.rpcHost(), sessionId, dryRun);
   }
 
+  async sessionInvocationLedger(
+    sessionId: string,
+  ): Promise<{ entries: import("@codepilot/core").ToolInvocationLedgerEntry[] }> {
+    return clientSession.sessionInvocationLedger(this.rpcHost(), sessionId);
+  }
+
+  async sessionSubagentList(sessionId: string): Promise<{ jobs: import("@codepilot/core").BackgroundSubagentJob[] }> {
+    return clientSession.sessionSubagentList(this.rpcHost(), sessionId);
+  }
+
+  async sessionSubagentWait(
+    sessionId: string,
+    subagentSessionId: string,
+  ): Promise<{ job: import("@codepilot/core").BackgroundSubagentJob | null }> {
+    return clientSession.sessionSubagentWait(this.rpcHost(), sessionId, subagentSessionId);
+  }
+
+  async sessionSubagentInterrupt(
+    sessionId: string,
+    subagentSessionId: string,
+  ): Promise<{ interrupted: boolean; job: import("@codepilot/core").BackgroundSubagentJob | null }> {
+    return clientSession.sessionSubagentInterrupt(this.rpcHost(), sessionId, subagentSessionId);
+  }
+
   async exportSessionTranscript(
     sessionId: string,
-    format?: "markdown" | "jsonl",
-  ): Promise<{ format: "markdown" | "jsonl"; body: string; suggestedName: string }> {
+    format?: "markdown" | "jsonl" | "invocations" | "html",
+  ): Promise<{ format: "markdown" | "jsonl" | "invocations" | "html"; body: string; suggestedName: string }> {
     return clientSession.exportSessionTranscript(this.rpcHost(), sessionId, format);
   }
 

@@ -80,6 +80,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "protocolMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
         "capabilities": {
           "type": "object",
           "properties": {
@@ -120,6 +124,12 @@
             },
             "git": {
               "type": "boolean"
+            },
+            "features": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
             }
           },
           "required": [
@@ -445,6 +455,335 @@
       "required": [
         "events",
         "historyTruncated"
+      ],
+      "additionalProperties": false
+    },
+    "SessionInvocationLedgerParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionInvocationLedgerResult": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "BackgroundSubagentJob": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "parentToolCallId": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "runSeq": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "ok",
+            "failed",
+            "interrupted"
+          ]
+        },
+        "startedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "finishedAt": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "reconciled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "parentToolCallId",
+        "index",
+        "objective",
+        "status",
+        "live"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSubagentListParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSubagentListResult": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sessionId": {
+                "type": "string"
+              },
+              "parentToolCallId": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer"
+              },
+              "objective": {
+                "type": "string"
+              },
+              "runSeq": {
+                "type": "integer"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "ok",
+                  "failed",
+                  "interrupted"
+                ]
+              },
+              "startedAt": {
+                "type": "number"
+              },
+              "updatedAt": {
+                "type": "number"
+              },
+              "finishedAt": {
+                "type": "number"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "integer"
+              },
+              "live": {
+                "type": "boolean"
+              },
+              "reconciled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "sessionId",
+              "parentToolCallId",
+              "index",
+              "objective",
+              "status",
+              "live"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSubagentControlParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "subagentSessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sessionId",
+        "subagentSessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSubagentWaitResult": {
+      "type": "object",
+      "properties": {
+        "job": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "parentToolCallId": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "runSeq": {
+              "type": "integer"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "running",
+                "ok",
+                "failed",
+                "interrupted"
+              ]
+            },
+            "startedAt": {
+              "type": "number"
+            },
+            "updatedAt": {
+              "type": "number"
+            },
+            "finishedAt": {
+              "type": "number"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "integer"
+            },
+            "live": {
+              "type": "boolean"
+            },
+            "reconciled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sessionId",
+            "parentToolCallId",
+            "index",
+            "objective",
+            "status",
+            "live"
+          ],
+          "additionalProperties": false,
+          "nullable": true
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSubagentInterruptResult": {
+      "type": "object",
+      "properties": {
+        "interrupted": {
+          "type": "boolean"
+        },
+        "job": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "parentToolCallId": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer"
+            },
+            "objective": {
+              "type": "string"
+            },
+            "runSeq": {
+              "type": "integer"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "running",
+                "ok",
+                "failed",
+                "interrupted"
+              ]
+            },
+            "startedAt": {
+              "type": "number"
+            },
+            "updatedAt": {
+              "type": "number"
+            },
+            "finishedAt": {
+              "type": "number"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "integer"
+            },
+            "live": {
+              "type": "boolean"
+            },
+            "reconciled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sessionId",
+            "parentToolCallId",
+            "index",
+            "objective",
+            "status",
+            "live"
+          ],
+          "additionalProperties": false,
+          "nullable": true
+        }
+      },
+      "required": [
+        "interrupted",
+        "job"
       ],
       "additionalProperties": false
     },
@@ -1580,7 +1919,8 @@
           "enum": [
             "started",
             "queued",
-            "steered"
+            "steered",
+            "rejected"
           ]
         }
       },
@@ -1971,6 +2311,9 @@
             "rule"
           ],
           "additionalProperties": false
+        },
+        "pluginName": {
+          "type": "string"
         }
       },
       "required": [

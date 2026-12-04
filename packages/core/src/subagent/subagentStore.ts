@@ -4,17 +4,24 @@
 // events as history instead of restarting. Best-effort: a missing/corrupt file
 // just means the sub-agent runs fresh.
 
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Event } from "../types.js";
 
-/** Event kinds worth persisting for replay (same policy the session uses for
- * sub-agent inner events). Deltas / activity / retry are live-only. */
+/** Event kinds worth persisting for replay and recovery. `tool_started` and
+ * canonical `tool_invocation` rows are control evidence rather than model text:
+ * the provider projection ignores them, but crash/resume logic uses them to
+ * distinguish never-started from outcome-unknown. Deltas / activity / retry are
+ * live-only. */
 function isReplayable(e: Event): boolean {
   return (
     e.type === "message" ||
     e.type === "tool_call" ||
+    e.type === "tool_started" ||
     e.type === "tool_result" ||
+    e.type === "tool_invocation" ||
+    e.type === "hook_execution" ||
+    e.type === "hook_rewrite" ||
     e.type === "plan" ||
     e.type === "usage" ||
     e.type === "error"
@@ -28,56 +35,63 @@ function safeStem(id: string): string {
 
 export class SubagentStore {
   private readonly dir: string;
+  // Serialize appends per transcript. Sub-agent event emission is normally
+  // sequential, but usage/hook side paths may race; unordered appends would
+  // make recovery evidence depend on filesystem scheduling.
+  private readonly queues = new Map<string, Promise<void>>();
+
   constructor(projectStateDir: string) {
     this.dir = join(projectStateDir, "subagents");
+  }
+
+  private async enqueue<T>(sessionId: string, write: () => Promise<T>): Promise<T> {
+    const prior = this.queues.get(sessionId) ?? Promise.resolve();
+    const next = prior.then(write);
+    this.queues.set(sessionId, next.then(() => undefined, () => undefined));
+    return await next;
+  }
+
+  private async writeLines(sessionId: string, lines: string[], mode: "a" | "w"): Promise<void> {
+    const file = this.pathFor(sessionId);
+    await mkdir(dirname(file), { recursive: true });
+    const fh = await open(file, mode, 0o600);
+    try {
+      const body = lines.length === 0 ? "" : lines.join("\n") + "\n";
+      if (mode === "a") await fh.appendFile(body, "utf-8");
+      else await fh.writeFile(body, "utf-8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
   }
 
   private pathFor(sessionId: string): string {
     return join(this.dir, `${safeStem(sessionId)}.jsonl`);
   }
 
-  /** Append one replayable event. No-op for live-only events and on error. */
+  /** Append one replayable event and fsync it before resolving. Live-only
+   * events are ignored; durable-write failures propagate so callers can close
+   * the execution gate instead of continuing without recovery evidence. */
   async append(sessionId: string, event: Event): Promise<void> {
     if (!isReplayable(event)) return;
-    const file = this.pathFor(sessionId);
-    try {
-      await mkdir(dirname(file), { recursive: true });
-      await appendFile(file, JSON.stringify(event) + "\n", "utf-8");
-    } catch {
-      /* best-effort: a failed append just means this sub-agent can't resume */
-    }
+    await this.enqueue(sessionId, () =>
+      this.writeLines(sessionId, [JSON.stringify(event)], "a"),
+    );
   }
 
-  /** Append many events in order (used to persist an adopted attempt). */
+  /** Append many events in order as one serialized write. */
   async appendAll(sessionId: string, events: Event[]): Promise<void> {
-    const lines = events
-      .filter(isReplayable)
-      .map((e) => JSON.stringify(e))
-      .join("\n");
-    if (lines === "") return;
-    const file = this.pathFor(sessionId);
-    try {
-      await mkdir(dirname(file), { recursive: true });
-      await appendFile(file, lines + "\n", "utf-8");
-    } catch {
-      /* best-effort */
-    }
+    const lines = events.filter(isReplayable).map((e) => JSON.stringify(e));
+    if (lines.length === 0) return;
+    await this.enqueue(sessionId, () => this.writeLines(sessionId, lines, "a"));
   }
 
   /** Replace the file with exactly these events (used when an adopted attempt
    * supersedes earlier discarded attempts). */
   async replace(sessionId: string, events: Event[]): Promise<void> {
     const file = this.pathFor(sessionId);
-    const lines = events
-      .filter(isReplayable)
-      .map((e) => JSON.stringify(e))
-      .join("\n");
-    try {
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, lines === "" ? "" : lines + "\n", "utf-8");
-    } catch {
-      /* best-effort */
-    }
+    const lines = events.filter(isReplayable).map((e) => JSON.stringify(e));
+    await this.enqueue(sessionId, () => this.writeLines(sessionId, lines, "w"));
   }
 
   /** Load a sub-agent's stored events in order, or [] if none/unreadable. */
@@ -146,6 +160,7 @@ export interface SubagentMeta {
     path: string;
     branch: string;
     baseRef: string;
+    baseSha?: string;
     repoRoot: string;
   };
 }

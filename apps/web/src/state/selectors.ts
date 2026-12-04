@@ -84,6 +84,7 @@ export type TurnPart =
 
 export type Block =
   | { kind: "message"; key: string; msg: MessageRow }
+  | { kind: "row"; key: string; row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }> }
  /** Everything after a user message until the next one — one avatar, one Q&A. */
   | { kind: "assistant_turn"; key: string; parts: TurnPart[] };
 
@@ -147,6 +148,12 @@ export function groupRows(rows: Row[]): Block[] {
       case "plan":
         if (!turnKey) turnKey = `turn-p-${i}`;
         turnParts.push({ kind: "plan", steps: r.steps, latest: i === lastPlanIdx });
+        return;
+      case "system_notice":
+ // Engine control-plane evidence is not assistant output; never visually
+ // attach it to the assistant avatar/turn.
+        flushTurn();
+        blocks.push({ kind: "row", key: `r-${r.id}`, row: r });
         return;
       default:
         if (!turnKey) turnKey = `turn-${r.kind}-${i}`;

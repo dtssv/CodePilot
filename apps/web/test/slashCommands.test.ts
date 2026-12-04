@@ -31,6 +31,11 @@ function mockCp(over: Partial<Codepilot> = {}): Codepilot {
         sandbox: { mode: "read-only" },
       })),
       describeSessionHooks: vi.fn(async () => ({ text: "No hooks configured." })),
+      sessionInvocationLedger: vi.fn(async () => ({
+        entries: [
+          { invocationId: "outer", name: "code_mode", outcome: "interrupted", recordKind: "canonical" },
+        ],
+      })),
       describeSessionAgents: vi.fn(async () => ({ text: "No custom agents." })),
     } as never,
     setMode: vi.fn(async () => {}),
@@ -98,6 +103,38 @@ describe("interpretSlash — local-first semantics", () => {
       (cp.client as never as { startSessionGoal: ReturnType<typeof vi.fn> }).startSessionGoal,
     ).toHaveBeenCalledWith("s1", "ship it");
     expect(cp.send).not.toHaveBeenCalled();
+  });
+
+  it("opens /invocations as a local diagnostics panel", async () => {
+    const cp = mockCp();
+    const ui = { setNotice: vi.fn(), openPanel: vi.fn(), knownLocalNames: new Set(["invocations"]) };
+    const out = await interpretSlash("/invocations --interrupted code_mode", cp, ui as never);
+    expect(out.handled).toBe(true);
+    expect(out.forward).toBeUndefined();
+    expect(ui.openPanel).toHaveBeenCalledWith("invocations", "--interrupted code_mode");
+    expect((cp.client as never as { sessionInvocationLedger: ReturnType<typeof vi.fn> }).sessionInvocationLedger)
+      .not.toHaveBeenCalled();
+  });
+
+  it("opens /tasks as the background sub-agent center", async () => {
+    const cp = mockCp();
+    const ui = { setNotice: vi.fn(), openPanel: vi.fn(), knownLocalNames: new Set(["tasks"]) };
+    const out = await interpretSlash("/tasks", cp, ui as never);
+    expect(out.handled).toBe(true);
+    expect(out.forward).toBeUndefined();
+    expect(ui.openPanel).toHaveBeenCalledWith("tasks", "");
+  });
+
+  it("/export invocations requests the derived ledger format", async () => {
+    const cp = mockCp();
+    const out = await interpretSlash("/export invocations audit.jsonl", cp);
+    expect(out.handled).toBe(true);
+    expect(
+      (cp.client as never as { exportSessionTranscript: ReturnType<typeof vi.fn> }).exportSessionTranscript,
+    ).toHaveBeenCalledWith("s1", "invocations");
+    expect(
+      (cp.client as never as { writeWorkspace: ReturnType<typeof vi.fn> }).writeWorkspace,
+    ).toHaveBeenCalledWith("audit.jsonl", "# hi", undefined, undefined, "/w");
   });
 
   it("/init scaffolds AGENTS.md locally", async () => {

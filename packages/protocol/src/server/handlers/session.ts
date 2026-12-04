@@ -9,10 +9,14 @@ import type {
   Session,
 } from "@codepilot/core";
 import {
+  deleteSession as coreDeleteSession,
+  renameSession as coreRenameSession,
   listSessions as coreListSessions,
   setSessionArchived as coreSetSessionArchived,
   setSessionPinned as coreSetSessionPinned,
   createSession,
+  buildToolInvocationLedger,
+  projectBackgroundSubagentJobs,
   describeAgents,
   describeHooks,
   exportSession,
@@ -25,6 +29,8 @@ import {
   PERMISSION_PRESETS,
   type RichSessionSummary,
   SessionLockedError,
+  summarizeBranchEvent,
+  abortUserBash,
 } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { SUPPORTED_MODES } from "../../server.js";
@@ -69,6 +75,13 @@ import {
   type SessionForkParams,
   type SessionHistoryParams,
   type SessionHistoryResult,
+  type SessionInvocationLedgerParams,
+  type SessionInvocationLedgerResult,
+  type SessionSubagentControlParams,
+  type SessionSubagentInterruptResult,
+  type SessionSubagentListParams,
+  type SessionSubagentListResult,
+  type SessionSubagentWaitResult,
   type SessionListResult,
   type SessionNewParams,
   type SessionResumeParams,
@@ -111,6 +124,118 @@ export async function handleSessionUndo(
     throw new RpcError(ErrorCode.InvalidRequest, "undo not supported");
   }
   return live.session.undo();
+}
+
+/** Start a user shell command (`!`/`!!` prompt prefix) on the live session.
+ * Acknowledged immediately: execution can be long-lived, and the finished
+ * `user_bash` event reaches the client through the session event stream —
+ * the same channel that delivers every other event. */
+export function handleSessionUserBash(
+  ctx: ServerContext,
+  params: { sessionId: string; command: string; excludeFromContext?: boolean },
+): { ok: true } {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.runUserBash !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "user bash not supported");
+  }
+  void session
+    .runUserBash(params.command, { excludeFromContext: params.excludeFromContext === true })
+    .catch(() => undefined);
+  return { ok: true };
+}
+
+/** Serializable branch-node summaries for the in-session tree navigator.
+ * Summarized server-side so the wire never carries full event payloads. */
+export function handleSessionBranchNodes(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): { nodes: unknown[]; leafId?: string } {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.getBranchTree !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "branch navigation not supported");
+  }
+  const tree = session.getBranchTree();
+  const nodes = [];
+  for (const node of tree.nodes.values()) {
+    nodes.push(summarizeBranchEvent(node.event, node.id, node.parentId, node.index, node.label));
+  }
+  const leafId = typeof session.getLeafNodeId === "function" ? session.getLeafNodeId() : undefined;
+  return leafId === undefined ? { nodes } : { nodes, leafId };
+}
+
+/** Move the conversation leaf to an earlier node — the next prompt continues
+ * a new branch off it while the append-only log keeps every turn. */
+export async function handleSessionBranchFrom(
+  ctx: ServerContext,
+  params: { sessionId: string; nodeId: string },
+): Promise<{ ok: true }> {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.branchFrom !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "branch navigation not supported");
+  }
+  await session.branchFrom(params.nodeId);
+  return { ok: true };
+}
+
+/** Project-trust state for the session's project: what the store says now.
+ * `undecided` is the client's cue to ask before treating untrusted as final. */
+export function handleSessionProjectTrust(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): { trusted: boolean; undecided: boolean; resourcesPresent: boolean } {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.getProjectTrust !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "project trust not supported");
+  }
+  return session.getProjectTrust();
+}
+
+/** Persist a trust decision for the session's project. The session reloads
+ * so newly-trusted resources (or their removal) apply immediately. */
+export async function handleSessionSetProjectTrust(
+  ctx: ServerContext,
+  params: { sessionId: string; trusted: boolean },
+): Promise<{ ok: true }> {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.setProjectTrust !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "project trust not supported");
+  }
+  await session.setProjectTrust(params.trusted);
+  return { ok: true };
+}
+
+/** Bookmark a tree node (or clear with no label). Labels are navigation
+ * metadata only — they never enter the model view. */
+export async function handleSessionSetLabel(
+  ctx: ServerContext,
+  params: { sessionId: string; nodeId: string; label?: string },
+): Promise<{ ok: true }> {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.setLabel !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "labels not supported");
+  }
+  await session.setLabel(params.nodeId, params.label);
+  return { ok: true };
+}
+
+/** Kill every user shell command running on the live session; each close
+ * handler settles with `cancelled: true` so the transcript stays honest. */
+export function handleSessionAbortUserBash(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): { killed: number } {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  return { killed: abortUserBash(session as never) };
+}
+
+/** Mid-session reload of file-backed resources — skills, custom agents and
+ * MCP servers reconcile against the freshly read config. Refused while busy. */
+export async function handleSessionReload(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<unknown> {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  return session.reload();
 }
 
 export function liveSessionOrThrow(ctx: ServerContext, sessionId: string): Session {
@@ -194,14 +319,15 @@ export function handleSessionGetSandboxStatus(
 
 export async function handleSessionExport(
   ctx: ServerContext,
-  params: { sessionId: string; format?: "markdown" | "jsonl" },
-): Promise<{ format: "markdown" | "jsonl"; body: string; suggestedName: string }> {
+  params: { sessionId: string; format?: "markdown" | "jsonl" | "invocations" | "html" },
+): Promise<{ format: "markdown" | "jsonl" | "invocations" | "html"; body: string; suggestedName: string }> {
   assertInitialized(ctx);
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   await assertSessionInGrantScope(ctx, params.sessionId);
-  const format = params.format === "jsonl" ? "jsonl" : "markdown";
+  const format =
+    params.format === "jsonl" || params.format === "invocations" || params.format === "html" ? params.format : "markdown";
   const body = await exportSession(params.sessionId, format);
-  const ext = format === "jsonl" ? "jsonl" : "md";
+  const ext = format === "markdown" ? "md" : format === "jsonl" ? "jsonl" : format === "html" ? "html" : "invocations.jsonl";
   return {
     format,
     body,
@@ -625,6 +751,100 @@ export async function handleSessionResume(
   });
 }
 
+export async function handleSessionInvocationLedger(
+  ctx: ServerContext,
+  params: SessionInvocationLedgerParams,
+): Promise<SessionInvocationLedgerResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  const live = ctx.sessions.get(params.sessionId);
+  if (live) return { entries: live.getToolInvocationLedger() };
+  // Cold sessions are readable without taking the single-writer lease. The
+  // ledger is a derived view, so rebuild it from the authoritative JSONL rather
+  // than forcing a thin client to resume the session first.
+  const exported = await exportSession(params.sessionId, "jsonl");
+  const events = exported
+    .split("\n")
+    .map((line) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        return undefined;
+      }
+    })
+    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown }).type === "string");
+  return { entries: buildToolInvocationLedger(events) };
+}
+
+function parseExportedEvents(body: string): Event[] {
+  return body
+    .split("\n")
+    .map((line) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        return undefined;
+      }
+    })
+    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown }).type === "string");
+}
+
+async function coldBackgroundSubagentJobs(sessionId: string) {
+  const exported = await exportSession(sessionId, "jsonl");
+  return projectBackgroundSubagentJobs(parseExportedEvents(exported));
+}
+
+/** `session/subagents/list`: live state when the writer is loaded; otherwise a
+ * read-only projection from authoritative JSONL. Cold projection is not
+ * reconciled because another daemon may legitimately own the live job. */
+export async function handleSessionSubagentList(
+  ctx: ServerContext,
+  params: SessionSubagentListParams,
+): Promise<SessionSubagentListResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  const live = ctx.sessions.get(params.sessionId);
+  if (live) return { jobs: live.listBackgroundSubagents() };
+  return { jobs: await coldBackgroundSubagentJobs(params.sessionId) };
+}
+
+/** `session/subagents/wait`: terminal historical jobs resolve immediately; a
+ * still-running cold job cannot be awaited because this process does not own it. */
+export async function handleSessionSubagentWait(
+  ctx: ServerContext,
+  params: SessionSubagentControlParams,
+): Promise<SessionSubagentWaitResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  if (!params.subagentSessionId) throw new RpcError(ErrorCode.InvalidParams, "subagentSessionId required");
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  const live = ctx.sessions.get(params.sessionId);
+  if (live) return { job: (await live.waitBackgroundSubagent(params.subagentSessionId)) ?? null };
+  const job = (await coldBackgroundSubagentJobs(params.sessionId)).find((j) => j.sessionId === params.subagentSessionId) ?? null;
+  if (job?.status === "running") {
+    throw new RpcError(ErrorCode.InvalidRequest, "background sub-agent is not live in this process");
+  }
+  return { job };
+}
+
+/** `session/subagents/interrupt`: control is intentionally live-only. */
+export function handleSessionSubagentInterrupt(
+  ctx: ServerContext,
+  params: SessionSubagentControlParams,
+): SessionSubagentInterruptResult {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  if (!params.subagentSessionId) throw new RpcError(ErrorCode.InvalidParams, "subagentSessionId required");
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  const interrupted = session.interruptBackgroundSubagent(params.subagentSessionId);
+  const job = session.listBackgroundSubagents().find((j) => j.sessionId === params.subagentSessionId) ?? null;
+  return { interrupted, job };
+}
+
 export async function handleSessionHistory(
   ctx: ServerContext,
   params: SessionHistoryParams,
@@ -770,6 +990,58 @@ export async function handleSessionArchive(
   if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
   await coreSetSessionArchived(params.sessionId, params.archived === true);
   return { ok: true };
+}
+
+export async function handleSessionRename(
+  ctx: ServerContext,
+  params: { sessionId: string; name: string },
+): Promise<{ ok: true }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  await coreRenameSession(params.sessionId, params.name ?? "");
+  return { ok: true };
+}
+
+export async function handleSessionDelete(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<{ ok: true }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  // Refuse to delete a session this server currently has live: its writer
+  // would keep appending to (and recreating) the removed transcript.
+  if (ctx.sessions.has(params.sessionId)) {
+    throw new RpcError(ErrorCode.InvalidRequest, "cannot delete a live session");
+  }
+  await coreDeleteSession(params.sessionId);
+  return { ok: true };
+}
+
+/** User-message fork points for the /fork picker: wire carries only indexes
+ * and short text previews, never full event payloads. The index is the
+ * exclusive cutoff `session/fork` consumes — picking a message forks the
+ * session up to before it. */
+export function handleSessionForkPoints(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): { points: Array<{ index: number; text: string }> } {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  const events = session.getEvents();
+  const points: Array<{ index: number; text: string }> = [];
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    if (e.type !== "message" || (e as { role?: string }).role !== "user") continue;
+    const content = (e as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    const text = content
+      .filter((c): c is { type: "text"; text: string } => (c as { type?: string }).type === "text")
+      .map((c) => c.text)
+      .join("\n")
+      .trim();
+    if (!text) continue;
+    points.push({ index: i, text: text.slice(0, 120) });
+  }
+  return { points };
 }
 
 export async function handleSessionFork(

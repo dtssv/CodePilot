@@ -207,6 +207,25 @@ describe("provider transcript", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("omits raw streamed calls that were terminally superseded during retry regeneration", () => {
+    const events: Event[] = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },
+      { type: "tool_call", id: "discarded_1", name: "write_file", input: { path: "x" } },
+      {
+        type: "tool_invocation",
+        invocationId: "discarded_1",
+        name: "write_file",
+        phase: "finished",
+        ok: false,
+        error: { code: "superseded", retryable: true, origin: "runtime" },
+      },
+      { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "next" }] },
+    ];
+    const msgs = compactTranscriptToProviderMessages(events, "");
+    expect(JSON.stringify(msgs)).not.toContain("discarded_1");
+    expect(shape(msgs)).toEqual(["user:text,text"]);
+  });
+
   it("answers calls that never ran so the next request stays valid", () => {
     const events: Event[] = [
       { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "go" }] },

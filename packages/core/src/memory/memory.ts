@@ -18,6 +18,7 @@ import {
 } from "./autoMemory.js";
 import { redactSecrets, type RedactionPattern } from "../permissions/redact.js";
 import { resolveRepoRoot } from "../workspace/worktree.js";
+import { openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
 
 /** Legacy / shareable name still *read* from the workspace tree. */
 export const PROJECT_MEMORY_NAME = "CODEPILOT.md";
@@ -153,8 +154,14 @@ export const PROJECT_INSTRUCTIONS_MAX_BYTES = 32 * 1024;
  */
 export async function readProjectInstructions(
   cwd: string,
-  opts?: { walkToHome?: boolean; maxBytes?: number },
+  opts?: { walkToHome?: boolean; maxBytes?: number; trusted?: boolean },
 ): Promise<string | undefined> {
+  // Project instructions are system-prompt-level injection: they load only
+  // for trusted projects. Resolution is cheap (a small JSON read) and
+  // self-contained so a mid-session /trust grant takes effect on the next
+  // prompt rebuild without threading state through every caller.
+  const trusted = opts?.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  if (!trusted) return undefined;
   const text = await readLayeredProjectMemory(cwd, opts);
   if (!text) return undefined;
   const max = opts?.maxBytes ?? PROJECT_INSTRUCTIONS_MAX_BYTES;

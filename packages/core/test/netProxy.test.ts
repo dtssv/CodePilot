@@ -22,8 +22,8 @@ describe("resolveSandbox network normalization", () => {
   it("maps boolean true/false to full/off; undefined to the proxy default (full on Landlock)", () => {
     expect(resolveSandbox({ network: true }, cwd).networkPolicy.mode).toBe("full");
     expect(resolveSandbox({ network: false }, cwd).networkPolicy.mode).toBe("off");
-    // P0-2b: unset → proxy with an empty allowlist; Landlock cannot restrict
-    // egress (it would refuse every command), so it keeps full there.
+    // Unset → proxy with an empty allowlist; Landlock cannot restrict egress
+    // (it would refuse every command), so it keeps full there.
     const def = resolveSandbox(undefined, cwd, { backend: "seatbelt" }).networkPolicy;
     expect(def).toMatchObject({ mode: "proxy", allow: [], defaulted: true });
     expect(resolveSandbox(undefined, cwd, { backend: "landlock" }).networkPolicy.mode).toBe("full");

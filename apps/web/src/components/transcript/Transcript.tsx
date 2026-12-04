@@ -202,6 +202,8 @@ function BlockView({
   switch (block.kind) {
     case "message":
       return <MessageView msg={block.msg} density={density} />;
+    case "row":
+      return <MiscRow row={block.row} canRetry={false} onRetry={onRetry} />;
     case "assistant_turn":
       return (
         <AssistantTurnView

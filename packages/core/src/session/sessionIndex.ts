@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import type Database from "better-sqlite3";
 import type { AgentMode } from "../types.js";
-import { forkChainStampSync, loadSessionEventsSync } from "./session-fork-chain.js";
+import { forkChainStampSync, forkParentIdSync, loadSessionEventsSync } from "./session-fork-chain.js";
 import type { RichSessionSummary } from "./sessionFactory.js";
 import { getSessionsDir, sameCwd } from "./sessionPaths.js";
 
@@ -23,7 +23,7 @@ function readSidecar(dir: string, id: string, ext: string): string | null {
   }
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 interface IndexRow {
   id: string;
@@ -35,6 +35,7 @@ interface IndexRow {
   first_user: string | null;
   pinned: number;
   archived: number;
+  parent_id: string | null;
   updated_at: number;
   mtime_ms: number;
   size_bytes: number;
@@ -80,6 +81,7 @@ function parseSession(
   firstUser: string | null;
   pinned: number;
   archived: number;
+  parentId: string | null;
   lastStatus: string | null;
   /** Message text corpus for FTS (first {@link FTS_BODY_LINE_CAP} JSONL lines). */
   body: string;
@@ -141,6 +143,7 @@ function parseSession(
     firstUser: firstUserText ? firstUserText.slice(0, 2000) : null,
     pinned,
     archived,
+    parentId: forkParentIdSync(dir, id) ?? null,
     lastStatus,
     body: bodyParts.join("\n"),
   };
@@ -157,6 +160,7 @@ function rowToSummary(r: IndexRow): RichSessionSummary {
     messageCount: r.message_count,
     pinned: r.pinned === 1 || undefined,
     archived: r.archived === 1 || undefined,
+    forkedFromId: r.parent_id ?? undefined,
   };
 }
 
@@ -176,11 +180,11 @@ class SqliteSessionIndex implements SessionIndex {
   ) {
     this.upsert = db.prepare(
       `INSERT INTO sessions
-         (id,title,cwd,mode,model,message_count,first_user,pinned,archived,updated_at,mtime_ms,size_bytes,last_status)
-       VALUES (@id,@title,@cwd,@mode,@model,@message_count,@first_user,@pinned,@archived,@updated_at,@mtime_ms,@size_bytes,@last_status)
+         (id,title,cwd,mode,model,message_count,first_user,pinned,archived,parent_id,updated_at,mtime_ms,size_bytes,last_status)
+       VALUES (@id,@title,@cwd,@mode,@model,@message_count,@first_user,@pinned,@archived,@parent_id,@updated_at,@mtime_ms,@size_bytes,@last_status)
        ON CONFLICT(id) DO UPDATE SET
          title=@title, cwd=@cwd, mode=@mode, model=@model, message_count=@message_count,
-         first_user=@first_user, pinned=@pinned, archived=@archived,
+         first_user=@first_user, pinned=@pinned, archived=@archived, parent_id=@parent_id,
          updated_at=@updated_at, mtime_ms=@mtime_ms, size_bytes=@size_bytes, last_status=@last_status`,
     );
     this.del = db.prepare(`DELETE FROM sessions WHERE id = ?`);
@@ -268,6 +272,7 @@ class SqliteSessionIndex implements SessionIndex {
           model: m.model,
           message_count: m.messageCount,
           first_user: m.firstUser,
+          parent_id: m.parentId,
           pinned: m.pinned,
           archived: m.archived,
           updated_at: st.updatedAt,
@@ -434,6 +439,7 @@ export function openSessionIndex(dir?: string): SessionIndex | null {
         first_user    TEXT,
         pinned        INTEGER NOT NULL DEFAULT 0,
         archived      INTEGER NOT NULL DEFAULT 0,
+        parent_id     TEXT,
         updated_at    INTEGER NOT NULL,
         mtime_ms      INTEGER NOT NULL,
         size_bytes    INTEGER NOT NULL,

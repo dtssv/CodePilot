@@ -1,5 +1,3 @@
-// @codepilot/core public API. Public API surface for @codepilot/core.
-
 // ---- Types ----
 export type {
   TextBlock,
@@ -12,6 +10,7 @@ export type {
   PlanStepStatus,
   UsageInfo,
   Event,
+  SystemNoticeEvent,
   InterruptedRunInfo,
   ExecutionClaim,
   ClaimPhase,
@@ -60,6 +59,9 @@ export { normalizePlanStepStatus } from "./types.js";
 
 // ---- Config ----
 export { loadConfig, mergeConfig } from "./config/config.js";
+export { configJsonSchema, mcpJsonSchema } from "./config/jsonSchema.js";
+export { writeExitReason, consumeExitReason, clearExitReason, isTerminalPipeError } from "./session/exitReason.js";
+export { lastAssistantText } from "./session/lastAssistantText.js";
 
 // ---- Providers ----
 export {
@@ -146,17 +148,9 @@ export type {
 // ---- Permissions ----
 export { PermissionEngine, matchRule, persistRule } from "./permissions/permissions.js";
 export type { PermissionCheckResult } from "./permissions/permissions.js";
-export {
-  PREAPPROVED_HOSTS,
-  isPreapprovedHost,
-  domainRuleFor,
-  resolveNetworkApproval,
-} from "./permissions/networkDomains.js";
+export { PREAPPROVED_HOSTS, isPreapprovedHost, domainRuleFor, resolveNetworkApproval } from "./permissions/networkDomains.js";
 export type { NetworkTarget, NetworkApproval } from "./permissions/networkDomains.js";
-export {
-  networkDefaultsNoticeText,
-  takeNetworkDefaultsNotice,
-} from "./config/networkNotice.js";
+export { networkDefaultsNoticeText, takeNetworkDefaultsNotice } from "./config/networkNotice.js";
 
 // ---- Sandbox ----
 export {
@@ -248,16 +242,8 @@ export type {
   AutoMemoryNote,
   MemoryTopic,
 } from "./memory/autoMemory.js";
-export {
-  extractSessionMemory,
-  maybeConsolidateMemory,
-} from "./memory/memoryConsolidation.js";
-export {
-  recallRelevantMemories,
-  recallRelevantMemoriesDetailed,
-  DEFAULT_RECALL_MAX,
-  RECALL_SESSION_MAX_CHARS,
-} from "./memory/memoryRecall.js";
+export { extractSessionMemory, maybeConsolidateMemory } from "./memory/memoryConsolidation.js";
+export { recallRelevantMemories, recallRelevantMemoriesDetailed, DEFAULT_RECALL_MAX, RECALL_SESSION_MAX_CHARS } from "./memory/memoryRecall.js";
 export type { RecallOptions, RecallResult } from "./memory/memoryRecall.js";
 export type {
   MemoryConsolidationConfig,
@@ -318,6 +304,8 @@ export type {
 
 // ---- MCP ----
 export { McpStdioClient, McpManager, mcpToolName, parseMcpToolName } from "./mcp/mcp.js";
+export { setMcpServerEnabledInConfig, setMcpServerExposureInConfig, setMcpToolExposureInConfig, disabledServerNames, type McpToggleResult } from "./mcp/mcpToggle.js";
+export { resolveMcpToolExposure, type McpExposure } from "./mcp/mcpExposure.js";
 export type { McpToolDescriptor, McpInvokeRequest, McpInvokeResult } from "./mcp/mcp.js";
 
 // ---- Agent ----
@@ -331,10 +319,7 @@ export {
   reasoningEffortFromChoice,
   reasoningEffortToChoice,
 } from "./config/reasoningEffort.js";
-export {
-  REASONING_EFFORTS,
-  REASONING_EFFORT_CHOICES,
-} from "./config/reasoningEffort.js";
+export { REASONING_EFFORTS, REASONING_EFFORT_CHOICES } from "./config/reasoningEffort.js";
 export type {
   ReasoningEffort,
   ReasoningEffortCaps,
@@ -445,8 +430,22 @@ export {
 export type { ArtifactGcResult } from "./workspace/artifactGc.js";
 export { openSessionIndex } from "./session/sessionIndex.js";
 export type { SessionIndex, SuspendedSession } from "./session/sessionIndex.js";
+export { buildToolInvocationLedger } from "./session/invocationLedger.js";
+export {
+  mergeLiveBackgroundSubagentJobs,
+  projectBackgroundSubagentJobs,
+  staleRunningBackgroundSubagentJobs,
+} from "./subagent/backgroundJobs.js";
+export type { BackgroundSubagentJob, BackgroundSubagentJobStatus } from "./subagent/backgroundJobs.js";
+export type {
+  ToolInvocationLedgerEntry,
+  ToolInvocationOutcome,
+} from "./session/invocationLedger.js";
 export { getSessionTree } from "./session/sessionTree.js";
 export type { SessionTreeEntry } from "./session/sessionTree.js";
+export { buildBranchRows, summarizeBranchEvent } from "./session/branchTreeView.js";
+export { abortUserBash, userBashRunning } from "./session/userBash.js";
+export type { BranchFilterMode, BranchNodeSummary, BranchRow } from "./session/branchTreeView.js";
 export type { BranchNode, BranchTree } from "./session/session-tree-path.js";
 export {
   createSession,
@@ -459,6 +458,8 @@ export {
   resetSessionIndex,
   setSessionPinned,
   setSessionArchived,
+  readSessionSearchCorpus,
+  renameSession,
   loadSessionState,
   SESSIONS_DIR,
   normalizeCwd,
@@ -575,6 +576,16 @@ export {
   parseRemoteModelEntry,
   resolveModelCapabilities,
 } from "./config/providerCatalog.js";
+export { clearProviderCredential, persistProviderApiKey } from "./config/providerCredentials.js";
+export { loginChatGpt, refreshChatGptCredential, isChatGptCredentialExpiring } from "./providers/chatgptAuth.js";
+export type { ChatGptCredential } from "./providers/chatgptAuth.js";
+export { loadOrCreateDeviceId, saveChatGptCredential, loadChatGptCredential, clearChatGptCredential } from "./providers/chatgptStore.js";
+export { startKimiDeviceAuthorization, pollKimiDeviceAuthorization, refreshKimiCredential, isKimiCredentialExpiring } from "./providers/kimiAuth.js";
+export type { KimiCredential } from "./providers/kimiAuth.js";
+export { saveKimiCredential, loadKimiCredential, clearKimiCredential } from "./providers/kimiStore.js";
+export { startXaiDeviceAuthorization, pollXaiDeviceAuthorization, refreshXaiCredential, isXaiCredentialExpiring } from "./providers/xaiAuth.js";
+export type { XaiCredential } from "./providers/xaiAuth.js";
+export { saveXaiCredential, loadXaiCredential, clearXaiCredential } from "./providers/xaiStore.js";
 export {
   SECRET_PREFIX,
   isEncryptedSecret,
@@ -858,12 +869,8 @@ export { listLanIPv4, advertiseUrl, isLoopbackHost } from "./workspace/netAdvert
 
 // ---- MCP marketplace links + paste JSON ----
 export {
-  listMcpMarkets,
-  installMcpJson,
-  listInstalledMcpServers,
-  setMcpServerEnabled,
-  inspectMcpServer,
-  authorizeMcpServer,
+  listMcpMarkets, installMcpJson, listInstalledMcpServers, setMcpServerEnabled,
+  inspectMcpServer, authorizeMcpServer, signOutMcpServer,
 } from "./mcp/mcpRegistry.js";
 export type {
   McpMarketLink,
@@ -1194,3 +1201,4 @@ export type {
   InitPluginRuntimesOptions,
 } from "./plugins/plugins.js";
 
+export { ArtifactStore as PublishStore, artifactViewPath, daemonBaseUrl, mimeForPath } from "./publish/publishables.js";

@@ -3,7 +3,7 @@
 // Exit 0 = OK; exit 2 = BLOCK (stderr = reason); other nonzero = warning.
 // Handlers may emit JSON (decision, feedback, updatedInput, updatedResult, prompt).
 
-import type { HooksConfig, HookEntryConfig } from "../types.js";
+import type { Event, HookEventName, HooksConfig, HookEntryConfig } from "../types.js";
 import { HookTrustStore, hashCommand, trustSubject } from "./hooks-trust.js";
 import {
   dispatchHook,
@@ -34,26 +34,7 @@ export type {
   HookResolvers,
 } from "./hooks-handlers.js";
 
-export type HookEvent =
-  | "PreToolUse"
-  | "PostToolUse"
-  | "PostToolUseFailure"
-  | "PermissionRequest"
-  | "PermissionDenied"
-  | "PostPermissionDecision"
-  | "UserPromptSubmit"
-  | "PreCompact"
-  | "PostCompact"
-  | "SessionStart"
-  | "SessionEnd"
-  | "Setup"
-  | "SubagentStart"
-  | "SubagentStop"
-  | "FileChanged"
-  | "CwdChanged"
-  | "WorktreeCreate"
-  | "Notification"
-  | "Stop";
+export type HookEvent = HookEventName;
 
 /** All events the engine knows about, in a stable order for iteration. */
 export const ALL_HOOK_EVENTS: HookEvent[] = [
@@ -82,6 +63,19 @@ export interface HookEntry extends HookEntryConfig {
  /** Optional per-event matcher field name override. Normally inferred
  * from the event type. Rarely needed. */
   matchField?: string;
+}
+
+export function hookLabel(h: HookEntryConfig): string {
+  const handler = h.command ?? h.http ?? h.mcpTool ?? h.prompt ?? h.agent ?? "handler";
+  const p = h.provenance;
+  if (!p) return handler;
+  const origin =
+    p.kind === "plugin"
+      ? `plugin ${p.name ?? "unknown"}`
+      : p.kind === "config"
+        ? `config ${p.layer ?? "layer"}`
+        : "runtime";
+  return `${handler} [${origin}]`;
 }
 
 export interface PreHookResult {
@@ -156,11 +150,20 @@ export class HookEngine {
  /** When set, command hooks run under this OS sandbox policy (opt-in via
   * config.hookSandbox). Undefined = legacy unsandboxed behaviour. */
   private commandSandbox?: import("../sandbox/sandbox.js").ResolvedSandbox;
+  /** Execution observer used by Session to persist a redaction-safe hook audit. */
+  onExecution?: (
+    e:
+      | Extract<Event, { type: "hook_execution" }>
+      | Extract<Event, { type: "hook_rewrite" }>,
+  ) => void;
+
+  private readonly failPolicy: HooksConfig["failPolicy"];
 
   constructor(
     config: HooksConfig | undefined,
     private readonly cwd: string,
   ) {
+    this.failPolicy = config?.failPolicy;
     this.hooks = {
       SessionStart: config?.SessionStart ?? [],
       SessionEnd: config?.SessionEnd ?? [],
@@ -244,6 +247,27 @@ export class HookEngine {
     return this.hooks[event].slice();
   }
 
+ /** Classify a hook execution failure in the exact precedence the inline
+  * checks always used. Returns null when the run is healthy (empty stdout is
+  * a normal "no opinion" allow). */
+  private static classifyFailure(r: HookRawResult): string | null {
+    const invalidJson = r.stdout.trim().length > 0 && extractJson(r.stdout) === null;
+    if (r.timedOut) return "timed out";
+    if (r.untrusted === true) return "not trusted";
+    if (r.code !== null && r.code !== 0) return `exited ${r.code}`;
+    if (invalidJson) return "returned invalid JSON";
+    return null;
+  }
+
+  /** Fail-open/fail-closed resolution for one hook on a decision-gate event:
+  * the hook's own `failClosed` flag wins; otherwise the event-type default
+  * from `hooks.failPolicy`; otherwise fail-open (the documented default —
+  * observational events never reach this helper at all). */
+  private failClosedFor(h: HookEntryConfig, event: HookEvent): boolean {
+    if (h.failClosed !== undefined) return h.failClosed;
+    return this.failPolicy?.[event] === "closed";
+  }
+
  /** Run PreToolUse hooks. First blocking hook wins. A hook may also
  * rewrite the tool input via JSON `{"updatedInput": {...}}`. */
   async runPreToolUse(
@@ -265,42 +289,35 @@ export class HookEngine {
         return {
           action: "block",
           reason:
-            decision.reason ?? `blocked by PreToolUse hook (${h.command})`,
+            decision.reason ?? `blocked by PreToolUse hook (${hookLabel(h)})`,
           warnings,
         };
       }
       // fail-closed: a hook that crashed, timed out, was not trusted, or
       // emitted non-empty invalid JSON must block instead of silently
       // allowing the tool. Empty stdout is a normal "no opinion" allow.
-      const invalidJson = r.stdout.trim().length > 0 && extractJson(r.stdout) === null;
-      const failed =
-        r.timedOut ||
-        (r.code !== null && r.code !== 0) ||
-        r.untrusted === true ||
-        invalidJson;
-      if (h.failClosed === true && failed) {
-        const detail = r.timedOut
-          ? "timed out"
-          : r.untrusted === true
-            ? "not trusted"
-            : r.code !== null && r.code !== 0
-              ? `exited ${r.code}`
-              : "returned invalid JSON";
-        const reason = `PreToolUse hook "${h.command ?? h.http ?? "hook"}" ${detail} (failClosed)`;
+      const failureDetail = HookEngine.classifyFailure(r);
+      if (failureDetail !== null && this.failClosedFor(h, "PreToolUse")) {
+        const reason = `PreToolUse hook "${hookLabel(h)}" ${failureDetail} (failClosed)`;
         warnings.push(reason);
         return { action: "block", reason, warnings };
       }
       if (decision.updatedInput !== undefined && updated === undefined) {
+        // Audit BEFORE applying: the rewrite is the security-relevant fact.
+        // The original proposal is already in the transcript (assistant
+        // tool_use); this row is the only record of what the hook turned it
+        // into. Input-bearing by purpose — capped previews, truncation marked.
+        this.emitRewriteAudit(h, "PreToolUse", toolName, "input", current, decision.updatedInput);
         updated = decision.updatedInput;
         current = updated;
       }
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PreToolUse hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PreToolUse hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut)
-        warnings.push(`PreToolUse hook "${h.command}" timed out`);
+        warnings.push(`PreToolUse hook "${hookLabel(h)}" timed out`);
     }
     return { action: "allow", updatedInput: updated, warnings };
   }
@@ -331,6 +348,7 @@ export class HookEngine {
       });
       const decision = interpretDecision(r);
       if (decision.updatedResult !== undefined && updatedResult === undefined) {
+        this.emitRewriteAudit(h, "PostToolUse", toolName, "result", current, decision.updatedResult);
         updatedResult = decision.updatedResult.slice(0, 50_000);
         current = updatedResult;
       }
@@ -340,11 +358,11 @@ export class HookEngine {
       }
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PostToolUse hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PostToolUse hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut)
-        warnings.push(`PostToolUse hook "${h.command}" timed out`);
+        warnings.push(`PostToolUse hook "${hookLabel(h)}" timed out`);
     }
     return { feedback: feedback.join("\n") || undefined, updatedResult, warnings };
   }
@@ -385,11 +403,11 @@ export class HookEngine {
       }
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PostToolUseFailure hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PostToolUseFailure hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) {
-        warnings.push(`PostToolUseFailure hook "${h.command}" timed out`);
+        warnings.push(`PostToolUseFailure hook "${hookLabel(h)}" timed out`);
       }
     }
     return { feedback: feedback.join("\n") || undefined, updatedResult, warnings };
@@ -419,11 +437,11 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PermissionRequest hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PermissionRequest hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) {
-        warnings.push(`PermissionRequest hook "${h.command}" timed out`);
+        warnings.push(`PermissionRequest hook "${hookLabel(h)}" timed out`);
       }
     }
     return { warnings };
@@ -438,6 +456,7 @@ export class HookEngine {
     input?: unknown;
     reason?: string;
     scope: string;
+    cause?: { kind: string; detail?: string; subject?: string };
   }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
     for (const h of this.matching("PermissionDenied", payload.tool, {
@@ -449,15 +468,16 @@ export class HookEngine {
         input: payload.input,
         reason: payload.reason,
         scope: payload.scope,
+        cause: payload.cause,
         cwd: this.cwd,
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PermissionDenied hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PermissionDenied hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) {
-        warnings.push(`PermissionDenied hook "${h.command}" timed out`);
+        warnings.push(`PermissionDenied hook "${hookLabel(h)}" timed out`);
       }
     }
     return { warnings };
@@ -473,6 +493,7 @@ export class HookEngine {
     decision: string;
     reason?: string;
     scope: string;
+    cause?: { kind: string; detail?: string; subject?: string };
     input?: unknown;
   }): Promise<SimpleHookResult> {
     const warnings: string[] = [];
@@ -485,16 +506,17 @@ export class HookEngine {
         decision: payload.decision,
         reason: payload.reason,
         scope: payload.scope,
+        cause: payload.cause,
         input: payload.input,
         cwd: this.cwd,
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PostPermissionDecision hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PostPermissionDecision hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) {
-        warnings.push(`PostPermissionDecision hook "${h.command}" timed out`);
+        warnings.push(`PostPermissionDecision hook "${hookLabel(h)}" timed out`);
       }
     }
     return { warnings };
@@ -521,9 +543,15 @@ export class HookEngine {
           action: "block",
           reason:
             decision.reason ??
-            `blocked by UserPromptSubmit hook (${h.command})`,
+            `blocked by UserPromptSubmit hook (${hookLabel(h)})`,
           warnings,
         };
+      }
+      const upsFailure = HookEngine.classifyFailure(r);
+      if (upsFailure !== null && this.failClosedFor(h, "UserPromptSubmit")) {
+        const reason = `UserPromptSubmit hook "${hookLabel(h)}" ${upsFailure} (failClosed)`;
+        warnings.push(reason);
+        return { action: "block", reason, warnings };
       }
       if (decision.rewrittenPrompt !== undefined && rewritten === undefined) {
         rewritten = decision.rewrittenPrompt;
@@ -531,11 +559,11 @@ export class HookEngine {
       }
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `UserPromptSubmit hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `UserPromptSubmit hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut)
-        warnings.push(`UserPromptSubmit hook "${h.command}" timed out`);
+        warnings.push(`UserPromptSubmit hook "${hookLabel(h)}" timed out`);
     }
     return { action: "allow", rewrittenPrompt: rewritten, warnings };
   }
@@ -559,9 +587,15 @@ export class HookEngine {
         return {
           action: "block",
           reason:
-            decision.reason ?? `blocked by PreCompact hook (${h.command})`,
+            decision.reason ?? `blocked by PreCompact hook (${hookLabel(h)})`,
           warnings,
         };
+      }
+      const pcFailure = HookEngine.classifyFailure(r);
+      if (pcFailure !== null && this.failClosedFor(h, "PreCompact")) {
+        const reason = `PreCompact hook "${hookLabel(h)}" ${pcFailure} (failClosed)`;
+        warnings.push(reason);
+        return { action: "block", reason, warnings };
       }
       if (typeof decision.additionalInstructions === "string") {
         const trimmed = decision.additionalInstructions.trim();
@@ -569,10 +603,10 @@ export class HookEngine {
       }
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PreCompact hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PreCompact hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
-      if (r.timedOut) warnings.push(`PreCompact hook "${h.command}" timed out`);
+      if (r.timedOut) warnings.push(`PreCompact hook "${hookLabel(h)}" timed out`);
     }
     return {
       action: "allow",
@@ -596,10 +630,10 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `PostCompact hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `PostCompact hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
-      if (r.timedOut) warnings.push(`PostCompact hook "${h.command}" timed out`);
+      if (r.timedOut) warnings.push(`PostCompact hook "${hookLabel(h)}" timed out`);
     }
     return { warnings };
   }
@@ -616,7 +650,7 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `SessionEnd hook "${h.command ?? h.prompt ?? h.agent ?? h.http ?? "handler"}" exited ${r.code}: ${r.stderr.trim()}`,
+          `SessionEnd hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`SessionEnd hook timed out`);
@@ -637,10 +671,10 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `SessionStart hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `SessionStart hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
-      if (r.timedOut) warnings.push(`SessionStart hook "${h.command}" timed out`);
+      if (r.timedOut) warnings.push(`SessionStart hook "${hookLabel(h)}" timed out`);
     }
     return { warnings };
   }
@@ -677,13 +711,13 @@ export class HookEngine {
           reason:
             decision.reason ??
             (r.stderr.trim() ||
-              `blocked by SubagentStop hook (${h.command ?? h.prompt ?? h.agent ?? h.http ?? "handler"})`),
+              `blocked by SubagentStop hook (${hookLabel(h)})`),
           warnings,
         };
       }
       if (r.code !== 0 && r.code !== null && r.code !== 2) {
         warnings.push(
-          `SubagentStop hook "${h.command ?? h.prompt ?? "handler"}" exited ${r.code}: ${r.stderr.trim()}`,
+          `SubagentStop hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`SubagentStop hook timed out`);
@@ -709,10 +743,10 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `Setup hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `Setup hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
-      if (r.timedOut) warnings.push(`Setup hook "${h.command}" timed out`);
+      if (r.timedOut) warnings.push(`Setup hook "${hookLabel(h)}" timed out`);
     }
     return { warnings };
   }
@@ -738,7 +772,7 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `SubagentStart hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `SubagentStart hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`SubagentStart hook timed out`);
@@ -768,7 +802,7 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `FileChanged hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `FileChanged hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`FileChanged hook timed out`);
@@ -796,7 +830,7 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `CwdChanged hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `CwdChanged hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`CwdChanged hook timed out`);
@@ -824,7 +858,7 @@ export class HookEngine {
       });
       if (r.code !== 0 && r.code !== null) {
         warnings.push(
-          `WorktreeCreate hook "${h.command}" exited ${r.code}: ${r.stderr.trim()}`,
+          `WorktreeCreate hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`WorktreeCreate hook timed out`);
@@ -866,13 +900,19 @@ export class HookEngine {
           reason:
             decision.reason ??
             (r.stderr.trim() ||
-              `blocked by Stop hook (${h.command ?? h.prompt ?? h.agent ?? h.http ?? "handler"})`),
+              `blocked by Stop hook (${hookLabel(h)})`),
           warnings,
         };
       }
+      const stopFailure = HookEngine.classifyFailure(r);
+      if (stopFailure !== null && this.failClosedFor(h, "Stop")) {
+        const reason = `Stop hook "${hookLabel(h)}" ${stopFailure} (failClosed)`;
+        warnings.push(reason);
+        return { action: "block", reason, warnings };
+      }
       if (r.code !== 0 && r.code !== null && r.code !== 2) {
         warnings.push(
-          `Stop hook "${h.command ?? h.prompt ?? "handler"}" exited ${r.code}: ${r.stderr.trim()}`,
+          `Stop hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`,
         );
       }
       if (r.timedOut) warnings.push(`Stop hook timed out`);
@@ -893,6 +933,56 @@ export class HookEngine {
  // -------------------------------------------------------------------
  // Internals
  // -------------------------------------------------------------------
+
+  /** Cap for one side of a rewrite audit preview. Inputs already persist in
+   * the transcript (assistant tool_use) so this is not new exposure; the cap
+   * keeps audit rows bounded and marks truncation. */
+  private static readonly REWRITE_AUDIT_CAP = 2_000;
+
+  /** Emit the `hook_rewrite` audit row for one rewrite step. Observation must
+   * never change hook semantics — every failure is swallowed. */
+  private emitRewriteAudit(
+    hook: HookEntryConfig,
+    hookEvent: HookEvent,
+    tool: string,
+    target: "input" | "result",
+    before: unknown,
+    after: unknown,
+  ): void {
+    if (!this.onExecution) return;
+    const cap = (v: unknown): { text: string; truncated: boolean } => {
+      let s: string;
+      if (typeof v === "string") {
+        s = v;
+      } else {
+        try {
+          s = JSON.stringify(v) ?? "";
+        } catch {
+          s = String(v);
+        }
+      }
+      return s.length > HookEngine.REWRITE_AUDIT_CAP
+        ? { text: s.slice(0, HookEngine.REWRITE_AUDIT_CAP), truncated: true }
+        : { text: s, truncated: false };
+    };
+    const b = cap(before);
+    const a = cap(after);
+    try {
+      this.onExecution({
+        type: "hook_rewrite",
+        hookEvent,
+        tool,
+        hook: hookLabel(hook),
+        ...(hook.provenance ? { provenance: hook.provenance } : {}),
+        target,
+        before: b.text,
+        after: a.text,
+        ...(b.truncated || a.truncated ? { truncated: true } : {}),
+      });
+    } catch {
+      /* audit observation must never change hook semantics */
+    }
+  }
 
   private matching(
     event: HookEvent,
@@ -922,6 +1012,7 @@ export class HookEngine {
     hook: HookEntry,
     payload: Record<string, unknown>,
   ): Promise<HookRawResult> {
+    const beganAt = Date.now();
     const r = await dispatchHook(
       hook,
       payload,
@@ -931,14 +1022,50 @@ export class HookEngine {
       (cmd) => hashCommand(cmd).slice(0, 8),
       this.commandSandbox,
     );
+    if (this.onExecution) {
+      const subject = trustSubject(hook);
+      const handlerType = hook.command
+        ? "command"
+        : hook.http
+          ? "http"
+          : hook.mcpTool
+            ? "mcp_tool"
+            : hook.prompt
+              ? "prompt"
+              : hook.agent
+                ? "agent"
+                : "unknown";
+      try {
+        this.onExecution({
+          type: "hook_execution",
+          hookEvent: payload.event as HookEvent,
+          handlerType,
+          outcome: r.untrusted === true
+            ? "untrusted"
+            : r.timedOut
+              ? "timeout"
+              : r.code === 0
+                ? "ok"
+                : r.code === 2
+                  ? "blocked"
+                  : "error",
+          durationMs: Date.now() - beganAt,
+          exitCode: r.code,
+          ...(subject ? { subjectHash: hashCommand(subject) } : {}),
+          ...(hook.provenance ? { provenance: hook.provenance } : {}),
+          ...(typeof payload.tool === "string" ? { tool: payload.tool } : {}),
+        });
+      } catch {
+        // Audit observation must never change hook semantics.
+      }
+    }
     if (r.untrusted) {
       // Warn once per untrusted subject (command string or http URL) so a guard
       // the user relies on doesn't go silently inactive.
       const subject = trustSubject(hook);
       if (subject && !this.warnedUntrusted.has(subject)) {
         this.warnedUntrusted.add(subject);
-        const label = hook.command ?? hook.http ?? subject;
-        this.onWarning?.(`${payload.event ?? "hook"} hook "${label}" skipped: ${r.stderr}`);
+        this.onWarning?.(`${payload.event ?? "hook"} hook "${hookLabel(hook)}" skipped: ${r.stderr}`);
       }
     }
     return r;

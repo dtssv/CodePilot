@@ -14,6 +14,12 @@
  * rejected (major mismatch for the current integer scheme).
  */
 export const PROTOCOL_VERSION = 1;
+/** Additive-change counter within the current major. Bumping the minor never
+ * breaks older clients: every minor change is an optional field, an optional
+ * capability, or a new event type a client may simply not use. The minor is
+ * informational — fine-grained gating uses the capabilities `features` map.
+ * History: 0 = initial handshake; 1 = capabilities.features. */
+export const PROTOCOL_MINOR = 1;
 /** Inclusive lower bound of versions this server will speak. */
 export const PROTOCOL_VERSION_MIN = 1;
 /** Inclusive upper bound of versions this server will speak. May exceed
@@ -55,6 +61,46 @@ export function negotiateProtocolVersion(
     };
   }
   return { ok: true, version: clientVersion };
+}
+
+/**
+ * Feature keys a server may advertise in `capabilities.features`. A missing
+ * key means UNSUPPORTED — never infer support from the server version string,
+ * because a backport build can carry a feature without the version line that
+ * introduced it. Clients add their required keys here as they start gating.
+ */
+export const FEATURE_KEYS = [
+  "task",
+  "team",
+  "teamIsolation",
+  "backgroundSubagents",
+  "goalLoops",
+  "hooks",
+  "mcp",
+  "inlineCompletion",
+  "terminal",
+  "workspaceWatch",
+  "memoryWrite",
+] as const;
+export type FeatureKey = (typeof FEATURE_KEYS)[number];
+
+/** True when the initialize result advertises a feature. Absent key, absent
+ * map, or a pre-features server (minor 0) all mean unsupported — the safe
+ * direction for a new client talking to an old server. */
+export function featureSupported(
+  init: { capabilities?: { features?: Record<string, boolean> } } | null | undefined,
+  feature: FeatureKey,
+): boolean {
+  return init?.capabilities?.features?.[feature] === true;
+}
+
+/** The subset of `required` the server does not support — empty when the
+ * client can use everything it asked for. */
+export function missingFeatures(
+  init: { capabilities?: { features?: Record<string, boolean> } } | null | undefined,
+  required: readonly FeatureKey[],
+): FeatureKey[] {
+  return required.filter((f) => !featureSupported(init, f));
 }
 
 export type JsonRpcId = number | string;

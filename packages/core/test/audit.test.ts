@@ -57,6 +57,246 @@ describe("AuditLogger", () => {
     expect(result).toMatchObject({ tool: "bash", toolCallId: "t1", isError: false, resultChars: 5 });
   });
 
+  it("records invocation provenance and structured tool errors", async () => {
+    const log = new AuditLogger("sess-invocation", { dir });
+    const invocation = { source: "mcp" as const, mcpServer: "docs", mcpToolName: "search" };
+    log.onEvent({ type: "tool_call", id: "t1", name: "mcp__docs__search", input: {}, invocation });
+    log.onEvent({
+      type: "tool_result",
+      toolCallId: "t1",
+      name: "mcp__docs__search",
+      content: "failed",
+      isError: true,
+      error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+      invocation,
+    });
+    await flush();
+    const recs = readRecords();
+    expect(recs.find((r) => r.type === "tool_call")).toMatchObject({ invocation });
+    expect(recs.find((r) => r.type === "tool_result")).toMatchObject({
+      invocation,
+      toolError: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+    });
+  });
+
+  it("records provider request telemetry without prompt content", async () => {
+    const log = new AuditLogger("sess-request", { dir });
+    log.onEvent({
+      type: "request",
+      startedAt: 1000,
+      finishedAt: 1600,
+      durationMs: 600,
+      ttftMs: 120,
+      model: "fallback-model",
+      provider: "backup",
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 7,
+      cacheWriteTokens: 2,
+      ok: true,
+      systemNoticeIds: ["notice_a"],
+    });
+    log.onEvent({
+      type: "request",
+      startedAt: 2000,
+      finishedAt: 2400,
+      durationMs: 400,
+      model: "primary-model",
+      ok: false,
+      failureKind: "transient",
+    });
+    await log.flushWrites();
+    const recs = readRecords().filter((r) => r.type === "request");
+    expect(recs).toHaveLength(2);
+    expect(recs[0]).toMatchObject({
+      provider: "backup",
+      model: "fallback-model",
+      durationMs: 600,
+      ttftMs: 120,
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 7,
+      cacheWriteTokens: 2,
+      ok: true,
+      systemNoticeIds: ["notice_a"],
+    });
+    expect(recs[1]).toMatchObject({
+      model: "primary-model",
+      durationMs: 400,
+      ok: false,
+      failureKind: "transient",
+    });
+    expect(JSON.stringify(recs)).not.toContain("prompt");
+  });
+
+  it("records system notices and delivery receipts without notice text", async () => {
+    const log = new AuditLogger("sess-notice", { dir });
+    log.onEvent({
+      type: "system_notice",
+      id: "notice_a",
+      kind: "background_subagent_completion",
+      text: "sensitive completion text must stay out of audit",
+    });
+    log.onEvent({
+      type: "request",
+      startedAt: 1000,
+      finishedAt: 1200,
+      durationMs: 200,
+      model: "mock",
+      ok: true,
+      systemNoticeIds: ["notice_a"],
+    });
+    await log.flushWrites();
+    const recs = readRecords();
+    expect(recs.find((r) => r.type === "system_notice")).toMatchObject({
+      noticeId: "notice_a",
+      noticeKind: "background_subagent_completion",
+    });
+    expect(recs.find((r) => r.type === "request")).toMatchObject({
+      ok: true,
+      systemNoticeIds: ["notice_a"],
+    });
+    expect(JSON.stringify(recs)).not.toContain("sensitive completion text");
+  });
+
+  it("records artifact replacement metadata for offload audit", async () => {
+    const log = new AuditLogger("sess-artifact", { dir });
+    log.onEvent({
+      type: "content_replacement",
+      ownerId: "call_1",
+      target: "tool_result",
+      artifactRef: "sha256:abc",
+      bytes: 1024,
+      tool: "bash",
+    });
+    await log.flushWrites();
+    expect(readRecords().find((r) => r.type === "content_replacement")).toMatchObject({
+      ownerId: "call_1",
+      target: "tool_result",
+      artifactRef: "sha256:abc",
+      bytes: 1024,
+      tool: "bash",
+    });
+  });
+
+  it("records nested tool invocation lifecycle with parent correlation", async () => {
+    const log = new AuditLogger("sess-nested", { dir });
+    const invocation = { source: "mcp" as const, mcpServer: "docs", mcpToolName: "search" };
+    log.onEvent({
+      type: "tool_invocation",
+      invocationId: "nested_1",
+      parentToolCallId: "outer",
+      name: "mcp__docs__search",
+      phase: "started",
+      invocation,
+    });
+    log.onEvent({
+      type: "tool_invocation",
+      invocationId: "nested_1",
+      parentToolCallId: "outer",
+      subagentSessionId: "sub_audit",
+      subagentParentToolCallId: "task_audit",
+      name: "mcp__docs__search",
+      phase: "finished",
+      invocation,
+      ok: false,
+      durationMs: 12,
+      error: { code: "tool_crash", retryable: true, origin: "tool" },
+    });
+    await log.flushWrites();
+    const recs = readRecords().filter((r) => r.type === "tool_invocation");
+    expect(recs).toHaveLength(2);
+    expect(recs[0]).toMatchObject({
+      invocationId: "nested_1",
+      parentToolCallId: "outer",
+      phase: "started",
+      invocation,
+    });
+    expect(recs[1]).toMatchObject({
+      phase: "finished",
+      subagentSessionId: "sub_audit",
+      subagentParentToolCallId: "task_audit",
+      isError: true,
+      durationMs: 12,
+      toolError: { code: "tool_crash", retryable: true, origin: "tool" },
+    });
+  });
+
+  it("records relayed sub-agent tool rows with causal ids but not objectives", async () => {
+    const log = new AuditLogger("sess-subagent", { dir });
+    const wrap = (event: Event): Event => ({
+      type: "subagent",
+      parentToolCallId: "task_outer",
+      index: 0,
+      objective: "outer objective must stay out of audit",
+      sessionId: "sub_outer",
+      event: {
+        type: "subagent",
+        parentToolCallId: "task_inner",
+        index: 0,
+        objective: "inner objective must stay out of audit",
+        sessionId: "sub_inner",
+        event,
+      },
+    });
+    log.onEvent(wrap({
+      type: "tool_call",
+      id: "call_inner",
+      name: "bash",
+      input: { command: "echo token=secret" },
+    }));
+    log.onEvent(wrap({
+      type: "tool_result",
+      toolCallId: "call_inner",
+      name: "bash",
+      content: "ok",
+      isError: false,
+    }));
+    await log.flushWrites();
+    const recs = readRecords();
+    const call = recs.find((r) => r.type === "tool_call" && r.toolCallId === "call_inner");
+    const result = recs.find((r) => r.type === "tool_result" && r.toolCallId === "call_inner");
+    expect(call).toMatchObject({
+      tool: "bash",
+      subagentSessionId: "sub_inner",
+      subagentParentSessionId: "sub_outer",
+      subagentParentToolCallId: "task_inner",
+    });
+    expect(result).toMatchObject({
+      tool: "bash",
+      subagentSessionId: "sub_inner",
+      subagentParentSessionId: "sub_outer",
+      subagentParentToolCallId: "task_inner",
+    });
+    expect(JSON.stringify(recs)).not.toContain("objective must stay out of audit");
+  });
+
+  it("records hook execution audit without raw handler commands", async () => {
+    const log = new AuditLogger("sess-hook", { dir });
+    log.onEvent({
+      type: "hook_execution",
+      hookEvent: "PreToolUse",
+      handlerType: "command",
+      outcome: "blocked",
+      durationMs: 8,
+      exitCode: 2,
+      subjectHash: "a".repeat(64),
+      provenance: { kind: "plugin", name: "guardian" },
+      tool: "bash",
+    });
+    await log.flushWrites();
+    const rec = readRecords().find((r) => r.type === "hook_execution");
+    expect(rec).toMatchObject({
+      hookEvent: "PreToolUse",
+      handlerType: "command",
+      outcome: "blocked",
+      exitCode: 2,
+      subjectHash: "a".repeat(64),
+      provenance: { kind: "plugin", name: "guardian" },
+      tool: "bash",
+    });
+  });
+
   it("does not record secret-bearing full inputs — only the primary-arg summary", async () => {
     const log = new AuditLogger("sess-2", { dir });
     log.onEvent({

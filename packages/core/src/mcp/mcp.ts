@@ -73,6 +73,9 @@ export {
 // from there rather than from mcp-names.
 export { MCP_TOOL_NAME_MAX_LENGTH } from "./mcp-types.js";
 
+import { pathToFileURL } from "node:url";
+import { basename } from "node:path";
+
 // Transports
 export { McpStdioClient } from "./mcp-stdio.js";
 export { McpSseClient, parseSseResponse, parseSseStream } from "./mcp-sse.js";
@@ -92,13 +95,20 @@ function buildClient(
   cfg: McpServerConfigEntry,
   ctx?: McpTransportContext,
 ): McpClient {
-  if (isMcpSseConfig(cfg)) {
-    return new McpSseClient(name, cfg, ctx);
+  const client = isMcpSseConfig(cfg)
+    ? new McpSseClient(name, cfg, ctx)
+    : isMcpHttpConfig(cfg)
+      ? new McpHttpClient(name, cfg, ctx)
+      : new McpStdioClient(name, cfg, ctx);
+  // `"2026-07-28"` speaks only the stateless revision; omitted auto-probes
+  // legacy first and falls back when the handshake is rejected.
+  // Roots the client answers `roots/list` with. Stateless servers may require
+  // the capability before serving calls at all; legacy servers ignore it.
+  if (ctx?.cwd) {
+    const uri = pathToFileURL(ctx.cwd).href;
+    client.setClientRoots([{ uri, name: basename(ctx.cwd) }]);
   }
-  if (isMcpHttpConfig(cfg)) {
-    return new McpHttpClient(name, cfg, ctx);
-  }
-  return new McpStdioClient(name, cfg, ctx);
+  return client;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,7 +132,7 @@ export interface McpManagerOptions {
  */
 export class McpManager {
   private readonly clients = new Map<string, McpClient>();
-  private readonly startErrs: McpStartError[] = [];
+  private startErrs: McpStartError[] = [];
   private readonly errorListeners = new Set<(e: McpStartError) => void>();
  /** Reverse-request handlers, newest last. A single `McpManager` can be
   * SHARED across sessions (see mcp-pool.ts); more than one handler can be live
@@ -247,59 +257,119 @@ export class McpManager {
   private readonly startupTimeoutMs?: number;
   private readonly clientReverseRequests: boolean = false;
 
+ /** Start one configured server, collecting (not throwing) failures. On
+ * success the client is wired and registered; on failure the error lands in
+ * the same start-errors list startup uses. */
+  private async startOne(name: string, cfg: McpServerConfigEntry): Promise<void> {
+    let c: McpClient | null = null;
+    try {
+      c = buildClient(name, cfg, this.ctx);
+      const tunable = c as unknown as {
+        setRequestTimeoutMs?: (ms: number) => void;
+        setStartupTimeoutMs?: (ms: number) => void;
+        setClientReverseRequests?: (v: boolean) => void;
+      };
+      // Per-server tool timeout overrides the global tool timeout.
+      const perServer =
+        cfg && typeof cfg === "object" && "timeoutMs" in cfg
+          ? (cfg as { timeoutMs?: number }).timeoutMs
+          : undefined;
+      const toolMs =
+        typeof perServer === "number" && Number.isFinite(perServer)
+          ? perServer
+          : this.requestTimeoutMs;
+      if (toolMs !== undefined) tunable.setRequestTimeoutMs?.(toolMs);
+      if (this.startupTimeoutMs !== undefined) {
+        tunable.setStartupTimeoutMs?.(this.startupTimeoutMs);
+      }
+      if (this.clientReverseRequests) {
+        tunable.setClientReverseRequests?.(true);
+      }
+      await c.start();
+      this.wireHandler(c);
+      this.clients.set(name, c);
+    } catch (err) {
+      let message = (err as Error).message ?? String(err);
+      const tail = (
+        c as unknown as { getStderrTail?: () => string } | null
+      )?.getStderrTail?.()?.trim() ?? "";
+      if (tail) message = `${message}\n--- stderr (tail) ---\n${tail}`;
+      const se: McpStartError = { server: name, message };
+      this.startErrs.push(se);
+      for (const l of this.errorListeners) {
+        try {
+          l(se);
+        } catch {
+ /* ignore */
+        }
+      }
+      process.stderr.write(
+        `[mcp] failed to start ${name}: ${message}\n`
+      );
+    }
+  }
+
  /** Start every configured server concurrently. Failures are collected,
  * not thrown. Resolves once every server has either started or failed. */
   async startAll(): Promise<void> {
     await Promise.all(
-      Object.entries(this.configs).map(async ([name, cfg]) => {
-        let c: McpClient | null = null;
-        try {
-          c = buildClient(name, cfg as McpServerConfigEntry, this.ctx);
-          const tunable = c as unknown as {
-            setRequestTimeoutMs?: (ms: number) => void;
-            setStartupTimeoutMs?: (ms: number) => void;
-            setClientReverseRequests?: (v: boolean) => void;
-          };
-          // Per-server tool timeout overrides the global tool timeout.
-          const perServer =
-            cfg && typeof cfg === "object" && "timeoutMs" in cfg
-              ? (cfg as { timeoutMs?: number }).timeoutMs
-              : undefined;
-          const toolMs =
-            typeof perServer === "number" && Number.isFinite(perServer)
-              ? perServer
-              : this.requestTimeoutMs;
-          if (toolMs !== undefined) tunable.setRequestTimeoutMs?.(toolMs);
-          if (this.startupTimeoutMs !== undefined) {
-            tunable.setStartupTimeoutMs?.(this.startupTimeoutMs);
-          }
-          if (this.clientReverseRequests) {
-            tunable.setClientReverseRequests?.(true);
-          }
-          await c.start();
-          this.wireHandler(c);
-          this.clients.set(name, c);
-        } catch (err) {
-          let message = (err as Error).message ?? String(err);
-          const tail = (
-            c as unknown as { getStderrTail?: () => string } | null
-          )?.getStderrTail?.()?.trim() ?? "";
-          if (tail) message = `${message}\n--- stderr (tail) ---\n${tail}`;
-          const se: McpStartError = { server: name, message };
-          this.startErrs.push(se);
-          for (const l of this.errorListeners) {
-            try {
-              l(se);
-            } catch {
- /* ignore */
-            }
-          }
-          process.stderr.write(
-            `[mcp] failed to start ${name}: ${message}\n`
-          );
-        }
-      })
+      Object.entries(this.configs).map(async ([name, cfg]) =>
+        this.startOne(name, cfg as McpServerConfigEntry),
+      )
     );
+  }
+
+ /** Stop and start one server again — the manual recovery path when a server
+ * crashed, its auth expired, or its configuration changed. The previous
+ * startup error for the server is cleared first so a successful reconnect
+ * lifts it out of the failed list. Errors are collected, not thrown: the
+ * caller reads the outcome back through startErrors()/getClient(). */
+  async reconnectServer(name: string): Promise<void> {
+    const cfg = this.configs[name];
+    if (!cfg) throw new Error(`unknown MCP server: ${name}`);
+    const existing = this.clients.get(name);
+    if (existing) {
+      this.clients.delete(name);
+      await existing.stop().catch(() => undefined);
+    }
+    this.startErrs = this.startErrs.filter((e) => e.server !== name);
+    await this.startOne(name, cfg as McpServerConfigEntry);
+  }
+
+ /** Update the runtime config for one server. Passing a config starts the
+ * server when it is not running (or restarts it when the entry changed);
+ * passing `null` stops the client and drops the entry. Used when the user
+ * enables/disables a server mid-session so the live manager matches what was
+ * just written to the defining config file. */
+ /** The live config a server is running under — reflects mid-session
+  * enable/disable/exposure reconciliation, unlike the session's startup
+  * snapshot. Tool registration reads exposure from here. */
+  getServerConfig(name: string): McpServerConfigEntry | undefined {
+    return this.configs[name];
+  }
+
+ /** Names of servers the manager currently tracks (running or errored —
+  * anything with a live config entry). Reload diffs against this set. */
+  liveServerNames(): string[] {
+    return Object.keys(this.configs);
+  }
+
+  async setServerConfig(
+    name: string,
+    cfg: McpServerConfigEntry | null,
+  ): Promise<void> {
+    const existing = this.clients.get(name);
+    if (existing) {
+      this.clients.delete(name);
+      await existing.stop().catch(() => undefined);
+    }
+    this.startErrs = this.startErrs.filter((e) => e.server !== name);
+    if (cfg === null) {
+      delete this.configs[name];
+      return;
+    }
+    this.configs[name] = cfg;
+    await this.startOne(name, cfg);
   }
 
  /** Add a listener for per-server startup errors. */

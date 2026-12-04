@@ -102,6 +102,36 @@ export const readFileTool: ToolDef<typeof schema> = {
     if (ctx.isUnchangedRead?.(p, readWindow, { mtimeMs: st.mtimeMs, size: st.size })) {
       return { content: `${FILE_UNCHANGED_STUB} (${p})` };
     }
+    // PDFs are document input, not text: models that consume them natively
+    // get the attachment directly instead of a binary-file refusal. Intercept
+    // before the text byte ceiling — the media cap (20 MiB) governs here.
+    {
+      const head = await open(p, "r").then(async (h) => {
+        try {
+          const buf = Buffer.alloc(4);
+          await h.read(buf, 0, 4, 0);
+          return buf;
+        } finally {
+          await h.close();
+        }
+      });
+      if (head.length >= 4 && head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46) {
+        const PDF_CAP = 20 * 1024 * 1024;
+        if (st.size > PDF_CAP) {
+          return {
+            content: `PDF too large: ${p} is ${st.size.toLocaleString()} bytes (> ${PDF_CAP.toLocaleString()} limit).`,
+            isError: true,
+          };
+        }
+        const buf = await readFile(p);
+        return {
+          content:
+            `Loaded PDF ${input.path} — ${st.size.toLocaleString()} bytes. ` +
+            `The document is attached to this tool result as a document block.`,
+          images: [{ mediaType: "application/pdf", base64: buf.toString("base64"), fileName: input.path.split("/").pop() }],
+        };
+      }
+    }
     const maxReadBytes = ctx.config?.maxReadBytes ?? DEFAULT_MAX_READ_BYTES;
     // Enforce the byte ceiling for both stream and buffered paths.
     if (st.size > maxReadBytes) {

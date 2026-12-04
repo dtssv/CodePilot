@@ -24,6 +24,7 @@ import {
   NO_PROGRESS_STRONG_TURNS,
 } from "../agent-convergence.js";
 import type { AgentMode } from "../../types.js";
+import { resolveWireModel } from "../../providers/virtualModels.js";
 import type { AgentDeps } from "../agent-types.js";
 
 export interface ResolvedRunConfig {
@@ -92,10 +93,13 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   const planStallTurns = agentMode === "plan" ? 3 : 4;
 
   const turnRetries = deps.config.turnRetries ?? 2;
+  // Context limits follow the physical model the virtual selection dispatches
+  // to — routing is deterministic per effort, so one resolution covers the run.
+  const wireModel = resolveWireModel(deps.config, deps.provider?.defaultModel ?? deps.config.model ?? "");
   const modelWindow = lookupContextWindow(
-    deps.config.model,
+    wireModel,
     undefined,
-    capabilitiesForModel(deps.config, deps.config.model),
+    capabilitiesForModel(deps.config, wireModel),
   );
   const contextWindow = deps.config.contextWindow ?? modelWindow.contextWindow;
   const systemReserve =

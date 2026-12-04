@@ -112,6 +112,68 @@ describe("HookEngine expanded events", () => {
     expect(blocked.reason).toMatch(/failClosed/);
   });
 
+  it("reports redaction-safe execution metadata through onExecution", async () => {
+    dir = mkdtempSync(join(tmpdir(), "hook-exec-audit-"));
+    const script = join(dir, "ok.sh");
+    writeFileSync(script, "#!/bin/sh\nexit 0\n", "utf8");
+    chmodSync(script, 0o755);
+    const h = new HookEngine(
+      {
+        PreToolUse: [{
+          matcher: "bash",
+          command: script,
+          provenance: { kind: "config", layer: "repo", path: join(dir, "config.json") },
+        }],
+      },
+      dir,
+    );
+    h.setTrustFile(join(dir, "trust.json"));
+    await h.approveHook(script);
+    await h.loadTrustedHashes();
+    const seen: Array<Extract<import("../src/types.js").Event, { type: "hook_execution" }>> = [];
+    h.onExecution = (e) => seen.push(e);
+
+    const r = await h.runPreToolUse("bash", { command: "echo hi" });
+
+    expect(r.action).toBe("allow");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      type: "hook_execution",
+      hookEvent: "PreToolUse",
+      handlerType: "command",
+      outcome: "ok",
+      exitCode: 0,
+      tool: "bash",
+      provenance: { kind: "config", layer: "repo" },
+    });
+    expect(seen[0]?.subjectHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(seen[0])).not.toContain(script);
+  });
+
+  it("includes hook provenance in failClosed block reasons", async () => {
+    dir = mkdtempSync(join(tmpdir(), "hook-provenance-"));
+    const script = join(dir, "fail.sh");
+    writeFileSync(script, "#!/bin/sh\nexit 1\n", "utf8");
+    chmodSync(script, 0o755);
+    const h = new HookEngine(
+      {
+        PreToolUse: [{
+          matcher: "bash",
+          command: script,
+          failClosed: true,
+          provenance: { kind: "plugin", name: "guardian", path: "/tmp/guardian" },
+        }],
+      },
+      dir,
+    );
+    h.setTrustFile(join(dir, "trust.json"));
+    await h.approveHook(script);
+    await h.loadTrustedHashes();
+    const r = await h.runPreToolUse("bash", { command: "echo hi" });
+    expect(r.action).toBe("block");
+    expect(r.reason).toContain("[plugin guardian]");
+  });
+
   it("failClosed blocks non-empty invalid JSON from a PreToolUse hook", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-json-"));
     const script = join(dir, "bad-json.sh");

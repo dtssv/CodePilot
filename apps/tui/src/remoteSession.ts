@@ -19,8 +19,17 @@ import type {
   QuestionAnswers,
   ReasoningEffort,
   SandboxStatus,
+  ToolInvocationLedgerEntry,
+  BackgroundSubagentJob,
 } from "@codepilot/core";
-import { Peer, RpcError } from "@codepilot/protocol/rpc";
+import {
+  Peer,
+  PROTOCOL_VERSION,
+  RpcError,
+  featureSupported,
+  missingFeatures as missingFeaturesOf,
+  type FeatureKey,
+} from "@codepilot/protocol/rpc";
 import { WebSocketTransport } from "@codepilot/protocol/ws";
 
 export interface RemoteSessionOptions {
@@ -65,8 +74,6 @@ export interface RemoteSessionOptions {
 
 type Listener = (e: Event) => void;
 
-const PROTOCOL_VERSION = 1;
-
 /** How many back-to-back reconnect attempts to make before the auto-retry loop
  * gives up and goes quiet. At the 5s backoff cap this is ~1 minute of trying;
  * past that the server is almost certainly down for good (e.g. it was stopped
@@ -108,6 +115,58 @@ export class RemoteSession {
   id: string;
   private peer: Peer;
   private socket: { close(): void };
+ /** Capabilities of the server we are currently connected to, captured from
+  * the initialize handshake. undefined only before the first connect. */
+  private initResult: { capabilities?: { features?: Record<string, boolean> } } | undefined;
+
+  /** True when the connected server advertises the feature. Absent key, absent
+   * map, or a pre-features server all mean unsupported — the safe direction
+   * for a new client talking to an old server. */
+  hasFeature(feature: FeatureKey): boolean {
+    return featureSupported(this.initResult, feature);
+  }
+
+  /** The subset of `required` the connected server does not support. */
+  missingFeatures(required: readonly FeatureKey[]): FeatureKey[] {
+    return missingFeaturesOf(this.initResult, required);
+  }
+
+ /** Features the TUI exercises when present. Absence degrades gracefully
+  * (such events simply never arrive), so this is a NOTICE set, not a hard
+  * requirement — the point is the user learns why a feature never shows up. */
+  private static readonly TUI_FEATURES: readonly FeatureKey[] = [
+    "task",
+    "team",
+    "backgroundSubagents",
+    "mcp",
+    "hooks",
+  ];
+
+ /** Fingerprint of the last surfaced missing-feature set, so the notice fires
+  * once per CHANGE — not on every reconnect, and re-armed if a replaced
+  * daemon downgrades again. */
+  private capabilityFingerprint: string | null = null;
+
+ /** Inject a durable system_notice into the mirror when the connected server
+  * lacks features the TUI exercises. Mirror-injected (not listener-transient)
+  * so it survives reconnects exactly as long as the connection state it
+  * describes; fingerprint-deduped so a flapping connection does not spam. */
+  private maybeEmitCapabilityNotice(): void {
+    const missing = this.missingFeatures(RemoteSession.TUI_FEATURES);
+    const fp = missing.join(",");
+    if (fp === this.capabilityFingerprint) return;
+    this.capabilityFingerprint = fp;
+    if (missing.length === 0) return;
+    this.ingest({
+      type: "system_notice",
+      id: `caps_${Date.now()}`,
+      kind: "capability_mismatch",
+      text:
+        `Connected server does not advertise: ${missing.join(", ")} — ` +
+        "those features are unavailable on this connection (the server may be an older build).",
+    } as unknown as Event);
+  }
+
   private readonly listeners = new Set<Listener>();
   private events: Event[] = [];
   private mode: AgentMode;
@@ -213,6 +272,9 @@ export class RemoteSession {
       self.sandboxStatus = null;
     }
     self.opts.onConnectionChange?.("connected");
+ // First-connect capability notice — after the events mirror is final so the
+    // notice lands in the transcript the UI actually renders.
+    self.maybeEmitCapabilityNotice();
     return self;
   }
 
@@ -342,12 +404,18 @@ export class RemoteSession {
       this.ingest(event);
     });
 
-    await peer.request("initialize", {
+    const initResult = await peer.request<unknown, {
+      capabilities?: { features?: Record<string, boolean> };
+    }>("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       cwd: opts.cwd,
       permissionMode: "ask",
       clientInfo: { name: "codepilot-tui", version: "0" },
     });
+    // Re-captured on every (re)connect: auto-reconnect can land on a DIFFERENT
+    // server build (rediscover() respawns or follows a new daemon), so feature
+    // support is per-connection state, not a process lifetime constant.
+    this.initResult = initResult;
 
  // A close on a live session (server reaped an idle socket, restart, blip)
  // kicks off auto-reconnect. An intentional dispose skips this.
@@ -432,6 +500,7 @@ export class RemoteSession {
           }
           await this.fetchConfigSnapshot();
           await this.fetchEndpoint();
+          this.maybeEmitCapabilityNotice();
           this.emitConnection("connected");
           return;
         } catch {
@@ -519,6 +588,103 @@ export class RemoteSession {
   }
 
  /** Every session the server knows, for the /resume picker. */
+ /** Rename any session the server hosts (the transcript lives server-side,
+ * so the rename must round-trip). */
+ async renameSession(sessionId: string, name: string): Promise<void> {
+    await this.peer.request("session/rename", { sessionId, name });
+  }
+
+ /** Delete a non-live server session: transcript, sidecars, and lock. */
+ async deleteSession(sessionId: string): Promise<void> {
+    await this.peer.request("session/delete", { sessionId });
+  }
+
+ /** Live MCP runtime status for this session, resolved server-side. */
+ async mcpRuntime(): Promise<{
+    summary: import("@codepilot/core").McpSummary;
+    disabled: string[];
+    configured: string[];
+    exposure: Record<string, string>;
+  }> {
+    return await this.peer.request("mcp/runtime", { sessionId: this.id });
+  }
+
+ /** Restart one MCP server in the live session. */
+ async mcpReconnect(name: string): Promise<void> {
+    await this.peer.request("mcp/reconnect", { sessionId: this.id, name });
+  }
+
+ /** Enable/disable one MCP server: persists server-side and reconciles the
+ * live manager without a session restart. */
+ async mcpToggleLive(name: string, enabled: boolean): Promise<void> {
+    await this.peer.request("mcp/toggle-live", { sessionId: this.id, name, enabled });
+  }
+
+ /** Set one MCP server's tool exposure: persists server-side and reconciles
+ * the live manager — tools re-register under the new reachability. */
+  async mcpExposureLive(name: string, exposure: string | undefined): Promise<void> {
+    await this.peer.request("mcp/exposure-live", { sessionId: this.id, name, exposure });
+  }
+
+  /** Write one tool's exposure override and reconcile the live server. */
+  async mcpToolExposureLive(name: string, tool: string, exposure: string | undefined): Promise<void> {
+    await this.peer.request("mcp/tool-exposure-live", { sessionId: this.id, name, tool, exposure });
+  }
+
+  /** Delete the server's stored OAuth credentials on the remote host. */
+  async mcpSignoutLive(name: string): Promise<{ removed: boolean }> {
+    return await this.peer.request("mcp/signout-live", { sessionId: this.id, name });
+  }
+
+  /** Subscription provider sign-in (device flow) on the daemon: start returns
+   * the user code immediately, the poll finishes in the background. */
+  async copilotAuthStart(): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
+    return await this.peer.request("provider/copilotAuth-start", {});
+  }
+
+  async copilotAuthStatus(): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
+    return await this.peer.request("provider/copilotAuth-status", {});
+  }
+
+  async copilotAuthCancel(): Promise<unknown> {
+    return await this.peer.request("provider/copilotAuth-cancel", {});
+  }
+
+  /** Remove a subscription provider credential on the daemon host. */
+  async providerLogout(providerId: string): Promise<{ removed: boolean }> {
+    return await this.peer.request("provider/logout", { providerId });
+  }
+
+  /** Generic device-flow sign-in on the daemon host (kimi/xai): start returns
+   * the user code immediately, the poll finishes in the background. */
+  async deviceAuthStart(providerId: string): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
+    return await this.peer.request("provider/deviceAuth-start", { providerId });
+  }
+
+  async deviceAuthStatus(providerId: string): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
+    return await this.peer.request("provider/deviceAuth-status", { providerId });
+  }
+
+  /** User-message fork points for the /fork picker (summaries only). */
+  async forkPoints(): Promise<{ points: Array<{ index: number; text: string }> }> {
+    return await this.peer.request("session/fork-points", { sessionId: this.id });
+  }
+
+  /** Fork this session into a new one at the given exclusive event index. */
+  async fork(atEventIndex?: number): Promise<{ sessionId: string }> {
+    return await this.peer.request("session/fork", { sessionId: this.id, atEventIndex });
+  }
+
+ /** Pin/unpin a server session within its workspace. */
+ async setSessionPinned(sessionId: string, pinned: boolean): Promise<void> {
+    await this.peer.request("session/pin", { sessionId, pinned });
+  }
+
+ /** Archive/unarchive a server session. */
+ async setSessionArchived(sessionId: string, archived: boolean): Promise<void> {
+    await this.peer.request("session/archive", { sessionId, archived });
+  }
+
   async listSessions(): Promise<{ id: string; title: string; updatedAt: number; cwd: string; messageCount: number }[]> {
     const res = await this.rpc<{ sessions: { id: string; title: string; updatedAt: number; cwd: string; messageCount?: number }[] }>(
       "session/list",
@@ -531,6 +697,62 @@ export class RemoteSession {
  * disposes this one). */
   reopen(sessionId: string): Promise<RemoteSession> {
     return RemoteSession.connect({ ...this.opts, sessionId, attachNewest: false, agentMode: this.mode });
+  }
+
+ /** Start a user shell command on the remote session. Resolves when the
+  * server has accepted it — the finished `user_bash` event arrives through
+  * the event subscription like every other event. */
+  /** Branch-tree node summaries for the in-session navigator, summarized
+   * server-side so the wire stays lean. */
+  async getBranchNodes(): Promise<{ nodes: unknown[]; leafId?: string }> {
+    return await this.rpc("session/branch-nodes", { sessionId: this.id });
+  }
+
+  /** Move the conversation leaf to an earlier node. The transcript reload
+   * arrives through the normal event subscription afterwards. */
+  /** Kill running user shell commands on the remote session. */
+  async abortUserBash(): Promise<{ killed: number }> {
+    return await this.rpc("session/abort-user-bash", { sessionId: this.id });
+  }
+
+  /** Reload file-backed resources (skills, agents, MCP servers) on the remote
+   * session. */
+  async reload(): Promise<unknown> {
+    return await this.rpc("session/reload", { sessionId: this.id });
+  }
+
+  async branchFrom(nodeId: string): Promise<unknown> {
+    return await this.rpc("session/branch-from", { sessionId: this.id, nodeId });
+  }
+
+  async setLabel(nodeId: string, label?: string): Promise<unknown> {
+    return await this.rpc("session/set-label", { sessionId: this.id, nodeId, label });
+  }
+
+  async branchNodes(): Promise<{
+    nodes: Array<{ id: string; parentId?: string; index: number; category: string; text: string; userLabel?: string }>;
+    leafId?: string;
+  }> {
+    return await this.rpc("session/branch-nodes", { sessionId: this.id });
+  }
+
+  async getProjectTrust(): Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean }> {
+    return await this.rpc("session/project-trust", { sessionId: this.id });
+  }
+
+  async setProjectTrust(trusted: boolean): Promise<unknown> {
+    return await this.rpc("session/set-project-trust", { sessionId: this.id, trusted });
+  }
+
+  async runUserBash(
+    command: string,
+    opts?: { excludeFromContext?: boolean },
+  ): Promise<unknown> {
+    return await this.rpc("session/user-bash", {
+      sessionId: this.id,
+      command,
+      excludeFromContext: opts?.excludeFromContext === true,
+    });
   }
 
   async prompt(
@@ -668,6 +890,39 @@ export class RemoteSession {
 
   getProviderId(): string | undefined {
     return this.providerId;
+  }
+
+  /** Canonical invocation ledger for the followed session. The server answers
+   * from the live session when attached, or rebuilds cold sessions from JSONL. */
+  async getToolInvocationLedger(): Promise<ToolInvocationLedgerEntry[]> {
+    const res = await this.rpc<{ entries: ToolInvocationLedgerEntry[] }>(
+      "session/invocationLedger",
+      { sessionId: this.id },
+    );
+    return res.entries ?? [];
+  }
+
+  async listBackgroundSubagents(): Promise<BackgroundSubagentJob[]> {
+    const res = await this.rpc<{ jobs: BackgroundSubagentJob[] }>(
+      "session/subagents/list",
+      { sessionId: this.id },
+    );
+    return res.jobs ?? [];
+  }
+
+  async waitBackgroundSubagent(subagentSessionId: string): Promise<BackgroundSubagentJob | null> {
+    const res = await this.rpc<{ job: BackgroundSubagentJob | null }>(
+      "session/subagents/wait",
+      { sessionId: this.id, subagentSessionId },
+    );
+    return res.job ?? null;
+  }
+
+  async interruptBackgroundSubagent(subagentSessionId: string): Promise<{ interrupted: boolean; job: BackgroundSubagentJob | null }> {
+    return this.rpc(
+      "session/subagents/interrupt",
+      { sessionId: this.id, subagentSessionId },
+    );
   }
 
   getUsage(): { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD: number } {

@@ -11,10 +11,12 @@ import {
   type DiagnosticsProvider,
   type Event,
   type ImageAttachment,
+  type InterruptedRunInfo,
   loadConfig,
   type PermissionDecision,
   type PermissionMode,
   type PermissionRequest,
+  type ToolInvocationLedgerEntry,
   type QuestionAnswers,
   type QuestionRequest,
   ReplayProvider,
@@ -309,6 +311,32 @@ export class Agent {
  /** Get the session id (for resuming later). */
   get id(): string {
     return this.session.id;
+  }
+
+ /** Canonical tool invocation ledger derived from the session's append-only
+  * JSONL. The view includes direct, nested, and relayed subagent invocations;
+  * it is rebuilt on demand and is not a second authoritative store. */
+  getToolInvocationLedger(): ToolInvocationLedgerEntry[] {
+    if (this.disposed) throw new Error("agent disposed");
+    return this.session.getToolInvocationLedger();
+  }
+
+ /** Crash-recovery advisory captured when this session was loaded, if any. */
+  getInterruptedRecovery(): InterruptedRunInfo | undefined {
+    if (this.disposed) throw new Error("agent disposed");
+    return this.session.getInterruptedRecovery();
+  }
+
+ /** Whether the interrupted prior run can be auto-resumed. */
+  canResumeInterrupted(): boolean {
+    if (this.disposed) throw new Error("agent disposed");
+    return this.session.canResumeInterrupted();
+  }
+
+ /** Resume the interrupted prior run, when recovery policy allows it. */
+  async resumeInterrupted(): Promise<"started" | "queued" | "noop"> {
+    if (this.disposed) throw new Error("agent disposed");
+    return this.session.resumeInterrupted();
   }
 
  /** Clean up the agent. Always call this when done. */

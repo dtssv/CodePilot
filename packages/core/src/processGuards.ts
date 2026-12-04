@@ -2,6 +2,7 @@
 // take down the daemon / TUI under Node ≥15's default unhandledRejection=throw.
 
 import { createLogger } from "./telemetry/logger.js";
+import { writeExitReason } from "./session/exitReason.js";
 
 const log = createLogger("processGuards");
 
@@ -39,5 +40,10 @@ export function installProcessGuards(): void {
     const text = err.stack ?? err.message;
     const tag = pluginAttributed(text) ? "plugin-attributed " : "";
     log.warn(`uncaughtException ${tag}${text}`);
+    // Postmortem visibility: the guard keeps the process alive,
+    // but if it later dies for any reason the NEXT start can say what went
+    // wrong. The file is overwritten by any later, more specific exit reason
+    // (terminal death writes its own).
+    writeExitReason({ kind: "crash", detail: `uncaughtException: ${err.message}`, at: new Date().toISOString() });
   });
 }

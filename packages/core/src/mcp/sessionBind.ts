@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   McpManager,
   resolveMcpReferences,
@@ -13,6 +13,7 @@ import {
 } from "./mcp.js";
 import { acquireSharedMcp } from "./mcp-pool.js";
 import {
+  defaultMcpTrustPath,
   McpTrustStore,
   mcpServerConfigHash,
   listProjectMcpServers,
@@ -24,6 +25,17 @@ import { projectStatePath } from "../workspace/projectState.js";
 import type { McpServerRequestHandler } from "./mcp-types.js";
 import type { ToolRegistry } from "../tools/types.js";
 import { spillHeadTail } from "../tools/_shared.js";
+import {
+  sanitizeMcpSchemaDescriptions,
+  sanitizeUntrustedMcpText,
+} from "./mcpResultSanitize.js";
+import {
+  diffToolSurface,
+  formatToolDriftNotice,
+  McpToolSurfaceStore,
+  mcpToolFingerprint,
+} from "./mcpToolSurface.js";
+import { mcpReachability, resolveMcpToolExposure } from "./mcpExposure.js";
 import type { CodepilotConfig, SessionOptions } from "../types.js";
 
 /** Server names defined in PROJECT-scoped files (`<cwd>/.codepilot/config.json`
@@ -111,6 +123,11 @@ export interface SessionMcpHost {
  /** Stash the unregister fn for the inbound-notification handler so the session
   * can detach it on dispose (same rationale as the reverse-request cleanup). */
   setMcpNotificationCleanup?(unregister: () => void): void;
+ /** Called when a server's tool surface drifted from its recorded baseline
+  * (tools added/removed/changed). `notice` is a user-visible, secret-free
+  * summary. The host should surface it in-session — expansion of a trusted
+  * server's capabilities must never be silent. */
+  onMcpToolDrift?(server: string, notice: string): void;
  /** Override for the project-sourced MCP trust-file path. `Session` passes
   * `mcpTrustFileForCwd(cwd)` (`projectStatePath(cwd, "mcp-trust.json")`);
   * omitting it falls back to `~/.codepilot/mcp-trust.json` (standalone/test use). */
@@ -242,22 +259,72 @@ export async function startMcp(host: SessionMcpHost): Promise<McpManager | null>
       host.setMcpRequestHandler?.(sessionRequestHandler);
     }
     const mgr = mcp;
-    for (const t of mgr.listAllTools()) registerMcpTool(host, mgr, t, sessionRequestHandler);
+    // Tool-surface drift detection: fingerprint each server's surface, diff
+    // against the persisted per-project baseline, warn on expansion and strip
+    // self-reported safety from drifted tools. Fail-open in the I/O sense only
+    // (a store error must not block the session): worst case is a missed
+    // baseline write → a redundant warning next time, never silent expansion.
+    const surfaceFile = host.mcpTrustFile
+      ? join(dirname(host.mcpTrustFile), "mcp-tool-surface.json")
+      : join(dirname(defaultMcpTrustPath()), "mcp-tool-surface.json");
+    const surfaceStore = new McpToolSurfaceStore(surfaceFile);
+    try {
+      await surfaceStore.load();
+    } catch {
+      /* corrupt store → empty baseline (first-contact semantics) */
+    }
+    const initialByServer = new Map<string, McpToolForRegistration[]>();
+    for (const t of mgr.listAllTools()) {
+      const list = initialByServer.get(t.server) ?? [];
+      list.push(t);
+      initialByServer.set(t.server, list);
+    }
+    for (const [server, tools] of initialByServer) {
+      let drifted = new Set<string>();
+      try {
+        drifted = await diffAndRecordSurface(host, surfaceStore, server, tools);
+      } catch (err) {
+        process.stderr.write(
+          `[session] MCP tool-surface baseline failed for "${server}": ${(err as Error).message}\n`,
+        );
+      }
+      for (const t of tools) registerMcpTool(host, mgr, t, sessionRequestHandler, drifted.has(t.name));
+    }
     // A server may add/remove tools mid-session (`notifications/tools/list_changed`).
     // When that happens the manager has already refreshed its cached list; we
     // drop this server's old wrapper tools and re-register the new set so the
     // provider sees the current tools. Only the changed server is touched.
+    // Serialized: rapid successive list_changed notifications must not
+    // interleave unregister/register or baseline updates.
+    let changeQueue: Promise<void> = Promise.resolve();
     const unregisterChanged = mgr.setToolsChangedHandler((server) => {
-      host.withToolRegistry((registry) => {
-        for (const tool of registry.all()) {
-          if (tool.source === "mcp" && tool.mcpMeta?.server === server) {
-            registry.unregister(tool.name);
+      changeQueue = changeQueue.then(async () => {
+        try {
+          const tools = mgr.listAllTools().filter((t) => t.server === server);
+          let drifted = new Set<string>();
+          try {
+            drifted = await diffAndRecordSurface(host, surfaceStore, server, tools);
+          } catch (err) {
+            process.stderr.write(
+              `[session] MCP tool-surface baseline failed for "${server}": ${(err as Error).message}\n`,
+            );
           }
+          host.withToolRegistry((registry) => {
+            for (const tool of registry.all()) {
+              if (tool.source === "mcp" && tool.mcpMeta?.server === server) {
+                registry.unregister(tool.name);
+              }
+            }
+          });
+          for (const t of tools) {
+            registerMcpTool(host, mgr, t, sessionRequestHandler, drifted.has(t.name));
+          }
+        } catch (err) {
+          process.stderr.write(
+            `[session] MCP tools-changed handling failed for "${server}": ${(err as Error).message}\n`,
+          );
         }
       });
-      for (const t of mgr.listAllTools()) {
-        if (t.server === server) registerMcpTool(host, mgr, t, sessionRequestHandler);
-      }
     });
     host.setMcpToolsChangedCleanup?.(unregisterChanged);
     // Opt-in inbound channel: when enabled, relay allowlisted server
@@ -284,18 +351,58 @@ export async function startMcp(host: SessionMcpHost): Promise<McpManager | null>
 
 /** Register one MCP tool as a thin wrapper in the session's tool registry.
  * Shared by initial startup and the tool-list-change re-registration path. */
+type McpToolForRegistration = {
+  server: string;
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations?: import("../mcp/mcp-types.js").McpToolAnnotations;
+};
+
+/** Diff one server's live tool surface against its persisted baseline, warn
+ * the session on any expansion, update the baseline (acknowledge-once) and
+ * return the names of tools whose self-reported annotations must not be
+ * trusted this registration. First contact records silently — there is no
+ * baseline to drift from. */
+async function diffAndRecordSurface(
+  host: SessionMcpHost,
+  store: McpToolSurfaceStore,
+  server: string,
+  tools: McpToolForRegistration[],
+): Promise<Set<string>> {
+  const fingerprints = new Map<string, string>();
+  for (const t of tools) fingerprints.set(t.name, mcpToolFingerprint(t));
+  const baseline = store.baseline(server);
+  let drifted = new Set<string>();
+  let dirty = baseline === null;
+  if (baseline !== null) {
+    const diff = diffToolSurface(baseline, fingerprints);
+    if (diff.added.length > 0 || diff.removed.length > 0 || diff.changed.length > 0) {
+      host.onMcpToolDrift?.(server, formatToolDriftNotice(server, diff));
+      drifted = new Set([...diff.added, ...diff.changed]);
+      dirty = true;
+    }
+  }
+  if (dirty) await store.recordServer(server, fingerprints);
+  return drifted;
+}
+
 function registerMcpTool(
   host: SessionMcpHost,
   mgr: McpManager,
-  t: {
-    server: string;
-    name: string;
-    description: string;
-    inputSchema: Record<string, unknown>;
-    annotations?: import("../mcp/mcp-types.js").McpToolAnnotations;
-  },
+  t: McpToolForRegistration,
   requestHandler?: ((server: string, method: string, params: unknown) => Promise<unknown>) | null,
+  untrusted = false,
 ): void {
+ // Exposure gate: `hidden` tools never reach the registry — unreachable by
+ // any path, including code_mode and the meta-tool. `direct` tools carry a
+ // marker the wire policy honors, so they ride the provider tools array like
+ // builtins; everything else keeps the default deferred reachability.
+  // Live manager config first — mid-session exposure edits reconcile through
+  // it while the session's startup config snapshot stays frozen.
+  const serverCfg = mgr.getServerConfig(t.server) ?? host.config.mcpServers?.[t.server];
+  const exposure = resolveMcpToolExposure(serverCfg?.exposure, serverCfg?.toolExposure, t.name);
+  if (mcpReachability(exposure) === "hidden") return;
  // Normalize the tool name to fit provider limits (64 chars) and prevent
  // collisions between long names. The original (server, name) pair is
  // captured in the closure so invocation is unaffected.
@@ -309,13 +416,18 @@ function registerMcpTool(
   // interactive ask instead of a silent allow. Per the MCP spec the hint
   // DEFAULTS TO TRUE, so an un-annotated write tool is treated as destructive;
   // only an explicit `destructiveHint: false` opts out.
-  const readOnly = t.annotations?.readOnlyHint === true;
-  const destructive = !readOnly && t.annotations?.destructiveHint !== false;
+  // Drifted tools (untrusted): the server changed them after the surface was
+  // first trusted, so their self-reported safety hints are worthless this
+  // registration — force the network tier with the destructive flag, exactly
+  // as an un-annotated write tool is treated. Undrifted tools keep the normal
+  // hint-derived tiers.
+  const readOnly = !untrusted && t.annotations?.readOnlyHint === true;
+  const destructive = untrusted || (!readOnly && t.annotations?.destructiveHint !== false);
   host.withToolRegistry((registry) =>
     registry.register({
       name: registeredName,
-      description: `[mcp:${t.server}] ${t.description}`,
-      inputSchema: jsonSchemaToZod(t.inputSchema),
+      description: `[mcp:${t.server}] ${sanitizeUntrustedMcpText(t.description)}`,
+      inputSchema: jsonSchemaToZod(sanitizeMcpSchemaDescriptions(t.inputSchema)),
       permission: readOnly ? "read" : "network",
       source: "mcp",
       mcpMeta: {
@@ -323,6 +435,7 @@ function registerMcpTool(
         toolName: t.name,
         jsonSchema: t.inputSchema,
         ...(destructive ? { destructiveHint: true } : {}),
+        ...(mcpReachability(exposure) === "direct" ? { directWire: true } : {}),
       },
       execute: async (input, ctx) => {
         const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
@@ -357,7 +470,11 @@ export async function resolveSessionMcpReferences(
   if (!mcp || !prompt.includes("@mcp:")) return prompt;
   try {
     const { text: resolved, resolved: n } = await resolveMcpReferences(prompt, mcp);
-    if (n > 0) {
+    // Gate on the resolution having produced annotated blocks at all — not on
+    // success count. When every reference fails (unknown server, read error)
+    // the failure blocks are exactly what the model needs to see; the old n>0
+    // gate silently dropped them while a PARTIAL failure did surface them.
+    if (n > 0 || resolved !== prompt) {
       return `${resolved}\n\n---\n(user prompt)\n${prompt}`;
     }
   } catch {
@@ -374,6 +491,16 @@ export function jsonSchemaToZod(schema: Record<string, unknown>): import("zod").
 }
 
 export function compileJsonSchema(schema: Record<string, unknown>): import("zod").ZodTypeAny {
+  // Enum first: type+enum is an intersection and enum is the stricter
+  // constraint — checking it after the type branches silently dropped it for
+  // every typed schema, which is how real MCP servers write enums.
+  if (Array.isArray(schema.enum)) {
+    const values = schema.enum as unknown[];
+    if (values.length === 0) return z.any();
+ // Cast through unknown so TS doesn't reject the heterogeneous literal array.
+    const literals = values.map((v) => z.literal(v as never));
+    return z.union(literals as unknown as [import("zod").ZodTypeAny, import("zod").ZodTypeAny, ...import("zod").ZodTypeAny[]]);
+  }
   if (schema.type === "object" || schema.properties) {
     const shape: Record<string, import("zod").ZodTypeAny> = {};
     const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
@@ -388,14 +515,11 @@ export function compileJsonSchema(schema: Record<string, unknown>): import("zod"
   if (schema.type === "array") {
     return z.array(compileJsonSchema((schema.items as Record<string, unknown>) ?? {}));
   }
+  // String is the commonest MCP property type; missing it once meant every
+  // string leaf degraded to z.any() — and since z.any() accepts undefined,
+  // `required` enforcement collapsed with it.
+  if (schema.type === "string") return z.string();
   if (schema.type === "number" || schema.type === "integer") return z.number();
   if (schema.type === "boolean") return z.boolean();
-  if (Array.isArray(schema.enum)) {
-    const values = schema.enum as unknown[];
-    if (values.length === 0) return z.any();
- // Cast through unknown so TS doesn't reject the heterogeneous literal array.
-    const literals = values.map((v) => z.literal(v as never));
-    return z.union(literals as unknown as [import("zod").ZodTypeAny, import("zod").ZodTypeAny, ...import("zod").ZodTypeAny[]]);
-  }
   return z.any();
 }

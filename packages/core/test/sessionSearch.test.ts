@@ -109,6 +109,51 @@ describe("session search & export", () => {
     expect(() => JSON.parse(lines[0]!)).not.toThrow();
   });
 
+  it("exportSession returns a derived invocation ledger when requested", async () => {
+    const id = "export-invocations";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const events: Event[] = [
+      { type: "tool_call", id: "call_read", name: "read_file", input: { path: "secret.txt" } },
+      { type: "tool_started", toolCallId: "call_read", name: "read_file" },
+      { type: "tool_result", toolCallId: "call_read", name: "read_file", content: "ok", isError: false },
+      {
+        type: "tool_invocation",
+        invocationId: "nested_1",
+        parentToolCallId: "outer",
+        name: "mcp__docs__search",
+        phase: "started",
+        invocation: { source: "mcp", mcpServer: "docs", mcpToolName: "search" },
+      },
+      {
+        type: "tool_invocation",
+        invocationId: "nested_1",
+        parentToolCallId: "outer",
+        name: "mcp__docs__search",
+        phase: "finished",
+        invocation: { source: "mcp", mcpServer: "docs", mcpToolName: "search" },
+        ok: true,
+        durationMs: 12,
+      },
+    ];
+    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    const out = await exportSession(id, "invocations");
+    const rows = out.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      invocationId: "call_read",
+      name: "read_file",
+      outcome: "ok",
+      recordKind: "legacy",
+    });
+    expect(rows[1]).toMatchObject({
+      invocationId: "nested_1",
+      parentToolCallId: "outer",
+      outcome: "ok",
+      invocation: { source: "mcp", mcpServer: "docs", mcpToolName: "search" },
+    });
+    expect(out).not.toContain("secret.txt");
+  });
+
   it("exportSession returns markdown when requested", async () => {
     const id = "export-md";
     const path = join(getSessionsDir(), `${id}.jsonl`);
@@ -122,6 +167,34 @@ describe("session search & export", () => {
     expect(out).toContain("**User**");
     expect(out).toContain("**Assistant**");
     expect(out).toContain("please help");
+  });
+
+  it("markdown export renders invocation, hook, artifact, and provider audit metadata", async () => {
+    const id = "export-md-audit";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const events: Event[] = [
+      {
+        type: "request", startedAt: 1, finishedAt: 2, durationMs: 1, ok: true,
+        provider: "backup", model: "m2",
+      },
+      {
+        type: "tool_invocation", invocationId: "n1", parentToolCallId: "outer", name: "read_file",
+        phase: "finished", invocation: { source: "builtin" }, ok: true, durationMs: 3,
+      },
+      {
+        type: "hook_execution", hookEvent: "PreToolUse", handlerType: "command", outcome: "blocked",
+        durationMs: 4, subjectHash: "a".repeat(64),
+      },
+      {
+        type: "content_replacement", ownerId: "c1", target: "tool_result", artifactRef: "sha256:x", bytes: 99,
+      },
+    ];
+    writeFileSync(path, events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
+    const out = await exportSession(id, "markdown");
+    expect(out).toContain("request (backup/m2)");
+    expect(out).toContain("invocation `read_file` finished · builtin · parent `outer` · ok · 3ms");
+    expect(out).toContain("hook PreToolUse (command) → blocked · 4ms · subject sha256:aaaaaaaaaaaa…");
+    expect(out).toContain("content offloaded: tool_result → artifact `sha256:x` (99 bytes)");
   });
 
   it("deleteSession removes the persisted file", async () => {

@@ -3,6 +3,7 @@
 // and telemetry spans.
 
 import { randomUUID } from "node:crypto";
+import { resolveWireModel } from "../providers/virtualModels.js";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { validateToolOutput, type ToolContext } from "../tools/types.js";
@@ -14,9 +15,11 @@ import type {
   AgentMode,
   Event,
   ToolUseBlock,
+  ToolErrorInfo,
 } from "../types.js";
 import { filterToolsByMode } from "../tools/modes.js";
 import { executeLeafTool } from "../tools/executeLeaf.js";
+import { invocationForTool } from "../tools/toolInvocation.js";
 import { PermissionEngine } from "../permissions/permissions.js";
 import { isReadOnlyCommand } from "../permissions/commandSafety.js";
 import type { HookEngine } from "../hooks/hooks.js";
@@ -26,9 +29,7 @@ import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "../co
 import { estimateEventTokens } from "../compaction/compaction.js";
 import { getTracer } from "../telemetry/telemetry.js";
 
-// ---------------------------------------------------------------------------
-// Token estimate helper
-// ---------------------------------------------------------------------------
+// --- Token estimate helper --------------------------------------------------
 
 /** Compute a running session-level token estimate and notify the host.
  * Called after every assistant turn so the session layer can decide
@@ -48,9 +49,10 @@ export function emitTokenEstimateIfNeeded(
   for (const e of all) {
     if (e.type === "message" && e.role === "user") turns++;
   }
+  const wireModel = resolveWireModel(deps.config, deps.provider.defaultModel);
   const window =
     deps.config.contextWindow ??
-    lookupContextWindow(deps.config.model, undefined, capabilitiesForModel(deps.config, deps.config.model)).contextWindow;
+    lookupContextWindow(wireModel, undefined, capabilitiesForModel(deps.config, wireModel)).contextWindow;
   try {
     deps.onTokenEstimate({ tokens, turns, window });
   } catch {
@@ -83,6 +85,7 @@ export interface ToolExecResult {
   * cleanly after recording this (denied) result, with no further model turns.
   * The agent loop treats it like a user Stop, but the session is not cleared. */
   aborted?: boolean;
+  error?: ToolErrorInfo;
 }
 
 /** Combine run-level and scheduler-level abort signals into one signal. */
@@ -123,6 +126,63 @@ export async function runOneTool(
   toolSignal?: AbortSignal,
   reviewEvidence?: () => import("../permissions/permissionClassifier.js").ReviewEvidence,
 ): Promise<ToolExecResult> {
+  const beganAt = Date.now();
+  const invocation = invocationForTool(deps.tools.get(tc.name));
+  const emitLifecycle = async (
+    phase: "started" | "finished",
+    outcome?: { ok: boolean; error?: ToolErrorInfo },
+  ): Promise<void> => {
+    try {
+      await emit({
+        type: "tool_invocation",
+        invocationId: tc.id,
+        name: tc.name,
+        phase,
+        invocation,
+        ...(outcome?.ok !== undefined ? { ok: outcome.ok } : {}),
+        ...(outcome?.error ? { error: outcome.error } : {}),
+        ...(phase === "finished" ? { durationMs: Date.now() - beganAt } : {}),
+      });
+    } catch {
+      // Invocation audit must never change tool execution semantics.
+    }
+  };
+  const auditingEmit = async (e: Event): Promise<void> => {
+    await emit(e);
+    if (e.type === "tool_started" && e.toolCallId === tc.id) {
+      await emitLifecycle("started");
+    }
+  };
+  try {
+    const result = await runOneToolImpl(
+      tc,
+      deps,
+      auditingEmit,
+      mode,
+      doomLoop,
+      toolSignal,
+      reviewEvidence,
+    );
+    await emitLifecycle("finished", { ok: result.isError !== true, error: result.error });
+    return result;
+  } catch (err) {
+    await emitLifecycle("finished", {
+      ok: false,
+      error: { code: "tool_crash", retryable: false, origin: "runtime" },
+    });
+    throw err;
+  }
+}
+
+async function runOneToolImpl(
+  tc: ToolUseBlock,
+  deps: AgentDeps,
+  emit: (e: Event) => Promise<void>,
+  mode: AgentMode = "agent",
+  doomLoop?: DoomLoopDetector,
+  toolSignal?: AbortSignal,
+  reviewEvidence?: () => import("../permissions/permissionClassifier.js").ReviewEvidence,
+): Promise<ToolExecResult> {
   const effectiveSignal = mergeAbortSignals(deps.signal, toolSignal);
  // Telemetry: one child span per tool call (no-op when disabled).
   const tracer = getTracer();
@@ -147,6 +207,7 @@ export async function runOneTool(
     return {
       content: `unknown tool: ${tc.name}`,
       isError: true,
+      error: { code: "unknown_tool", retryable: false, origin: "runtime" },
     };
   }
 
@@ -159,6 +220,7 @@ export async function runOneTool(
     return {
       content: `tool ${tc.name} is not allowed in ${mode} mode`,
       isError: true,
+      error: { code: "permission_denied", retryable: false, origin: "permission" },
     };
   }
 
@@ -190,6 +252,7 @@ export async function runOneTool(
       return {
         content: dl.message,
         isError: true,
+        error: { code: "repetition_refused", retryable: false, origin: "runtime" },
       };
     }
     if (dl.warn && dl.message) doomLoopPreWarn = dl.message;
@@ -225,7 +288,7 @@ export async function runOneTool(
   }
 
  // Permission check.
-  const check = deps.permissions.preflight(tool, effectiveInput);
+  const check = deps.permissions.preflightDetailed(tool, effectiveInput);
   let decision: import("../types.js").PermissionDecision = "allow";
  // Set when the host declines WITH a correction message — surfaced to the
  // model as the tool result so a denial becomes steering, not a dead end.
@@ -244,7 +307,7 @@ export async function runOneTool(
   let permScope: "once" | "session" | "project" | "auto" | "rule" = "once";
   /** Decision as recorded for audit before always→allow normalization. */
   let permRecorded: string = "allow";
-  if (check === "ask") {
+  if (check.decision === "ask") {
  // Non-interactive permission modes resolve a would-be prompt without the UI.
   // `dont-ask` denies every ask; `auto` routes SOFT asks to a background
   // classifier but HARD-floor asks still prompt.
@@ -321,7 +384,7 @@ export async function runOneTool(
   // When the user picks Always on suggest_mode, stamp rememberAuto on the
   // mode_request block and notify the session (auto-accept + optional persist).
   let modeSwitchAlways: false | "session" | "project" = false;
-  if (check === "ask" && !resolvedWithoutPrompt) {
+  if (check.decision === "ask" && !resolvedWithoutPrompt) {
  // Telemetry: one child span per interactive permission request.
     const permSpan = tracer.enabled
       ? tracer.startSpan("codepilot.permission_request", {
@@ -397,6 +460,7 @@ export async function runOneTool(
               `failed to expand sandbox writable path ` +
               `${req.sandboxExpand.path}: ${(err as Error).message}`,
             isError: true,
+            error: { code: "sandbox_denied", retryable: false, origin: "sandbox" },
           };
         }
       }
@@ -464,7 +528,7 @@ export async function runOneTool(
       permSpan.attributes["codepilot.decision"] = decision;
       tracer.end(permSpan);
     }
-  } else if (check !== "ask") {
+  } else if (check.decision !== "ask") {
     // preflight returned a concrete allow/deny — carry it through. (A resolved
     // ask keeps the decision set by the non-interactive path above.)
     decision = check.decision;
@@ -485,6 +549,7 @@ export async function runOneTool(
         decision: permRecorded,
         reason: permReason,
         scope: permScope,
+        cause: check.provenance,
         input: effectiveInput,
       })
       .catch(() => undefined);
@@ -496,6 +561,7 @@ export async function runOneTool(
         input: effectiveInput,
         reason: permReason,
         scope: permScope,
+        cause: check.provenance,
       })
       .catch(() => undefined);
   }
@@ -508,6 +574,7 @@ export async function runOneTool(
         content: `The user denied \`${tc.name}\` and stopped the turn.`,
         isError: true,
         aborted: true,
+        error: { code: "permission_denied", retryable: false, origin: "user" },
       };
     }
     // Decline-with-feedback: hand the correction to the model so it can adapt
@@ -521,11 +588,13 @@ export async function runOneTool(
           : `The user declined \`${tc.name}\` and left this instruction: ${denyFeedback.trim()}\n` +
             `Follow it instead of re-issuing the same call.`,
         isError: true,
+        error: { code: "permission_denied", retryable: false, origin: "user" },
       };
     }
     return {
       content: `permission denied for tool ${tc.name}`,
       isError: true,
+      error: { code: "permission_denied", retryable: false, origin: "permission" },
     };
   }
 
@@ -538,6 +607,7 @@ export async function runOneTool(
       return {
         content: `blocked by PreToolUse hook: ${pre.reason}`,
         isError: true,
+        error: { code: "hook_blocked", retryable: false, origin: "hook" },
       };
     }
  // Input rewriting: a hook may return updatedInput to modify the
@@ -563,6 +633,7 @@ export async function runOneTool(
         `invalid arguments for tool ${tc.name}:\n${issues}\n` +
         `Fix the arguments and call the tool again.`,
       isError: true,
+      error: { code: "validation_failed", retryable: true, origin: "runtime" },
     };
   }
   parsed = safe.data;
@@ -636,7 +707,7 @@ export async function runOneTool(
   // from here on, crash recovery sees this marker and seals the orphan as
   // "outcome unknown" rather than "never started" (a call killed while still
   // waiting on permission has no marker and is safe to retry).
-  await emit({ type: "tool_started", toolCallId: tc.id, name: tc.name });
+  await emit({ type: "tool_started", toolCallId: tc.id, name: tc.name, invocation: invocationForTool(tool) });
 
   try {
     const result = validateToolOutput(tool, await tool.execute(parsed as never, ctx));
@@ -738,6 +809,7 @@ export async function runOneTool(
     return {
       content,
       isError: true,
+      error: { code: "tool_crash", retryable: false, origin: "tool" },
     };
   }
 }

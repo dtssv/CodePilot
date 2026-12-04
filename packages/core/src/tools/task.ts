@@ -115,7 +115,11 @@ const schema = z
       .enum(["leader_summary", "voting", "concat"])
       .optional()
       .describe("How team conclusions merge."),
-    shared_worktree: z.boolean().optional().describe("One shared worktree for the whole team."),
+    shared_worktree: z.boolean().optional().describe("Legacy team isolation flag: true = one shared worktree, false = edit the parent checkout. Prefer `isolation`; when neither is set the default is per-member worktrees."),
+    team_isolation: z
+      .enum(["per-member", "shared", "none"])
+      .optional()
+      .describe("Team filesystem isolation. per-member (default): each member edits a private git worktree, writes can never overwrite each other, and file changes merge into one deliverable with structured conflicts. shared: one shared worktree (members see each other mid-run but concurrent writes overwrite). none: edit the parent checkout directly (riskiest)."),
     team_board: z.boolean().optional().describe("Seed task_board from leader assignments."),
   })
   .superRefine((v, ctx) => {
@@ -293,6 +297,84 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
+/** Forward cancellation from a parent signal into a child controller.
+ * Returns a cleanup function for the listener. If the parent is already
+ * aborted the child is aborted synchronously. */
+export function linkAbortSignal(
+  parent: AbortSignal | undefined,
+  child: AbortController,
+): () => void {
+  if (!parent) return () => {};
+  const forward = (): void => child.abort();
+  if (parent.aborted) {
+    forward();
+    return () => {};
+  }
+  parent.addEventListener("abort", forward, { once: true });
+  return () => parent.removeEventListener("abort", forward);
+}
+
+/** Structured error for the orchestrator's wall-clock budget. Unlike a
+ * provider/network timeout, this is not automatically retryable: the cancelled
+ * child may already have performed side effects, so its outcome is unknown. */
+export class SubagentTimeoutError extends Error {
+  readonly code = "subagent_timeout";
+
+  constructor(timeoutMs: number) {
+    super(`sub-agent exceeded ${timeoutMs}ms time budget`);
+    this.name = "SubagentTimeoutError";
+  }
+}
+
+/** Once abort is signalled, give a cooperative child a short bounded window to
+ * unwind finally-blocks (worktree snapshots, provider cleanup, audit writes)
+ * before the orchestrator releases the slot and reports the timeout. */
+export const SUBAGENT_CANCEL_GRACE_MS = 1_000;
+
+/** Race a sub-agent operation against its wall-clock budget. Timeout first
+ * invokes the cancellation hook, then waits up to SUBAGENT_CANCEL_GRACE_MS for
+ * cooperative cleanup before rejecting with the canonical budget error. Even
+ * if the child eventually returns success after the budget fired, the caller
+ * observes a timeout: the run exceeded its contracted execution budget. */
+export async function withSubagentTimeout<T>(
+  fn: () => Promise<T>,
+  timeoutMs: number | undefined,
+  onTimeout: (() => void) | undefined,
+): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return await fn();
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
+  let budgetExceeded = false;
+  const timeoutError = new SubagentTimeoutError(timeoutMs);
+  const observed = fn().then(
+    (value) => {
+      if (budgetExceeded) throw timeoutError;
+      return value;
+    },
+    (err) => {
+      if (budgetExceeded) throw timeoutError;
+      throw err;
+    },
+  );
+  const timeout = new Promise<never>((_, reject) => {
+    budgetTimer = setTimeout(() => {
+      budgetExceeded = true;
+      try {
+        onTimeout?.();
+      } catch {
+        /* cancellation hooks must not mask the timeout */
+      }
+      drainTimer = setTimeout(() => reject(timeoutError), SUBAGENT_CANCEL_GRACE_MS);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([observed, timeout]);
+  } finally {
+    if (budgetTimer) clearTimeout(budgetTimer);
+    if (drainTimer) clearTimeout(drainTimer);
+  }
+}
+
 /** A counting semaphore to cap concurrent sub-agent executions. Shared
  * across all `task` tool invocations in a session so that nested fan-outs
  * can't exceed the global limit. */
@@ -340,22 +422,16 @@ export class Semaphore {
  * bounds `fn`'s runtime (permit released on timeout so others proceed);
  * `signal` cancels a queued acquire. A stuck sub-agent can't starve the pool.
  */
-  async withPermit<T>(fn: () => Promise<T>, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
+  async withPermit<T>(
+    fn: () => Promise<T>,
+    opts: { signal?: AbortSignal; timeoutMs?: number; onTimeout?: () => void } = {},
+  ): Promise<T> {
     await this.acquire(opts.signal);
     try {
-      if (!opts.timeoutMs || opts.timeoutMs <= 0) return await fn();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`sub-agent exceeded ${opts.timeoutMs}ms time budget`)),
-          opts.timeoutMs,
-        );
-      });
-      try {
-        return await Promise.race([fn(), timeout]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      // Timeout is a cancellation request first and a scheduling decision
+      // second. The permit may be released so the pool does not starve, but
+      // the child simultaneously receives abort through the timeout hook.
+      return await withSubagentTimeout(fn, opts.timeoutMs, opts.onTimeout);
     } finally {
       this.release();
     }
@@ -374,8 +450,8 @@ export const taskTool: ToolDef<typeof schema> & {
  * within bounds. Enforced via the shared `_spawned` counter. */
   maxTotal?: number;
  /** Optional per-sub-agent wall-clock budget in milliseconds. When set, a
- * sub-agent that runs longer is abandoned and its permit released so the
- * rest of the fan-out proceeds. Unset (default) means no timeout. */
+ * sub-agent that runs longer is aborted and its permit released so the rest
+ * of the fan-out proceeds. Unset (default) means no timeout. */
   subagentTimeoutMs?: number;
  /** The semaphore instance (lazily created from maxThreads). */
   _sem?: Semaphore;
@@ -405,6 +481,11 @@ export const taskTool: ToolDef<typeof schema> & {
  // Dispatching is not itself an action: each tool a sub-agent calls goes
  // through the parent's permission engine and prompts (see subagent.ts).
   permission: "read",
+  // The permission tier is read because dispatch itself writes no files, but
+  // the side effect is spawning a sub-agent tree whose members perform
+  // arbitrary work. After a crash mid-dispatch, blindly re-issuing duplicates
+  // all of it — recovery must inspect the durable sub-agent transcript first.
+  replay: "never",
   async execute(input, ctx) {
     if (input.action === "list" || input.action === "wait" || input.action === "interrupt") {
       const {
@@ -506,6 +587,8 @@ export const taskTool: ToolDef<typeof schema> & {
       const progress = (extra: {
         state?: "running" | "ok" | "failed" | "interrupted";
         event?: Event;
+        summary?: string;
+        steps?: number;
       }): void => {
         if (!ctx.emitEvent || !ctx.toolCallId) return;
         void Promise.resolve(
@@ -549,10 +632,18 @@ export const taskTool: ToolDef<typeof schema> & {
               ...spec,
               onLiveEvent: (event) => progress({ event }),
             }),
-          { signal: controller.signal, timeoutMs: this.subagentTimeoutMs },
+          {
+            signal: controller.signal,
+            timeoutMs: this.subagentTimeoutMs,
+            onTimeout: () => controller.abort(),
+          },
         )
-        .then((r) => {
-          progress({ state: controller.signal.aborted ? "interrupted" : r.ok ? "ok" : "failed" });
+        .then(async (r) => {
+          await Promise.resolve(progress({
+            state: controller.signal.aborted ? "interrupted" : r.ok ? "ok" : "failed",
+            summary: r.conclusion,
+            steps: r.steps,
+          })).catch(() => undefined);
           emitParentUsage(ctx.emitEvent, r.usage);
           return r;
         })
@@ -598,15 +689,18 @@ export const taskTool: ToolDef<typeof schema> & {
             members: input.team,
             merge_strategy: input.merge_strategy,
             shared_worktree: input.shared_worktree,
+            isolation: input.team_isolation,
             team_board: input.team_board,
           },
           {
             runner: this.runner,
             cwd: ctx.cwd,
             emitEvent: ctx.emitEvent,
+            parentToolCallId: ctx.toolCallId,
             semaphore: sem,
             depth: currentDepth + 1,
             signal: ctx.signal,
+            subagentTimeoutMs: this.subagentTimeoutMs,
             projectStateDir: ctx.projectStateDir,
           }
         );
@@ -708,7 +802,7 @@ export const taskTool: ToolDef<typeof schema> & {
         // task result returns, or the result can persist ahead of them and a
         // replayed/live-folded run sticks in "running" forever. Relays of inner
         // events stay fire-and-forget by the callers that ignore the promise.
-        const progress = (extra: { state?: "running" | "ok" | "failed"; event?: Event }): Promise<void> => {
+        const progress = (extra: { state?: "running" | "ok" | "failed"; event?: Event; summary?: string; steps?: number }): Promise<void> => {
           if (!ctx.emitEvent || !ctx.toolCallId) return Promise.resolve();
           return Promise.resolve(
             ctx.emitEvent({
@@ -730,17 +824,26 @@ export const taskTool: ToolDef<typeof schema> & {
         // policy matches the agent loop's. Resume an existing run via
         // continue_session_id — do not memoize conclusions by objective.
         const isTransient = isTransientError;
-        const runOnce = () =>
-          sem.withPermit(
-            () => this.runner!.run({ ...spec, ownerId, signal: ctx.signal, onLiveEvent: (event) => progress({ event }) }),
-            { signal: ctx.signal, timeoutMs: this.subagentTimeoutMs },
-          );
+        const runOnce = () => {
+          // Each attempt gets its own linked controller: a timeout aborts only
+          // that attempt, while a fresh retry is not born already-cancelled.
+          const attemptAbort = new AbortController();
+          const unlink = linkAbortSignal(ctx.signal, attemptAbort);
+          return sem.withPermit(
+            () => this.runner!.run({ ...spec, ownerId, signal: attemptAbort.signal, onLiveEvent: (event) => progress({ event }) }),
+            {
+              signal: attemptAbort.signal,
+              timeoutMs: this.subagentTimeoutMs,
+              onTimeout: () => attemptAbort.abort(),
+            },
+          ).finally(unlink);
+        };
         try {
           let r = await runOnce();
-          if (!r.ok && isTransient(r.conclusion ?? "") && !ctx.signal?.aborted) {
+          if (!r.ok && r.steps === 0 && isTransient(r.conclusion ?? "") && !ctx.signal?.aborted) {
             r = await runOnce();
           }
-          await progress({ state: r.ok ? "ok" : "failed" });
+          await progress({ state: r.ok ? "ok" : "failed", summary: r.conclusion, steps: r.steps });
           // Roll sub-agent tokens into the parent only after it finishes.
           emitParentUsage(ctx.emitEvent, r.usage);
  // Honour the runner's soft-failure flag (empty conclusion /
@@ -757,32 +860,6 @@ export const taskTool: ToolDef<typeof schema> & {
           };
         } catch (err) {
           const msg = (err as Error).message;
-          // One retry for transient throws too (e.g. timeout rejection).
-          if (isTransient(msg) && !ctx.signal?.aborted) {
-            try {
-              const r = await runOnce();
-              await progress({ state: r.ok ? "ok" : "failed" });
-              emitParentUsage(ctx.emitEvent, r.usage);
-              return {
-                i,
-                ok: r.ok,
-                text: r.conclusion,
-                steps: r.steps,
-                sessionId: r.sessionId ?? ownerId,
-                reachedTurnBudget: r.reachedTurnBudget === true,
-              };
-            } catch (err2) {
-              await progress({ state: "failed" });
-              return {
-                i,
-                ok: false as const,
-                text: (err2 as Error).message,
-                steps: 0,
-                sessionId: ownerId,
-                reachedTurnBudget: false,
-              };
-            }
-          }
           await progress({ state: "failed" });
           return {
             i,

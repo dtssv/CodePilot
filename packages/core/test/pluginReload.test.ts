@@ -1,0 +1,150 @@
+// Plugin hot reload: editing a plugin's hooks, MCP servers or skill resources
+// used to require a restart. The reload pipeline re-runs discovery + trust +
+// merge + resource paths, and the existing skills/MCP/hooks reconcile
+// machinery picks the changes up live.
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { sessionReload, type ReloadHost } from "../src/session/sessionReload.js";
+
+function minimalHost(cwd: string, overrides: Partial<ReloadHost> = {}): ReloadHost {
+  return {
+    cwd,
+    config: {} as never,
+    discoveredSkills: [],
+    customAgents: new Map(),
+    skillToolHandle: null,
+    pluginSkillDirs: [],
+    pluginAgentDirs: [],
+    isBusy: () => false,
+    getMcpManager: () => null,
+    rebuildSystemPrompt: async () => undefined,
+    mcp: null,
+    mcpReady: Promise.resolve(null),
+    ...overrides,
+  };
+}
+
+function writePlugin(
+  _projectRoot: string,
+  name: string,
+  manifest: Record<string, unknown>,
+  files: Record<string, string> = {},
+): string {
+  // User plugins: content-hash consent defaults to legacy-open when nothing
+  // is recorded, which keeps these tests focused on the reload pipeline
+  // rather than the consent UX. Home is test-redirected, so nothing escapes.
+  const dir = join(homedir(), ".codepilot", "plugins", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "plugin.json"),
+    JSON.stringify({ name, description: "test", version: "1.0.0", ...manifest }, null, 2),
+    "utf-8",
+  );
+  for (const [rel, content] of Object.entries(files)) {
+    const fp = join(dir, rel);
+    mkdirSync(join(fp, ".."), { recursive: true });
+    writeFileSync(fp, content, "utf-8");
+  }
+  return dir;
+}
+
+describe("plugin hot reload", () => {
+  let work: string;
+  const NAMES = ["hooky", "evolving", "skilly", "late", "broken", "healthy", "mcpish"];
+  beforeEach(() => {
+    work = mkdtempSync(join(tmpdir(), "plugreload-"));
+    for (const n of NAMES) rmSync(join(homedir(), ".codepilot", "plugins", n), { recursive: true, force: true });
+  });
+  afterEach(() => {
+    rmSync(work, { recursive: true, force: true });
+    for (const n of NAMES) rmSync(join(homedir(), ".codepilot", "plugins", n), { recursive: true, force: true });
+  });
+
+  it("plugin hooks merge into the live config on reload", async () => {
+    writePlugin(work, "hooky", {
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo hi" }] },
+    });
+    const host = minimalHost(work);
+    await sessionReload(host);
+    const hooks = (host.config as { hooks?: Record<string, unknown[]> }).hooks;
+    expect(hooks?.PreToolUse).toBeDefined();
+    expect(hooks!.PreToolUse!.length).toBeGreaterThan(0);
+    const entry = hooks!.PreToolUse![0] as { command?: string; provenance?: { kind?: string } };
+    expect(entry.command).toBe("echo hi");
+    expect(entry.provenance?.kind).toBe("plugin");
+  });
+
+  it("editing the plugin then reloading picks up the change — the hot-reload proof", async () => {
+    const dir = writePlugin(work, "evolving", {
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo v1" }] },
+    });
+    const host = minimalHost(work);
+    await sessionReload(host);
+    let hooks = (host.config as { hooks?: Record<string, Array<{ command?: string }>> }).hooks;
+    expect(hooks!.PreToolUse![0]!.command).toBe("echo v1");
+    // Edit the plugin in place — the consent hash drift makes it drop out OR
+    // the new content merges; either way the stale v1 must not survive.
+    writeFileSync(
+      join(dir, "plugin.json"),
+      JSON.stringify({
+        name: "evolving",
+        description: "test",
+        version: "1.0.0",
+        hooks: { PreToolUse: [{ matcher: "bash", command: "echo v2" }] },
+      }),
+      "utf-8",
+    );
+    await sessionReload(host);
+    hooks = (host.config as { hooks?: Record<string, Array<{ command?: string }>> }).hooks;
+    const commands = (hooks?.PreToolUse ?? []).map((h) => h.command);
+    expect(commands).not.toContain("echo v1");
+  });
+
+  it("plugin skill dirs flow into the session's discovery paths", async () => {
+    writePlugin(work, "skilly", {}, {
+      "skills/do-thing/SKILL.md": "---\nname: do-thing\ndescription: does the thing\n---\nDo the thing.\n",
+    });
+    const host = minimalHost(work);
+    await sessionReload(host);
+    expect(host.pluginSkillDirs.length).toBeGreaterThan(0);
+    expect(host.pluginSkillDirs[0]).toContain("skilly");
+  });
+
+  it("a plugin appearing after session start materializes on reload", async () => {
+    const host = minimalHost(work);
+    await sessionReload(host);
+    expect(host.pluginSkillDirs).toEqual([]);
+    writePlugin(work, "late", {}, {
+      "skills/late-skill/SKILL.md": "---\nname: late-skill\ndescription: late\n---\nLate.\n",
+    });
+    await sessionReload(host);
+    expect(host.pluginSkillDirs.length).toBeGreaterThan(0);
+  });
+
+  it("fault isolation: a broken plugin never aborts the reload", async () => {
+    const dir = join(homedir(), ".codepilot", "plugins", "broken");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "plugin.json"), "{not json", "utf-8");
+    writePlugin(work, "healthy", {
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo ok" }] },
+    });
+    const host = minimalHost(work);
+    const report = await sessionReload(host);
+    expect(typeof report.skills).toBe("number");
+    const hooks = (host.config as { hooks?: Record<string, unknown[]> }).hooks;
+    expect(hooks?.PreToolUse?.length ?? 0).toBeGreaterThan(0);
+  });
+
+  it("plugin MCP servers merge into the fresh config for the reconcile step", async () => {
+    writePlugin(work, "mcpish", {
+      mcpServers: { plugserver: { type: "stdio", command: "plug-bin", disabled: true } },
+    });
+    const host = minimalHost(work);
+    await sessionReload(host);
+    const servers = (host.config as { mcpServers?: Record<string, unknown> }).mcpServers;
+    expect(servers?.plugserver).toBeDefined();
+  });
+});

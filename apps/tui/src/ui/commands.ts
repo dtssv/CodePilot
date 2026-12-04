@@ -18,12 +18,13 @@ import {
   resolveSlashCommand,
 } from "@codepilot/core";
 import type { SessionController } from "./controller.js";
-import { THEME_NAMES, type ThemeName } from "./themes.js";
+import { listThemeNames } from "./themes.js";
 
 export type CommandResult =
   | { kind: "noop" }
   | { kind: "system"; text: string }
   | { kind: "submit-prompt"; text: string }
+  | { kind: "user-bash"; command: string; excludeFromContext: boolean }
   | { kind: "set-model"; model: string; providerId?: string }
   | { kind: "pick-think" }
   | { kind: "set-think"; choice: ReasoningEffortChoice | undefined }
@@ -61,10 +62,22 @@ export type CommandResult =
   | { kind: "show-cost" }
   | { kind: "show-usage" }
   | { kind: "show-tree" }
+  | { kind: "reload" }
+  | { kind: "login" }
+  | { kind: "fork" }
+  | { kind: "clone" }
+  | { kind: "logout" }
   | { kind: "show-diff"; path?: string; staged?: boolean; turn?: boolean }
   | { kind: "branch"; index?: number }
+  | { kind: "label"; index?: number; text?: string }
+  | { kind: "trust"; revoke?: boolean }
   | { kind: "show-plugins" }
-  | { kind: "export"; format: "markdown" | "jsonl"; outPath?: string }
+  | { kind: "show-invocations"; args?: string }
+  | { kind: "show-tasks" }
+  | { kind: "export"; format: "markdown" | "jsonl" | "invocations" | "html"; outPath?: string }
+  | { kind: "copy" }
+  | { kind: "find"; query?: string }
+  | { kind: "rename"; name?: string }
   | { kind: "undo" }
   | { kind: "redo" }
   | { kind: "rewind"; count: number; files: boolean }
@@ -116,7 +129,7 @@ const TUI_DESCRIPTIONS: Readonly<Record<string, string>> = {
   sessions: "Pick a session to resume (↑↓ + Enter)",
   goal: "Start a long-running goal (prompts for objective)",
   clear: "Start a fresh task: archive prior context (kept on disk) and clear the log",
-  export: "Export session transcript (markdown or jsonl)",
+  export: "Export transcript or invocation ledger (md, html, jsonl, invocations)",
 };
 
 // The terminal command list, derived from the shared catalog so the set never
@@ -142,9 +155,9 @@ const THINK_CHOICES: readonly ReasoningEffortChoice[] = REASONING_EFFORT_CHOICES
 // "Other" rather than silently dropping out of the help.
 const HELP_SECTIONS: readonly { title: string; names: readonly string[] }[] = [
   { title: "Model & mode", names: ["model", "think", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"] },
-  { title: "Conversation", names: ["compact", "retry", "rewind", "undo", "redo", "clear"] },
+  { title: "Conversation", names: ["compact", "retry", "copy", "find", "rename", "rewind", "undo", "redo", "clear"] },
   { title: "Sessions & goals", names: ["sessions", "resume", "goal", "schedule"] },
-  { title: "Project & context", names: ["init", "export", "diff", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
+  { title: "Project & context", names: ["init", "export", "tasks", "invocations", "diff", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
   { title: "Terminal", names: ["setup", "connect", "web", "remote", "help", "exit"] },
 ];
 
@@ -204,6 +217,17 @@ export const HELP_TEXT = renderHelpText();
 
 export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
   const trimmed = raw.trim();
+  // `!cmd` runs a shell command with its output joining later turns as
+  // passive context; `!!cmd` keeps it local-only. Either way the execution
+  // itself never starts a turn.
+  if (trimmed.startsWith("!") && !trimmed.startsWith("!=")) {
+    const bangs = trimmed.startsWith("!!") ? 2 : 1;
+    const command = trimmed.slice(bangs).trim();
+    if (command.length === 0) {
+      return { kind: "system", text: "Usage: !command (output shared with the agent) · !!command (local only)" };
+    }
+    return { kind: "user-bash", command, excludeFromContext: bangs === 2 };
+  }
   if (!trimmed.startsWith("/")) {
     return { kind: "submit-prompt", text: trimmed };
   }
@@ -277,10 +301,10 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
     }
     case "theme": {
       if (rest === "") return { kind: "pick-theme" };
-      if (!(THEME_NAMES as readonly string[]).includes(rest)) {
+      if (!listThemeNames().includes(rest)) {
         return { kind: "pick-theme" };
       }
-      return { kind: "set-theme", name: rest as ThemeName };
+      return { kind: "set-theme", name: rest };
     }
     case "vim":
       return rest === "on" || rest === "off" ? { kind: "set-vim", enabled: rest === "on" } : { kind: "set-vim" };
@@ -318,6 +342,16 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "show-usage" };
     case "tree":
       return { kind: "show-tree" };
+    case "reload":
+      return { kind: "reload" };
+    case "login":
+      return { kind: "login" };
+    case "fork":
+      return { kind: "fork" };
+    case "clone":
+      return { kind: "clone" };
+    case "logout":
+      return { kind: "logout" };
     case "diff": {
       const parts = rest.split(/\s+/).filter(Boolean);
       const staged = parts.includes("--staged");
@@ -337,20 +371,51 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
         index: rest !== "" && Number.isInteger(n) && n > 0 ? n : undefined,
       };
     }
+    case "label": {
+      // `/label` lists bookmarks; `/label <n> text` bookmarks the nth recent
+      // node (same numbering as /branch); `/label <n>` clears it; anything
+      // non-numeric bookmarks the current leaf directly.
+      const sp = rest.indexOf(" ");
+      const first = sp === -1 ? rest : rest.slice(0, sp);
+      const n = Number(first);
+      const hasIndex = first !== "" && Number.isInteger(n) && n > 0;
+      if (hasIndex) {
+        const text = sp !== -1 ? rest.slice(sp + 1).trim() : "";
+        return { kind: "label", index: n, ...(text ? { text } : {}) };
+      }
+      return { kind: "label", ...(rest.trim() ? { text: rest.trim() } : {}) };
+    }
+    case "trust": {
+      const w = rest.trim().toLowerCase();
+      return { kind: "trust", ...(w === "off" || w === "no" || w === "revoke" ? { revoke: true } : {}) };
+    }
     case "plugins":
       return { kind: "show-plugins" };
+    case "invocations":
+    case "invocation-ledger":
+      return { kind: "show-invocations", ...(rest ? { args: rest } : {}) };
+    case "tasks":
+      return { kind: "show-tasks" };
     case "export": {
       const parts = rest.split(/\s+/).filter(Boolean);
-      let format: "markdown" | "jsonl" = "markdown";
+      let format: "markdown" | "jsonl" | "invocations" | "html" = "markdown";
       let outPath: string | undefined;
       for (const p of parts) {
         const low = p.toLowerCase();
         if (low === "md" || low === "markdown") format = "markdown";
         else if (low === "jsonl" || low === "json") format = "jsonl";
+        else if (low === "invocations" || low === "invocation-ledger") format = "invocations";
+        else if (low === "html" || low === "htm") format = "html";
         else outPath = p;
       }
       return { kind: "export", format, outPath };
     }
+    case "copy":
+      return { kind: "copy" };
+    case "find":
+      return { kind: "find", ...(rest.trim() ? { query: rest.trim() } : {}) };
+    case "rename":
+      return { kind: "rename", ...(rest.trim() ? { name: rest.trim() } : {}) };
     case "undo":
       return { kind: "undo" };
     case "redo":

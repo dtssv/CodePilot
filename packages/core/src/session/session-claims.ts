@@ -7,8 +7,9 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CodepilotConfig, Event, ExecutionClaim } from "../types.js";
+import type { CodepilotConfig, Event, ExecutionClaim, ToolErrorInfo } from "../types.js";
 import { SESSIONS_DIR } from "./sessionPaths.js";
+import { flattenToolInvocationEvents } from "./invocationLedger.js";
 import type { ReconcileSummary } from "./sessionFactory.js";
 
 export type SuspendedClaim = {
@@ -74,6 +75,14 @@ export async function releaseOrphanedChildClaims(opts?: {
   return recoverSuspendedSessions({ config: opts?.config });
 }
 
+export interface NestedInvocationCheckpointItem {
+  id: string;
+  name: string;
+  parentToolCallId?: string;
+  /** Sub-agent session scope for relayed invocations; undefined = main session. */
+  subagentSessionId?: string;
+}
+
 export interface ToolCallCheckpointSummary {
   /** Tool calls from the interrupted turn that already have a non-interrupted result (skip). */
   completed: Array<{ id: string; name: string }>;
@@ -81,6 +90,12 @@ export interface ToolCallCheckpointSummary {
   replaySafe: Array<{ id: string; name: string }>;
   /** Tool calls interrupted mid-flight with side-effect risk (verify on-disk state first). */
   needsVerify: Array<{ id: string; name: string }>;
+  /** Nested or sub-agent invocations known to have completed successfully. */
+  nestedCompleted: NestedInvocationCheckpointItem[];
+  /** Nested or sub-agent interrupted invocations that are safe to re-run. */
+  nestedReplaySafe: NestedInvocationCheckpointItem[];
+  /** Nested or sub-agent invocations whose outcome/side effects require verification. */
+  nestedNeedsVerify: NestedInvocationCheckpointItem[];
 }
 
 import type { ToolReplayPolicy } from "../tools/types.js";
@@ -93,6 +108,9 @@ export function summarizeInterruptedToolCheckpoint(
   const completed: Array<{ id: string; name: string }> = [];
   const replaySafe: Array<{ id: string; name: string }> = [];
   const needsVerify: Array<{ id: string; name: string }> = [];
+  const nestedCompleted: NestedInvocationCheckpointItem[] = [];
+  const nestedReplaySafe: NestedInvocationCheckpointItem[] = [];
+  const nestedNeedsVerify: NestedInvocationCheckpointItem[] = [];
 
   // Find the last user message so we only inspect the interrupted turn.
   let startIdx = 0;
@@ -150,7 +168,79 @@ export function summarizeInterruptedToolCheckpoint(
     }
   }
 
-  return { completed, replaySafe, needsVerify };
+  const nestedRows = new Map<string, {
+    id: string;
+    name: string;
+    parentToolCallId?: string;
+    subagentSessionId?: string;
+    started: boolean;
+    finished: boolean;
+    ok?: boolean;
+    error?: ToolErrorInfo;
+  }>();
+  const flat = flattenToolInvocationEvents(events);
+  let nestedStartIdx = 0;
+  for (let i = flat.length - 1; i >= 0; i--) {
+    const row = flat[i]!;
+    if (row.relayDepth === 0 && row.event.type === "message" && row.event.role === "user") {
+      nestedStartIdx = i + 1;
+      break;
+    }
+  }
+  for (let i = nestedStartIdx; i < flat.length; i++) {
+    const row = flat[i]!;
+    const e = row.event;
+    if (e.type !== "tool_invocation") continue;
+    const subagentSessionId = row.subagentSessionId;
+    if (!e.parentToolCallId && !subagentSessionId) continue;
+    const key = `${subagentSessionId ?? "main"}:${e.parentToolCallId ?? "root"}:${e.invocationId}`;
+    const existing = nestedRows.get(key) ?? {
+      id: e.invocationId,
+      name: e.name,
+      ...(e.parentToolCallId ? { parentToolCallId: e.parentToolCallId } : {}),
+      ...(subagentSessionId ? { subagentSessionId } : {}),
+      started: false,
+      finished: false,
+    };
+    existing.name = e.name;
+    if (e.parentToolCallId && !existing.parentToolCallId) existing.parentToolCallId = e.parentToolCallId;
+    if (subagentSessionId && !existing.subagentSessionId) existing.subagentSessionId = subagentSessionId;
+    if (e.phase === "started") existing.started = true;
+    else {
+      existing.finished = true;
+      if (e.ok !== undefined) existing.ok = e.ok;
+      if (e.error) existing.error = e.error;
+    }
+    nestedRows.set(key, existing);
+  }
+  for (const row of nestedRows.values()) {
+    // A finished-without-started row is a pre-execution rejection, not evidence
+    // of interrupted side effects.
+    if (!row.started) continue;
+    const item = {
+      id: row.id,
+      name: row.name,
+      ...(row.parentToolCallId ? { parentToolCallId: row.parentToolCallId } : {}),
+      ...(row.subagentSessionId ? { subagentSessionId: row.subagentSessionId } : {}),
+    };
+    const policy = resolveReplayPolicy?.(row.name);
+    if (!row.finished) {
+      if (policy === "safe") nestedReplaySafe.push(item);
+      else nestedNeedsVerify.push(item);
+    } else if (row.ok !== false && !row.error) {
+      nestedCompleted.push(item);
+    } else if (row.error?.code === "interrupted" && row.error.retryable) {
+      nestedReplaySafe.push(item);
+    } else if (row.error?.code === "outcome_unknown" || row.error?.retryable === false) {
+      nestedNeedsVerify.push(item);
+    } else if (policy === "safe") {
+      nestedCompleted.push(item);
+    } else {
+      nestedNeedsVerify.push(item);
+    }
+  }
+
+  return { completed, replaySafe, needsVerify, nestedCompleted, nestedReplaySafe, nestedNeedsVerify };
 }
 
 /** Build the volatile resume note fragment for an interrupted claim. */
@@ -180,6 +270,23 @@ export function interruptedClaimResumeNote(
     if (checkpoint.needsVerify.length > 0) {
       cpLines.push(
         `- Interrupted calls requiring verification before replay: ${checkpoint.needsVerify.map((c) => `${c.name}[${c.id}]`).join(", ")}\n`,
+      );
+    }
+    const nestedLabel = (c: NestedInvocationCheckpointItem): string =>
+      `${c.name}[${c.id}${c.parentToolCallId ? `←${c.parentToolCallId}` : ""}${c.subagentSessionId ? `@${c.subagentSessionId}` : ""}]`;
+    if ((checkpoint.nestedCompleted?.length ?? 0) > 0) {
+      cpLines.push(
+        `- Completed nested invocations (DO NOT repeat): ${checkpoint.nestedCompleted.map(nestedLabel).join(", ")}\n`,
+      );
+    }
+    if ((checkpoint.nestedReplaySafe?.length ?? 0) > 0) {
+      cpLines.push(
+        `- Interrupted nested invocations (safe to re-run): ${checkpoint.nestedReplaySafe.map(nestedLabel).join(", ")}\n`,
+      );
+    }
+    if ((checkpoint.nestedNeedsVerify?.length ?? 0) > 0) {
+      cpLines.push(
+        `- Interrupted nested invocations requiring verification before replay: ${checkpoint.nestedNeedsVerify.map(nestedLabel).join(", ")}\n`,
       );
     }
   }

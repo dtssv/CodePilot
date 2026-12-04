@@ -1,41 +1,40 @@
 // Context gauge and public compaction controls. Extracted from Session (move-only split).
 
-import { appendFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { appendFile } from "node:fs/promises";
 import {
-  decideLazyMcp,
   buildProviderMessages,
   buildProviderToolDefs,
+  decideLazyMcp,
   selectToolsForTurn,
 } from "../agent/agent-messages.js";
-import { resolveDeferredWire } from "../tools/wirePolicy.js";
+import type { HookEngine } from "../hooks/hooks.js";
+import type { ChatProvider } from "../providers/types.js";
 import {
-  resolveCompactionPolicy,
+  DEFAULT_AUTOCOMPACT_MAX_FAILURES,
+  extractSkillsSection,
+  TASK_BOUNDARY_MARKER,
+} from "../session/session-helpers.js";
+import { buildProvider, historyArchivePath } from "../session/session-utils.js";
+import { applyModelToolPolicy, filterToolsByModeFromRegistry } from "../tools/index.js";
+import { type ToolRegistry, zodToJsonSchema } from "../tools/types.js";
+import { resolveDeferredWire } from "../tools/wirePolicy.js";
+import type { AgentMode, CodepilotConfig, Event } from "../types.js";
+import type { CompactionResult } from "./compaction.js";
+import {
+  applyToolResultPruneOverlays,
   DEFAULT_COMPACTION_FRACTION,
+  defaultKeepRecentTokens,
   estimateEventTokens,
   FORCED_SHRINK_RATIO,
   mergeCompactInstructions,
-  renderTranscriptArchive,
-  shouldCompact,
-  planToolResultPrune,
-  applyToolResultPruneOverlays,
   microFoldEventFromPlan,
-  defaultKeepRecentTokens,
+  planToolResultPrune,
+  renderTranscriptArchive,
+  resolveCompactionPolicy,
+  shouldCompact,
 } from "./compaction.js";
 import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "./tokens.js";
-import type { CompactionResult } from "./compaction.js";
-import { filterToolsByModeFromRegistry, applyModelToolPolicy } from "../tools/index.js";
-import { zodToJsonSchema, type ToolRegistry } from "../tools/types.js";
-import type { ChatProvider } from "../providers/types.js";
-import type { AgentMode, CodepilotConfig, Event } from "../types.js";
-import type { HookEngine } from "../hooks/hooks.js";
-import { buildProvider } from "../session/session-utils.js";
-import { historyArchivePath } from "../session/session-utils.js";
-import {
-  DEFAULT_AUTOCOMPACT_MAX_FAILURES,
-  TASK_BOUNDARY_MARKER,
-  extractSkillsSection,
-} from "../session/session-helpers.js";
 
 type SystemPromptCache = {
   staticPrefix: string;

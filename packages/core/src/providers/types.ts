@@ -9,6 +9,8 @@ import type {
 } from "../types.js";
 import type { ReasoningWire } from "../config/modelReasoning.js";
 import type { ReasoningEffort } from "../config/reasoningEffort.js";
+import type { ProviderFailureKind } from "./failure.js";
+export type { ProviderFailureKind } from "./failure.js";
 
 /** Description of a single tool exposed to a provider. */
 export interface ProviderToolDef {
@@ -36,6 +38,10 @@ export type ProviderMessageContent =
       name?: string;
     }
   | { type: "image"; mediaType: string; base64: string }
+  // Non-image media (PDFs today). Providers translate to their native document
+  // part; models without document support see an explicit omission note rather
+  // than silence, so the model never believes it read a file it did not.
+  | { type: "document"; mediaType: string; base64: string; fileName?: string }
   // Signed extended-thinking block. Only blocks carrying a provider-issued
   // signature are replayed (Anthropic requires them back once tool results
   // follow); unsigned reasoning from other providers stays transcript-only.
@@ -132,7 +138,7 @@ export type StreamEvent =
     }
   | { kind: "usage"; usage: UsageInfo }
   | { kind: "done"; finishReason: string }
-  | { kind: "error"; message: string; retryAfterMs?: number }
+  | { kind: "error"; message: string; retryAfterMs?: number; failureKind?: ProviderFailureKind }
   /** Emitted by the fallback chain the moment it gives up on one provider and
    * re-issues the request against the next — purely observational, so a host
    * can surface which provider served the turn and why it switched. Carries the
@@ -144,6 +150,8 @@ export type StreamEvent =
       to: string;
       reason: string;
       failureKind: string;
+      /** Default model of the provider that took over the request. */
+      model?: string;
     };
 
 export interface ChatProvider {

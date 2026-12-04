@@ -243,7 +243,7 @@ describe("buildSeatbeltProfile", () => {
     const profile = buildSeatbeltProfile(p);
     expect(profile).toContain("(deny file-write*)");
     expect(profile).toContain(`(allow file-write* (subpath "${cwd}"))`);
-    // P0-2b default is "proxy" (empty allowlist): with no proxy running yet the
+    // The default is "proxy" (empty allowlist): with no proxy running yet the
     // jail has no egress at all (fail closed).
     expect(profile).toContain("(deny network*)");
     expect(buildSeatbeltProfile(resolveSandbox({ network: "full" }, cwd))).not.toContain("(deny network*)");

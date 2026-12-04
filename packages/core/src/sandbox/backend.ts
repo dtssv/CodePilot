@@ -3,8 +3,8 @@
 // layer (assertPathAllowed validates paths before I/O). Pure Node;
 // dependency-free; never throws from detection.
 
-import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { SandboxBackend, SandboxEnforcement, SandboxUnavailable } from "./types.js";
 
 /** Platform-specific guidance for restoring a working OS sandbox backend. */
@@ -55,7 +55,7 @@ function probeWslBwrap(): boolean {
   }
 }
 
-let cachedLandlock: string | null | undefined = undefined;
+let cachedLandlock: string | null | undefined ;
 
 /** Resolve a Landlock launcher binary, or null when none is installed.
  * Landlock is a filesystem-only jail (no network namespace); used as a
@@ -255,7 +255,7 @@ export function resetSandboxBackendCache(): void {
   landlockCapabilityCache.clear();
 }
 
-let cachedSlirp: string | null | undefined = undefined;
+let cachedSlirp: string | null | undefined ;
 
 /** Resolve the slirp4netns binary path, or null when it is not installed.
  * slirp4netns gives an `--unshare-net` namespace a userspace network stack so

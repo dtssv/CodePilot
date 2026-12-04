@@ -5,51 +5,47 @@
 // dangerous-command scan → ask.
 
 import { resolve } from "node:path";
-import type {
-  CodepilotConfig,
-  PermissionMode,
-  PermissionRequest,
-  PermissionDecision,
-  WebSearchConfig,
-} from "../types.js";
-import type { ToolDef } from "../tools/types.js";
 import {
+  assertPathAllowed,
   checkDangerousCommand,
   checkNetworkUpload,
-  assertPathAllowed,
   detectSandboxBackend,
-  isWriteOutsideSandbox,
-  sensitivePathHit,
   gitMetadataWriteHit,
-  writableRootForTarget,
+  isWriteOutsideSandbox,
   type ResolvedSandbox,
+  sensitivePathHit,
+  writableRootForTarget,
 } from "../sandbox/sandbox.js";
+import type { ToolDef } from "../tools/types.js";
+import type {
+  CodepilotConfig,
+  PermissionDecision,
+  PermissionMode,
+  PermissionRequest,
+  WebSearchConfig,
+} from "../types.js";
 import {
-  effectiveBashCwd,
+  bashAllowRule,
+  describeReason,
+  extractPrimaryArg,
+  extractWritePaths,
+  firstMatch,
+  firstSegmentMatch,
+  isSandboxEscalation,
+  suggestBashRule,
+} from "./bashRules.js";
+import {
   extractBashWriteTargets,
   gitConfigMutationHit,
-  isReadOnlyCommand,
   parseCommand,
 } from "./commandSafety.js";
 import {
-  bashSensitiveReadHit,
-  suggestBashRule,
-  isSandboxEscalation,
-  extractPrimaryArg,
-  extractWritePaths,
-  firstSegmentMatch,
-  bashAllowRule,
-  firstMatch,
-  describeReason,
-} from "./bashRules.js";
-import { evaluatePermissionPolicy } from "./policyDecision.js";
-import {
   domainRuleFor,
-  firstDomainRuleMatchAnyHost,
-  resolveNetworkApproval,
   type NetworkApproval,
   type NetworkTarget,
+  resolveNetworkApproval,
 } from "./networkDomains.js";
+import { evaluatePermissionPolicyDetailed, type PolicyDecisionDetailed, scanAskSeverity } from "./policyDecision.js";
 
 export interface PermissionCheckResult {
   decision: PermissionDecision;
@@ -474,10 +470,10 @@ export class PermissionEngine {
     return tool.name;
   }
 
- /** Fast check used by the agent loop. Delegates pure policy evaluation to
-  * {@link evaluatePermissionPolicy} so engine checks and table-driven policy
-  * tests execute the same single implementation. */
-  preflight(tool: ToolDef, input: unknown): PermissionCheckResult | "ask" {
+ /** Assemble the pure-policy input from live engine state. Shared by
+  * {@link preflight} and {@link preflightDetailed} so both evaluate the exact
+  * same request. */
+  private policyInput(tool: ToolDef, input: unknown): Parameters<typeof evaluatePermissionPolicyDetailed>[0] {
     const primary = extractPrimaryArg(tool.name, input);
     const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
     const allRules = this.rules();
@@ -485,7 +481,7 @@ export class PermissionEngine {
     const cwd = this.sandbox?.cwd ?? process.cwd();
     const activeSandbox = this.sandbox && this.sandbox.policy.mode !== "off" ? this.sandbox : undefined;
 
-    return evaluatePermissionPolicy({
+    return {
       tool,
       input,
       cwd,
@@ -521,7 +517,23 @@ export class PermissionEngine {
         : false,
       networkTarget: this.networkTargetFor(tool, input) ?? null,
       networkApproval: this.networkApproval,
-    });
+    };
+  }
+
+  /** Structured preflight: the verdict plus machine-readable provenance saying
+   * WHICH input decided it (rule / floor / boundary / mode / sandbox …). */
+  preflightDetailed(tool: ToolDef, input: unknown): PolicyDecisionDetailed {
+    return evaluatePermissionPolicyDetailed(this.policyInput(tool, input));
+  }
+
+ /** Fast check used by the agent loop. Delegates pure policy evaluation to
+  * {@link evaluatePermissionPolicyDetailed} so engine checks and table-driven
+  * policy tests execute the same single implementation; the structured
+  * provenance is stripped here — consumers that want it use preflightDetailed. */
+  preflight(tool: ToolDef, input: unknown): PermissionCheckResult | "ask" {
+    const detailed = this.preflightDetailed(tool, input);
+    if (detailed.decision === "ask") return "ask";
+    return { decision: detailed.decision, reason: detailed.reason };
   }
 
   /**
@@ -529,75 +541,12 @@ export class PermissionEngine {
    * "hard" = a safety floor forced it (auto must never allow; dont-ask denies);
    * "soft" = no floor (auto may adjudicate; dont-ask denies).
    */
+  /** Hard/soft auto-adjudication severity. Thin delegation over the same
+   * assembled policy input the decision itself used — the scan logic lives in
+   * exactly one place ({@link scanAskSeverity}), so severity can never drift
+   * from the decision orchestration. */
   askSeverity(tool: ToolDef, input: unknown): "hard" | "soft" {
-    const primary = extractPrimaryArg(tool.name, input);
-    const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
-    const cwd = this.sandbox?.cwd ?? process.cwd();
-
-    // Sensitive / git-metadata write floor (file tools).
-    if (tool.permission === "write" && tool.name !== "bash") {
-      const writePaths = extractWritePaths(tool.name, input);
-      const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-      for (const p of candidates) {
-        if (sensitivePathHit(p, "write", cwd) || gitMetadataWriteHit(p, cwd)) return "hard";
-      }
-    }
-
-    // Same floor for what a bash command writes (redirections, cp/mv/tee/… destinations).
-    if (bash && primary) {
-      const bashCwd = effectiveBashCwd(input, cwd);
-      for (const p of extractBashWriteTargets(primary, bash)) {
-        if (sensitivePathHit(p, "write", bashCwd) || gitMetadataWriteHit(p, bashCwd)) return "hard";
-      }
-      if (gitConfigMutationHit(bash)) return "hard";
-    }
-
-    // Bash command touching a sensitive system root with a mutating/dangerous verb.
-    if (bash && primary) {
-      for (const root of ["/etc", "/boot", "/System", "/usr/bin", "/usr/sbin", "/bin", "/sbin"]) {
-        if (new RegExp(`(^|\\s|=|"|')${root}(/|\\s|$)`).test(primary)) {
-          const danger = checkDangerousCommand(primary);
-          if (!isReadOnlyCommand(primary) || danger.dangerous) return "hard";
-          break;
-        }
-      }
-    }
-
-    // Out-of-sandbox write (needs an explicit folder grant).
-    {
-      const writePaths = extractWritePaths(tool.name, input);
-      const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-      for (const p of candidates) {
-        if (this.sandboxExpandFor(tool, p)) return "hard";
-      }
-    }
-
-    // An explicit `ask` rule the user authored is their deliberate intent.
-    // A multi-host call (search with fallbacks) asks when ANY host matches.
-    const ask = bash
-      ? firstSegmentMatch(this.rules().ask, primary!, bash)
-      : (firstMatch(this.rules().ask, tool.name, primary, input) ??
-        firstDomainRuleMatchAnyHost(
-          this.rules().ask,
-          tool.name,
-          this.networkTargetFor(tool, input)?.hosts ?? [],
-        ));
-    if (ask) return "hard";
-
-    // Per-command sandbox escalation is a hard floor unless the user already
-    // Always-allowed a matching escalation pattern this session. Checked after
-    // the floors and ask rules above (same order as preflight), and a granted
-    // escalation that still asked because of a sensitive path stays hard: it
-    // would run outside the jail.
-    if (bash && isSandboxEscalation(input)) {
-      if (!this.escalationSessionAllowed(primary!, bash)) return "hard";
-      if (primary && bashSensitiveReadHit(primary, cwd)) return "hard";
-    }
-
-    // Any dangerous command is a hard floor, matched allow rule or not.
-    if (bash && primary && checkDangerousCommand(primary).dangerous) return "hard";
-
-    return "soft";
+    return scanAskSeverity(this.policyInput(tool, input));
   }
 
   /** Build a permission request to send to the user / frontend. */
@@ -605,6 +554,11 @@ export class PermissionEngine {
     const primary = extractPrimaryArg(tool.name, input);
     const writePaths = extractWritePaths(tool.name, input);
     let reason = describeReason(tool.permission, tool.name, input);
+    // Plugin origin attribution: plugin tool names are
+    // arbitrary — not self-namespacing like MCP — so say who is asking.
+    if (tool.pluginMeta?.pluginName) {
+      reason = `[plugin "${tool.pluginMeta.pluginName}"] ${reason}`;
+    }
     if (tool.name === "suggest_mode") {
       const mode = (input as { mode?: unknown } | null)?.mode;
       const why = (input as { reason?: unknown } | null)?.reason;
@@ -725,6 +679,7 @@ export class PermissionEngine {
       ...(sandboxExpand ? { sandboxExpand } : {}),
       ...(sandboxEscalation ? { sandboxEscalation } : {}),
       ...(networkDomain ? { networkDomain } : {}),
+      ...(tool.pluginMeta?.pluginName ? { pluginName: tool.pluginMeta.pluginName } : {}),
     };
   }
 

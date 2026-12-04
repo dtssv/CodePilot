@@ -12,11 +12,13 @@
  */
 
 import {
+  abortUserBash,
+  buildBranchRows,
+  summarizeBranchEvent,
   type AgentMode,
   discoverSlashCommands,
   driveGoalRounds,
   type Event,
-  getSessionTree,
   killAllJobs,
   listMcpPromptSlashCommands,
   type PermissionMode,
@@ -25,19 +27,47 @@ import {
   type RichSessionSummary,reasoningEffortFromChoice, reasoningEffortToChoice,
   type SandboxStatus,
   type Session,
-  type SessionTreeEntry,
   type SlashCommand,
   sameCwd
 } from "@codepilot/core";
 import { Box, type DOMElement, measureElement, Text, useInput, useStdout } from "ink";
 import React from "react";
 import { onCapturedStderr } from "../../stderrCapture.js";
+import { readClipboardImage } from "../clipboardImage.js";
+import { expandPasteTokens, pasteCollapse, pasteTokenLabel } from "../pasteTokens.js";
+
+const IMAGE_TOKEN_RE = /\[image #(\d+)\]/g;
+
+/** Staged images whose tokens still appear in the text, in token order. */
+function imagesForTokens(
+  text: string,
+  staged: ReadonlyMap<number, import("@codepilot/core").ImageAttachment>,
+): import("@codepilot/core").ImageAttachment[] {
+  const out: import("@codepilot/core").ImageAttachment[] = [];
+  const seen = new Set<number>();
+  for (const m of text.matchAll(IMAGE_TOKEN_RE)) {
+    const n = Number(m[1]);
+    const img = staged.get(n);
+    if (img && !seen.has(n)) {
+      seen.add(n);
+      out.push(img);
+    }
+  }
+  return out;
+}
+
+/** Count of tokens in the input backed by staged bytes (for the hint chip). */
+function countImageTokens(text: string, staged: ReadonlyMap<number, unknown>): number {
+  return [...text.matchAll(IMAGE_TOKEN_RE)].filter((m) => staged.has(Number(m[1]))).length;
+}
 import { VERSION } from "../../version.js";
 import { ConnectWizard } from "../ConnectWizard.js";
 import { BUILTIN_COMMAND_NAMES, buildCommandList } from "../commands.js";
 import type { GoalBridge, PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
 import { type EditorMode, loadEditorMode, saveEditorMode } from "../editorMode.js";
 import { HelpPanel } from "../HelpPanel.js";
+import { InvocationPanel } from "../InvocationPanel.js";
+import { BackgroundTasksPanel } from "../BackgroundTasksPanel.js";
 import { DiffViewer } from "../DiffViewer.js";
 import { InputBox } from "../InputBox.js";
 import { initialInteraction, interactionReducer } from "../interaction.js";
@@ -50,7 +80,9 @@ import { PermissionPrompt } from "../PermissionPrompt.js";
 import { QuestionPrompt } from "../QuestionPrompt.js";
 import { QueueDock } from "../QueueDock.js";
 import { loadReasoningPref, reasoningChoiceLabel } from "../reasoningPref.js";
-import { SelectMenu, type SelectOption, TextPrompt } from "../SelectMenu.js";
+import { SelectMenu, type SelectAction, type SelectMenuSearch, type SelectOption, TextPrompt } from "../SelectMenu.js";
+import { filterSessions } from "../sessionSearch.js";
+import { flattenSessionTree, hasAnyLineage } from "../sessionTree.js";
 import { SetupWizard } from "../SetupWizard.js";
 import { Spinner } from "../Spinner.js";
 import { StatusBar } from "../StatusBar.js";
@@ -59,16 +91,24 @@ import { ToolViewer } from "../ToolViewer.js";
 import { WelcomeBanner } from "../TranscriptView.js";
 import { entryAtScreenY, mergeMeasurements, TranscriptViewport, viewportLayout } from "../TranscriptViewport.js";
 import { color, glyph, setTheme, shortPath } from "../theme.js";
-import { loadThemePref, saveThemePref, THEME_LABELS, type ThemeName } from "../themes.js";
+import { loadThemePref, registerCustomThemes, saveThemePref, themeLabel } from "../themes.js";
 import { AgentDialog, dialogWindow } from "./AgentDialog.js";
 import { executeSlashCommand } from "./commandHandlers.js";
 import { buildTranscriptEntries, lastFocusable, nextFocusable, runsForKey, scrollToShow } from "./entries.js";
 import { activityLabel, type ConnectionInfo, clipNotice, connectionLabel } from "./helpers.js";
 import { sandboxStatusNotice } from "./sandboxStatus.js";
 import type { AppProps } from "./types.js";
+import { matchesBinding } from "../keymap.js";
 
 export type { AppProps, ConnectionInfo } from "./types.js";
 
+// User themes must be registered before resolving the saved preference —
+// a custom name only validates once its file is loaded. Load errors surface
+// on stderr: visible when launching from a terminal, never fatal.
+const customLoad = registerCustomThemes();
+for (const err of customLoad.errors) {
+  console.error(`[theme] skipped ${err.file}: ${err.reason}`);
+}
 // Apply the saved palette before the first render so a chosen theme is active
 // from the first frame (mutates the shared `color` palette in place).
 setTheme(loadThemePref());
@@ -122,9 +162,28 @@ export function App(props: AppProps): React.ReactElement {
   );
 
   const inputRef = React.useRef(state.input);
+  // Clipboard images staged by token number: the `[image #N]` token lives in
+  // the input text itself, so deleting the token abandons the image — no
+  // separate discard path. Orphaned bytes drop on submit.
+  const stagedImagesRef = React.useRef(new Map<number, import("@codepilot/core").ImageAttachment>());
+  const imageCounterRef = React.useRef(0);
+  const pasteStoreRef = React.useRef(new Map<number, string>());
+  const pasteCounterRef = React.useRef(0);
   React.useEffect(() => {
     inputRef.current = state.input;
   }, [state.input]);
+
+ // Surface a previous abnormal exit exactly once at startup —
+ // dispatched rather than seeded so it flows through the same notice lifecycle
+ // (auto-clear on next activity) as every other notice.
+  const exitNoticeRef = React.useRef(props.initialNotice);
+  React.useEffect(() => {
+    if (exitNoticeRef.current) {
+      dispatch({ type: "set-notice", text: exitNoticeRef.current });
+      exitNoticeRef.current = undefined;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
  // Record a model-requested goal loop (from `start_goal`). Not started here:
  // Goal loops use explicit next-turn queueing, so we wait for the triggering turn
@@ -209,48 +268,57 @@ export function App(props: AppProps): React.ReactElement {
     return out;
   }, [modelPickerRows]);
  /** Generic ↑↓ picker overlay (provider / mode / agent / session). */
+  const deleteArmRef = React.useRef<string | null>(null);
+  const pickerSearchRef = React.useRef<{
+    query: string;
+    corpus: Map<string, string>;
+    generation: number;
+  }>({ query: "", corpus: new Map(), generation: 0 });
   const [selectOverlay, setSelectOverlay] = React.useState<{
     title: string;
     options: SelectOption[];
     current?: string;
     emptyText?: string;
+    actions?: readonly SelectAction[];
+    search?: SelectMenuSearch;
     onPick: (value: string) => void;
   } | null>(null);
   const [textOverlay, setTextOverlay] = React.useState<{
     title: string;
     placeholder?: string;
+    initialValue?: string;
+    allowEmptySubmit?: boolean;
     onSubmit: (text: string) => void;
+    /** Overrides the default cancel (close) — e.g. to reopen the picker the
+     * prompt was launched from. */
+    onCancel?: () => void;
   } | null>(null);
-  React.useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { commands, warnings } = await discoverSlashCommands(cwd, {
-          reservedNames: BUILTIN_COMMAND_NAMES,
+  // Slash-command discovery is a plain callback so /reload can re-run it after
+  // command files change on disk; the mount effect is the same call once.
+  const reloadCustomCommands = React.useCallback(async () => {
+    try {
+      const { commands, warnings } = await discoverSlashCommands(cwd, {
+        reservedNames: BUILTIN_COMMAND_NAMES,
+      });
+      setCustomCommands(commands);
+      if (warnings.length > 0) {
+        dispatch({
+          type: "set-notice",
+          text: `Custom command warnings:\n${warnings.slice(0, 5).join("\n")}`,
         });
-        if (cancelled) return;
-        setCustomCommands(commands);
-        if (warnings.length > 0) {
-          dispatch({
-            type: "set-notice",
-            text: `Custom command warnings:\n${warnings.slice(0, 5).join("\n")}`,
-          });
-        }
-      } catch (err) {
- // Discovery is best-effort; don't block the UI on failure.
-        if (!cancelled) {
-          setCustomCommands([]);
-          dispatch({
-            type: "set-notice",
-            text: `Custom command discovery failed: ${err instanceof Error ? err.message : String(err)}`,
-          });
-        }
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    } catch (err) {
+ // Discovery is best-effort; don't block the UI on failure.
+      setCustomCommands([]);
+      dispatch({
+        type: "set-notice",
+        text: `Custom command discovery failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }, [cwd]);
+  React.useEffect(() => {
+    void reloadCustomCommands();
+  }, [reloadCustomCommands]);
 
  // First-run setup guide: auto-open once when the user has never been shown
  // it (no `onboardedAt` marker in the user config). Completing OR skipping the
@@ -268,8 +336,8 @@ export function App(props: AppProps): React.ReactElement {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // One-time notice about the P0-2b network defaults (domain approval for
-  // web tools, proxied bash egress). Skipped when the user already configured
+  // One-time notice about the default network policy (domain approval for web
+  // tools, proxied bash egress). Skipped when the user already configured
   // sandbox.network / permissions.network; a marker keeps it to one showing.
   React.useEffect(() => {
     let cancelled = false;
@@ -454,16 +522,64 @@ export function App(props: AppProps): React.ReactElement {
     prevBusyRef.current = state.busy;
   }, [state.busy]);
 
+ // Project trust prompt: once per session, when the project carries gated
+ // resources and no decision exists yet, ask before the first prompt. The
+ // synthetic request id is prefixed so the done-handler can route the answer
+ // to the trust store instead of the agent question bridge.
+  const trustAskedFor = React.useRef<string | undefined>(undefined);
+  React.useEffect(() => {
+    const s = session as unknown as {
+      id?: string;
+      getProjectTrust?: () => Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean }>;
+    };
+    if (typeof s.getProjectTrust !== "function" || s.id === undefined) return;
+    if (trustAskedFor.current === s.id) return;
+    trustAskedFor.current = s.id;
+    void s.getProjectTrust().then((t) => {
+      if (!t.undecided || !t.resourcesPresent) return;
+      dispatch({
+        type: "question-pending",
+        req: {
+          requestId: `trust:${s.id}`,
+          questions: [{
+            id: "trust",
+            header: "Project trust",
+            question:
+              "Trust this project? Its .codepilot config, .mcp.json, skills and workspace instructions (AGENTS.md/CODEPILOT.md) only load for trusted projects.",
+            options: [
+              { label: "Trust project", description: "Remembered — applies to every session in this project." },
+              { label: "Do not trust", description: "Remembered — project resources stay unloaded." },
+              { label: "Skip for now", description: "Stay untrusted this session; asked again next time." },
+            ],
+          }],
+        },
+      });
+    }).catch(() => undefined);
+  }, [session]);
+
   const onQuestionDone = React.useCallback(
     (answers: import("@codepilot/core").QuestionAnswers) => {
       const pending = state.question;
       if (pending !== undefined) {
-        questionBridge.resolve(pending.requestId, answers);
+        if (pending.requestId.startsWith("trust:")) {
+          const answer = answers.trust;
+          const s = session as { setProjectTrust?: (trusted: boolean) => Promise<unknown> };
+          if (answer === "Trust project" && typeof s.setProjectTrust === "function") {
+            void s.setProjectTrust(true).then(() => {
+              refreshTranscript();
+              dispatch({ type: "set-notice", text: "Project trusted — resources reloaded." });
+            }).catch(() => undefined);
+          } else if (answer === "Do not trust" && typeof s.setProjectTrust === "function") {
+            void s.setProjectTrust(false).catch(() => undefined);
+          }
+        } else {
+          questionBridge.resolve(pending.requestId, answers);
+        }
       }
       dispatch({ type: "question-resolve" });
       dispatch({ type: "set-status", status: state.busy ? "thinking" : "idle" });
     },
-    [state.question, state.busy, questionBridge],
+    [state.question, state.busy, questionBridge, session, refreshTranscript],
   );
 
   const onPermissionDecide = React.useCallback(
@@ -531,13 +647,13 @@ export function App(props: AppProps): React.ReactElement {
     [session],
   );
 
-  const applyTheme = React.useCallback((name: ThemeName) => {
+  const applyTheme = React.useCallback((name: string) => {
     // Mutates the shared `color` palette in place; the set-notice dispatch
     // below forces a reducer state change so every component re-renders and
     // reads the new colours.
     const applied = setTheme(name);
     saveThemePref(applied);
-    dispatch({ type: "set-notice", text: `Theme → ${THEME_LABELS[applied]}` });
+    dispatch({ type: "set-notice", text: `Theme → ${themeLabel(applied)}` });
   }, []);
 
   const [editorMode, setEditorMode] = React.useState<EditorMode>(() => loadEditorMode());
@@ -711,7 +827,7 @@ export function App(props: AppProps): React.ReactElement {
     [controller, permissionBridge, questionBridge, session, state.permissionMode],
   );
 
-  const openSessionPicker = React.useCallback(async () => {
+  const openSessionPicker = React.useCallback(async (refresh = false) => {
     try {
       const ss = await loadResumeSessions();
       dispatch({ type: "set-sessions", sessions: ss });
@@ -722,15 +838,63 @@ export function App(props: AppProps): React.ReactElement {
         });
         return;
       }
-      setSelectOverlay({
+      // Archived sessions sink to the bottom of the flat list — the picker
+      // has no section headers, so ordering plus a marker approximates the
+      // main-list/archive-section split.
+      const ordered = [...ss.filter((s) => !s.archived), ...ss.filter((s) => s.archived)];
+      const search = pickerSearchRef.current;
+      if (!refresh) {
+        search.query = "";
+        search.corpus = new Map();
+      }
+      // A generation token invalidates corpus loads still in flight from a
+      // previous picker open.
+      const generation = ++search.generation;
+
+      const buildOverlay = (): void => {
+        const targets = ordered.map((s) => ({
+          ...s,
+          title: s.title || s.id.slice(0, 12),
+          cwd: s.cwd ?? "",
+          corpus: search.corpus.get(s.id) ?? "",
+        }));
+        const filtered = filterSessions(targets, search.query);
+        // Tree grouping applies only to the unfiltered view: fork children
+        // nest under parents ordered by subtree activity. A typed query
+        // flattens everything into score order — filtering inside a tree
+        // would hide the very context that makes a hit meaningful. And when
+        // no session carries lineage at all the flat same-cwd ordering rules
+        // unchanged.
+        const querying = search.query.trim().length > 0;
+        let displayRows = filtered.sessions;
+        const prefixById = new Map<string, string>();
+        if (!querying && hasAnyLineage(ordered)) {
+          const treeRows = flattenSessionTree(ordered);
+          displayRows = treeRows.map((r) => r.item as (typeof filtered.sessions)[number]);
+          for (const r of treeRows) prefixById.set(r.item.id, r.prefix);
+        }
+        setSelectOverlay({
         title: "/resume",
         current: session.id,
-        emptyText: "(no saved sessions)",
-        options: ss.map((s) => ({
+        emptyText: filtered.error
+          ? `regex error: ${filtered.error}`
+          : search.query
+            ? `(no sessions matching "${search.query}")`
+            : "(no saved sessions)",
+        search: {
+          query: search.query,
+          placeholder: 'filter — "phrase" exact · re:regex…',
+          onQuery: (q) => {
+            pickerSearchRef.current.query = q;
+            buildOverlay();
+          },
+        },
+        options: displayRows.map((s) => ({
           value: s.id,
-          label: s.title || s.id.slice(0, 12),
+          label: (prefixById.get(s.id) ?? "") + (s.title || s.id.slice(0, 12)) + (s.pinned ? " [pinned]" : ""),
           description: [
             s.id.slice(0, 8),
+            s.archived ? "[archived]" : "",
             s.cwd && s.cwd !== "(unknown)" ? shortPath(s.cwd) : "?",
             s.model ?? "",
             new Date(s.updatedAt).toLocaleString(),
@@ -738,11 +902,204 @@ export function App(props: AppProps): React.ReactElement {
             .filter(Boolean)
             .join(" · "),
         })),
+        actions: [
+          {
+            // ctrl+p/n are the menu's emacs-style navigation — pin takes the
+            // next free keystroke rather than shadowing cursor movement.
+            input: "o",
+            ctrl: true,
+            hint: "^O pin",
+            run: (id) => {
+              const row = ss.find((x) => x.id === id);
+              const next = !row?.pinned;
+              void (async () => {
+                try {
+                  if (controller.kind === "remote") await controller.setSessionPinned(id, next);
+                  else if (controller.kind === "core") await controller.core.setSessionPinned(id, next);
+                  else {
+                    dispatch({ type: "set-notice", text: "Pin is not available in mock mode" });
+                    return;
+                  }
+                  dispatch({
+                    type: "set-notice",
+                    text: next
+                      ? "Pinned — this session is the workspace's pinned one (any previous pin cleared)"
+                      : "Unpinned",
+                  });
+                } catch (err: unknown) {
+                  dispatch({
+                    type: "set-notice",
+                    text: `Pin failed: ${err instanceof Error ? err.message : String(err)}`,
+                  });
+                  return;
+                }
+                setSelectOverlay(null);
+                await openSessionPicker(true);
+              })();
+            },
+          },
+          {
+            input: "a",
+            ctrl: true,
+            hint: "^A archive",
+            run: (id) => {
+              const row = ss.find((x) => x.id === id);
+              const next = !row?.archived;
+              void (async () => {
+                try {
+                  if (controller.kind === "remote") await controller.setSessionArchived(id, next);
+                  else if (controller.kind === "core") await controller.core.setSessionArchived(id, next);
+                  else {
+                    dispatch({ type: "set-notice", text: "Archive is not available in mock mode" });
+                    return;
+                  }
+                  dispatch({
+                    type: "set-notice",
+                    text: next ? "Archived — sinks to the bottom of the list" : "Unarchived",
+                  });
+                } catch (err: unknown) {
+                  dispatch({
+                    type: "set-notice",
+                    text: `Archive failed: ${err instanceof Error ? err.message : String(err)}`,
+                  });
+                  return;
+                }
+                setSelectOverlay(null);
+                await openSessionPicker(true);
+              })();
+            },
+          },
+          {
+            input: "r",
+            ctrl: true,
+            hint: "^R rename",
+            run: (id) => {
+              const row = ss.find((x) => x.id === id);
+              const currentTitle = row?.title || "";
+              // The picker and the text prompt share one overlay slot: close
+              // the picker for the duration of the input, then reopen it
+              // refreshed with the new title.
+              setSelectOverlay(null);
+              setTextOverlay({
+                title: `Rename session — ${currentTitle || id.slice(0, 12)}`,
+                placeholder: "new name — submit empty to clear…",
+                initialValue: currentTitle || undefined,
+                allowEmptySubmit: true,
+                onSubmit: (text) => {
+                  setTextOverlay(null);
+                  void (async () => {
+                    try {
+                      if (controller.kind === "remote") await controller.renameSession(id, text.trim());
+                      else if (controller.kind === "core") {
+                        // Renaming the session you are in goes through the live
+                        // handle so its in-memory title stays coherent.
+                        const live = session as unknown as { setTitle?: (t: string) => Promise<void> };
+                        if (id === session.id && live.setTitle) await live.setTitle(text.trim());
+                        else await controller.core.renameSession(id, text.trim());
+                      } else {
+                        dispatch({ type: "set-notice", text: "Rename is not available in mock mode" });
+                        return;
+                      }
+                      dispatch({
+                        type: "set-notice",
+                        text: text.trim() ? `Renamed to "${text.trim()}"` : "Name cleared — the derived title shows again",
+                      });
+                    } catch (err: unknown) {
+                      dispatch({
+                        type: "set-notice",
+                        text: `Rename failed: ${err instanceof Error ? err.message : String(err)}`,
+                      });
+                      return;
+                    }
+                    await openSessionPicker(true);
+                  })();
+                },
+                onCancel: () => {
+                  setTextOverlay(null);
+                  void openSessionPicker(true);
+                },
+              });
+            },
+          },
+          {
+            input: "d",
+            ctrl: true,
+            hint: "^D delete",
+            run: (id) => {
+              // Two-stage confirm bound to the entry value: the first ^D arms
+              // that exact row, and only a second ^D on the same row deletes —
+              // moving the cursor in between re-arms instead of misfiring.
+              if (deleteArmRef.current !== id) {
+                deleteArmRef.current = id;
+                const row = ss.find((x) => x.id === id);
+                dispatch({
+                  type: "set-notice",
+                  text: `Press ctrl+d again to permanently delete "${row?.title || id.slice(0, 12)}"`,
+                });
+                return;
+              }
+              deleteArmRef.current = null;
+              if (id === session.id) {
+                dispatch({
+                  type: "set-notice",
+                  text: "Cannot delete the session you are in — resume another first",
+                });
+                return;
+              }
+              void (async () => {
+                try {
+                  if (controller.kind === "remote") await controller.deleteSession(id);
+                  else if (controller.kind === "core") await controller.core.deleteSession(id);
+                  else {
+                    dispatch({ type: "set-notice", text: "Delete is not available in mock mode" });
+                    return;
+                  }
+                  dispatch({ type: "set-notice", text: "Session deleted" });
+                } catch (err: unknown) {
+                  dispatch({
+                    type: "set-notice",
+                    text: `Delete failed: ${err instanceof Error ? err.message : String(err)}`,
+                  });
+                  return;
+                }
+                setSelectOverlay(null);
+                await openSessionPicker(true);
+              })();
+            },
+          },
+        ],
         onPick: (id) => {
           setSelectOverlay(null);
           void resumeSessionById(id);
         },
-      });
+        });
+      };
+      buildOverlay();
+
+      // Corpus loads progressively while the picker is already interactive:
+      // titles/ids/cwds filter immediately, message text joins when the reads
+      // finish. Remote sessions keep metadata-only filtering — transcripts
+      // live server-side.
+      if (controller.kind === "core") {
+        void (async () => {
+          const corpus = new Map<string, string>();
+          await Promise.all(
+            ss.map(async (s) => {
+              try {
+                const text = await controller.core.readSessionSearchCorpus(s.id);
+                if (text) corpus.set(s.id, text);
+              } catch {
+                /* a session being compacted or deleted mid-read contributes no corpus */
+              }
+            }),
+          );
+          if (pickerSearchRef.current.generation !== generation) return;
+          pickerSearchRef.current.corpus = corpus;
+          // The corpus only affects results once a query is typed; rebuilding
+          // unprompted would just flicker the list.
+          if (pickerSearchRef.current.query) buildOverlay();
+        })();
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       const friendly = /transport closed|peer disconnected|peer closed/i.test(msg)
@@ -753,39 +1110,150 @@ export function App(props: AppProps): React.ReactElement {
   }, [loadResumeSessions, resumeSessionById, session.id]);
 
   const openTreePicker = React.useCallback(async () => {
+    // In-session branch navigator: the append-only log is a tree of events,
+    // the leaf marks where the next prompt continues. Enter moves the leaf —
+    // nothing is deleted; the abandoned continuation stays visible in the tree.
     try {
-      const tree = await getSessionTree(session.id);
-      const options: Array<{ value: string; label: string; description?: string }> = [];
-      const walk = (node: SessionTreeEntry, depth: number): void => {
-        options.push({
-          value: node.id,
-          label: `${"  ".repeat(depth)}${node.current ? "*" : "-"} ${node.title || node.id.slice(0, 12)}`,
-          description: `${node.id.slice(0, 8)}${node.current ? " · current" : ""}`,
-        });
-        for (const child of node.children) walk(child, depth + 1);
+      const local = session as unknown as {
+        getBranchTree?: () => { nodes: Map<string, { id: string; parentId?: string; index: number; event: import("@codepilot/core").Event }> };
+        getLeafNodeId?: () => string | undefined;
+        getBranchNodes?: () => Promise<{ nodes: import("@codepilot/core").BranchNodeSummary[]; leafId?: string }>;
+        branchFrom?: (nodeId: string) => Promise<unknown>;
       };
-      for (const root of tree) walk(root, 0);
-      if (options.length <= 1) {
-        dispatch({ type: "set-notice", text: "No forks yet for this session." });
+      let summaries: import("@codepilot/core").BranchNodeSummary[];
+      let leafId: string | undefined;
+      if (typeof local.getBranchTree === "function") {
+        const tree = local.getBranchTree();
+        summaries = [...tree.nodes.values()].map((n) =>
+          summarizeBranchEvent(n.event, n.id, n.parentId, n.index),
+        );
+        leafId = typeof local.getLeafNodeId === "function" ? local.getLeafNodeId() : undefined;
+      } else if (typeof local.getBranchNodes === "function") {
+        const res = await local.getBranchNodes();
+        summaries = res.nodes;
+        leafId = res.leafId;
+      } else {
+        dispatch({ type: "set-notice", text: "Branch navigation is unavailable in this session." });
         return;
       }
-      setSelectOverlay({
-        title: "/tree",
-        current: session.id,
-        emptyText: "(no sessions)",
-        options,
-        onPick: (id) => {
-          setSelectOverlay(null);
-          if (id !== session.id) void resumeSessionById(id);
-        },
-      });
+      if (typeof local.branchFrom !== "function") {
+        dispatch({ type: "set-notice", text: "Branch navigation is unavailable in this session." });
+        return;
+      }
+      if (summaries.length === 0) {
+        dispatch({ type: "set-notice", text: "No history yet — the tree grows as the session proceeds." });
+        return;
+      }
+
+      // Descendant counts for the fold affordance, over the unfiltered graph.
+      const childrenOf = new Map<string, string[]>();
+      for (const s of summaries) {
+        if (s.parentId === undefined) continue;
+        const list = childrenOf.get(s.parentId) ?? [];
+        list.push(s.id);
+        childrenOf.set(s.parentId, list);
+      }
+      const descendantCount = (id: string): number => {
+        let count = 0;
+        const stack = [...(childrenOf.get(id) ?? [])];
+        const seen = new Set<string>();
+        while (stack.length > 0) {
+          const cur = stack.pop()!;
+          if (seen.has(cur)) continue;
+          seen.add(cur);
+          count += 1;
+          stack.push(...(childrenOf.get(cur) ?? []));
+        }
+        return count;
+      };
+
+      const modes: import("@codepilot/core").BranchFilterMode[] = ["default", "no-tools", "user-only", "all"];
+      let modeIndex = 0;
+      let query = "";
+      const folded = new Set<string>();
+      const branchFrom = local.branchFrom.bind(session);
+
+      const rebuild = (): void => {
+        const rows = buildBranchRows(summaries, {
+          leafId,
+          mode: modes[modeIndex],
+          query,
+          foldedIds: folded,
+        });
+        const options = rows.map((r) => ({
+          value: r.id,
+          label:
+            `${r.prefix}${r.label}` +
+            (r.isLeaf ? " ●" : "") +
+            (folded.has(r.id) ? `  [+${descendantCount(r.id)} hidden]` : ""),
+          description:
+            r.category +
+            (r.onActivePath ? " · active path" : "") +
+            (r.hasChildren && !folded.has(r.id) ? " · tab folds" : ""),
+        }));
+        setSelectOverlay({
+          title: `/tree · ${modes[modeIndex]}`,
+          ...(leafId !== undefined ? { current: leafId } : {}),
+          emptyText: "(no matching entries)",
+          options,
+          search: {
+            query,
+            onQuery: (q) => {
+              query = q;
+              rebuild();
+            },
+          },
+          actions: [
+            {
+              input: "f",
+              ctrl: true,
+              hint: "^F filter",
+              run: () => {
+                modeIndex = (modeIndex + 1) % modes.length;
+                rebuild();
+              },
+            },
+            {
+              input: "\t",
+              hint: "tab fold",
+              run: (value) => {
+                const row = rows.find((r) => r.id === value);
+                if (!row?.hasChildren) return;
+                if (folded.has(value)) folded.delete(value);
+                else folded.add(value);
+                rebuild();
+              },
+            },
+          ],
+          onPick: (nodeId) => {
+            setSelectOverlay(null);
+            void (async () => {
+              try {
+                await branchFrom(nodeId);
+                refreshTranscript();
+                const row = rows.find((r) => r.id === nodeId);
+                dispatch({
+                  type: "set-notice",
+                  text: `Leaf moved — the next prompt branches off: ${row?.label ?? nodeId}`,
+                });
+              } catch (err: unknown) {
+                dispatch({
+                  type: "set-notice",
+                  text: `Branch failed: ${err instanceof Error ? err.message : String(err)}`,
+                });
+              }
+            })();
+          },
+        });
+      };
+      rebuild();
     } catch (err: unknown) {
       dispatch({
         type: "set-notice",
-        text: `Failed to load session tree: ${err instanceof Error ? err.message : String(err)}`,
+        text: `Failed to load the branch tree: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
-  }, [resumeSessionById, session.id]);
+  }, [session, refreshTranscript]);
 
  // 3. Submit handler.
   const doSubmit = React.useCallback(
@@ -819,8 +1287,12 @@ export function App(props: AppProps): React.ReactElement {
         setShowModelPicker,
         setShowHelp,
         setDiffViewer,
+        setInvocationViewer,
+        setTaskViewer,
         setSelectOverlay,
         setTextOverlay,
+        jumpToEntry,
+        findStateRef,
         setHistoryEpoch,
         setExitPending,
         setController,
@@ -833,6 +1305,7 @@ export function App(props: AppProps): React.ReactElement {
         applyVim,
         openSessionPicker,
         openTreePicker,
+        reloadCustomCommands,
         refreshTranscript,
         runGoal,
         resumeSessionById,
@@ -850,7 +1323,17 @@ export function App(props: AppProps): React.ReactElement {
           // Busy input must go through prompt admission, not the low-level
           // steer queue: hooks, upload validation and durable inbox admission
           // belong to the same path for local and remote sessions.
-          const admission = await session.prompt(text, undefined, undefined, { delivery });
+          const expandedText = expandPasteTokens(text, pasteStoreRef.current);
+          // Image tokens are scanned in the pre-expansion input: pasted
+          // payload is opaque text, never an attachment reference.
+          const staged = imagesForTokens(text, stagedImagesRef.current);
+          const admission = await session.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery });
+          // Attachment pools drop only once input is accepted: a rejected
+          // admission restores the text, tokens and stores intact.
+          if (admission !== "rejected") {
+            if (stagedImagesRef.current.size) stagedImagesRef.current.clear();
+            if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
+          }
           if (admission === "steered") {
             dispatch({ type: "set-notice", text: "Will apply after the current step." });
           } else if (admission === "rejected") {
@@ -864,7 +1347,13 @@ export function App(props: AppProps): React.ReactElement {
         }
         dispatch({ type: "set-busy", busy: true });
         dispatch({ type: "set-status", status: "thinking" });
-        await session.prompt(text, undefined, undefined, { delivery });
+        const expandedText = expandPasteTokens(text, pasteStoreRef.current);
+        if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
+        const staged = imagesForTokens(text, stagedImagesRef.current);
+        if (stagedImagesRef.current.size) {
+          stagedImagesRef.current.clear();
+        }
+        await session.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery });
       } catch (err: unknown) {
         dispatch({
           type: "set-notice",
@@ -902,6 +1391,7 @@ export function App(props: AppProps): React.ReactElement {
       runGoal,
       openSessionPicker,
       openTreePicker,
+      reloadCustomCommands,
       refreshTranscript,
       resumeSessionById,
     ],
@@ -931,8 +1421,31 @@ export function App(props: AppProps): React.ReactElement {
       }
       return;
     }
+    // Idle with a user shell command still running: Ctrl+C kills the command,
+    // not the app — the terminal reflex users actually have. The aborted
+    // execution still records its partial output with cancelled: true.
+    const bashRunning = state.rows.some((r) => r.kind === "user-bash" && r.running);
+    if (bashRunning) {
+      void (async () => {
+        try {
+          const remote = session as unknown as { abortUserBash?: () => Promise<{ killed: number }> };
+          if (typeof remote.abortUserBash === "function") {
+            await remote.abortUserBash();
+          } else {
+            abortUserBash(session as never);
+          }
+          dispatch({ type: "set-notice", text: "(killing shell command…)" });
+        } catch (err: unknown) {
+          dispatch({
+            type: "set-notice",
+            text: `Kill failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+      })();
+      return;
+    }
     setExitPending(true);
-  }, [state.busy, state.status, session]);
+  }, [state.busy, state.status, state.rows, session]);
 
   // Take the newest queued follow-up back into the composer (Up on the first
   // input line). The server-side queue is the source of truth; removing here
@@ -999,9 +1512,19 @@ export function App(props: AppProps): React.ReactElement {
     branch?: string;
     initialPath?: string;
   } | null>(null);
+  const [invocationViewer, setInvocationViewer] = React.useState<{
+    entries: import("@codepilot/core").ToolInvocationLedgerEntry[];
+    args?: string;
+  } | null>(null);
+  const [taskViewer, setTaskViewer] = React.useState<{
+    jobs: import("@codepilot/core").BackgroundSubagentJob[];
+  } | null>(null);
   const [interaction, dispatchInteraction] = React.useReducer(interactionReducer, initialInteraction);
   const [measured, setMeasured] = React.useState<ReadonlyMap<string, number>>(() => new Map());
   const entryKeysRef = React.useRef<ReadonlySet<string>>(new Set());
+  const findStateRef = React.useRef<{ query: string; key: string } | null>(null);
+  const entriesRef = React.useRef<readonly import("./entries.js").TranscriptEntry[]>([]);
+  const heightsRef = React.useRef<readonly number[]>([]);
   // The viewport reports after every render; returning the previous state when
   // nothing moved keeps that from re-rendering forever. Heights of rows that
   // scrolled out are retained — see mergeMeasurements.
@@ -1060,6 +1583,8 @@ export function App(props: AppProps): React.ReactElement {
     showSetup ||
     showModelPicker ||
     showHelp ||
+    invocationViewer !== null ||
+    taskViewer !== null ||
     selectOverlay !== null ||
     textOverlay !== null;
 
@@ -1089,11 +1614,48 @@ export function App(props: AppProps): React.ReactElement {
   // a long session does not accumulate measurements for discarded rows.
   entryKeysRef.current = new Set(entries.map((e) => e.key));
   const heights = entries.map((e) => measured.get(e.key) ?? e.height);
+  entriesRef.current = entries;
+  heightsRef.current = heights;
   const layout = viewportLayout(heights, transcriptHeight, interaction.scroll);
   const drilled = interaction.viewing;
   const drilledRuns = drilled ? runsForKey(state.rows, keys, drilled.key) : [];
   const focused = interaction.focus >= 0;
   const page = Math.max(5, Math.floor(transcriptHeight / 2));
+
+  /** Collapse large or multiline pastes into a stored token; small pastes
+   * return null so the input inserts them inline. */
+  const handlePasteText = (content: string): string | null => {
+    const collapse = pasteCollapse(content);
+    if (!collapse) return null;
+    const n = ++pasteCounterRef.current;
+    pasteStoreRef.current.set(n, content);
+    return pasteTokenLabel(n, collapse);
+  };
+
+  /** Stage the clipboard image under a fresh token; the token text is what
+   * the input box inserts at the cursor. */
+  const pasteImageFromClipboard = (): string | null => {
+    const img = readClipboardImage();
+    if (!img) {
+      dispatch({ type: "set-notice", text: "No image on the clipboard" });
+      return null;
+    }
+    const n = ++imageCounterRef.current;
+    stagedImagesRef.current.set(n, { mediaType: img.mimeType, base64: img.bytes.toString("base64") });
+    return `[image #${n}]`;
+  };
+
+  /** Jump the viewport + focus to the transcript entry with this key. */
+  const jumpToEntry = (key: string): boolean => {
+    const index = entriesRef.current.findIndex((e) => e.key === key);
+    if (index < 0) return false;
+    // Scroll-only: focusing here would move keypresses into transcript
+    // navigation, stealing the input modality the user is in.
+    const hs = heightsRef.current;
+    const scroll = scrollToShow(hs, transcriptHeight, interaction.scroll, index);
+    if (scroll !== interaction.scroll) dispatchInteraction({ type: "scroll-to", value: scroll });
+    return true;
+  };
 
   const moveFocus = (delta: number): void => {
     const next = nextFocusable(entries, interaction.focus, delta);
@@ -1118,11 +1680,11 @@ export function App(props: AppProps): React.ReactElement {
     (input, key) => {
       // Shift+Tab cycles the collaboration mode (Agent → Plan → Ask → …), the
       // same control the other clients expose as a mode switch.
-      if (key.tab && key.shift) {
+      if (matchesBinding("session.cycleMode", input, key)) {
         void applyAgentMode(nextAgentMode(state.agentMode));
         return;
       }
-      if (key.ctrl && input === "o") {
+      if (matchesBinding("transcript.toolDetails", input, key)) {
         setViewerOpen(true);
         return;
       }
@@ -1151,7 +1713,7 @@ export function App(props: AppProps): React.ReactElement {
 
       // Tab hands the keyboard to the transcript and back. While the transcript
       // has it the prompt is disabled, so ↑/↓ mean the transcript in both places.
-      if (key.tab) {
+      if (matchesBinding("transcript.focus", input, key)) {
         dispatchInteraction({ type: "focus", index: focused ? -1 : lastFocusable(entries) });
         return;
       }
@@ -1178,7 +1740,7 @@ export function App(props: AppProps): React.ReactElement {
       if (key.pageUp) dispatchInteraction({ type: "scroll", delta: -page, max: layout.window.maxScroll });
       if (key.pageDown) dispatchInteraction({ type: "scroll", delta: page, max: layout.window.maxScroll });
       // Typing jumps back to the live edge — the standard terminal contract
-      // (iTerm, cc): scrollback is for reading, input means you're participating.
+      // scrollback is for reading, input means you're participating.
       if (input.length === 1 && !key.ctrl && !key.meta && interaction.scroll > 0) {
         dispatchInteraction({ type: "reset-scroll" });
       }
@@ -1226,6 +1788,87 @@ export function App(props: AppProps): React.ReactElement {
     />
   );
 
+  const refreshTasks = React.useCallback(async (): Promise<void> => {
+    const jobs = await session.listBackgroundSubagents();
+    setTaskViewer((cur) => cur ? { ...cur, jobs } : cur);
+  }, [session]);
+
+  // Keep an open task center live. Rows are only an invalidation signal; the
+  // authoritative projection remains Session/core.
+  const backgroundTaskSignal = React.useMemo(() => {
+    let subagentRuns = 0;
+    let notices = 0;
+    for (const row of state.rows) {
+      if (row.kind === "system_notice") notices += 1;
+      if (row.kind === "tool") subagentRuns += row.tool.subagents?.length ?? 0;
+    }
+    return `${subagentRuns}:${notices}`;
+  }, [state.rows]);
+  const firstBackgroundTaskSignal = React.useRef(true);
+  const taskViewerOpen = taskViewer !== null;
+  React.useEffect(() => {
+    if (!taskViewerOpen) {
+      firstBackgroundTaskSignal.current = true;
+      return;
+    }
+    if (firstBackgroundTaskSignal.current) {
+      firstBackgroundTaskSignal.current = false;
+      return;
+    }
+    const timer = setTimeout(() => void refreshTasks().catch(() => undefined), 250);
+    return () => clearTimeout(timer);
+  }, [taskViewerOpen, backgroundTaskSignal, refreshTasks]);
+
+  if (taskViewer) {
+    return (
+      <Box flexDirection="column" width="100%" height={Math.max(6, size.rows - 1)}>
+        <BackgroundTasksPanel
+          jobs={taskViewer.jobs}
+          width={size.cols}
+          height={Math.max(6, size.rows - 1)}
+          onClose={() => setTaskViewer(null)}
+          onRefresh={refreshTasks}
+          onWait={async (job) => {
+            await session.waitBackgroundSubagent(job.sessionId).catch((err: unknown) => {
+              dispatch({ type: "set-notice", text: `Failed to wait for ${job.sessionId}: ${err instanceof Error ? err.message : String(err)}` });
+            });
+            await refreshTasks();
+          }}
+          onInterrupt={async (job) => {
+            try {
+              const interrupted = await Promise.resolve(session.interruptBackgroundSubagent(job.sessionId));
+              dispatch({
+                type: "set-notice",
+                text: interrupted ? `Interrupting background sub-agent ${job.sessionId}.` : `Background sub-agent ${job.sessionId} is not live or already finished.`,
+              });
+            } catch (err: unknown) {
+              dispatch({ type: "set-notice", text: `Failed to interrupt ${job.sessionId}: ${err instanceof Error ? err.message : String(err)}` });
+            }
+            await refreshTasks();
+          }}
+        />
+      </Box>
+    );
+  }
+
+  if (invocationViewer) {
+    return (
+      <Box flexDirection="column" width="100%" height={Math.max(6, size.rows - 1)}>
+        <InvocationPanel
+          entries={invocationViewer.entries}
+          {...(invocationViewer.args !== undefined ? { args: invocationViewer.args } : {})}
+          width={size.cols}
+          height={Math.max(6, size.rows - 1)}
+          onClose={() => setInvocationViewer(null)}
+          onRefresh={async () => {
+            const entries = await session.getToolInvocationLedger();
+            setInvocationViewer((cur) => cur ? { ...cur, entries } : cur);
+          }}
+        />
+      </Box>
+    );
+  }
+
   if (diffViewer) {
     return (
       <Box flexDirection="column" width="100%" height={Math.max(6, size.rows - 1)}>
@@ -1238,7 +1881,7 @@ export function App(props: AppProps): React.ReactElement {
           onClose={() => setDiffViewer(null)}
           onAsk={(filePath, diff) => {
             setDiffViewer(null);
-            // Attach the actual diff (cc-style ask) so the model reviews what
+            // Attach the actual diff so the model reviews what
             // the user is looking at, not whatever the tree contains later.
             // The composer stays editable before sending.
             const body = diff.split("\n").slice(0, 200).join("\n");
@@ -1436,6 +2079,8 @@ export function App(props: AppProps): React.ReactElement {
             options={selectOverlay.options}
             current={selectOverlay.current}
             emptyText={selectOverlay.emptyText}
+            actions={selectOverlay.actions}
+            search={selectOverlay.search}
             onPick={selectOverlay.onPick}
             onCancel={() => setSelectOverlay(null)}
           />
@@ -1445,14 +2090,22 @@ export function App(props: AppProps): React.ReactElement {
           <TextPrompt
             title={textOverlay.title}
             placeholder={textOverlay.placeholder}
+            initialValue={textOverlay.initialValue}
+            allowEmptySubmit={textOverlay.allowEmptySubmit}
             onSubmit={textOverlay.onSubmit}
-            onCancel={() => setTextOverlay(null)}
+            onCancel={() => {
+              if (textOverlay.onCancel) textOverlay.onCancel();
+              else setTextOverlay(null);
+            }}
           />
         </Box>
       ) : (
         <Box paddingX={1} marginTop={1} flexDirection="column">
           <QueueDock items={state.followUps} width={size.cols - 4} />
           <InputBox
+            imageCount={countImageTokens(state.input, stagedImagesRef.current)}
+            onPasteImage={pasteImageFromClipboard}
+            onPasteText={handlePasteText}
             value={state.input}
             onChange={(v) => {
               inputRef.current = v;

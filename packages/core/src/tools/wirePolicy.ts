@@ -39,7 +39,11 @@ export const DIRECT_WIRE_TOOLS: ReadonlySet<string> = new Set([
 /** True when this tool may appear in the provider tools array under deferred wire. */
 export function isDirectWireTool(tool: ToolDef | string): boolean {
   if (typeof tool === "string") return DIRECT_WIRE_TOOLS.has(tool);
-  if (tool.source === "mcp" || tool.source === "plugin") return false;
+  // MCP exposure control: a server/tool configured `direct` carries the
+  // directWire marker and rides the wire like a builtin; everything else
+  // stays deferred to indirect discovery.
+  if (tool.source === "mcp") return tool.mcpMeta?.directWire === true;
+  if (tool.source === "plugin") return false;
   return DIRECT_WIRE_TOOLS.has(tool.name);
 }
 

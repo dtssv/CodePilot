@@ -32,6 +32,26 @@ describe("mergeConfig (legacy compat)", () => {
     const r = mergeConfig({ autoApprove: ["a"] }, { autoApprove: ["b"] });
     expect(r.autoApprove).toEqual(["a", "b"]);
   });
+  it("concatenates hook entries per event in layer order", () => {
+    const r = mergeConfig(
+      {
+        hooks: {
+          PreToolUse: [{ matcher: "bash", command: "user-guard" }],
+          PostToolUse: [{ matcher: "*", command: "user-notify" }],
+        },
+      },
+      {
+        hooks: {
+          PreToolUse: [{ matcher: "edit_file", command: "project-format" }],
+        },
+      },
+    );
+    expect(r.hooks?.PreToolUse).toEqual([
+      { matcher: "bash", command: "user-guard" },
+      { matcher: "edit_file", command: "project-format" },
+    ]);
+    expect(r.hooks?.PostToolUse).toEqual([{ matcher: "*", command: "user-notify" }]);
+  });
   it("merges mcpServers", () => {
     const r = mergeConfig(
       { mcpServers: { s1: { command: "x" } } },
@@ -593,6 +613,53 @@ describe("managed config lockdown", () => {
     }
   });
 
+  it("keeps managed hooks ahead of lower-layer hooks even when a patch deletes hooks", async () => {
+    writeManaged({
+      hooks: {
+        PreToolUse: [{ matcher: "bash", command: "managed-guard" }],
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "cfg-managed-hooks-"));
+    try {
+      const result = await loadConfigWithSources(
+        dir,
+        {
+          hooks: {
+            PreToolUse: [{ matcher: "edit_file", command: "caller-format" }],
+          },
+        },
+        { patch: { hooks: null } },
+      );
+      expect(result.config.hooks?.PreToolUse).toEqual([
+        expect.objectContaining({
+          matcher: "bash",
+          command: "managed-guard",
+          provenance: expect.objectContaining({ kind: "config", layer: "managed" }),
+        }),
+      ]);
+
+      const additive = await loadConfigWithSources(dir, {
+        hooks: {
+          PreToolUse: [{ matcher: "edit_file", command: "caller-format" }],
+        },
+      });
+      expect(additive.config.hooks?.PreToolUse).toEqual([
+        expect.objectContaining({
+          matcher: "bash",
+          command: "managed-guard",
+          provenance: expect.objectContaining({ kind: "config", layer: "managed" }),
+        }),
+        expect.objectContaining({
+          matcher: "edit_file",
+          command: "caller-format",
+          provenance: expect.objectContaining({ kind: "config", layer: "caller" }),
+        }),
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("enforces non-weakening managed permissions (deny/ask union and boundary floor)", async () => {
     writeManaged({
       permissions: {
@@ -750,6 +817,13 @@ describe("HooksConfigSchema", () => {
   it("accepts failClosed on a PreToolUse entry", () => {
     const parsed = HooksConfigSchema.safeParse({
       PreToolUse: [{ matcher: "bash", command: "check.sh", failClosed: true }],
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("accepts SessionEnd entries", () => {
+    const parsed = HooksConfigSchema.safeParse({
+      SessionEnd: [{ matcher: "*", command: "cleanup.sh" }],
     });
     expect(parsed.success).toBe(true);
   });

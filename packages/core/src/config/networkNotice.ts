@@ -1,5 +1,5 @@
-// One-time notice for the P0-2b network defaults: bash egress now goes through
-// an empty-allowlist proxy and web_fetch / web_search ask once per domain.
+// One-time notice for the default network policy: bash egress goes through an
+// empty-allowlist proxy and web_fetch / web_search ask once per domain.
 // Shown once per user (marker file under ~/.codepilot/notices), and only when
 // the user has not chosen a network setting themselves.
 
@@ -8,8 +8,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { CodepilotConfig } from "../types.js";
 
-/** Bump the id to show a revised notice once more. */
-export const NETWORK_DEFAULTS_NOTICE_ID = "network-defaults-p0-2b";
+/** Marker-file id under `~/.codepilot/notices/`. Bump it to show a revised
+ * notice once more. */
+export const NETWORK_DEFAULTS_NOTICE_ID = "network-defaults";
 
 /** The notice text, or undefined when the user already configured
  * `sandbox.network` or `permissions.network` (nothing changed for them). */

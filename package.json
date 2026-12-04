@@ -2,7 +2,7 @@
   "name": "codepilot",
   "version": "1.0.0",
   "private": true,
-  "description": "CodePilot — token-efficient, long-horizon coding agent: core engine, CLI/TUI, web, desktop agent, VSCode & IDEA plugins",
+  "description": "CodePilot \u2014 token-efficient, long-horizon coding agent: core engine, CLI/TUI, web, desktop agent, VSCode & IDEA plugins",
   "type": "module",
   "packageManager": "pnpm@9.15.0",
   "engines": {
@@ -26,7 +26,8 @@
     "lint": "biome lint packages/ apps/",
     "lint:ci": "biome lint --max-diagnostics=0 --diagnostic-level=error packages/ apps/",
     "lint:fix": "biome lint --write packages/ apps/",
-    "format": "biome format --write packages/ apps/"
+    "format": "biome format --write packages/ apps/",
+    "check:gates": "node scripts/check-gates.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.12",

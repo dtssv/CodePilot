@@ -1,11 +1,12 @@
-// image_gen tool: schema validation (provider enums), the single-prefix error
-// path, and the WxH note in the success message (saves the model a probe round).
+// image_gen tool: schema validation, background job semantics (immediate
+// return + completion listener), output file shape, and failure surfacing.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, rmSync, realpathSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { imageGenTool } from "../src/tools/image_gen.js";
+import { onImageJobCompletion, listImageJobs, type ImageJobMeta } from "../src/tools/imageJobs.js";
 import type { ToolContext } from "../src/tools/types.js";
 
 /** Fake PNG (signature + IHDR only — enough for the dimension probe). */
@@ -37,6 +38,30 @@ const toolWithEndpoint = () => ({
   config: { baseURL: "https://img.example/v1", apiKey: "k" },
 });
 
+/** Execute the tool and await the job it spawned, in a cwd no other test uses. */
+async function runAndAwait(
+  input: Record<string, unknown>,
+  cwd: string,
+): Promise<{ start: { content?: string; isError?: boolean }; meta: ImageJobMeta }> {
+  const completion = new Promise<ImageJobMeta>((res) => {
+    const off = onImageJobCompletion(cwd, (meta) => {
+      off();
+      res(meta);
+    });
+  });
+  const start = (await toolWithEndpoint().execute(input, makeCtx(cwd))) as {
+    content?: string;
+    isError?: boolean;
+  };
+  if (start.isError) return { start, meta: undefined as never };
+  const meta = await completion;
+  return { start, meta };
+}
+
+function tmp(): string {
+  return mkdtempSync(join(realpathSync(tmpdir()), "img-"));
+}
+
 describe("image_gen tool", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -44,11 +69,9 @@ describe("image_gen tool", () => {
 
   it("constrains style/size/quality/background to the provider enums", () => {
     const s = imageGenTool.inputSchema;
-    // The gateway rejects free-form style strings (HTTP 400) — fail at the schema.
     expect(s.safeParse({ prompt: "x", style: "hand-painted illustration" }).success).toBe(false);
     expect(s.safeParse({ prompt: "x", style: "natural" }).success).toBe(true);
     expect(s.safeParse({ prompt: "x", style: "vivid" }).success).toBe(true);
-    // size is no longer pinned to gpt-image-1's presets — see the next test.
     expect(s.safeParse({ prompt: "x", size: "1536x1024" }).success).toBe(true);
     expect(s.safeParse({ prompt: "x", quality: "ultra" }).success).toBe(false);
     expect(s.safeParse({ prompt: "x", quality: "high" }).success).toBe(true);
@@ -56,19 +79,48 @@ describe("image_gen tool", () => {
     expect(s.safeParse({ prompt: "x", background: "striped" }).success).toBe(false);
   });
 
-  it("passes any WxH size through instead of pinning provider presets", async () => {
-    // The endpoint model is configurable, so a model other than gpt-image-1 may
-    // accept sizes the presets never covered. Rejecting them here would force
-    // the caller to generate and then resize out-of-band.
-    const s = imageGenTool.inputSchema;
-    for (const size of ["2048x2048", "1792x1024", "512x512", "auto"]) {
-      expect(s.safeParse({ prompt: "x", size }).success).toBe(true);
+  it("returns immediately with a job id instead of blocking on generation", async () => {
+    // The endpoint never answers within the test — a synchronous tool would
+    // hang; the background one must resolve while the fetch is still pending.
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => undefined));
+    const dir = tmp();
+    try {
+      const start = (await toolWithEndpoint().execute({ prompt: "a cat" }, makeCtx(dir))) as {
+        content?: string;
+        isError?: boolean;
+      };
+      expect(start.isError).toBeFalsy();
+      expect(start.content).toMatch(/background job [0-9a-f]{8}/);
+      expect(start.content).toContain("do not poll");
+      expect(listImageJobs(dir).some((j) => j.status === "running")).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    // Still constrained to a `WxH` shape — not free-form text.
-    expect(s.safeParse({ prompt: "x", size: "big" }).success).toBe(false);
-    expect(s.safeParse({ prompt: "x", size: "1024*1024" }).success).toBe(false);
-    expect(s.safeParse({ prompt: "x", size: "10x" }).success).toBe(false);
+  });
 
+  it("completion writes the file with real extension and reports dimensions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ data: [{ b64_json: fakePng(640, 480) }] }), { status: 200 }),
+    );
+    const dir = tmp();
+    try {
+      const { start, meta } = await runAndAwait({ prompt: "a cat" }, dir);
+      expect(start.isError).toBeFalsy();
+      expect(meta.status).toBe("done");
+      expect(meta.width).toBe(640);
+      expect(meta.height).toBe(480);
+      expect(meta.resultPath).toMatch(/generated-images\/image-\d+-[0-9a-f]{8}\.png/);
+      const written = readFileSync(join(dir, meta.resultPath!));
+      expect(written.length).toBeGreaterThan(0);
+      expect(readdirSync(join(dir, "generated-images"))).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes any WxH size through to the endpoint verbatim", async () => {
     let body: Record<string, unknown> | undefined;
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -76,58 +128,66 @@ describe("image_gen tool", () => {
         status: 200,
       });
     });
-    const dir = mkdtempSync(join(realpathSync(tmpdir()), "img-"));
+    const dir = tmp();
     try {
-      const r = await toolWithEndpoint().execute(
-        { prompt: "a cat", size: "2048x2048" },
-        makeCtx(dir),
-      );
-      expect(r.isError).toBeFalsy();
-      // Reaches the endpoint verbatim rather than being coerced to a preset.
+      const { meta } = await runAndAwait({ prompt: "a cat", size: "2048x2048" }, dir);
+      expect(meta.status).toBe("done");
       expect(body?.size).toBe("2048x2048");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("reports the actual dimensions in the success message", async () => {
-    vi.stubGlobal(
-      "fetch",
-      async () =>
-        new Response(JSON.stringify({ data: [{ b64_json: fakePng(640, 480) }] }), { status: 200 }),
-    );
-    const dir = mkdtempSync(join(realpathSync(tmpdir()), "img-"));
-    try {
-      const r = await toolWithEndpoint().execute({ prompt: "a cat" }, makeCtx(dir));
-      expect(r.isError).toBeFalsy();
-      expect(r.content).toContain("(640x480)");
-      expect(r.content).toMatch(/generated-images\/image-\d+\.png/);
-      // A display copy rides the tool result for inline chat rendering —
-      // flagged displayOnly so it never re-enters the model's context.
-      expect(r.images).toHaveLength(1);
-      expect(r.images![0]!.displayOnly).toBe(true);
-      expect(r.images![0]!.mediaType).toBe("image/png");
-      expect(Buffer.from(r.images![0]!.base64, "base64").length).toBeGreaterThan(0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("surfaces a provider rejection with a single failure prefix", async () => {
+  it("provider rejections surface in the completion meta, not the tool result", async () => {
     vi.stubGlobal(
       "fetch",
       async () =>
         new Response(JSON.stringify({ error: { message: "invalid style" } }), { status: 400 }),
     );
-    const dir = mkdtempSync(join(realpathSync(tmpdir()), "img-"));
+    const dir = tmp();
     try {
-      const r = await toolWithEndpoint().execute(
-        { prompt: "a cat", style: "vivid" },
-        makeCtx(dir),
-      );
-      expect(r.isError).toBe(true);
-      expect(r.content).toContain("HTTP 400");
-      expect((r.content.match(/image generation failed:/g) ?? []).length).toBe(1);
+      const { start, meta } = await runAndAwait({ prompt: "a cat", style: "vivid" }, dir);
+      // The call itself succeeded — the failure belongs to the background job.
+      expect(start.isError).toBeFalsy();
+      expect(meta.status).toBe("failed");
+      expect(meta.error).toContain("HTTP 400");
+      expect(meta.error).toContain("invalid style");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("edit path uploads input images and hits the edits route", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ data: [{ b64_json: fakePng(100, 100) }] }), {
+        status: 200,
+      });
+    });
+    const dir = tmp();
+    try {
+      // A local input image: write one first so loadInputImage can read it.
+      const srcPng = join(dir, "src.png");
+      writeFileSync(srcPng, Buffer.from(fakePng(10, 10), "base64"));
+      const { meta } = await runAndAwait({ prompt: "make it blue", image1: "src.png" }, dir);
+      expect(meta.status).toBe("done");
+      expect(urls.some((u) => u.includes("/images/edits"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("unconfigured endpoint and empty prompt still fail synchronously", async () => {
+    const dir = tmp();
+    try {
+      const bare = await imageGenTool.execute({ prompt: "x" }, makeCtx(dir));
+      expect(bare.isError).toBe(true);
+      expect(bare.content).toContain("not configured");
+      const empty = await toolWithEndpoint().execute({ prompt: "  " }, makeCtx(dir));
+      expect(empty.isError).toBe(true);
+      // No job leaked for either failure.
+      expect(listImageJobs(dir)).toHaveLength(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

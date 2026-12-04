@@ -37,7 +37,13 @@ export async function cmdExport(
 ): Promise<number> {
   const formatRaw = String(flags["format"] ?? "md").toLowerCase();
   const format: SessionExportFormat =
-    formatRaw === "jsonl" || formatRaw === "json" ? "jsonl" : "markdown";
+    formatRaw === "jsonl" || formatRaw === "json"
+    ? "jsonl"
+    : formatRaw === "invocations" || formatRaw === "invocation-ledger"
+      ? "invocations"
+      : formatRaw === "html" || formatRaw === "htm"
+        ? "html"
+        : "markdown";
   let id = positional[0];
   if (!id) {
     const sessions = await listSessions();

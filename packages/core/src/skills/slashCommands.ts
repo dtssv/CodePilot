@@ -355,8 +355,101 @@ export function renderCommandPrompt(
   args: string
 ): string {
   const trimmed = args.trim();
-  const words = trimmed.length > 0 ? trimmed.split(/\s+/) : [];
-  return interpolateTemplate(command.body, trimmed, words);
+  return interpolateTemplate(command.body, trimmed, splitShellWords(trimmed));
+}
+
+/** Shell-like word splitting for command arguments. A quote opens quoting
+ * only at the start of a word — apostrophes inside words (`doesn't`) stay
+ * text. Inside a quoted section a backslash before the same quote escapes it;
+ * other backslashes are literal. An unmatched quote is kept as literal text.
+ * Text following the closing quote concatenates onto the same word, matching
+ * shell tokenization. */
+export function splitShellWords(input: string): string[] {
+  const words: string[] = [];
+  const n = input.length;
+  let i = 0;
+  while (i < n) {
+    while (i < n && /\s/.test(input[i]!)) i++;
+    if (i >= n) break;
+    let word = "";
+    while (i < n && !/\s/.test(input[i]!)) {
+      const c = input[i]!;
+      const atWordStart = word.length === 0;
+      if ((c === '"' || c === "'") && atWordStart) {
+        // try to gather a quoted section
+        let j = i + 1;
+        let inner = "";
+        let matched = false;
+        while (j < n) {
+          const cj = input[j]!;
+          if (cj === "\\" && input[j + 1] === c) {
+            inner += c;
+            j += 2;
+            continue;
+          }
+          if (cj === c) {
+            matched = true;
+            break;
+          }
+          inner += cj;
+          j++;
+        }
+        if (matched) {
+          word = inner;
+          i = j + 1;
+          // trailing unquoted text concatenates onto the same word
+          while (i < n && !/\s/.test(input[i]!)) {
+            word += input[i]!;
+            i++;
+          }
+          break;
+        }
+        // unmatched quote — literal character, continue the word
+        word += c;
+        i++;
+        continue;
+      }
+      word += c;
+      i++;
+    }
+    words.push(word);
+  }
+  return words;
+}
+
+/** Render a \`${…}\` substitution body, or null when the expression is not a
+ * recognized form (the caller then emits it literally). Recognized forms:
+ * \`{1:-default}\` positional-or-default, \`{@:-default}\` all-args-or-default,
+ * \`{@:N}\` arguments from position N, \`{@:N:L}\` L arguments from position N. */
+export function renderBraceExpr(expr: string, args: string, words: string[]): string | null {
+ // {N:-default} — one positional argument, or the default when absent
+  let m = /^(\d+):-(.*)$/.exec(expr);
+  if (m) {
+    const idx = parseInt(m[1]!, 10);
+    const w = idx === 0 ? args : words[idx - 1];
+    return w !== undefined && w !== "" ? (idx === 0 ? args : w) : m[2]!;
+  }
+ // {@:-default} — all arguments, or the default when none
+  m = /^@:-(.*)$/.exec(expr);
+  if (m) {
+    return args.length > 0 ? args : m[1]!;
+  }
+ // {@:N} / {@:N:L} — slice of the positional words, 1-based
+  m = /^@:(\d+)(?::(\d+))?$/.exec(expr);
+  if (m) {
+    const start = Math.max(0, parseInt(m[1]!, 10) - 1);
+    const len = m[2] !== undefined ? parseInt(m[2], 10) : undefined;
+    const slice = len !== undefined ? words.slice(start, start + len) : words.slice(start);
+    return slice.join(" ");
+  }
+ // plain {N} — same as $N, convenience symmetry
+  m = /^(\d+)$/.exec(expr);
+  if (m) {
+    const idx = parseInt(m[1]!, 10);
+    if (idx === 0) return args;
+    return words[idx - 1] ?? "";
+  }
+  return null;
 }
 
 /** Lower-level interpolator exposed for testing. */
@@ -384,6 +477,29 @@ export function interpolateTemplate(
     if (next && /[Aa]/.test(next) && template.slice(i + 1).match(/^ARGUMENTS\b/i)) {
       out += args;
       i += "ARGUMENTS".length;
+      continue;
+    }
+ // $@ — all arguments joined with spaces (same as $ARGUMENTS for the
+ // whitespace-split word model: joining reproduces the trimmed string).
+    if (next === "@") {
+      out += args;
+      i++;
+      continue;
+    }
+ // ${…} forms: positional/default/slice substitution.
+    if (next === "{") {
+      const close = template.indexOf("}", i + 2);
+      if (close !== -1) {
+        const expr = template.slice(i + 2, close);
+        const rendered = renderBraceExpr(expr, args, words);
+        if (rendered !== null) {
+          out += rendered;
+          i = close;
+          continue;
+        }
+      }
+      // not a recognized form — literal
+      out += "$";
       continue;
     }
  // $<digits> → positional word (1-indexed). `$0` is the whole arg string.

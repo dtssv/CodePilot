@@ -14,7 +14,7 @@ import {
   RateLimitAbortedError,
   retryAfterMs,
 } from "./retry.js";
-import { parseSse } from "./sse.js";
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamStallError } from "./sse.js";
 import type {
   ChatProvider,
   ProviderMessage,
@@ -35,6 +35,8 @@ export interface GeminiProviderOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   abortOnDelayMs?: number;
+  /** Idle watchdog for streaming reads (see AnthropicProviderOptions). */
+  streamIdleTimeoutMs?: number;
 }
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
@@ -63,6 +65,7 @@ export class GeminiProvider implements ChatProvider {
   private readonly baseURL: string;
   private readonly vertex: boolean;
   private readonly extraHeaders: Record<string, string>;
+  private readonly streamIdleTimeoutMs: number | undefined;
   readonly defaultModel: string;
   readonly smallModel: string;
   readonly maxRetries: number;
@@ -86,6 +89,10 @@ export class GeminiProvider implements ChatProvider {
     }
     this.apiKey = key ?? "";
     this.extraHeaders = { ...(opts.headers ?? {}) };
+    this.streamIdleTimeoutMs =
+      opts.streamIdleTimeoutMs === 0
+        ? undefined
+        : (opts.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS);
     this.defaultModel = opts.defaultModel ?? "gemini-2.5-flash";
     this.smallModel = opts.smallModel ?? "gemini-2.5-flash";
     this.retryOpts = {
@@ -188,7 +195,7 @@ export class GeminiProvider implements ChatProvider {
     let toolIdx = 0;
 
     try {
-      for await (const frame of parseSse(res.body, opts.signal)) {
+      for await (const frame of parseSse(res.body, opts.signal, { idleTimeoutMs: this.streamIdleTimeoutMs })) {
         if (frame.data === "[DONE]") break;
         let payload: Record<string, unknown>;
         try {
@@ -304,7 +311,7 @@ export function toGeminiContents(messages: ProviderMessage[]): unknown[] {
     for (const c of m.content as ProviderMessageContent[]) {
       if (c.type === "text") {
         if (c.text) parts.push({ text: c.text });
-      } else if (c.type === "image") {
+      } else if (c.type === "image" || c.type === "document") {
         parts.push({ inlineData: { mimeType: c.mediaType, data: c.base64 } });
       } else if (c.type === "tool_use") {
         parts.push({ functionCall: { id: c.id, name: c.name, args: c.input ?? {} } });

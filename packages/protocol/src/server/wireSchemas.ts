@@ -23,6 +23,7 @@ import type {
   ProviderPreset,
   ReasoningEffort,
   RichSessionSummary,
+  ToolInvocationLedgerEntry,
   UsageInfo,
 } from "@codepilot/core";
 
@@ -30,6 +31,7 @@ import type {
 const zEvent = z.custom<Event>(() => true);
 const zUsageInfo = z.custom<UsageInfo>(() => true);
 const zRichSessionSummary = z.custom<RichSessionSummary>(() => true);
+const zToolInvocationLedgerEntry = z.custom<ToolInvocationLedgerEntry>(() => true);
 const zDiagnostic = z.custom<Diagnostic>(() => true);
 const zEngineUpdateInfo = z.custom<EngineUpdateInfo>(() => true);
 const zProviderPreset = z.custom<ProviderPreset>(() => true);
@@ -94,6 +96,9 @@ export type InitializeParams = z.infer<typeof InitializeParamsSchema>;
 
 export const InitializeResultSchema = z.object({
   protocolVersion: z.number().int().nonnegative(),
+  // Additive-change counter within the negotiated major (informational;
+  // absent from older servers).
+  protocolMinor: z.number().int().nonnegative().optional(),
   capabilities: z.object({
     tools: z.array(z.string()),
     providers: z.array(z.string()),
@@ -103,6 +108,10 @@ export const InitializeResultSchema = z.object({
     workspacePick: z.boolean().optional(),
     remoteControl: z.boolean().optional(),
     git: z.boolean().optional(),
+    // Fine-grained feature advertisement. Absent key = unsupported; clients
+    // must gate with featureSupported()/missingFeatures() rather than version
+    // strings.
+    features: z.record(z.string(), z.boolean()).optional(),
   }),
   serverInfo: z
     .object({
@@ -218,6 +227,53 @@ export const SessionHistoryResultSchema = z.object({
   historyBefore: z.number().int().optional(),
 });
 export type SessionHistoryResult = z.infer<typeof SessionHistoryResultSchema>;
+
+export const SessionInvocationLedgerParamsSchema = z.object({ sessionId: SessionId });
+export type SessionInvocationLedgerParams = z.infer<typeof SessionInvocationLedgerParamsSchema>;
+
+export const SessionInvocationLedgerResultSchema = z.object({
+  entries: z.array(zToolInvocationLedgerEntry),
+});
+export type SessionInvocationLedgerResult = z.infer<typeof SessionInvocationLedgerResultSchema>;
+
+export const BackgroundSubagentJobSchema = z.object({
+  sessionId: z.string(),
+  parentToolCallId: z.string(),
+  index: z.number().int(),
+  objective: z.string(),
+  runSeq: z.number().int().optional(),
+  status: z.enum(["running", "ok", "failed", "interrupted"]),
+  startedAt: z.number().optional(),
+  updatedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+  summary: z.string().optional(),
+  steps: z.number().int().optional(),
+  live: z.boolean(),
+  reconciled: z.boolean().optional(),
+});
+export type BackgroundSubagentJobWire = z.infer<typeof BackgroundSubagentJobSchema>;
+
+export const SessionSubagentListParamsSchema = z.object({ sessionId: SessionId });
+export type SessionSubagentListParams = z.infer<typeof SessionSubagentListParamsSchema>;
+export const SessionSubagentListResultSchema = z.object({
+  jobs: z.array(BackgroundSubagentJobSchema),
+});
+export type SessionSubagentListResult = z.infer<typeof SessionSubagentListResultSchema>;
+
+export const SessionSubagentControlParamsSchema = z.object({
+  sessionId: SessionId,
+  subagentSessionId: z.string().min(1),
+});
+export type SessionSubagentControlParams = z.infer<typeof SessionSubagentControlParamsSchema>;
+export const SessionSubagentWaitResultSchema = z.object({
+  job: BackgroundSubagentJobSchema.nullable(),
+});
+export type SessionSubagentWaitResult = z.infer<typeof SessionSubagentWaitResultSchema>;
+export const SessionSubagentInterruptResultSchema = z.object({
+  interrupted: z.boolean(),
+  job: BackgroundSubagentJobSchema.nullable(),
+});
+export type SessionSubagentInterruptResult = z.infer<typeof SessionSubagentInterruptResultSchema>;
 
 export const SessionListResultSchema = z.object({
   sessions: z.array(zRichSessionSummary),
@@ -691,6 +747,9 @@ export const PermissionRequestParamsSchema = z.object({
       rule: z.string(),
     })
     .optional(),
+  // Plugin origin attribution (core PermissionRequest.pluginName) — lets the
+  // approval UI say which plugin is asking, not just what.
+  pluginName: z.string().optional(),
 });
 export type PermissionRequestParams = z.infer<typeof PermissionRequestParamsSchema>;
 
@@ -777,6 +836,14 @@ export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
   SessionResumeResult: SessionResumeResultSchema,
   SessionHistoryParams: SessionHistoryParamsSchema,
   SessionHistoryResult: SessionHistoryResultSchema,
+  SessionInvocationLedgerParams: SessionInvocationLedgerParamsSchema,
+  SessionInvocationLedgerResult: SessionInvocationLedgerResultSchema,
+  BackgroundSubagentJob: BackgroundSubagentJobSchema,
+  SessionSubagentListParams: SessionSubagentListParamsSchema,
+  SessionSubagentListResult: SessionSubagentListResultSchema,
+  SessionSubagentControlParams: SessionSubagentControlParamsSchema,
+  SessionSubagentWaitResult: SessionSubagentWaitResultSchema,
+  SessionSubagentInterruptResult: SessionSubagentInterruptResultSchema,
   SessionListResult: SessionListResultSchema,
   WorkspaceListParams: WorkspaceListParamsSchema,
   WorkspaceEntry: WorkspaceEntrySchema,
@@ -855,6 +922,10 @@ export const METHOD_PARAM_SCHEMAS: Record<string, z.ZodTypeAny> = {
   "session/new": SessionNewParamsSchema,
   "session/resume": SessionResumeParamsSchema,
   "session/history": SessionHistoryParamsSchema,
+  "session/invocationLedger": SessionInvocationLedgerParamsSchema,
+  "session/subagents/list": SessionSubagentListParamsSchema,
+  "session/subagents/wait": SessionSubagentControlParamsSchema,
+  "session/subagents/interrupt": SessionSubagentControlParamsSchema,
   "session/fork": SessionForkParamsSchema,
   "session/branch": SessionBranchParamsSchema,
   "session/branchTree": SessionBranchTreeParamsSchema,

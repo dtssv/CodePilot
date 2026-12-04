@@ -73,8 +73,9 @@ Usage:
                                            in a Chrome/Edge app window
   codepilot config show|providers|add|remove|use|templates
                                          — manage ~/.codepilot/config.json providers
-  codepilot export [session-id] [--format md|jsonl] [-o PATH]
-                                         — export a session transcript (default: newest)
+  codepilot export [session-id] [--format md|jsonl|invocations] [-o PATH]
+                                         — export a session transcript or derived
+                                           invocation ledger (default: newest)
   codepilot update [--check]             — in-place update from GitHub Releases
                                          (or only check with --check)
   codepilot --help

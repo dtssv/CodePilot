@@ -11,6 +11,15 @@ export interface PluginTrustGate {
 }
 
 /**
+ * SECURITY MODEL: plugins are in-process trusted code. A plugin runtime module
+ * executes inside the agent process with full host privileges — the plugin
+ * system is NOT a sandbox boundary, and declaring or omitting permissions here
+ * does not confine what loaded code can do. The `permissions` gate is a
+ * consent + audit surface (what did the user agree this plugin may contribute),
+ * not a confinement mechanism. OS-level isolation would require child-process
+ * or worker loading, which plugins do not currently use — treat plugin
+ * installation itself as the trust decision.
+ *
  * Capabilities a plugin may declare under `permissions`.
  * `hooks`/`mcp`/`runtime`/`tools` gate the matching resource;
  * `network`/`fileWrite`/`bash` are advisory side-effect tags.
@@ -122,10 +131,16 @@ export interface MarketplaceEntry {
 }
 
 export interface DiscoverPluginsOptions {
+ /** Pre-resolved project trust — when absent, discovery self-resolves. */
+  trusted?: boolean;
  /** Override the project-local plugins directory. */
   projectDir?: string;
  /** Override the user-global plugins directory. */
   userDir?: string;
+ /** When true, plugins omitting `manifest.permissions` are denied gated
+  * capabilities (hooks / mcp / runtime) instead of falling back to legacy
+  * allow. Plugins that DO declare `permissions` are always enforced. */
+  strictPermissions?: boolean;
 }
 
 /** A plugin's declared vs. actually-used capabilities. */

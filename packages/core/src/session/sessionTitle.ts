@@ -1,11 +1,11 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { stripThinking } from "../compaction/stripThinking.js";
 import type { ChatProvider } from "../providers/types.js";
 import type { AgentMode, Event } from "../types.js";
 import { loadSessionEventsSync } from "./session-fork-chain.js";
 import { loadCwdFromDisk } from "./sessionIo.js";
-import { titleSidecarPath } from "./sessionPaths.js";
+import { SESSIONS_DIR, titleSidecarPath } from "./sessionPaths.js";
 
 /** Strip any XML/HTML-ish tags (and stray half-tags). Small models fed a
  * prompt that contains tool-call markup sometimes echo fragments like
@@ -170,6 +170,21 @@ export async function extractTitleAndMeta(
   } catch {
     return { title: "(untitled)", messageCount: 0 };
   }
+}
+
+/** Assign a session's display title without needing a live session handle
+ * (rename-from-picker). Writes the `.title` sidecar both the metadata index
+ * and the full-scan path already fold into listings; empty/whitespace removes
+ * the file so the derived first-prompt title shows again. The transcript is
+ * never touched. */
+export async function renameSession(id: string, name: string): Promise<void> {
+  const trimmed = name.trim();
+  await mkdir(SESSIONS_DIR, { recursive: true });
+  if (!trimmed) {
+    await rm(titleSidecarPath(id), { force: true });
+    return;
+  }
+  await writeFile(titleSidecarPath(id), trimmed, "utf-8");
 }
 
 export async function loadTitleFromDisk(id: string): Promise<string | null> {

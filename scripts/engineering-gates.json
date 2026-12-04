@@ -1,0 +1,112 @@
+{
+  "defaults": {
+    "coreMaxLines": 800
+  },
+  "files": {
+    "packages/core/src/agent/agent-run/runAgent.ts": {
+      "ceiling": 350,
+      "owner": "ws4-step-runner",
+      "reason": "orchestration facade target met (292); ceiling is the hard budget"
+    },
+    "packages/core/src/agent/agent-tools.ts": {
+      "ceiling": 862,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/compaction/summarize.ts": {
+      "ceiling": 29,
+      "owner": "ws7-decomposition",
+      "reason": "barrel \u2014 re-exports only, must stay small"
+    },
+    "packages/core/src/config/providerCatalog.ts": {
+      "ceiling": 1106,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/config/schema.ts": {
+      "ceiling": 972,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/hooks/hooks.ts": {
+      "ceiling": 1074,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/index.ts": {
+      "ceiling": 1209,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/mcp/mcpOAuth.ts": {
+      "ceiling": 851,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/permissions/permissionEngine.ts": {
+      "ceiling": 888,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/providers/openai.ts": {
+      "ceiling": 928,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/sandbox/policy.ts": {
+      "ceiling": 42,
+      "owner": "ws7-decomposition",
+      "reason": "barrel \u2014 re-exports only, must stay small"
+    },
+    "packages/core/src/session/session-persist.ts": {
+      "ceiling": 810,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/session/session-prompt.ts": {
+      "ceiling": 1451,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/session/session.ts": {
+      "ceiling": 1826,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered ratchet \u2014 target <400 requires constructor+prompt decomposition; shrink-only meanwhile"
+    },
+    "packages/core/src/subagent/runner.ts": {
+      "ceiling": 903,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/subagent/teams.ts": {
+      "ceiling": 1250,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/tools/bashJobs.ts": {
+      "ceiling": 810,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/tools/code_mode.ts": {
+      "ceiling": 855,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/tools/edit_file.ts": {
+      "ceiling": 1065,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/tools/grep.ts": {
+      "ceiling": 942,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    },
+    "packages/core/src/tools/task.ts": {
+      "ceiling": 911,
+      "owner": "ws7-decomposition",
+      "reason": "grandfathered \u2014 ratchet ceiling, shrink-only; split rather than grow"
+    }
+  }
+}

@@ -77,13 +77,13 @@ const PRESET_NAMES = new Set<PermissionPresetName>(
   Object.keys(PERMISSION_PRESETS) as PermissionPresetName[],
 );
 
-function parseExportArgs(args: string): { format: "markdown" | "jsonl"; outPath?: string } {
+function parseExportArgs(args: string): { format: "markdown" | "jsonl" | "invocations" | "html"; outPath?: string } {
   const parts = args.split(/\s+/).filter(Boolean);
-  let format: "markdown" | "jsonl" = "markdown";
+  let format: "markdown" | "jsonl" | "invocations" | "html" = "markdown";
   let outPath: string | undefined;
   for (const p of parts) {
-    if (p === "jsonl" || p === "md" || p === "markdown") {
-      format = p === "jsonl" ? "jsonl" : "markdown";
+    if (p === "jsonl" || p === "md" || p === "markdown" || p === "invocations" || p === "invocation-ledger" || p === "html" || p === "htm") {
+      format = p === "jsonl" ? "jsonl" : p === "invocations" || p === "invocation-ledger" ? "invocations" : p === "html" || p === "htm" ? "html" : "markdown";
     } else if (!p.startsWith("-")) {
       outPath = p;
     }
@@ -120,7 +120,7 @@ export async function interpretSlash(
     openModelPicker?: () => void;
     openModePicker?: () => void;
     setNotice?: (text: string) => void;
-    openPanel?: (name: string) => void;
+    openPanel?: (name: string, args?: string) => void;
     /** Names of known LOCAL commands (kind === "local") advertised by the
      * `commands/list` RPC. A local command this surface can't yet carry out is
      * reported as unsupported instead of leaking to the model as a prompt — a
@@ -167,6 +167,12 @@ export async function interpretSlash(
   // --- /provider: open Models settings (GUI) — not a separate picker here.
   if (name === "provider") {
     ui.openPanel?.("provider");
+    return { handled: true };
+  }
+
+  // --- /tasks: open the background sub-agent task center.
+  if (name === "tasks") {
+    ui.openPanel?.("tasks", args);
     return { handled: true };
   }
 
@@ -298,7 +304,7 @@ export async function interpretSlash(
     return { handled: true };
   }
 
-  // --- /export [md|jsonl] [path]: export transcript; write to workspace + download.
+  // --- /export [md|jsonl|invocations] [path]: export transcript/ledger; write to workspace + download.
   if (name === "export") {
     if (!sessionId) {
       ui.setNotice?.("Open a session first.");
@@ -398,6 +404,16 @@ export async function interpretSlash(
     } catch (err) {
       ui.setNotice?.(`Agents failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+    return { handled: true };
+  }
+
+  // --- /invocations: open the filterable canonical lifecycle diagnostics panel.
+  if (name === "invocations" || name === "invocation-ledger") {
+    if (!sessionId) {
+      ui.setNotice?.("Open a session first.");
+      return { handled: true };
+    }
+    ui.openPanel?.("invocations", args || undefined);
     return { handled: true };
   }
 

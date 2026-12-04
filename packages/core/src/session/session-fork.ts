@@ -1,6 +1,8 @@
 // Session fork and list/search summaries. Extracted from Session (move-only split).
 
-import { stat } from "node:fs/promises";
+import { copyFile, mkdir, stat } from "node:fs/promises";
+import { dirname } from "node:path";
+import { codeModeStorePath } from "../tools/codeModeStore.js";
 import type {
   CodepilotConfig,
   Event,
@@ -72,8 +74,8 @@ export async function getRichSessionSummary(
  * Create a new session that **references** this session's history instead of
  * copying it: the child file stores only its own new events, and its format
  * header records `{sessionId, atEventIndex, fullHistory}`. At load time the
- * parent prefix is merged in memory (codex-style fork metadata + shared
- * history, like cc's fork-inherited transcript). This keeps forks cheap and
+ * parent prefix is merged in memory (fork metadata + shared
+ * transcript). This keeps forks cheap and
  * lets several children branch from the same parent without duplicating lines.
  *
  * The default source is the parent's model-facing live transcript; pass
@@ -107,5 +109,18 @@ export async function forkSession(
   await forked.ensureFormatHeader();
   await forked.reloadFromDisk();
   await host.seedForkChild(forked);
+  // The codemode store is per-session state, not transcript: the child starts
+  // from the parent's values as they stand at fork time. A point-fork below
+  // the tail therefore carries writes younger than the cutoff — the store has
+  // no per-write event ordering to replay, and the divergence window is the
+  // few executions since that message. Fail-soft: a missing or unreadable
+  // parent store must never fail the fork.
+  try {
+    const childStore = codeModeStorePath(host.cwd, newId);
+    await mkdir(dirname(childStore), { recursive: true });
+    await copyFile(codeModeStorePath(host.cwd, host.id), childStore);
+  } catch {
+    /* no parent store to inherit — the child starts empty */
+  }
   return forked;
 }

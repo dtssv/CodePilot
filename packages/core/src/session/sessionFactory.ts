@@ -26,6 +26,7 @@ import {
   readSessionSearchCorpus,
   type SessionState,
 } from "./sessionIo.js";
+import { forkParentIdSync } from "./session-fork-chain.js";
 import { buildSingleProvider } from "../providers/sessionProviders.js";
 import { SESSIONS_DIR, sameCwd, sessionPath, stateSidecarPath } from "./sessionPaths.js";
 import { extractTitleAndMeta } from "./sessionTitle.js";
@@ -41,6 +42,9 @@ export interface RichSessionSummary extends SessionSummary {
   pinned?: boolean;
   /** Archived: hidden from the main list, shown under an "Archived" section. */
   archived?: boolean;
+  /** Fork parent when this session branched off another — tree grouping in
+   * session pickers. Undefined for root sessions. */
+  forkedFromId?: string;
   /** Pid of a live process currently holding the single-writer lease, or
    * absent when the session is free. Lets a UI mark a session as being actively
    * written (and whether THIS process is the writer). Enriched on demand. */
@@ -168,6 +172,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   let pluginSkillDirs: string[] | undefined = opts.pluginSkillDirs;
   let pluginAgentDirs: string[] | undefined = opts.pluginAgentDirs;
   let pluginConfig = config;
+  let pluginRuntimeOwners: Record<string, string> | undefined;
   if (opts.pluginRuntimes !== false) {
     const log = createLogger("plugins");
     try {
@@ -178,8 +183,16 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         await store.load().catch(() => {});
         trust = store;
       }
-      const init = await initPluginRuntimes(opts.cwd, { existingRuntime: runtime, trust });
+      const strictPermissions = config.pluginStrictPermissions === true;
+      const init = await initPluginRuntimes(opts.cwd, {
+        existingRuntime: runtime,
+        trust,
+        strictPermissions,
+      });
       runtime = runtime ?? init.defaultRuntime;
+      pluginRuntimeOwners = Object.fromEntries(
+        [...init.registered].map(([pluginName, runtimeName]) => [runtimeName, pluginName]),
+      );
       for (const [plugin, message] of init.errors) {
         log.warn(`plugin ${plugin}: runtime module failed to load — ${message}`);
       }
@@ -192,6 +205,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
           init.plugins,
           (m) => log.warn(m),
           trust,
+          strictPermissions,
         ) as typeof config;
         // Keep the authoritative runtime resolved above; take only the
         // hooks/mcpServers the merge contributed (a broken module must not
@@ -241,6 +255,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     runtime,
     pluginSkillDirs,
     pluginAgentDirs,
+    pluginRuntimeOwners,
  // Empty string forces Session to keep config.model; avoid inventing a
   // vendor id the user never configured.
     model: resolvedModel || config.model || "",
@@ -345,6 +360,7 @@ async function listSessionsFullScan(
         messageCount: derived.messageCount,
         pinned: state.pinned,
         archived: state.archived,
+        forkedFromId: forkParentIdSync(SESSIONS_DIR, id),
       });
     } catch {
  /* skip */

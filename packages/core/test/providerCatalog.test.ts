@@ -46,6 +46,55 @@ describe("listSelectableModels", () => {
     expect(rows.some((r) => r.id === "tongyi/qwen-plus")).toBe(true);
     expect(findProviderIdForFlat(cfg)).toBe("deepseek");
   });
+
+  it("lists valid virtual models under the provider hosting their default route", () => {
+    const cfg: ResolvedCodepilotConfig = {
+      provider: "openai",
+      model: "deepseek-chat",
+      providers: {
+        deepseek: {
+          provider: "openai",
+          displayName: "DeepSeek",
+          baseURL: "https://api.deepseek.com/v1",
+          models: ["deepseek-chat", "deepseek-reasoner"],
+        },
+        tongyi: {
+          provider: "openai",
+          displayName: "Tongyi",
+          baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          models: ["qwen-plus"],
+        },
+      },
+      virtualModels: {
+        auto: {
+          levels: { default: "deepseek-chat", low: "deepseek-reasoner" },
+        },
+      },
+    } as unknown as ResolvedCodepilotConfig;
+    const rows = listSelectableModels(cfg);
+    const virt = rows.find((r) => r.model === "virtual/auto");
+    expect(virt).toBeDefined();
+    expect(virt!.providerId).toBe("deepseek");
+    expect(virt!.kind).toBe("chat");
+    expect(virt!.id).toBe("deepseek/virtual/auto");
+  });
+
+  it("falls back to the active provider when no preset hosts the route, and skips invalid definitions", () => {
+    const cfg = {
+      model: "gpt-x",
+      virtualModels: {
+        unrouted: { levels: { default: "nowhere-known" } },
+        broken: { levels: { low: "x" } },
+        chain: { levels: { default: "virtual/unrouted" } },
+      },
+    } as unknown as ResolvedCodepilotConfig;
+    const rows = listSelectableModels(cfg);
+    expect(rows.find((r) => r.model === "virtual/unrouted")).toBeDefined();
+    // Partial mapping without a default and virtual-chain routes are invalid —
+    // they must not become selectable rows the user can only fail to pick.
+    expect(rows.find((r) => r.model === "virtual/broken")).toBeUndefined();
+    expect(rows.find((r) => r.model === "virtual/chain")).toBeUndefined();
+  });
 });
 
 describe("listProviderTemplates overlay (plugin templates)", () => {

@@ -1,10 +1,10 @@
 // Context window estimation and compaction trigger geometry.
 
+import type { ChatProvider, ProviderMessage, ProviderToolDef } from "../providers/types.js";
 import type {
   Event,
   UsageInfo,
 } from "../types.js";
-import type { ChatProvider, ProviderMessage, ProviderToolDef } from "../providers/types.js";
 import { estimateTokens as defaultTokenEstimator, IMAGE_TOKEN_ESTIMATE } from "./tokens.js";
 import { truncateToolCallInput } from "./toolInput.js";
 
@@ -32,6 +32,10 @@ export interface CompactionOptions {
   force?: boolean;
   extraInstructions?: string;
   cacheFriendlyPrefix?: CacheFriendlySummaryPrefix;
+  /** Cancellation for the summary stream(s): user-initiated cancel on a
+   * foreground compaction, supersede/dispose on a background pre-compaction.
+   * Aborting abandons the run — no partial result is applied. */
+  signal?: AbortSignal;
 }
 
 export interface CompactionDecision {
@@ -194,6 +198,21 @@ export function estimateEventTokens(
   return total;
 }
 
+/** Text form a user_bash entry takes on the wire — shared by the estimator so
+ * context pressure matches what the model actually receives. */
+export function userBashWireText(e: {
+  command: string;
+  output: string;
+  cancelled: boolean;
+  exitCode: number | null;
+}): string {
+  let text = `Ran \`${e.command}\`\n`;
+  text += e.output ? `\`\`\`\n${e.output}\n\`\`\`` : "(no output)";
+  if (e.cancelled) text += "\n\n(command cancelled)";
+  else if (e.exitCode !== null && e.exitCode !== 0) text += `\n\n(exit code ${e.exitCode})`;
+  return text;
+}
+
 function serializeEventForEstimate(e: Event): string {
   switch (e.type) {
     case "message":
@@ -226,6 +245,10 @@ function serializeEventForEstimate(e: Event): string {
       return JSON.stringify(e.usage);
     case "compaction":
       return e.summary;
+    case "branch_summary":
+      return e.summary;
+    case "label":
+      return "";
     case "status":
       return e.status;
     case "error":
@@ -239,7 +262,13 @@ function serializeEventForEstimate(e: Event): string {
     case "goal_progress":
       return `goal_progress:${e.round}:${e.status}`;
     case "edit_delta":
+    case "bash_output":
+    case "user_bash_output":
       return "";
+    case "user_bash":
+      // Excluded entries are transcript-only: they never reach the provider,
+      // so they must not press on the context budget either.
+      return e.excludeFromContext ? "" : userBashWireText(e);
     case "model":
       return `model:${e.model}${e.providerId ? `@${e.providerId}` : ""}`;
     case "retry":
@@ -252,10 +281,14 @@ function serializeEventForEstimate(e: Event): string {
     case "pin":
     case "degeneration":
     case "undo_boundary":
+    case "system_notice":
     case "rewind":
     case "context_edit":
     case "goal_status":
     case "tool_started":
+    case "tool_invocation":
+    case "hook_execution":
+    case "hook_rewrite":
     case "file_ledger":
     case "doom_loop":
     case "turn_budget":

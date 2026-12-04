@@ -12,7 +12,7 @@ import type { RecordReplayMode } from "../src/recorder.js";
 import type { ModelPricing } from "../src/types.js";
 
 /**
- * Gated real-model matrix (M2 skeleton): variants x repetitions with pass@k and
+ * Gated real-model matrix: variants x repetitions with pass@k and
  * cost. Opt-in because it spends tokens: needs CODEPILOT_EVAL_MATRIX=1 and
  * LLM_API_KEY. Knobs: EVAL_REPETITIONS (default 5), EVAL_VARIANTS (default
  * "baseline"; see heuristicAblationVariants), EVAL_TASKS (comma list of ids),

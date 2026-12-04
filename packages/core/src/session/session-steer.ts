@@ -113,7 +113,7 @@ export function convertClaimedFollowUpToSteer(
   // Concurrent admissions prepare asynchronously, so completion order does not
   // match submission order. The lane is consumed in lane order at step
   // boundaries; insert by admission seq so corrections reach the model in the
-  // order the user submitted them (opencode enqueued_seq, dsh splice order).
+  // order the user submitted them (enqueue sequence, splice order).
   let insertAt = host.steeringQueue.length;
   if (item.seq !== undefined) {
     const before = host.steeringQueue.findIndex(
@@ -460,7 +460,15 @@ export async function drainFollowUps(host: SteerHost): Promise<void> {
       host.followUpQueue.shift();
       claimFollowUp(host, next);
       emitFollowUp(host, "started");
-      const consumed = await runClaimedFollowUp(host, next);
+      let consumed = false;
+      try {
+        consumed = await runClaimedFollowUp(host, next);
+      } catch {
+        // A background drain has no caller to receive a rejection. The durable
+        // inbox item has already been settled or requeued by runClaimedFollowUp;
+        // stop this drain instead of spinning or crashing the process.
+        break;
+      }
       // A failed preprocessing path requeues the item. Do not spin on it
       // inside the same drain; the next explicit prompt/edit can retry it.
       // User cancellation parks the rest of the queue too: stopping the
@@ -476,11 +484,12 @@ export async function drainFollowUps(host: SteerHost): Promise<void> {
 }
 
 /**
- * Queue an engine-generated notice for the model's next turn. Unlike
+ * Queue an ephemeral engine-generated notice for the model's next turn. Unlike
  * {@link steer}, this is NOT persisted as a user message: it rides in the
- * per-turn runtime_context (like the plan-stall notice), so a system
- * notice can never be mistaken for — or impersonate — human input. Used
- * for background-job completion and similar out-of-band events.
+ * per-turn runtime_context (like the plan-stall notice), so a system notice can
+ * never be mistaken for — or impersonate — human input. Use this only for
+ * notices that may be lost on restart; durable completion evidence uses
+ * system_notice events instead.
  */
 export function steerSystem(host: SteerHost, text: string): void {
   if (text.trim().length === 0) return;

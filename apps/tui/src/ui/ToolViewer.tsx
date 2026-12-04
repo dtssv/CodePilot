@@ -217,7 +217,7 @@ export function ToolViewer({
   const lineMatches = React.useMemo(() => matchLines(lines, query), [lines, query]);
 
   // `v` — write the detail text to a temp file and hand the terminal to
-  // $EDITOR (cc-style export). Edits are discarded; this is for reading in a
+  // $EDITOR export. Edits are discarded; this is for reading in a
   // real editor with search, not for editing the transcript.
   const exportToEditor = (): void => {
     const text = open

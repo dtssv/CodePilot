@@ -6,7 +6,7 @@ import { createSession } from "../src/session/session.js";
 import { imageGenTool } from "../src/tools/image_gen.js";
 import type { SessionOptions } from "../src/types.js";
 
-// M2 §4.4: image_gen config is per session (serve mode hosts many sessions in
+// image_gen config is per session (serve mode hosts many sessions in
 // one process; the shared module object used to carry the newest one's key).
 
 const tempHome = process.env.HOME ?? tmpdir();

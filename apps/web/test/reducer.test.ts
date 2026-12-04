@@ -57,6 +57,32 @@ describe("streaming messages", () => {
     expect(state.model).toBe("claude-sonnet-4-5");
   });
 
+  it("shows non-sensitive sealed and nested tool names in interrupted recovery notice", () => {
+    const state = drive([
+      {
+        type: "interrupted_run",
+        sessionId: "s1",
+        sealedToolCalls: 1,
+        sealedTools: [
+          {
+            toolCallId: "outer",
+            name: "code_mode",
+            error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+          },
+        ],
+        sealedNestedInvocations: [
+          {
+            invocationId: "nested_1",
+            parentToolCallId: "outer",
+            name: "write_file",
+            error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+          },
+        ],
+      },
+    ]);
+    expect(state.notice).toContain("sealed 1 interrupted tool call: code_mode, write_file");
+  });
+
   it("applies model switch events with providerId without a toast", () => {
     const state = drive([
       { type: "model", model: "qwen-plus", providerId: "tongyi" },
@@ -222,6 +248,27 @@ describe("side channels", () => {
  // The request event added no row; only the message did.
     expect(state.rows.map((r) => r.kind)).toEqual(["message"]);
     expect(messages(state)[0]?.msg.text).toBe("done");
+  });
+
+  it("renders a durable system_notice as a transcript row exactly once", () => {
+    const event: Event = {
+      type: "system_notice",
+      id: "notice_1",
+      kind: "background_subagent_completion",
+      text: "[background sub-agent sub_1 finished] objective: inspect\n\nresult body",
+      ts: 1234,
+    };
+    const state = drive([event, event]);
+    const rows = state.rows.filter((r): r is Extract<Row, { kind: "system_notice" }> => r.kind === "system_notice");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: "notice_1",
+      noticeKind: "background_subagent_completion",
+      at: 1234,
+    });
+    expect(rows[0]?.text).toContain("result body");
+    expect(messages(state)).toHaveLength(0);
+    expect(state.notice).toBe("Background sub-agent updated");
   });
 
   it("tracks plan, usage, compaction and mode rows", () => {

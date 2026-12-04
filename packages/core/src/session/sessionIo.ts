@@ -5,6 +5,7 @@ import {
   constants as zlibConstants,
 } from "node:zlib";
 import type { Event } from "../types.js";
+import { buildToolInvocationLedger } from "./invocationLedger.js";
 import {
   formatSessionHeaderLine,
   parseSessionForkOrigin,
@@ -30,8 +31,9 @@ export interface SessionState {
   archived?: boolean;
 }
 
-/** Format for `exportSession`. */
-export type SessionExportFormat = "markdown" | "jsonl";
+/** Format for `exportSession`: transcript markdown/JSONL, or the derived
+ * canonical invocation ledger JSONL (`invocations`). */
+export type SessionExportFormat = "markdown" | "jsonl" | "invocations" | "html";
 
 /** Compress UTF-8 JSONL text with brotli (quality tuned for text). The codec
  * lives here, in the low-level persistence module, so every read/write path
@@ -154,7 +156,25 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
         `${e.durationMs}ms`,
         e.ok ? "ok" : "fail",
       ].filter(Boolean).join(" · ");
-      out.push(`_request${e.model ? ` (${e.model})` : ""}: ${tokens}_`, "");
+      out.push(`_request${e.provider ? ` (${e.provider}${e.model ? `/${e.model}` : ""})` : e.model ? ` (${e.model})` : ""}: ${tokens}_`, "");
+    } else if (e.type === "tool_invocation") {
+      const src = e.invocation?.source ? ` · ${e.invocation.source}` : "";
+      const parent = e.parentToolCallId ? ` · parent \`${e.parentToolCallId}\`` : "";
+      const outcome = e.phase === "finished" ? ` · ${e.ok === false ? "error" : "ok"}` : "";
+      const duration = e.durationMs !== undefined ? ` · ${e.durationMs}ms` : "";
+      out.push(`_invocation \`${e.name}\` ${e.phase}${src}${parent}${outcome}${duration}_`, "");
+    } else if (e.type === "hook_execution") {
+      const subject = e.subjectHash ? ` · subject sha256:${e.subjectHash.slice(0, 12)}…` : "";
+      out.push(`_hook ${e.hookEvent} (${e.handlerType}) → ${e.outcome} · ${e.durationMs}ms${subject}_`, "");
+    } else if (e.type === "hook_rewrite") {
+      const trunc = e.truncated ? " · truncated" : "";
+      out.push(`_hook rewrite by ${e.hook}: ${e.target} changed${trunc}_`, "");
+      out.push("```diff");
+      out.push(`- before: ${e.before.replace(/\n/g, "\\n").slice(0, 400)}`);
+      out.push(`+ after:  ${e.after.replace(/\n/g, "\\n").slice(0, 400)}`);
+      out.push("```", "");
+    } else if (e.type === "content_replacement") {
+      out.push(`_content offloaded: ${e.target} → artifact \`${e.artifactRef}\` (${e.bytes} bytes)_`, "");
     } else if (e.type === "plan") {
       out.push("## Plan");
       out.push("");
@@ -164,6 +184,10 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
       out.push("");
     } else if (e.type === "compaction") {
       out.push(`## Compaction (${e.kind ?? "summary"})`);
+      out.push("");
+      out.push(e.summary, "");
+    } else if (e.type === "branch_summary") {
+      out.push("## Branch summary");
       out.push("");
       out.push(e.summary, "");
     } else if (e.type === "mode") {
@@ -260,10 +284,6 @@ export async function deleteSession(
   }
 }
 
-/**
- * Export a session transcript as markdown (human-readable) or JSONL
- * (one event per line, same shape as the persisted event log).
- */
 /** Events for a session, with a forked child's inherited prefix merged in. */
 export async function readSessionEventsWithFork(
   id: string,
@@ -293,11 +313,30 @@ export async function readSessionEventsWithFork(
   return buildBranchPath(base, leaf.trim() || undefined);
 }
 
+/**
+ * Export a session transcript as markdown (human-readable) or JSONL
+ * (one event per line, same shape as the persisted event log), or export the
+ * derived invocation ledger as JSONL (`invocations`), or a self-contained
+ * shareable HTML page (`html`).
+ */
 export async function exportSession(
   id: string,
   format: SessionExportFormat
 ): Promise<string> {
   const events = await readSessionEventsWithFork(id);
+  if (format === "html") {
+    const { renderHtmlTranscript } = await import("./sessionExportHtml.js");
+    return renderHtmlTranscript(events, id);
+  }
+  if (format === "invocations") {
+    // Derived audit artifact: one canonical invocation ledger entry per line.
+    // This is intentionally not a session-event JSONL export; it contains no
+    // tool input and remains fully rebuildable from the authoritative log.
+    const entries = buildToolInvocationLedger(events);
+    return entries.length === 0
+      ? ""
+      : entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+  }
   if (format === "jsonl") {
     // Self-contained archive: one plain header + the merged events (the fork
     // origin is intentionally dropped, since the export may be moved away

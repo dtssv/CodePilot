@@ -5,11 +5,12 @@
 
 import { randomUUID } from "node:crypto";
 import { runAgent, type AgentDeps, isTransientError } from "../agent/agent.js";
+import { INTERRUPTED_RESULT, INTERRUPTED_SAFE_RESULT } from "../agent/agent-messages.js";
 import { STREAM_INTERRUPTED_CALL } from "../agent/agent-resume.js";
 import { trimEventsToBudget } from "../compaction/compaction.js";
 import { estimateCostUSD } from "../compaction/tokens.js";
 import type { CodepilotConfig, Event, UsageInfo } from "../types.js";
-import { ToolRegistry } from "../tools/types.js";
+import { effectiveReplayPolicy, ToolRegistry, type ToolReplayPolicy } from "../tools/types.js";
 import { ArtifactStore } from "../tools/artifacts.js";
 import { narrowSubagentTools } from "../tools/subagentTools.js";
 import { PermissionEngine } from "../permissions/permissions.js";
@@ -18,7 +19,7 @@ import { buildSystemPrompt } from "../systemPrompt/index.js";
 import { type MemoryContents, readMemory, readProjectInstructions, summariseMemory } from "../memory/memory.js";
 import { resolveSandbox, cloneSandbox, addWritableRoot } from "../sandbox/sandbox.js";
 import type { SubagentRunner } from "../tools/task.js";
-import { createWorktree, removeWorktree, worktreeDiffStat, attachWorktree } from "../workspace/worktree.js";
+import { createWorktree, removeWorktree, snapshotWorktreeChanges, attachWorktree, type WorktreeSnapshotResult } from "../workspace/worktree.js";
 import { projectStatePath } from "../workspace/projectState.js";
 import type { HookEngine } from "../hooks/hooks.js";
 import { SubagentStore } from "./subagentStore.js";
@@ -43,11 +44,15 @@ import {
  */
 /** Seal tool_use calls left unanswered by a failed attempt so a retry can
  * reuse the partial transcript without a provider "tool_use without
- * tool_result" rejection. The stub says the outcome is unknown; the model
- * must inspect state before re-issuing. */
-export function sealUnansweredToolCalls(events: Event[]): Event[] {
+ * tool_result" rejection. Calls that had started are outcome-unknown and
+ * require state inspection; calls that never started are safe to re-issue. */
+export function sealUnansweredToolCallsDetailed(
+  events: Event[],
+  resolveReplayPolicy?: (toolName: string) => ToolReplayPolicy | undefined,
+): { events: Event[]; added: Event[] } {
   const calls = new Map<string, string>();
   const answered = new Set<string>();
+  const started = new Set<string>();
   for (const e of events) {
     if (e.type === "message" && e.role === "assistant") {
       for (const b of e.content) {
@@ -55,22 +60,41 @@ export function sealUnansweredToolCalls(events: Event[]): Event[] {
       }
     } else if (e.type === "tool_result") {
       answered.add(e.toolCallId);
+    } else if (e.type === "tool_started") {
+      started.add(e.toolCallId);
+    } else if (e.type === "tool_invocation" && e.parentToolCallId === undefined) {
+      started.add(e.invocationId);
     }
   }
-  if (calls.size === 0) return events;
+  if (calls.size === 0) return { events, added: [] };
   const missing = [...calls].filter(([id]) => !answered.has(id));
-  if (missing.length === 0) return events;
-  const out = [...events];
+  if (missing.length === 0) return { events, added: [] };
+  const added: Event[] = [];
   for (const [id, name] of missing) {
-    out.push({
+    const began = started.has(id);
+    const replaySafe = began && resolveReplayPolicy?.(name) === "safe";
+    added.push({
       type: "tool_result",
       toolCallId: id,
       name,
-      content: STREAM_INTERRUPTED_CALL,
+      content: began
+        ? replaySafe
+          ? INTERRUPTED_SAFE_RESULT
+          : INTERRUPTED_RESULT
+        : STREAM_INTERRUPTED_CALL,
       isError: true,
+      error: began
+        ? replaySafe
+          ? { code: "interrupted", retryable: true, origin: "runtime" }
+          : { code: "outcome_unknown", retryable: false, origin: "runtime" }
+        : { code: "interrupted", retryable: true, origin: "runtime" },
     });
   }
-  return out;
+  return { events: [...events, ...added], added };
+}
+
+export function sealUnansweredToolCalls(events: Event[]): Event[] {
+  return sealUnansweredToolCallsDetailed(events).events;
 }
 
 export function resolveSubagentPermissions(args: {
@@ -247,6 +271,7 @@ export function createSubagentRunner(
       const subagentOwnerId = ownerId ?? resumeSessionId ?? `sub_${randomUUID()}`;
       const isResume = Boolean(resumeSessionId);
       let worktreeHandle: import("../workspace/worktree.js").WorktreeHandle | null = null;
+      let worktreeSnapshot: WorktreeSnapshotResult | undefined;
       let effectiveCwd = cwd;
       let isolationNote = "";
       let isolationFellBack = false;
@@ -290,7 +315,8 @@ export function createSubagentRunner(
                 `  path: ${att.worktree.path}\n  branch: ${att.worktree.branch}\n` +
                 `  base: ${att.worktree.baseRef}\n` +
                 `Your earlier changes on this branch are present. Edits land in this isolated ` +
-                `checkout and do NOT affect the parent's working tree.`;
+                `checkout and do NOT affect the parent's working tree. Before cleanup the harness ` +
+                `snapshots remaining uncommitted work onto this branch; do not commit solely to preserve it.`;
             }
           }
         }
@@ -325,7 +351,8 @@ export function createSubagentRunner(
               `  path: ${wt.worktree.path}\n  branch: ${wt.worktree.branch}\n` +
               `  base: ${wt.worktree.baseRef}\n` +
               `Your edits land in this isolated checkout and do NOT affect the parent's working tree. ` +
-              `The worktree is removed automatically when you finish; if you produce commits the branch is kept for the parent to merge.`;
+              `The worktree is removed automatically when you finish; before removal the harness snapshots ` +
+              `remaining uncommitted work onto the branch for the parent to review or merge. Do not commit solely to preserve your work.`;
           } else {
  // Fall back to the parent cwd. Surface the reason prominently — a parallel
  // fan-out that silently got no isolation can have two workers writing the
@@ -346,6 +373,7 @@ export function createSubagentRunner(
               path: worktreeHandle.path,
               branch: worktreeHandle.branch,
               baseRef: worktreeHandle.baseRef,
+              ...(worktreeHandle.baseSha ? { baseSha: worktreeHandle.baseSha } : {}),
               repoRoot: worktreeHandle.repoRoot,
             },
           });
@@ -365,6 +393,11 @@ export function createSubagentRunner(
         });
         worktreeSandbox = reanchored.sandbox;
         worktreeDeliveryRoots = reanchored.deliveryRoots;
+        isolationNote =
+          `\n\n[shared team worktree] You are running in a git worktree shared with other team members.\n` +
+          `  path: ${sharedWorktreePath}\n` +
+          `Edits here do NOT affect the parent's working tree, but they are visible to teammates; avoid overwriting files outside your assignment. ` +
+          `When the team finishes, the harness snapshots remaining uncommitted work onto the team branch before removing the checkout.`;
       }
 
       try {
@@ -462,8 +495,18 @@ export function createSubagentRunner(
         deliveryRoots: opts.getDeliveryRoots?.() ?? [],
       });
 
-      // Load a prior transcript when continuing an existing sub-agent.
-      const priorEvents: Event[] = isResume && store ? await store.load(subagentOwnerId) : [];
+      // Load a prior transcript when continuing an existing sub-agent. A
+      // crash can leave a started tool unanswered; seal it before the new
+      // follow-up is admitted so the durable log and the provider transcript
+      // carry the same structured outcome evidence.
+      const rawPriorEvents: Event[] = isResume && store ? await store.load(subagentOwnerId) : [];
+      const replayPolicyFor = (toolName: string): ToolReplayPolicy =>
+        effectiveReplayPolicy(restricted.get(toolName));
+      const sealedPrior = sealUnansweredToolCallsDetailed(rawPriorEvents, replayPolicyFor);
+      if (store && sealedPrior.added.length > 0) {
+        await store.appendAll(subagentOwnerId, sealedPrior.added);
+      }
+      const priorEvents = sealedPrior.events;
       const resuming = isResume && priorEvents.length > 0;
 
       const userMessageId = `msg_${randomUUID()}`;
@@ -485,6 +528,11 @@ export function createSubagentRunner(
         role: "user",
         content: [{ type: "text", text: initialText }],
       };
+      // Input admission is write-ahead: when a durable store exists, the
+      // objective/follow-up must survive before provider sampling or any tool
+      // side effect begins. No store means this is an embedded non-continuable
+      // runner, so there is no durability contract to enforce.
+      if (store) await store.append(subagentOwnerId, initial);
             // Live UI gets the task text only: the model prompt and the transcript
             // chrome are separate strings.
       // The conclusion/Blocker footer is model instruction — showing it in the
@@ -573,6 +621,10 @@ export function createSubagentRunner(
         // direct runner.run() callers without depth default to level 1).
         subagentDepth: depth ?? 1,
         onEvent: async (e) => {
+          // The agent loop awaits this hook before dispatching started tools.
+          // Persist first: write-ahead failure must close the execution gate
+          // instead of letting side effects continue without recovery evidence.
+          if (store) await store.append(subagentOwnerId, e);
           if (e.type !== "activity") events.push(e);
           try { onLiveEvent?.(e); } catch { /* a UI listener must not break the run */ }
         },
@@ -640,11 +692,33 @@ export function createSubagentRunner(
 
         const lastAttempt = attempt === maxSubAttempts - 1;
         const failureText = threw ? threw.message : outcome.conclusion;
- // Retry only transient failures, and only if we have attempts left.
-        if (outcome.ok || lastAttempt || !isTransientError(failureText)) break;
-        carried = sealUnansweredToolCalls(events);
+ // Retry only transient failures, and only if we have attempts left. An
+        // external abort is terminal even though "aborted" also matches the
+        // provider-transient heuristic: retrying after cancellation risks
+        // repeating side effects and delays worktree/audit cleanup.
+        if (outcome.ok || lastAttempt || signal?.aborted || !isTransientError(failureText)) break;
+        const sealedAttempt = sealUnansweredToolCallsDetailed(events, replayPolicyFor);
+        carried = sealedAttempt.events;
+        if (store && sealedAttempt.added.length > 0) {
+          await store.appendAll(subagentOwnerId, sealedAttempt.added);
+        }
         const delayMs = Math.min(8000, 1500 * 2 ** attempt);
-        await new Promise((r) => setTimeout(r, delayMs));
+        let retryCancelled = false;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          }, delayMs);
+          const onAbort = (): void => {
+            retryCancelled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          };
+          if (signal?.aborted) onAbort();
+          else signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        if (retryCancelled || signal?.aborted) break;
       }
 
  // Replay the adopted attempt's events to the external listener so the
@@ -665,29 +739,6 @@ export function createSubagentRunner(
             `Raw conclusion:\n${finalText}`;
           outcome = { ...outcome, ok: false, conclusion: finalText };
         }
-      }
- // Append a worktree diff stat to the conclusion so the parent knows
- // what the isolated sub-agent changed (and where to find it).
-      if (worktreeHandle) {
-        const stat = await worktreeDiffStat(worktreeHandle);
-        if (stat.length > 0) {
-          finalText +=
-            `\n\n[worktree changes — branch ${worktreeHandle.branch}]\n` +
-            `${stat}`;
-        } else {
-          finalText +=
-            `\n\n[worktree: no changes on branch ${worktreeHandle.branch}]`;
-        }
-      } else if (isolationFellBack) {
- // Worktree isolation was requested but could not be provided (e.g.
- // git unavailable in a sandbox). Make this loud in the conclusion so
- // the parent knows the sub-agent's edits landed directly in the
- // working tree and may collide with parallel siblings.
-        finalText +=
-          `\n\n⚠️ [isolation fell back to parent cwd] worktree isolation was requested but ` +
-          `unavailable, so this sub-agent ran in ${effectiveCwd}. Any file edits are NOT ` +
-          `isolated — if this was part of a parallel fan-out, verify no two sub-agents wrote ` +
-          `the same files.`;
       }
  // SubagentStop: can block like Stop; continue the sub-agent with feedback.
       const stopType = custom?.name ?? (isPlan ? "plan" : effectiveType);
@@ -750,14 +801,39 @@ export function createSubagentRunner(
           }
         }
       }
-      // Persist this run's transcript so the sub-agent can be continued later
-      // (and so an interrupted in-flight run survives). A fresh run replaces the
-      // file with [initial follow-up, …adopted events]; a resume appends the new
-      // follow-up + events after the prior transcript. Best-effort.
-      if (store) {
-        const runEvents: Event[] = [initial, ...events];
-        if (resuming) await store.appendAll(subagentOwnerId, runEvents);
-        else await store.replace(subagentOwnerId, runEvents);
+      // Snapshot and annotate worktree results only after SubagentStop
+      // continuations finish: those continuations can still edit files.
+      if (worktreeHandle) {
+        worktreeSnapshot = await snapshotWorktreeChanges(worktreeHandle, {
+          message: "codepilot: snapshot subagent worktree",
+        });
+        if (worktreeSnapshot.error) {
+          finalText +=
+            `\n\n[worktree preservation warning] snapshotting failed: ${worktreeSnapshot.error}. ` +
+            `The checkout was left at ${worktreeHandle.path} rather than deleting the only copy.`;
+        } else if (worktreeSnapshot.changed) {
+          finalText +=
+            `\n\n[worktree changes — branch ${worktreeHandle.branch}` +
+            (worktreeSnapshot.commitSha ? `, snapshot ${worktreeSnapshot.commitSha.slice(0, 12)}` : "") +
+            `]\n` +
+            `${worktreeSnapshot.diffStat || "(changes preserved)"}\n` +
+            (reusedWorktree
+              ? `The worktree checkout was left in place for continuation; the branch is kept for review or merge.`
+              : `The worktree directory was removed; the branch is kept for review or merge.`);
+        } else {
+          finalText +=
+            reusedWorktree
+              ? `\n\n[worktree: no changes; checkout left in place for continuation]`
+              : `\n\n[worktree: no changes; temporary branch removed]`;
+        }
+      } else if (isolationFellBack) {
+        // Worktree isolation was requested but could not be provided. Keep this
+        // warning after continuations too, because parallel edits are unsafe.
+        finalText +=
+          `\n\n⚠️ [isolation fell back to parent cwd] worktree isolation was requested but ` +
+          `unavailable, so this sub-agent ran in ${effectiveCwd}. Any file edits are NOT ` +
+          `isolated — if this was part of a parallel fan-out, verify no two sub-agents wrote ` +
+          `the same files.`;
       }
       // Annotate after schema / worktree / SubagentStop so the parent always
       // sees the budget signal on the final handoff text.
@@ -788,31 +864,24 @@ export function createSubagentRunner(
         reachedTurnBudget,
       };
       } finally {
- // Always clean up the worktree (forced removal). The diff stat was
- // already appended to the conclusion above, so the parent has a
- // record of what changed. We keep the branch only if the sub-agent
- // produced commits — detected by comparing HEAD vs the base ref.
+        // Never delete unsnapshotted work. The normal path snapshots after
+        // SubagentStop; exceptional exits snapshot here before cleanup. When
+        // preservation fails, leave the checkout in place instead of destroying
+        // the only copy.
         if (worktreeHandle && !reusedWorktree) {
-          let keepBranch = false;
-          try {
-            const { execFile } = await import("node:child_process");
-            const { promisify } = await import("node:util");
-            const execFileP = promisify(execFile);
-            const { stdout: headSha } = await execFileP(
-              "git",
-              ["rev-parse", "HEAD"],
-              { cwd: worktreeHandle.path, timeout: 5000 }
-            );
-            const { stdout: baseSha } = await execFileP(
-              "git",
-              ["rev-parse", worktreeHandle.baseRef],
-              { cwd: worktreeHandle.repoRoot, timeout: 5000 }
-            );
-            keepBranch = headSha.trim() !== baseSha.trim();
-          } catch {
-            keepBranch = false;
+          worktreeSnapshot ??= await snapshotWorktreeChanges(worktreeHandle, {
+            message: "codepilot: snapshot subagent worktree",
+          }).catch((err) => ({
+            changed: true,
+            snapshotCreated: false,
+            diffStat: "",
+            error: (err as Error).message ?? String(err),
+          }));
+          if (!worktreeSnapshot.error) {
+            await removeWorktree(worktreeHandle, {
+              keepBranch: worktreeSnapshot.changed,
+            }).catch(() => undefined);
           }
-          await removeWorktree(worktreeHandle, { keepBranch }).catch(() => undefined);
         }
       }
     },

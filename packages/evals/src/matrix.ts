@@ -1,15 +1,12 @@
 /**
  * Real-model eval matrix: every task × variant × repetition, scored with
- * pass@k, tokens and cost (after pi's `packages/evals`: `plan.ts` expands
- * `(case, variant, repetition)` arms, `report.ts` pairs arms, flags flakiness
- * and reports estimated cost; repetition order alternates to reduce order bias).
+ * pass@k, tokens and cost. Repetition order alternates to reduce order bias.
  *
  * A variant is anything that builds a HostRunner — typically the live session
  * runner with a config override, so heuristics (degeneration guard, doom loop,
  * convergence cap) can be switched off one at a time and compared against the
- * baseline (target design §5). Arms that error out (runner threw) are counted
- * separately and never scored as failures; any errored arm marks the cell as
- * blocked, like pi's blocked pairs.
+ * baseline. Arms that error out (runner threw) are counted separately and
+ * never scored as failures; any errored arm marks the cell as blocked.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";

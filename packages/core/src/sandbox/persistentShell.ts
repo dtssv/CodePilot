@@ -4,7 +4,7 @@
 // interleaved. Timeout SIGINTs the command's process group (not the shell).
 // Lazily started; respawned if it exits unexpectedly.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { modelShellEnv, type ShellEnvOptions } from "./sandbox.js";
 

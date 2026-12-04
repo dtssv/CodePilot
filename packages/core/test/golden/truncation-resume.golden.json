@@ -1,0 +1,175 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "go"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id1>",
+    "nodeId": "<id2>",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 1,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id4>",
+    "treeParent": "n_test_golden_truncation-resume_1",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 0,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_truncation-resume_2",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id6>",
+    "treeParent": "n_test_golden_truncation-resume_3",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id7>",
+    "treeParent": "n_test_golden_truncation-resume_4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id8>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "part one "
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id9>",
+    "nodeId": "<id10>",
+    "treeParent": "n_test_golden_truncation-resume_5",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 1,
+    "windDownAt": null,
+    "maxTurns": null,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id8>",
+    "nodeId": "<id11>",
+    "treeParent": "n_test_golden_truncation-resume_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id8>",
+    "nodeId": "<id12>",
+    "treeParent": "n_test_golden_truncation-resume_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "ttftMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id8>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_truncation-resume_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id14>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "part two"
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id15>",
+    "nodeId": "<id16>",
+    "treeParent": "n_test_golden_truncation-resume_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id14>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_truncation-resume_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

@@ -1,19 +1,15 @@
 /**
- * HTTP record/replay for real-gateway evals (after opencode's
- * `packages/http-recorder`: `src/http/recorder.ts` record|replay|passthrough|auto
- * modes, `src/redaction/redactor.ts` header redaction, `src/cassette/store.ts`
- * one JSON cassette per scenario).
+ * HTTP record/replay for real-gateway evals: record, replay, passthrough, and
+ * auto modes, header redaction, one JSON cassette per scenario.
  *
- * CodePilot's providers call the global `fetch` (providers/openai.ts,
- * providers/retry.ts), so the recorder swaps `globalThis.fetch` for the
- * duration of one eval run. Differences from opencode, because P0-1 is about
- * what happens when a stream dies half-way:
- * - Response bodies are recorded as the chunk sequence the client actually
- *   read, and a stream that errored while recording keeps its error, so a real
- *   disconnect replays as a disconnect.
- * - Replay can inject faults per interaction: `eof` (body ends cleanly at a
- *   byte offset — gateway closed early), `reset` (body errors at a byte offset —
- *   socket reset / "terminated"), `status` (replace with e.g. 429/529).
+ * Providers call the global `fetch`, so the recorder swaps `globalThis.fetch`
+ * for the duration of one eval run. Bodies are recorded as the chunk sequence
+ * the client actually read, and a stream that errored while recording keeps
+ * its error, so a real disconnect replays as a disconnect.
+ *
+ * Replay can inject faults per interaction: `eof` (body ends cleanly at a byte
+ * offset — gateway closed early), `reset` (body errors at a byte offset — socket
+ * reset / "terminated"), `status` (replace with e.g. 429/529).
  *
  * One recorder may be installed at a time (it patches a process global); run
  * recorded evals sequentially.

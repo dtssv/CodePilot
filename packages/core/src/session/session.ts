@@ -85,6 +85,8 @@ import {
   setPermissionMode as setPermissionModeImpl,
   setPreset as setPresetImpl,
 } from "../permissions/sessionBind.js";
+import { branchFromImpl, type BranchNavHost } from "./branchSummary.js";
+import { emitUntrustedNotice, projectTrustState, setProjectTrustImpl, type TrustHost } from "../trust/sessionBind.js";
 import {
   type PluginHost,
   registerPluginEventSink as registerPluginEventSinkImpl,
@@ -113,6 +115,11 @@ import {
 } from "../sandbox/sessionBind.js";
 import { type CustomAgent, discoverCustomAgents, renderCustomAgentsBlock } from "../skills/customAgents.js";
 import { discoverSkills, type Skill } from "../skills/skills.js";
+import {
+  type BackgroundSubagentJob,
+  mergeLiveBackgroundSubagentJobs,
+  projectBackgroundSubagentJobs,
+} from "../subagent/backgroundJobs.js";
 import { createSubagentRunner } from "../subagent/subagent.js";
 import type { OutputStyle } from "../systemPrompt/index.js";
 import { buildSystemPrompt } from "../systemPrompt/index.js";
@@ -147,6 +154,7 @@ import type {
   SavedUpload,
   SessionOptions,
   SessionSummary,
+  SystemNoticeEvent,
 } from "../types.js";
 import {
   extractDeliveryRootsFromText,
@@ -168,7 +176,38 @@ import {
   summariseCheckpointForPrompt,
   writeCheckpointFromSnapshot,
 } from "./checkpoints.js";
+import { buildToolInvocationLedger } from "./invocationLedger.js";
+import {
+  type AssemblyHost,
+  constructSessionTooling as constructSessionToolingImpl,
+  getPermissionClassifier as getPermissionClassifierImpl,
+  getRuntime as getRuntimeImpl,
+  rebuildUndoStacks as rebuildUndoStacksImpl,
+  wireSessionHooks as wireSessionHooksImpl,
+  wireSessionPermissions as wireSessionPermissionsImpl,
+} from "./session-assembly.js";
 import { type BuiltinHost, registerSessionBuiltins } from "./session-builtins.js";
+import {
+  buildCacheFriendlySummaryPrefix as buildCacheFriendlySummaryPrefixImpl,
+  type CompactionEconomyHost,
+  cancelCacheWarm as cancelCacheWarmImpl,
+  cancelPrecompact as cancelPrecompactImpl,
+  compactionKeepRecentTokens as compactionKeepRecentTokensImpl,
+  ensureContextUnderWindow as ensureContextUnderWindowImpl,
+  historyFingerprint as historyFingerprintImpl,
+  loadCompactInstructions as loadCompactInstructionsImpl,
+  maybeCheckpoint as maybeCheckpointImpl,
+  precomputeCompaction as precomputeCompactionImpl,
+  recallRelevantMemories as recallRelevantMemoriesImpl,
+  recordCompactionFailure as recordCompactionFailureImpl,
+  refreshTitle as refreshTitleImpl,
+  restoreDroppedFiles as restoreDroppedFilesImpl,
+  runCompaction as runCompactionImpl,
+  runMemoryPipeline as runMemoryPipelineImpl,
+  scheduleCacheWarm as scheduleCacheWarmImpl,
+  tripAutoCompactBreaker as tripAutoCompactBreakerImpl,
+} from "./session-compaction.js";
+
 import {
   applyHighRiskModelGate as applyHighRiskModelGateImpl,
   type ConfigHost,
@@ -213,10 +252,10 @@ import {
   TASK_BOUNDARY_MARKER,
 } from "./session-helpers.js";
 import {
+  editContext as editContextImpl,
   type HistoryHost,
   openWorkspaceTracker,
   persistUndoBoundary,
-  editContext as editContextImpl,
   rewindConversation as rewindConversationImpl,
   rewindTargets as rewindTargetsImpl,
   sessionListSnapshots,
@@ -231,6 +270,7 @@ import {
   type LifecycleHost,
   sessionDispose as sessionDisposeImpl,
   sessionInit as sessionInitImpl,
+  sessionReloadImpl, type ReloadHost,
 } from "./session-lifecycle.js";
 import {
   ensureSessionFormatHeader,
@@ -250,6 +290,7 @@ import {
   sessionResumeInterrupted as sessionResumeInterruptedImpl,
   sessionResumeLastTurn as sessionResumeLastTurnImpl,
 } from "./session-prompt.js";
+import { sessionRunUserBash, type UserBashSessionHost } from "./userBash.js";
 import {
   deliverBackgroundCompletion as deliverBackgroundCompletionImpl,
   diagnosticsProviderChain as diagnosticsProviderChainImpl,
@@ -373,6 +414,7 @@ export class Session {
  /** Cached `git rev-parse --abbrev-ref HEAD` for event metadata. */
   private gitBranchCache: string | undefined;
   private listeners = new Set<(e: Event) => void>();
+  private auditLogger: AuditLogger | null = null;
   private cancelController: AbortController | null = null;
  /** Set by the prompt runner when the latest execution attempt was user-cancelled. */
   private lastTurnAborted = false;
@@ -405,11 +447,11 @@ export class Session {
   private claimedSteering: import("./session-steer.js").ClaimedSteeringItem[] = [];
  /** Prevents overlapping drainFollowUps kicks. */
   private drainingFollowUps = false;
-  private toolRegistry: ToolRegistry;
-  private artifacts: ArtifactStore;
+  private toolRegistry!: ToolRegistry;
+  private artifacts!: ArtifactStore;
   /** Cumulative chars attached via progressive recall this session (session byte gate). */
   private recallSessionChars = 0;
-  private permissions: PermissionEngine;
+  private permissions!: PermissionEngine;
  /** Lazily-built small-model classifier for `auto` permission mode. */
   private permissionClassifier?: PermissionClassifier;
  /** In-flight permission prompts awaiting a host decision, keyed by requestId.
@@ -419,7 +461,7 @@ export class Session {
     string,
     { tool: ToolDef; input: unknown; resolve: (r: PermissionResolution) => void }
   >();
-  private sandbox: ResolvedSandbox;
+  private sandbox!: ResolvedSandbox;
  /** Monotonic prompt/turn counter, stamped into each execution claim so a
   * resumer can order runs. Starts at the count of user messages already in the
   * loaded transcript so a resumed session does not restart at 1. */
@@ -428,7 +470,7 @@ export class Session {
  * fallback is "deny". Bash commands will be refused; surfaced as a
  * system-prompt note and via getSandboxStatus. */
   private _sandboxUnavailable = false;
-  private hooks: HookEngine;
+  private hooks!: HookEngine;
   private mcp: McpManager | null = null;
  /** Background MCP bring-up; session resume must not await this (npx is slow). */
   private mcpReady: Promise<McpManager | null> = Promise.resolve(null);
@@ -516,6 +558,7 @@ export class Session {
   private precompact: { fingerprint: string; result: CompactionResult } | null = null;
  /** Guards against two overlapping background pre-compactions. */
   private precompactInFlight = false;
+  private precompactAbort: AbortController | null = null;
 /**
  * Auto-compaction circuit breaker. `compactFailStreak`/`compactNoopStreak`
  * count failures and "still full" results; reaching
@@ -594,6 +637,7 @@ export class Session {
   private turnOverrideRuleCount = 0;
  /** Resolved agent runtime name (default loop when undefined). */
   private runtimeName: string | undefined;
+  private readonly pluginRuntimeOwners: Record<string, string> | undefined;
  /** Plugin-installed context transform (via the runtime toolkit). Applied to
   * a copy of the provider view before each request, validated + fail-soft.
   * Undefined when no plugin set one. */
@@ -650,6 +694,7 @@ export class Session {
     this.redactPatterns = compileRedactionPatterns(opts.config.redact?.patterns);
     this.providerOverride = opts.provider;
     this.runtimeName = opts.runtime ?? opts.config?.runtime;
+    this.pluginRuntimeOwners = opts.pluginRuntimeOwners;
     this.pluginSkillDirs = opts.pluginSkillDirs ?? [];
     this.pluginAgentDirs = opts.pluginAgentDirs ?? [];
     this.readOnly = opts.readOnly === true;
@@ -657,62 +702,10 @@ export class Session {
     this.mode = opts.agentMode ?? opts.config.agentMode ?? "agent";
     this.autoAcceptModeSuggestions = opts.config.autoAcceptModeSuggestions === true;
     this.hostSurface = opts.hostSurface ?? "cli";
-    this.toolRegistry = new ToolRegistry();
-    this.artifacts = new ArtifactStore(projectStatePath(opts.cwd, "artifacts"));
-    this.permissions = new PermissionEngine({
-      permissionMode: this.config.permissionMode,
-      autoApprove: this.config.autoApprove,
-      permissions: this.config.permissions,
-      permissionAuto: this.config.permissionAuto,
-      memory: this.config.memory,
-      // Network-tier approval: permissions.network, or the explicit
-      // sandbox.network "full" compatibility switch; webSearch decides which
-      // provider host a web_search call contacts.
-      sandbox: this.config.sandbox,
-      webSearch: this.config.webSearch,
-    });
-    this.permissions.setAutoAcceptModeSuggestions(this.autoAcceptModeSuggestions);
-    this.sandbox = resolveSandbox(this.config.sandbox, this.cwd);
- // Determine whether an OS sandbox backend actually enforces the policy.
- // When the mode is active but no backend exists, bash is NOT truly jailed
- // (it runs unsandboxed or is refused) — so the permission engine must not
- // treat it as sandbox-confined.
-    const osEnforced =
-      this.sandbox.mode !== "off" && detectSandboxBackend() !== "none";
-    if (this.sandbox.mode !== "off" && detectSandboxBackend() === "none" && this.sandbox.fallback === "deny") {
-      this._sandboxUnavailable = true;
-    }
-  // Auto-allow sandbox-confined actions (writable-root writes, ordinary bash)
-  // since the OS jail already contains them; wire policy so out-of-root writes
-  // can prompt to expand writablePaths. Bash auto-allow needs OS enforcement
-  // (osEnforced flag in PermissionEngine).
-    this.permissions.setSandbox(this.sandbox, this.cwd);
-    // Seed the engine's view of the in-boundary working set: delivery roots and
-    // any configured extra working directories (the boundary policy itself is
-    // read from config in the engine constructor).
-    this.permissions.setDeliveryRoots(this.deliveryRoots);
-    for (const d of this.config.permissions?.additionalWorkingDirectories ?? []) {
-      this.permissions.addWorkingDirectory(d);
-    }
-    // Pending-batch unlock: when an always grant (or CRUD hot-load) adds a
-    // session rule, re-preflight the other in-flight permission prompts.
-    this.permissions.setOnRuleAdded(() => this.unlockPendingPermissions());
-    // High-risk model gate: a risky active model ignores persisted allow rules.
-    applyHighRiskModelGateImpl(this as unknown as ConfigHost);
-    this.hooks = new HookEngine(this.config.hooks, this.cwd);
-    // Run command hooks under the same OS sandbox as `bash` by default;
-    // set `hookSandbox: false` to explicitly opt out.
-    if (this.config.hookSandbox !== false) {
-      this.hooks.setCommandSandbox(this.sandbox);
-    }
- // Wire hook trust (hash-based review for command hooks, ).
-    this.hooks.setTrustFile(projectStatePath(this.cwd, "hook_trust.json"));
-    this.hooks.onWarning = (message) => {
-      const ev: Event = { type: "error", message, recoverable: true };
-      this.events.push(ev);
-      void this.persistEvent(ev);
-      this.notify(ev);
-    };
+    constructSessionToolingImpl(this as unknown as AssemblyHost);
+    wireSessionPermissionsImpl(this as unknown as AssemblyHost);
+    wireSessionHooksImpl(this as unknown as AssemblyHost);
+    emitUntrustedNotice(this as unknown as TrustHost);
   }
 
   /** Load from disk and configure registries. */
@@ -737,9 +730,7 @@ export class Session {
     return sessionResumeLastTurnImpl(this as unknown as PromptHost);
   }
 
-  canResumeLastTurn(): boolean {
-    return sessionCanResumeLastTurnImpl(this as unknown as PromptHost);
-  }
+  canResumeLastTurn(): boolean { return sessionCanResumeLastTurnImpl(this as unknown as PromptHost); }
 
   /**
    * Continue after crash-recovery sealed a stale running claim. No new user
@@ -762,6 +753,12 @@ export class Session {
       },
     );
   }
+
+  async runUserBash(command: string, opts?: { excludeFromContext?: boolean }) {
+    return sessionRunUserBash(this as unknown as UserBashSessionHost, command, opts);
+  }
+
+  async reload() { return sessionReloadImpl(this as unknown as ReloadHost); }
 
   async prompt(
     text: string,
@@ -966,13 +963,9 @@ export class Session {
   }
 
   /**
-   * Resolve once the session is idle (no `prompt()` in flight AND no queued
-   * follow-ups left to drain). Returns immediately if already idle. Used by the
-   * goal loop so it does not advance a round until the round it just enqueued —
-   * because the session was busy — has actually executed. Without this, a goal
-   * loop driven over a busy session spins at memory speed, enqueuing one
-   * `renderRoundPrompt` per iteration (the queued round prompts pile up and the
-   * loop never sees fresh output), rather than running one round at a time.
+   * Resolve once idle (no `prompt()` in flight AND no queued follow-ups).
+   * The goal loop waits on this so rounds run one at a time — without it a
+   * loop over a busy session spins at memory speed piling up round prompts.
    */
   async waitUntilIdle(): Promise<void> {
     if (this.disposed) return;
@@ -993,6 +986,28 @@ export class Session {
       // check and the subscribe, so verify once more after wiring the listener.
       check();
     });
+  }
+
+  /** Durable + live view of background sub-agent jobs for task centers. */
+  listBackgroundSubagents(): BackgroundSubagentJob[] {
+    return mergeLiveBackgroundSubagentJobs(
+      projectBackgroundSubagentJobs(visibleHistory(this.persisted)),
+      this.backgroundSubagents.list(),
+    );
+  }
+
+  /** Interrupt a live background sub-agent owned by this process. */
+  interruptBackgroundSubagent(sessionId: string): boolean {
+    return this.backgroundSubagents.interrupt(sessionId);
+  }
+
+  /** Wait for a live job; terminal historical jobs resolve immediately. */
+  async waitBackgroundSubagent(sessionId: string): Promise<BackgroundSubagentJob | undefined> {
+    const existing = this.listBackgroundSubagents().find((job) => job.sessionId === sessionId);
+    if (existing && existing.status !== "running") return existing;
+    const meta = await this.backgroundSubagents.wait(sessionId);
+    if (!meta) return undefined;
+    return this.listBackgroundSubagents().find((job) => job.sessionId === sessionId);
   }
 
   cancel(): void {
@@ -1023,31 +1038,7 @@ export class Session {
  * `RuntimeFactory` with `cwd`; an unknown name throws.
  */
   getRuntime(): AgentRuntime {
-    if (this.runtime) return this.runtime;
-    try {
-      this.runtime = runtimeRegistry.resolve(this.runtimeName, {
-        cwd: this.cwd,
-        registerTool: (def) => this.registerPluginTool(def),
-        setContextTransform: (transform) => this.setPluginContextTransform(transform),
-        registerEventSink: (sink) => this.registerPluginEventSink(sink),
-      });
-    } catch (err) {
-      // resolve() already falls back for create() failures; an unknown name
-      // still throws — pin the session to the default loop so later prompts
-      // do not keep failing on the same bad runtimeName.
-      if (this.runtimeName && this.runtimeName !== "default") {
-        this.runtimeName = undefined;
-        this.runtime = runtimeRegistry.resolve(undefined, {
-          cwd: this.cwd,
-          registerTool: (def) => this.registerPluginTool(def),
-          setContextTransform: (transform) => this.setPluginContextTransform(transform),
-          registerEventSink: (sink) => this.registerPluginEventSink(sink),
-        });
-      } else {
-        throw err;
-      }
-    }
-    return this.runtime;
+    return getRuntimeImpl(this as unknown as AssemblyHost);
   }
 
   /**
@@ -1071,7 +1062,13 @@ export class Session {
   }
 
   private registerPluginTool(def: PluginToolDef): void {
-    registerPluginToolImpl(this as unknown as PluginHost, def);
+    const runtimeName = this.runtimeName ?? "default";
+    const pluginName = this.pluginRuntimeOwners?.[runtimeName];
+    registerPluginToolImpl(
+      this as unknown as PluginHost,
+      def,
+      pluginName ? { pluginName } : {},
+    );
   }
 
  /** The configured runtime name (for `/runtime`-style introspection). */
@@ -1161,6 +1158,21 @@ export class Session {
     steerSystemImpl(this as unknown as SteerHost, text);
   }
 
+  private emitSystemNotice(input: Omit<SystemNoticeEvent, "type">): void {
+    if (this.disposed || this.readOnly) return;
+    if (visibleHistory(this.persisted).some((e) => e.type === "system_notice" && e.id === input.id)) return;
+    const ev: Event = {
+      type: "system_notice",
+      id: input.id,
+      kind: input.kind,
+      text: input.text,
+      ts: Date.now(),
+    };
+    this.events.push(ev);
+    void this.persistEvent(ev).catch(() => undefined);
+    this.notify(ev);
+  }
+
  /** The long-lived shell for foreground bash, started inside the sandbox.
  * Null when the policy can't be enforced: bash then runs each command
  * one-shot, where the sandbox fallback (deny / warn) applies. */
@@ -1232,13 +1244,10 @@ export class Session {
   }
 
   /**
-   * Apply a named permission preset: a single switch that sets BOTH the
-   * permission mode and the sandbox mode. Composes the two existing live
-   * switches ({@link setPermissionMode} + {@link setSandboxMode}) so a preset
-   * can never drift from the real enforcement. Returns the resolved posture.
-   * The host is responsible for persisting the choice if it wants it to
-   * survive the session (the sandbox half already persists via the
-   * `config/setSandbox` RPC path when driven through the server).
+   * Apply a named permission preset: one switch setting BOTH permission mode
+   * and sandbox mode by composing {@link setPermissionMode} +
+   * {@link setSandboxMode}, so a preset never drifts from real enforcement.
+   * The host persists the choice if it should survive the session.
    */
   setPreset(name: PermissionPresetName): ReturnType<typeof setPresetImpl> {
     return setPresetImpl(this as unknown as SandboxHost, name);
@@ -1353,6 +1362,12 @@ export class Session {
     return this.events.slice();
   }
 
+  /** Canonical tool invocation ledger for this live session. Derived from the
+   * append-only event stream on demand; safe to discard and rebuild. */
+  getToolInvocationLedger() {
+    return buildToolInvocationLedger(this.persisted.length > 0 ? this.persisted : this.events);
+  }
+
   /** In-file branch graph over the append-only log. Legacy linear sessions
    * appear as a single chain. */
   getBranchTree(): BranchTree {
@@ -1366,25 +1381,29 @@ export class Session {
   /** Move the leaf to an existing node. The next persisted event becomes its
    * child; existing entries are untouched (append-only). */
   async branchFrom(nodeId: string): Promise<void> {
-    if (this.readOnly) throw new Error("cannot branch a read-only session");
-    const tree = this.getBranchTree();
-    if (!tree.nodes.has(nodeId)) {
-      throw new Error(`branch node not found: ${nodeId}`);
-    }
-    await writeFile(leafSidecarPath(this.id), nodeId, { encoding: "utf-8", mode: 0o600 });
-    await this.reloadFromDisk();
+    return branchFromImpl(this as unknown as BranchNavHost, nodeId);
   }
 
- /**
-  * The full append-only transcript, including turns that compaction dropped
-  * from the model-facing set. Use this for DISPLAY (session list, resume,
-  * reconnect) so the user keeps seeing their original messages after a
-  * compaction — unlike {@link getEvents}, which returns the shortened,
-  * model-facing working set. The two intentionally diverge once a
-  * compaction has run: the model sees the summary + recent tail (token-
-  * efficient), the UI sees everything (with the `compaction` event marking
-  * where the summary was inserted).
-  */
+  getProjectTrust(): { trusted: boolean; undecided: boolean; resourcesPresent: boolean } {
+    return projectTrustState(this as unknown as TrustHost);
+  }
+
+  async setProjectTrust(trusted: boolean): Promise<void> {
+    return setProjectTrustImpl(this as unknown as TrustHost, trusted);
+  }
+
+  /** Bookmark a tree node (undefined clears). Model-invisible navigation metadata. */
+  async setLabel(nodeId: string, label?: string): Promise<void> {
+    if (this.readOnly) throw new Error("cannot label a read-only session");
+    if (!this.getBranchTree().nodes.has(nodeId)) {
+      throw new Error(`branch node not found: ${nodeId}`);
+    }
+    await this.persistEvent({ type: "label", targetNodeId: nodeId, label } as Event);
+  }
+
+ /** The full append-only transcript for DISPLAY — unlike {@link getEvents}
+  * (the shortened, model-facing set). The two intentionally diverge once a
+  * compaction runs: the model sees summary + tail; the UI keeps everything. */
   getHistory(): Event[] {
     return visibleHistory(this.persisted);
   }
@@ -1502,29 +1521,7 @@ export class Session {
    * engine falls back to an interactive prompt rather than silently allowing.
    */
   private getPermissionClassifier(): PermissionClassifier {
-    if (this.permissionClassifier) return this.permissionClassifier;
-    this.permissionClassifier = createPromptPermissionClassifier(
-      async (policy, payload, signal) => {
-        const provider = buildSmallProvider(this.config);
-        const model = this.config.smallModel ?? provider.smallModel ?? this.model;
-        const body =
-          `${policy}\n\n` +
-          `Respond with a single JSON object only.\n\n` +
-          `Call:\n${JSON.stringify(payload).slice(0, 8_000)}`;
-        let out = "";
-        for await (const ev of provider.stream({
-          model,
-          messages: [{ role: "user", content: [{ type: "text", text: body }] }],
-          maxTokens: 512,
-          signal,
-        })) {
-          if (ev.kind === "text_delta") out += ev.text;
-          if (ev.kind === "error") throw new Error(ev.message);
-        }
-        return out.trim();
-      },
-    );
-    return this.permissionClassifier;
+    return getPermissionClassifierImpl(this as unknown as AssemblyHost);
   }
 
   /**
@@ -1545,34 +1542,7 @@ export class Session {
    * dropped — its file state can't be restored, so offering it would fail.
    */
   private rebuildUndoStacks(): void {
-    const snapshotsDir = projectStatePath(this.cwd, "snapshots");
-    const snapshotExists = (id: string): boolean =>
-      existsSync(pathResolve(snapshotsDir, id, "manifest.json"));
-    const undo: Array<UndoEntry> = [];
-    const redo: Array<UndoEntry> = [];
-    for (const e of this.persisted) {
-      if (e.type !== "undo_boundary") continue;
-      const entry: UndoEntry = {
-        baselineId: e.baselineId,
-        afterId: e.afterId,
-        label: e.label,
-        ...(e.baseTree && e.afterTree ? { baseTree: e.baseTree, afterTree: e.afterTree } : {}),
-      };
-      if (e.action === "push") {
-        undo.push(entry);
-        redo.length = 0;
-      } else if (e.action === "undo") {
-        if (undo.length > 0) undo.pop();
-        redo.push(entry);
-      } else {
-        // redo
-        if (redo.length > 0) redo.pop();
-        undo.push(entry);
-      }
-    }
-    // Drop entries whose snapshots are gone (both ids must be restorable).
-    this.undoStack = undo.filter((e) => snapshotExists(e.baselineId) && snapshotExists(e.afterId));
-    this.redoStack = redo.filter((e) => snapshotExists(e.baselineId) && snapshotExists(e.afterId));
+    rebuildUndoStacksImpl(this as unknown as AssemblyHost);
   }
 
   private async loadFromDisk(): Promise<void> {
@@ -1666,9 +1636,7 @@ export class Session {
     };
   }
 
-  private async rebuildSystemPrompt(
-    opts?: { scope?: "full" | "volatile" },
-  ): Promise<void> {
+  private async rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" }): Promise<void> {
     return sessionRebuildSystemPromptImpl(this as unknown as PersistHost, opts);
   }
 
@@ -1680,33 +1648,7 @@ export class Session {
    * session (visible in the transcript). Fail-soft — never throws, never blocks.
    */
   private async recallRelevantMemories(query: string): Promise<string | null> {
-    if (this.config.autoMemoryEnabled === false) return null;
-    if (this.config.memory?.autoRecall === false) return null;
-    if (!query || query.trim().length === 0) return null;
-    try {
-      const alreadyRead = new Set<string>();
-      for (const e of this.events) {
-        if (e.type === "tool_call" && (e as { name?: string }).name === "read_file") {
-          const p = (e as { input?: { path?: string } }).input?.path;
-          if (typeof p === "string") alreadyRead.add(p);
-        }
-      }
-      const result = await recallRelevantMemoriesDetailed({
-        provider: buildSmallProvider(this.config),
-        smallModel: this.config.smallModel,
-        cwd: this.cwd,
-        query,
-        recallMax: this.config.memory?.recallMax,
-        alreadyRead,
-        sessionBytesUsed: this.recallSessionChars,
-        signal: this.cancelController?.signal,
-      });
-      if (!result) return null;
-      this.recallSessionChars += result.attachedChars;
-      return result.block;
-    } catch {
-      return null;
-    }
+    return recallRelevantMemoriesImpl(this as unknown as CompactionEconomyHost, query);
   }
 
   /**
@@ -1714,35 +1656,7 @@ export class Session {
    * already nears the configured window, force compaction before sending.
    */
   private async ensureContextUnderWindow(): Promise<void> {
-    if (this.config.autoCompact === false) return;
-    const window =
-      this.config.contextWindow ?? lookupContextWindow(this.model).contextWindow;
-    if (this.lastProviderInputTokens <= 0) {
-      for (let i = this.events.length - 1; i >= 0; i--) {
-        const e = this.events[i]!;
-        if (
-          e.type === "usage" &&
-          !e.rollup &&
-          typeof e.usage?.input === "number" &&
-          e.usage.input > 0
-        ) {
-          this.lastProviderInputTokens = e.usage.input;
-          this.contextAnchor = { input: e.usage.input, eventCount: i + 1 };
-          break;
-        }
-      }
-    }
-    // Use the hybrid estimate so events appended after the last measurement
-    // (e.g. a large tool_result produced this turn) count toward the trigger —
-    // otherwise a single oversize result could blow the window before the next
-    // measured response ever updates the anchor.
-    const effective = effectiveContextTokensImpl(
-      this as unknown as CompactHost,
-      this.lastProviderInputTokens,
-    );
-    if (effective >= Math.floor(window * PROVIDER_INPUT_COMPACTION_RATIO)) {
-      await this.maybeCompact({ force: true });
-    }
+    return ensureContextUnderWindowImpl(this as unknown as CompactionEconomyHost);
   }
 
   /** Cheap content fingerprint of the live transcript. Pre-compaction results
@@ -1750,7 +1664,7 @@ export class Session {
    * history it summarised is still current — a changed fingerprint discards
    * the cache and falls back to synchronous compaction. */
   private historyFingerprint(): string {
-    return `${this.events.length}:${this.lastPersistedLinkId ?? ""}`;
+    return historyFingerprintImpl(this as unknown as CompactionEconomyHost);
   }
 
   /** Run `compact()` for the given trigger, reusing a valid turn-boundary
@@ -1758,34 +1672,7 @@ export class Session {
    * This is what turns the otherwise-blocking small-model summary into a
    * free, already-done step on the turn that crosses the hard trigger. */
   private buildCacheFriendlySummaryPrefix(): CacheFriendlySummaryPrefix | undefined {
-    const summaryModel = this.config.smallModel;
-    if (summaryModel && summaryModel !== this.model) return undefined;
-    const sp = this.systemPromptCache;
-    const systemPromptBlocks =
-      sp?.staticPrefix && sp.stableContext ? [sp.staticPrefix, sp.stableContext] : undefined;
-    const lazyMcp = decideLazyMcp(
-      this.toolRegistry.all().filter((t) => t.source === "mcp").length,
-      this.config.mcpToolDiscovery,
-      this.config.mcpLazyThreshold,
-    );
-    const tools = buildProviderToolDefs(this.toolRegistry, this.mode, {
-      lazyMcp,
-      model: this.model,
-      toolExposure: this.config.toolExposure,
-      editTool: this.config.editTool,
-      previouslyAdvertised: this.advertisedToolNames,
-      deferredWire: resolveDeferredWire(this.config),
-    });
-    const messages = buildProviderMessages(this.events, [], "", undefined, {
-      stubMemo: this.foldedToolResultStubs,
-    });
-    return {
-      messages,
-      systemPrompt: sp?.full,
-      systemPromptBlocks,
-      tools,
-      promptCacheKey: this.id,
-    };
+    return buildCacheFriendlySummaryPrefixImpl(this as unknown as CompactionEconomyHost);
   }
 
   /** Verbatim tail kept by summary compaction: 15% of the model window,
@@ -1793,9 +1680,7 @@ export class Session {
    * passed to `compact` is already a fraction of the window, so derive this
    * from the window. */
   private compactionKeepRecentTokens(): number {
-    return defaultKeepRecentTokens(
-      this.config.contextWindow ?? lookupContextWindow(this.model).contextWindow,
-    );
+    return compactionKeepRecentTokensImpl(this as unknown as CompactionEconomyHost);
   }
 
   private async runCompaction(
@@ -1804,36 +1689,14 @@ export class Session {
     extraInstructions?: string,
     hasFocus?: boolean,
   ): Promise<CompactionResult> {
-    const cached = this.precompact;
-    this.precompact = null;
-    if (cached && cached.fingerprint === this.historyFingerprint() && !hasFocus) {
-      return cached.result;
-    }
-    return compact(this.events, {
-      contextWindow: trigger,
-      keepRecentTokens: this.compactionKeepRecentTokens(),
-      force,
-      summariser: buildSmallProvider(this.config),
-      summaryModel: this.config.smallModel ?? this.model,
-      extraInstructions,
-      cacheFriendlyPrefix: this.buildCacheFriendlySummaryPrefix(),
-    } as CompactionOptions);
+    return runCompactionImpl(this as unknown as CompactionEconomyHost, trigger, force, extraInstructions, hasFocus);
   }
 
   /** Load the project's `## Compact Instructions` section (CODEPILOT.md /
    * AGENTS.md / CLAUDE.md), session-cached and invalidated on memory change.
    * Returns undefined when absent. */
   private async loadCompactInstructions(): Promise<string | undefined> {
-    if (this.compactInstructionsCache === undefined) {
-      try {
-        const walkToHome = this.config.memory?.walkToHome === true;
-        this.compactInstructionsCache =
-          (await readCompactInstructions(this.cwd, { walkToHome })) ?? null;
-      } catch {
-        this.compactInstructionsCache = null;
-      }
-    }
-    return this.compactInstructionsCache ?? undefined;
+    return loadCompactInstructionsImpl(this as unknown as CompactionEconomyHost);
   }
 
   /** Turn-boundary pre-compaction (best practice: compact at the natural pause
@@ -1846,164 +1709,30 @@ export class Session {
    * when we compute the summary, and the fingerprint guard rejects it if the
    * next user message has already changed the transcript. */
   private async precomputeCompaction(): Promise<void> {
-    if (this.config.autoCompact === false) return;
-    // Honour the circuit breaker: when auto-compaction is tripped, do not spend
-    // the small model on a background summary either.
-    if (this.autoCompactDisabled) return;
-    if (this.precompactInFlight || this.precompact) return;
-    const modelWindow = lookupContextWindow(this.model);
-    const window = this.config.contextWindow ?? modelWindow.contextWindow;
-    // Shared geometry: `softTrigger` starts a bit below `hardTrigger` so we
-    // pre-compact one turn early, based on `hardTrigger` (not the raw window) so
-    // a small window with a large output reserve can't invert the band. Never
-    // pre-compute once at or past the hard trigger — maybeCompact handles that
-    // synchronously.
-    const policy = resolveCompactionPolicy({
-      window,
-      thresholdFraction: this.config.compactionThreshold,
-      maxTokens: this.config.maxTokens,
-      maxOutputTokens: modelWindow.maxOutputTokens,
-    });
-    const { hardTrigger, softTrigger } = policy;
-    const tokens = estimateEventTokens(this.events, estimateTokens);
-    if (tokens < softTrigger || tokens >= hardTrigger) return;
-    // TTL gate: only spend the small model while the latest
-    // prompt-cache entry still has >30s of life left. Past that the warm is
-    // already gone / about to lapse, and a background summary cannot help it.
-    const CACHE_MARGIN_MS = 30_000;
-    const ttl = cacheTtlMs(this.model, this.config.promptCache?.ttl);
-    if (ttl && this.cacheTurns.length > 0) {
-      const last = this.cacheTurns[this.cacheTurns.length - 1]!;
-      const remaining = ttl - (Date.now() - last.at);
-      if (remaining <= CACHE_MARGIN_MS) return;
-    }
-    // Don't pre-compact through a PreCompact hook that would block it anyway.
-    // Pre-computation is the auto path: fold in the project `## Compact
-    // Instructions` (no per-invocation focus here) so the cached summary matches
-    // what the auto `runCompaction` would produce.
-    const projectInstructions = await this.loadCompactInstructions();
-    const pre = await this.hooks
-      .runPreCompact("auto", projectInstructions)
-      .catch(() => ({ action: "allow" as const, warnings: [] }));
-    if (pre.action === "block") return;
-    const extraInstructions = mergeCompactInstructions({
-      project: projectInstructions,
-      hook: (pre as { additionalInstructions?: string }).additionalInstructions,
-    });
-    this.precompactInFlight = true;
-    const fingerprint = this.historyFingerprint();
-    try {
-      const result = await compact(this.events, {
-        contextWindow: hardTrigger,
-        keepRecentTokens: this.compactionKeepRecentTokens(),
-        force: true,
-        summariser: buildSmallProvider(this.config),
-        summaryModel: this.config.smallModel ?? this.model,
-        extraInstructions,
-        cacheFriendlyPrefix: this.buildCacheFriendlySummaryPrefix(),
-      } as CompactionOptions);
-      // Only keep it if the history hasn't moved under us while summarising.
-      if (result.events !== this.events && this.historyFingerprint() === fingerprint) {
-        this.precompact = { fingerprint, result };
-      }
-    } catch {
-      /* best-effort: a failed pre-compaction just means the next turn blocks */
-    } finally {
-      this.precompactInFlight = false;
-    }
+    return precomputeCompactionImpl(this as unknown as CompactionEconomyHost);
   }
 
- /**
-  * Background memory pipeline: extract durable notes from this session, then
-  * consolidate drafts into project memory when the dual gate fires. Guarded so
-  * at most one run is in flight; fully fail-soft (memory is an optimisation,
-  * never a blocker). Skipped when auto memory is disabled.
-  */
+ /** Background memory pipeline — see session-memory for the gate/fail-soft design. */
   private async runMemoryPipeline(): Promise<void> {
-    if (this.config.autoMemoryEnabled === false) return;
-    if (this.memoryPipelineInFlight) return;
-    this.memoryPipelineInFlight = true;
-    try {
-      const cfg: MemoryConsolidationConfig = {
-        enabled: true,
-        minHoursBetweenConsolidation: this.config.memoryConsolidationMinHours,
-        minDraftsForConsolidation: this.config.memoryConsolidationMinDrafts,
-      };
-      const deps = {
-        cwd: this.cwd,
-        provider: buildSmallProvider(this.config),
-        model: this.config.smallModel,
-        config: cfg,
-        redactPatterns: this.redactPatterns,
-      };
-      // Do not auto-extract every turn (default off). Existing drafts can
-      // still consolidate when the dual gate fires.
-      if (this.config.memory?.autoExtract === true) {
-        await extractSessionMemory(this.events, deps).catch(() => 0);
-      }
-      const consolidated = await maybeConsolidateMemory(deps).catch(() => false);
-      // A consolidation rewrote MEMORY.md; mark the index stale so the next
-      // turn rebuilds the system prompt with the updated memory.
-      if (consolidated) {
-        this.memoryIndexDirty = true;
-        // A memory rewrite may add/change a `## Compact Instructions` section.
-        this.compactInstructionsCache = undefined;
-      }
-    } catch {
-      /* fail-soft: memory consolidation never blocks the session */
-    } finally {
-      this.memoryPipelineInFlight = false;
-    }
+    return runMemoryPipelineImpl(this as unknown as CompactionEconomyHost);
   }
 
  /** Cancel any pending prompt-cache warm (next real turn supersedes it, or
   * the session is disposed). */
   private cancelCacheWarm(): void {
-    if (this.cacheWarmTimer) {
-      clearTimeout(this.cacheWarmTimer);
-      this.cacheWarmTimer = null;
-    }
-    if (this.cacheWarmAbort) {
-      this.cacheWarmAbort.abort();
-      this.cacheWarmAbort = null;
-    }
+    cancelCacheWarmImpl(this as unknown as CompactionEconomyHost);
   }
 
- /**
-  * Schedule a cost-gated prompt-cache warm for the turn's exact request. The
-  * agent hands us the prefix size + a faithful 1-token replay closure; we
-  * decide via `decideCacheWarm` whether the expected savings beat the warm's
-  * own cost, and if so fire the replay at ~90% of the cache TTL. Fire-and-
-  * forget and fully fail-soft — a failed warm just means the next turn may
-  * miss the cache, exactly as today.
-  */
+  private cancelPrecompact(): void {
+    cancelPrecompactImpl(this as unknown as CompactionEconomyHost);
+  }
+
+ /** Cost-gated cache warm scheduling — decision logic lives in session-compaction. */
   private scheduleCacheWarm(candidate: {
     prefixTokens: number;
     replay: (signal: AbortSignal) => Promise<void>;
   }): void {
-    // A new candidate supersedes any pending one.
-    this.cancelCacheWarm();
-    if (this.config.cacheWarming !== true) return; // opt-in
-    const decision = decideCacheWarm({
-      model: this.model,
-      ttlMs: cacheTtlMs(this.model, this.config.promptCache?.ttl),
-      prefixTokens: candidate.prefixTokens,
-      continuationProbability: this.cacheWarmContinuationProb,
-      // A budget-derived thinking block changes with max_tokens; capping output
-      // at 1 would write a different cache entry, so refuse to warm then.
-      replayWouldDiffer:
-        (this.config.thinkingBudget ?? 0) > 0 || this.config.reasoningEffort !== undefined,
-    });
-    if (!decision.warm) return;
-    const abort = new AbortController();
-    this.cacheWarmAbort = abort;
-    this.cacheWarmTimer = setTimeout(() => {
-      this.cacheWarmTimer = null;
-      if (abort.signal.aborted || this.disposed) return;
-      void candidate.replay(abort.signal).catch(() => undefined);
-    }, decision.delayMs);
-    // Don't keep the process alive just to warm a cache.
-    this.cacheWarmTimer.unref?.();
+    scheduleCacheWarmImpl(this as unknown as CompactionEconomyHost, candidate);
   }
 
   private async maybePruneToolResults(): Promise<boolean> {
@@ -2022,38 +1751,14 @@ export class Session {
     retained: Event[],
     _window: number,
   ): Promise<string> {
-    const maxFiles = this.config.compactRestoreFiles ?? 5;
-    if (maxFiles <= 0) return "";
-    try {
-      const paths = droppedFilePaths(dropped, retained, this.cwd);
-      if (paths.length === 0) return "";
-      for (const p of paths) this.compactedDroppedPaths.add(p);
-      const artifactRefs = droppedFileArtifacts(dropped, this.cwd);
-      const { text } = await renderRestoredFiles(paths, {
-        cwd: this.cwd,
-        maxFiles,
-        canRead: async (p) => (await assertPathAllowedAsync(p, "read", this.sandbox, this.cwd)).ok,
-        artifactRefs,
-      });
-      return text;
-    } catch {
-      return "";
-    }
+    return restoreDroppedFilesImpl(this as unknown as CompactionEconomyHost, dropped, retained, _window);
   }
 
   /** Record a failed auto/manual compaction and trip the breaker at the limit.
    * A failure is a throw, a no-change result, or (evaluated by the caller) a
    * success that left the transcript still over budget. */
   private recordCompactionFailure(trigger: number, reason: string, force: boolean): void {
-    this.compactFailStreak++;
-    const limit = this.config.autoCompactMaxConsecutiveFailures ?? DEFAULT_AUTOCOMPACT_MAX_FAILURES;
-    if (!force && this.compactFailStreak >= limit) {
-      this.tripAutoCompactBreaker(`compaction failing (${reason})`, {
-        streak: this.compactFailStreak,
-        before: trigger,
-        after: trigger,
-      });
-    }
+    recordCompactionFailureImpl(this as unknown as CompactionEconomyHost, trigger, reason, force);
   }
 
   /** Disable auto-compaction for the rest of the session and surface why. A
@@ -2063,109 +1768,17 @@ export class Session {
     reason: string,
     detail: { streak: number; before: number; after: number },
   ): void {
-    if (this.autoCompactDisabled) return;
-    this.autoCompactDisabled = true;
-    // Drop any staged precompute so the breaker also halts background summary.
-    this.precompact = null;
-    this.notify({
-      type: "error",
-      message:
-        `Auto-compaction disabled: ${reason}. Run /compact manually, trim the ` +
-        `conversation, or raise the context budget. (streak ${detail.streak}, ` +
-        `tokens ${detail.before}→${detail.after})`,
-      recoverable: true,
-    });
+    tripAutoCompactBreakerImpl(this as unknown as CompactionEconomyHost, reason, detail);
   }
 
   private async maybeCheckpoint(): Promise<void> {
-    if (!this.checkpointHook) return;
-    // Checkpoint trigger must sit strictly below the compaction hard trigger on
-    // every config, else compaction fires first and snapshots already-summarised
-    // history. Derive the threshold from `resolveCompactionPolicy` (clamped below
-    // `hardTrigger`) so the ordering holds regardless of `outputReserve`.
-    const modelWindow = lookupContextWindow(this.model);
-    const window = this.config.contextWindow ?? modelWindow.contextWindow;
-    const { hardTrigger } = resolveCompactionPolicy({
-      window,
-      thresholdFraction: this.config.compactionThreshold,
-      maxTokens: this.config.maxTokens,
-      maxOutputTokens: modelWindow.maxOutputTokens,
-    });
-    const threshold = Math.max(
-      2_000,
-      Math.floor(hardTrigger * CHECKPOINT_BELOW_COMPACTION_RATIO),
-    );
-    const trigger = this.checkpointHook.check(this.events, {
-      tokenThreshold: threshold,
-      turnsThreshold: 6,
-    });
-    if (!trigger.shouldCheckpoint) return;
-    // One background checkpoint at a time: the slow part is a small-model
-    // round trip, and two concurrent writes would race on the same file. A
-    // trigger that arrives while one is in flight is dropped; the next turn
-    // re-evaluates and re-triggers if still warranted.
-    if (this.pendingCheckpoint) return;
-
-    // Build the snapshot NOW, on the hot path, so it captures the transcript
-    // at this exact turn boundary (pre-compaction — see the threshold math
-    // above). The snapshot is plain data, so the live `this.events` may keep
-    // mutating while the background write runs without corrupting it.
-    const snapshot = buildCheckpointSnapshot(this.events);
-    // Advance the cursor immediately: the content is already captured, so the
-    // next turn must treat this boundary as checkpointed even while the disk
-    // write is still in flight. This prevents a re-trigger loop and keeps the
-    // checkpoint≤compaction ordering (a later compaction cannot "un-take" it).
-    this.checkpointHook.hasCheckpoint = true;
-    this.checkpointHook.lastCheckpointAt = this.events.length;
-
-    const summariser = buildSmallProvider(this.config);
-    const summaryModel = this.config.smallModel;
-    // Fire-and-forget the distillation + write. Tracked by `pendingCheckpoint`
-    // so `dispose()` can await a clean shutdown; failures are fail-soft.
-    this.pendingCheckpoint = (async () => {
-      try {
-        const result = await writeCheckpointFromSnapshot(this.cwd, this.id, snapshot, {
-          tokenThreshold: threshold,
-          turnsThreshold: 6,
-          summariser,
-          summaryModel,
-        });
- // Adopt the checkpoint header as the session title when none is set —
- // the checkpoint now carries the canonical title.
-        if (!this.title && result.bytes > 0) {
-          const cp = await readCheckpoint(this.cwd, this.id);
-          const m = cp?.match(/^#\s+Checkpoint for (.+)$/m);
-          if (m && m[1] && m[1].length <= 60) {
-            this.title = m[1];
-          }
-        }
-      } catch (err) {
-        process.stderr.write(
-          `[session] checkpoint write failed: ${(err as Error).message}\n`
-        );
-      } finally {
-        this.pendingCheckpoint = null;
-      }
-    })();
+    return maybeCheckpointImpl(this as unknown as CompactionEconomyHost);
   }
 
  /** Produce a short title for the session. Tries the small model first,
  * then falls back to a deterministic prefix of the first user text. */
   private async refreshTitle(firstUserText: string): Promise<void> {
-    if (isWeakTitleSource(firstUserText)) return;
-    const fallback = deriveTitleFromText(firstUserText);
-    if (!fallback || fallback === "(untitled)") return;
-    let candidate: string | null = null;
-    try {
-      const provider = buildSmallProvider(this.config);
-      candidate = await callTitleModel(provider, firstUserText, this.config.smallModel);
-    } catch {
- /* ignore */
-    }
-    const title = sanitizeTitle(candidate ?? "") ?? sanitizeTitle(fallback) ?? fallback;
-    if (title && title !== "(untitled)" && !isWeakTitleSource(title)) {
-      await this.setTitle(title);
-    }
+    return refreshTitleImpl(this as unknown as CompactionEconomyHost, firstUserText);
   }
 
   async compact(focus?: string): Promise<void> {
@@ -2202,6 +1815,8 @@ export {
   listSessions,
   loadSessionState,
   persistSessionCwd,
+  readSessionSearchCorpus,
+  renameSession,
   resetSessionIndex,
   SESSIONS_DIR,
   searchSessions,

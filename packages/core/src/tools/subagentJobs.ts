@@ -67,7 +67,11 @@ export class BackgroundSubagentRegistry {
     if (!entry) return;
     const m = entry.meta;
     // An interrupt set the status first; keep it rather than overwriting.
-    if (m.status === "running") m.status = r.ok ? "ok" : "failed";
+    // Timeout cancellation aborts the same controller without going through
+    // `interrupt()`, so the signal itself is also terminal evidence.
+    if (m.status === "running") {
+      m.status = entry.controller.signal.aborted ? "interrupted" : r.ok ? "ok" : "failed";
+    }
     m.finishedAt = Date.now();
     m.summary = r.conclusion;
     m.steps = r.steps;

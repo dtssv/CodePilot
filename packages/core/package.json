@@ -14,6 +14,10 @@
       "types": "./dist/config/reasoningEffort.d.ts",
       "import": "./dist/config/reasoningEffort.js"
     },
+    "./invocation-ledger": {
+      "types": "./dist/session/invocationLedger.d.ts",
+      "import": "./dist/session/invocationLedger.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

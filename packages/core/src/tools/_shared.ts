@@ -165,7 +165,17 @@ export async function spillHeadTail(
   if (content.length <= threshold) return { content };
   const headBudget = opts.head ?? DEFAULT_SPILL_HEAD;
   const tailBudget = opts.tail ?? DEFAULT_SPILL_TAIL;
-  const artifactRef = await ctx.artifact(content, hint);
+  // Spill is an optimisation, not a correctness dependency: when the artifact
+  // write itself fails (full disk, quota, unwritable dir — the crash mode
+  // class), the model must still get bounded output with the reason, never a
+  // tool error that drops the command's entire output on the floor.
+  let artifactRef: string | undefined;
+  let spillError: string | undefined;
+  try {
+    artifactRef = await ctx.artifact(content, hint);
+  } catch (err) {
+    spillError = err instanceof Error ? err.message : String(err);
+  }
   const omitted = content.length - headBudget - tailBudget;
   // Degenerate guard: if head+tail would cover (or overlap) the whole body,
   // just return it verbatim with the ref — slicing would duplicate content.
@@ -176,10 +186,12 @@ export async function spillHeadTail(
   const tailStart = snapTailLineStart(content, tailBudget);
   if (tailStart <= headEnd) return { content, artifactRef };
   const omittedChars = tailStart - headEnd;
+  const marker = artifactRef
+    ? `full output in artifact ${artifactRef} — use read_artifact with startLine/maxLines for any slice`
+    : `artifact write failed (${spillError}); no full copy was saved — narrow the command's output instead`;
   const view =
     content.slice(0, headEnd) +
-    `\n\n[... ${omittedChars.toLocaleString()} chars omitted; full output in artifact ${artifactRef} — ` +
-    `use read_artifact with startLine/maxLines for any slice ...]\n\n` +
+    `\n\n[... ${omittedChars.toLocaleString()} chars omitted; ${marker} ...]\n\n` +
     content.slice(tailStart);
   return { content: view, artifactRef };
 }

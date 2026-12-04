@@ -35,7 +35,7 @@ describe("runCommandWithCustom", () => {
       // Every documented command is listed with its optional arguments.
       expect(r.text).toContain("/rewind [n] [--keep-files]");
       expect(r.text).toContain("/mode [ask|auto-edit|yolo|auto|dont-ask]");
-      expect(r.text).toContain("/export [md|jsonl] [path]");
+      expect(r.text).toContain("/export [md|jsonl|invocations] [path]");
       expect(r.text).toContain("/gc-artifacts");
       expect(r.text).toContain("/vim [on|off]");
     }

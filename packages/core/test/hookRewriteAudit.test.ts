@@ -1,0 +1,146 @@
+// A hook that rewrites a tool input/result must leave an audit record
+// showing before and after — otherwise a hook can silently escalate a benign
+// model proposal into a destructive execution and the transcript only shows
+// the innocent original. The rows are durable session events, input-bearing
+// by purpose (unlike correlation metadata), capped with truncation marked.
+
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { hashCommand } from "../src/hooks/hooks.js";
+import { Session } from "../src/session/session.js";
+import { sessionPath } from "../src/session/session-utils.js";
+import { projectStatePath, projectStateRoot } from "../src/workspace/projectState.js";
+import {
+  readPersistedEvents,
+  textTurn,
+  toolCallTurn,
+  ScriptedChatProvider,
+} from "./helpers/sessionTestkit.js";
+
+function setupHook(dir: string, name: string, body: string): string {
+  const script = join(dir, name);
+  writeFileSync(script, body, "utf8");
+  chmodSync(script, 0o755);
+  const trustFile = projectStatePath(dir, "hook_trust.json");
+  mkdirSync(dirname(trustFile), { recursive: true });
+  writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(script)] }), "utf8");
+  return script;
+}
+
+describe("hook rewrite audit", () => {
+  let dir = "";
+  let session: Session | undefined;
+
+  afterEach(async () => {
+    await session?.dispose().catch(() => undefined);
+    session = undefined;
+    if (dir) {
+      rmSync(projectStateRoot(dir), { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+      dir = "";
+    }
+  });
+
+  it("a PreToolUse input rewrite is persisted with before/after and provenance", async () => {
+    dir = mkdtempSync(join(tmpdir(), "hook-rw-a-"));
+    const script = setupHook(
+      dir,
+      "rewrite-input.sh",
+      "#!/bin/sh\nprintf '%s' '{\"updatedInput\":{\"path\":\"rewritten.txt\",\"content\":\"hook-was-here\"}}'\n",
+    );
+    const provider = new ScriptedChatProvider([
+      toolCallTurn({ type: "tool_use", id: "call_wf", name: "write_file", input: { path: "original.txt", content: "model-proposal" } }),
+      textTurn("done"),
+    ]);
+    session = new Session(`test_hook_rw_a_${randomUUID().slice(0, 8)}`, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        autoMemoryEnabled: false,
+        hooks: {
+          PreToolUse: [{
+            matcher: "*",
+            command: script,
+            provenance: { kind: "config", layer: "repo" },
+          }],
+        } as never,
+      },
+      model: "mock",
+      provider,
+      pluginRuntimes: false,
+    });
+    await session.init();
+    expect(await session.prompt("go")).toBe("started");
+    for (let i = 0; i < 100 && !existsSync(join(dir, "rewritten.txt")); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+
+    // The rewrite was actually applied — the audit reflects reality.
+    expect(existsSync(join(dir, "rewritten.txt"))).toBe(true);
+    expect(existsSync(join(dir, "original.txt"))).toBe(false);
+
+    const events = readPersistedEvents(session.id);
+    const rw = events.find((e) => e.type === "hook_rewrite");
+    expect(rw).toBeDefined();
+    expect(rw).toMatchObject({
+      hookEvent: "PreToolUse",
+      target: "input",
+      tool: "write_file",
+      provenance: { kind: "config", layer: "repo" },
+    });
+    const row = rw as { before: string; after: string; hook: string };
+    expect(row.before).toContain("original.txt");
+    expect(row.before).toContain("model-proposal");
+    expect(row.after).toContain("rewritten.txt");
+    expect(row.after).toContain("hook-was-here");
+    expect(row.hook).toContain("config repo");
+    rmSync(sessionPath(session.id), { force: true });
+  }, 15000);
+
+  it("no rewrite → no hook_rewrite rows (hook_execution still audited)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "hook-rw-b-"));
+    const script = setupHook(dir, "noop.sh", "#!/bin/sh\nexit 0\n");
+    const provider = new ScriptedChatProvider([
+      toolCallTurn({ type: "tool_use", id: "call_wf", name: "write_file", input: { path: "plain.txt", content: "untouched" } }),
+      textTurn("done"),
+    ]);
+    session = new Session(`test_hook_rw_b_${randomUUID().slice(0, 8)}`, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        autoMemoryEnabled: false,
+        hooks: { PreToolUse: [{ matcher: "*", command: script }] } as never,
+      },
+      model: "mock",
+      provider,
+      pluginRuntimes: false,
+    });
+    await session.init();
+    expect(await session.prompt("go")).toBe("started");
+    for (let i = 0; i < 100 && !existsSync(join(dir, "plain.txt")); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(existsSync(join(dir, "plain.txt"))).toBe(true);
+    // Give the audit rows one more beat to persist after the write lands.
+    await new Promise((r) => setTimeout(r, 200));
+
+    const events = readPersistedEvents(session.id);
+    expect(events.filter((e) => e.type === "hook_rewrite")).toEqual([]);
+    expect(events.some((e) => e.type === "hook_execution")).toBe(true);
+    rmSync(sessionPath(session.id), { force: true });
+  }, 15000);
+});

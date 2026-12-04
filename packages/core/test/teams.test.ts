@@ -21,7 +21,7 @@ import {
   type TeamMemberResult,
   type TeamSpec,
 } from "../src/subagent/teams.js";
-import type { SubagentRunner, SubagentRunSpec } from "../src/tools/task.js";
+import { Semaphore, type SubagentRunner, type SubagentRunSpec } from "../src/tools/task.js";
 import type { Event, TeamMessageEvent } from "../src/types.js";
 
 // ---------------------------------------------------------------------------
@@ -333,7 +333,14 @@ describe("runTeam", () => {
     expect(result.summary).toBe("TEAM REPORT");
     // The only note (if any) is the git-evidence-unavailable advisory, since
     // "/repo" is not a git repo; no orchestration notes.
-    expect(result.notes.filter((n) => !/git evidence unavailable/.test(n))).toEqual([]);
+    expect(
+      result.notes.filter(
+        (n) =>
+          !/git evidence unavailable/.test(n) &&
+          !/shared worktree unavailable/.test(n) &&
+          !/per-member isolation unavailable/.test(n),
+      ),
+    ).toEqual([]);
 
  // Assignments are addressed to the right members.
     const assignments = teamMessages(events).filter((m) => m.kind === "assignment");
@@ -431,7 +438,7 @@ describe("runTeam", () => {
       { runner, cwd: "/repo" },
     );
     expect(result.members.map((m) => m.ok)).toEqual([true, false]);
-    expect(result.summary).toMatch(/FAILED: member exploded/);
+    expect(result.summary).toMatch(/FAILED \(failed\): member exploded/);
   });
 
   it("picks a winner under the voting strategy", async () => {
@@ -546,6 +553,129 @@ describe("runTeam", () => {
     expect(track.max).toBe(2);
   });
 
+  it("a member timeout aborts that member instead of leaving it running", async () => {
+    let aborted = false;
+    const runner: SubagentRunner = {
+      async run(spec) {
+        spec.signal?.addEventListener("abort", () => {
+          aborted = true;
+        }, { once: true });
+        return new Promise(() => {});
+      },
+    };
+    const timed = runTeam(
+      {
+        objective: "g",
+        merge_strategy: "concat",
+        members: [{ role: "worker", name: "slow", objective: "hang" }],
+      },
+      {
+        runner,
+        cwd: "/repo",
+        semaphore: new Semaphore(1),
+        subagentTimeoutMs: 15,
+      },
+    );
+    const winner = await Promise.race([
+      timed.then(() => "finished"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("still-running"), 1_800)),
+    ]);
+    expect(winner).toBe("finished");
+    expect(aborted).toBe(true);
+    await expect(timed).resolves.toMatchObject({
+      members: [expect.objectContaining({ ok: false })],
+    });
+  });
+
+  it("assigns durable session ids to members and relays their lifecycle to the parent", async () => {
+    const runner = fakeRunner({ fallback: "done" });
+    const { events, emitEvent } = collectEvents();
+    const result = await runTeam(
+      {
+        objective: "g",
+        merge_strategy: "concat",
+        members: [
+          { role: "worker", name: "a", objective: "work a" },
+          { role: "worker", name: "b", objective: "work b" },
+        ],
+      },
+      { runner, cwd: "/repo", emitEvent, parentToolCallId: "team_call" },
+    );
+    const memberIds = result.members.map((m) => m.sessionId);
+    expect(memberIds.every((id) => typeof id === "string" && id.startsWith("sub_"))).toBe(true);
+    expect(new Set(memberIds).size).toBe(2);
+    for (const call of runner.calls.slice(-2)) {
+      expect(memberIds).toContain(call.ownerId);
+    }
+    const lifecycle = events.filter((e) => e.type === "subagent");
+    expect(lifecycle.some((e) =>
+      e.type === "subagent" && e.parentToolCallId === "team_call" && e.state === "running" &&
+      memberIds.includes(e.sessionId ?? ""),
+    )).toBe(true);
+    expect(lifecycle.some((e) =>
+      e.type === "subagent" && e.parentToolCallId === "team_call" && e.state === "ok" &&
+      memberIds.includes(e.sessionId ?? ""),
+    )).toBe(true);
+  });
+
+  it("honours a member timeout even without a shared semaphore", async () => {
+    let aborted = false;
+    const runner: SubagentRunner = {
+      async run(spec) {
+        spec.signal?.addEventListener("abort", () => {
+          aborted = true;
+        }, { once: true });
+        return new Promise(() => {});
+      },
+    };
+    const timed = runTeam(
+      {
+        objective: "g",
+        merge_strategy: "concat",
+        members: [{ role: "worker", name: "slow", objective: "hang" }],
+      },
+      {
+        runner,
+        cwd: "/repo",
+        subagentTimeoutMs: 15,
+      },
+    );
+    const winner = await Promise.race([
+      timed.then(() => "finished"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("still-running"), 1_800)),
+    ]);
+    expect(winner).toBe("finished");
+    expect(aborted).toBe(true);
+    await expect(timed).resolves.toMatchObject({
+      members: [expect.objectContaining({ ok: false, failureKind: "timeout" })],
+    });
+  });
+
+  it("classifies parent-cancelled members as cancelled rather than generically failed", async () => {
+    const controller = new AbortController();
+    const runner: SubagentRunner = {
+      async run(spec) {
+        return await new Promise((_, reject) => {
+          spec.signal?.addEventListener("abort", () => {
+            reject(new Error("aborted"));
+          }, { once: true });
+        });
+      },
+    };
+    const timed = runTeam(
+      {
+        objective: "g",
+        merge_strategy: "concat",
+        members: [{ role: "worker", name: "w", objective: "hang" }],
+      },
+      { runner, cwd: "/repo", signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 20);
+    const result = await timed;
+    expect(result.members[0]).toMatchObject({ ok: false, failureKind: "cancelled" });
+    expect(result.members[0]?.sessionId).toMatch(/^sub_/);
+  });
+
   it("detects a conflict when two members change the same file via bash (git evidence)", async () => {
     // A real git repo with a committed file both members will rewrite via a
     // runner that writes directly (no write_file tool call — only git sees it).
@@ -567,7 +697,7 @@ describe("runTeam", () => {
         calls: [],
         async run(spec: SubagentRunSpec) {
           this.calls.push(spec);
-          writeFileSync(join(repo, "shared.txt"), `edited by ${spec.objective}\n`);
+          writeFileSync(join(spec.cwd, "shared.txt"), `edited by ${spec.objective}\n`);
           return { conclusion: "done", steps: 1, ok: true };
         },
       };
@@ -598,6 +728,9 @@ describe("runTeam", () => {
       {
         objective: "g",
         members: [{ role: "worker", name: "a", objective: "work a" }],
+        // Git-delta evidence collection is a shared/none-mode mechanism —
+        // per-member isolation gets authoritative diffs from the merge engine.
+        shared_worktree: true,
       },
       { runner, cwd: "/nonexistent-nogit-team-path" },
     );
@@ -622,15 +755,17 @@ describe("runTeam", () => {
       const result = await runTeam(
         {
           objective: "g",
-          shared_worktree: true,
           members: [
             { role: "worker", name: "a", objective: "work a" },
             { role: "worker", name: "b", objective: "work b" },
           ],
+          // Shared-mode behaviors are explicit opt-in —
+          // the default is per-member isolation.
+          shared_worktree: true,
         },
         { runner, cwd: repo },
       );
-      // The shared worktree was created.
+      // Explicit shared opt-in produces one shared checkout.
       expect(result.worktree).toBeDefined();
       const wtPath = result.worktree!.path;
       // Every member ran in the worktree AND carried it as sharedWorktreePath so
@@ -641,6 +776,82 @@ describe("runTeam", () => {
         expect(spec.sharedWorktreePath).toBe(wtPath);
         expect(spec.isolation).toBe("none");
       }
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves uncommitted and untracked shared-worktree edits on the team branch", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "team-wt-preserve-"));
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    const git = (args: string[]) =>
+      execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      git(["init", "-q", "-b", "main"]);
+      git(["config", "user.name", "test"]);
+      git(["config", "user.email", "test@test"]);
+      writeFileSync(join(repo, "README.md"), "# demo\n");
+      git(["add", "README.md"]);
+      git(["commit", "-q", "-m", "init"]);
+
+      const runner: SubagentRunner = {
+        async run(spec) {
+          // Workers normally edit files without committing: committing is a
+          // user-authorised git operation, not something each member should do.
+          writeFileSync(join(spec.cwd, "new-feature.ts"), `export const by = "${spec.objective}";\n`);
+          writeFileSync(join(spec.cwd, "README.md"), `# demo\n\nchanged by ${spec.objective}\n`);
+          return { conclusion: "done", steps: 1, ok: true };
+        },
+      };
+      const result = await runTeam(
+        {
+          objective: "build it",
+          merge_strategy: "concat",
+          members: [{ role: "worker", name: "a", objective: "worker-a" }],
+        },
+        { runner, cwd: repo },
+      );
+
+      expect(result.worktree).toBeDefined();
+      const branch = result.worktree!.branch;
+      expect(execFileSync("git", ["show", `${branch}:new-feature.ts`], { cwd: repo, env }).toString())
+        .toContain("worker-a");
+      expect(execFileSync("git", ["show", `${branch}:README.md`], { cwd: repo, env }).toString())
+        .toContain("changed by worker-a");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("removes an empty team branch when no deliverable changes were produced", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "team-wt-empty-"));
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    const git = (args: string[]) =>
+      execFileSync("git", args, { cwd: repo, env, stdio: ["ignore", "ignore", "ignore"] });
+    try {
+      git(["init", "-q", "-b", "main"]);
+      git(["config", "user.name", "test"]);
+      git(["config", "user.email", "test@test"]);
+      writeFileSync(join(repo, "README.md"), "# demo\n");
+      git(["add", "README.md"]);
+      git(["commit", "-q", "-m", "init"]);
+
+      const runner = fakeRunner({ fallback: "read only" });
+      const result = await runTeam(
+        {
+          objective: "inspect only",
+          merge_strategy: "concat",
+          members: [{ role: "worker", name: "a", objective: "inspect" }],
+          // Branch-lifecycle semantics for the legacy single shared checkout.
+          shared_worktree: true,
+        },
+        { runner, cwd: repo },
+      );
+      expect(result.worktree?.branchKept).toBe(false);
+      expect(renderTeamResult(result)).toContain("[shared worktree — no changes]");
+      expect(() =>
+        execFileSync("git", ["rev-parse", "--verify", result.worktree!.branch], { cwd: repo, env, stdio: "ignore" }),
+      ).toThrow();
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
@@ -690,6 +901,21 @@ describe("runTeam", () => {
     }
   });
 
+  it("shared_worktree false keeps members in the parent checkout", async () => {
+    const runner = fakeRunner({ fallback: "done" });
+    const result = await runTeam(
+      {
+        objective: "g",
+        shared_worktree: false,
+        members: [{ role: "worker", name: "w", objective: "work" }],
+      },
+      { runner, cwd: "/repo" },
+    );
+    expect(result.worktree).toBeUndefined();
+    expect(runner.calls[0]?.cwd).toBe("/repo");
+    expect(runner.calls[0]?.sharedWorktreePath).toBeUndefined();
+  });
+
   it("notes a shared worktree that could not be created", async () => {
     const runner = fakeRunner({ fallback: "done" });
     const result = await runTeam(
@@ -730,10 +956,21 @@ describe("runTeam", () => {
     expect(runner.calls).toHaveLength(1);
   });
 
-  it("threads the parent abort signal into every member spec", async () => {
+  it("propagates parent cancellation into every member-local signal", async () => {
     const controller = new AbortController();
-    const runner = fakeRunner({ fallback: "done" });
-    await runTeam(
+    const memberSignals: AbortSignal[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const runner: SubagentRunner = {
+      async run(spec) {
+        if (spec.signal) memberSignals.push(spec.signal);
+        await gate;
+        return { conclusion: "done", steps: 1, ok: true };
+      },
+    };
+    const team = runTeam(
       {
         objective: "g",
         members: [
@@ -744,10 +981,12 @@ describe("runTeam", () => {
       },
       { runner, cwd: "/repo", signal: controller.signal },
     );
-    expect(runner.calls.length).toBeGreaterThan(0);
-    for (const call of runner.calls) {
-      expect(call.signal).toBe(controller.signal);
-    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(memberSignals).toHaveLength(2);
+    controller.abort();
+    expect(memberSignals.every((signal) => signal.aborted)).toBe(true);
+    release();
+    await team;
   });
 });
 

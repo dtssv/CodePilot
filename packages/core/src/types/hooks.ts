@@ -1,0 +1,148 @@
+import type { PermissionRequest } from "./permissions.js";
+import type { ProviderName } from "./provider.js";
+
+export interface HookProvenance {
+  kind: "config" | "plugin" | "runtime";
+  layer?: string;
+  name?: string;
+  path?: string;
+}
+
+export type HookEventName =
+  | "PreToolUse"
+  | "PostToolUse"
+  | "PostToolUseFailure"
+  | "PermissionRequest"
+  | "PermissionDenied"
+  | "PostPermissionDecision"
+  | "UserPromptSubmit"
+  | "PreCompact"
+  | "PostCompact"
+  | "SessionStart"
+  | "SessionEnd"
+  | "Setup"
+  | "SubagentStart"
+  | "SubagentStop"
+  | "FileChanged"
+  | "CwdChanged"
+  | "WorktreeCreate"
+  | "Notification"
+  | "Stop";
+
+export type HookExecutionOutcome = "ok" | "blocked" | "error" | "timeout" | "untrusted";
+
+/** A user-configured lifecycle hook. */
+export interface HookEntryConfig {
+ /** Regex matched against the tool name ("*" = all); for
+ * SessionStart/PreCompact/PostCompact/SubagentStop, the event discriminator. */
+  matcher: string;
+  /** Shell command; JSON payload on stdin. Exit 2 blocks (where the event
+  * supports blocking); stdout JSON `{"decision":"block","reason":...}` blocks;
+  * PostToolUse may emit `{"feedback":...}`; PreToolUse may emit
+  * `{"updatedInput":{...}}`. Mutually exclusive with the other handlers. */
+  command?: string;
+ /** HTTP endpoint to POST the payload to. Response body = JSON decisions (same
+ * schema as `command` stdout). Non-2xx: 4xx → block, else warning. */
+  http?: string;
+ /** Optional: extra headers for the `http` request. Ignored for `command`. */
+  httpHeaders?: Record<string, string>;
+ /** Optional: timeout in ms for `http` requests (default 10s). */
+  timeout?: number;
+ /** MCP tool handler: invoke `<server>:<tool>` with the payload as args; result
+ * parsed as JSON decisions. Requires a wired MCP resolver. */
+  mcpTool?: string;
+ /** Prompt handler: send payload as JSON to the small model; parse its text
+ * response as JSON decisions. For NL hook logic. Requires a prompt resolver. */
+  prompt?: string;
+ /** Agent handler: spawn a sub-agent with the payload as its objective; its
+ * conclusion text is parsed as JSON decisions. Heavier than `prompt` but can
+ * read_file to inspect the repo. Mutually exclusive with `command`/`http`. */
+  agent?: string;
+  /** When true, a PreToolUse hook that crashes, times out, is untrusted, or
+   * returns non-empty invalid JSON blocks the tool instead of failing open.
+   * Default false (existing behavior). */
+  failClosed?: boolean;
+  /** Runtime-injected origin metadata used in diagnostics. */
+  provenance?: HookProvenance;
+}
+
+/** Lifecycle hooks configuration. See hooks.ts. */
+export interface HooksConfig {
+ /** Fail-open/fail-closed policy per hook event, applied when a hook crashes,
+  * times out, is untrusted, or returns invalid JSON. `"closed"` means the
+  * failure BLOCKS (the safe direction for decision gates); `"open"` means it
+  * only warns. Resolution per hook: the hook's own `failClosed` flag wins;
+  * otherwise this event default; otherwise fail-open. Meaningful only for
+  * decision-capable events (PreToolUse, UserPromptSubmit, PreCompact, Stop) —
+  * observational events (PostToolUse, notifications) never block regardless. */
+  failPolicy?: Partial<Record<HookEventName, "open" | "closed">>;
+ /** Fires when a session begins or resumes. Matcher: source (startup|resume|clear|compact|fork). */
+  SessionStart?: HookEntryConfig[];
+ /** Fires once when the session is disposed, before built-ins are torn down.
+  * Observational (cannot block); a hook failure never interrupts disposal.
+  * Matcher: "*". */
+  SessionEnd?: HookEntryConfig[];
+  /**
+   * Fires once after session built-ins are wired, before SessionStart.
+   * Matcher: "*".
+   */
+  Setup?: HookEntryConfig[];
+ /** Fires when the user submits a prompt, before the model sees it. Can block or rewrite. */
+  UserPromptSubmit?: HookEntryConfig[];
+  PreToolUse?: HookEntryConfig[];
+  PostToolUse?: HookEntryConfig[];
+  /**
+   * Fires after a tool returns an error or throws. Matcher: tool name.
+   * May append feedback or replace error text (PostHookResult).
+   */
+  PostToolUseFailure?: HookEntryConfig[];
+  /**
+   * Fires immediately before an interactive permission prompt. Matcher: tool name.
+   * Observational only.
+   */
+  PermissionRequest?: HookEntryConfig[];
+  /**
+   * Fires when a permission check resolves to deny. Matcher: tool name.
+   * Observational only (PostPermissionDecision still fires for all outcomes).
+   */
+  PermissionDenied?: HookEntryConfig[];
+  /**
+   * Fires after a permission decision is finalized. Matcher: tool name.
+   * Observational (cannot block). Payload: decision / reason / scope.
+   */
+  PostPermissionDecision?: HookEntryConfig[];
+ /** Fires before context compaction. Matcher: trigger (manual|auto). Can block. */
+  PreCompact?: HookEntryConfig[];
+ /** Fires after compaction. Matcher: trigger (manual|auto). Cannot block. */
+  PostCompact?: HookEntryConfig[];
+  /**
+   * Fires when a sub-agent run starts (cwd and tools resolved). Matcher:
+   * agent_type (explore|plan|worker|custom).
+   */
+  SubagentStart?: HookEntryConfig[];
+  /**
+   * Fires when a sub-agent finishes. Matcher: agent_type (explore|worker|custom).
+   * Exit 2 / `decision: block` continues the sub-agent with feedback (capped
+   * by `stopHookBlockCap`), same contract as Stop.
+   */
+  SubagentStop?: HookEntryConfig[];
+  /**
+   * Fires when a tool writes or edits a file. Matcher: path (regex).
+   * Wired by callers that perform the write.
+   */
+  FileChanged?: HookEntryConfig[];
+  /** Fires when the effective working directory changes. Matcher: "*". */
+  CwdChanged?: HookEntryConfig[];
+  /**
+   * Fires when a linked git worktree is created for isolation. Matcher: "*"
+   * or branch via matchField.
+   */
+  WorktreeCreate?: HookEntryConfig[];
+  Notification?: HookEntryConfig[];
+  /**
+   * Fires when the agent is about to end a turn. Exit 2 / `decision: block`
+   * continues the run with the reason as feedback (capped by
+   * `stopHookBlockCap`). `stopVerify` runs before these hooks when enabled.
+   */
+  Stop?: HookEntryConfig[];
+}

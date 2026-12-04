@@ -12,6 +12,7 @@ import { createSkillTool, type SkillToolHandle } from "../tools/skill.js";
 import { buildSubagentToolRegistry } from "../tools/subagentTools.js";
 import { makeLspNavigateTool } from "../tools/lsp_navigate.js";
 import type { ArtifactStore } from "../tools/artifacts.js";
+import { apiRequestTool } from "../tools/api_request.js";
 import {
   bashTool,
   bashOutputTool,
@@ -21,7 +22,9 @@ import {
   webFetchTool,
   webSearchTool,
   imageGenTool,
+  videoGenTool,
   resolveImageEndpoint,
+  resolveVideoEndpoint,
   readFileTool,
   readImageTool,
   writeFileTool,
@@ -35,7 +38,14 @@ import {
   lsTool,
   planTool,
   memoryWriteTool,
+  scheduleTool,
+  sessionSearchTool,
+  sessionReadTool,
   readArtifactTool,
+  artifactCreateTool,
+  artifactUpdateTool,
+  artifactListTool,
+  artifactDeleteTool,
   taskTool,
   askUserQuestionTool,
   startNewTaskTool,
@@ -113,6 +123,10 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
     const sessionImageGenTool = { ...imageGenTool, config: host.config.imageGen };
     host.toolRegistry.register(sessionImageGenTool);
   }
+  if (resolveVideoEndpoint(host.config.videoGen)) {
+    const sessionVideoGenTool = { ...videoGenTool, config: host.config.videoGen };
+    host.toolRegistry.register(sessionVideoGenTool);
+  }
   host.toolRegistry.register(readFileTool);
   host.toolRegistry.register(readImageTool);
   host.toolRegistry.register(writeFileTool);
@@ -120,15 +134,22 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(applyPatchTool);
   // Opt-out: `codeMode.enabled: false` drops the tool from the schema table.
   // Bound to the live registry so deferred tools are reachable via tools.*.
+  // The runner is wired further below where the rest of the task plumbing
+  // lives; the getter stays lazy so scripts — which only run long after
+  // registration — always see the wired instance.
+  let codeModeRunner: ReturnType<typeof createSubagentRunner> | undefined;
   if (host.config.codeMode?.enabled !== false) {
-    host.toolRegistry.register(makeCodeModeTool(() => host.toolRegistry));
+    host.toolRegistry.register(
+      makeCodeModeTool(() => host.toolRegistry, { getRunner: () => codeModeRunner }),
+    );
   }
-  // harness_bridge invokes an external agent CLI (claude/codex/custom) as a
+  // harness_bridge invokes an external agent CLI as a
   // sandboxed subprocess. Opt-in: only register when explicitly enabled, so
   // the tool table isn't polluted on hosts without those CLIs installed.
   if (host.config.enableHarnessBridge === true) {
     host.toolRegistry.register(harnessBridgeTool);
   }
+  host.toolRegistry.register(apiRequestTool);
   host.toolRegistry.register(diagnosticsTool);
   host.toolRegistry.register(globTool);
   host.toolRegistry.register(grepTool);
@@ -165,6 +186,13 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   };
   host.toolRegistry.register(goal);
   host.toolRegistry.register(memoryWrite);
+  host.toolRegistry.register(scheduleTool);
+  host.toolRegistry.register(sessionSearchTool);
+  host.toolRegistry.register(sessionReadTool);
+  host.toolRegistry.register(artifactCreateTool);
+  host.toolRegistry.register(artifactUpdateTool);
+  host.toolRegistry.register(artifactListTool);
+  host.toolRegistry.register(artifactDeleteTool);
   const skillHandle = createSkillTool();
   host.skillToolHandle = skillHandle;
   host.toolRegistry.register(skillHandle.tool);
@@ -223,7 +251,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
 
  // Wire the subagent runner so `task` works. "explore" agents are
  // read-only; "worker" agents additionally get write + bash tools.
-  task.runner = createSubagentRunner({
+  task.runner = codeModeRunner = createSubagentRunner({
     cwd: host.cwd,
     config: host.config,
     model: host.model,

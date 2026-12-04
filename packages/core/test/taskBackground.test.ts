@@ -135,6 +135,26 @@ describe("task tool — background dispatch", () => {
     taskTool.maxTotal = undefined;
   });
 
+  it("a wall-clock timeout aborts the background controller and marks the job interrupted", async () => {
+    const mock = makeDeferredRunner();
+    taskTool.runner = mock.runner;
+    const registry = new BackgroundSubagentRegistry();
+    resetTool(registry);
+    taskTool.subagentTimeoutMs = 15;
+    const events: Event[] = [];
+
+    await taskTool.execute(
+      { objective: "timeout job", run: "background" } as never,
+      ctxWith(events) as never,
+    );
+    const id = registry.list()[0]!.sessionId;
+    await registry.wait(id);
+
+    expect(mock.sawAbort()).toBe(true);
+    expect(registry.get(id)!.status).toBe("interrupted");
+    taskTool.subagentTimeoutMs = undefined;
+  });
+
   it("refuses background when no registry is wired", async () => {
     const mock = makeDeferredRunner();
     taskTool.runner = mock.runner;

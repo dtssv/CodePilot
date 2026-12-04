@@ -305,6 +305,41 @@ export async function cmdServeWeb(
     },
     idleForMs: () => (anyLiveSessionBusy() ? 0 : Date.now() - idleSince),
     run: async (task) => {
+      // Shell automations need no agent session: run the command in the task's
+      // project and capture the output tail exactly. They execute with the
+      // daemon's own privileges — the same trust bar as user crontab entries,
+      // since creating one is already a permissioned agent action.
+      if (task.shellCommand) {
+        const { spawn } = await import("node:child_process");
+        return await new Promise<{ ok: boolean; error?: string; output?: string }>((resolveRun) => {
+          const win = process.platform === "win32";
+          const child = spawn(win ? "cmd.exe" : "/bin/sh", win ? ["/c", task.shellCommand!] : ["-c", task.shellCommand!], {
+            cwd: task.cwd,
+            env: process.env,
+          });
+          let out = "";
+          const append = (chunk: Buffer): void => {
+            out += chunk.toString("utf-8");
+            if (out.length > 64_000) out = out.slice(-64_000);
+          };
+          child.stdout.on("data", append);
+          child.stderr.on("data", append);
+          const killer = setTimeout(() => child.kill("SIGKILL"), 30 * 60 * 1000);
+          child.on("error", (err) => {
+            clearTimeout(killer);
+            resolveRun({ ok: false, error: err.message, output: out.trim() || undefined });
+          });
+          child.on("close", (code) => {
+            clearTimeout(killer);
+            const tail = out.trim();
+            resolveRun({
+              ok: code === 0,
+              ...(code !== 0 ? { error: `exited with code ${code ?? "?"}` } : {}),
+              ...(tail ? { output: tail.slice(-2000) } : {}),
+            });
+          });
+        });
+      }
       // Follow-up delivery: post the prompt into an existing session instead of
       // opening a fresh one, so results land in a conversation the user has.
       if (task.delivery && task.delivery !== "new_session") {
@@ -339,7 +374,34 @@ export async function cmdServeWeb(
           while (session.isBusy() && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 500));
           }
-          return { ok: true };
+          // The final assistant text is the run's report — a later inspection
+          // (or a follow-up prompt in the same conversation) can read what the
+          // automation concluded without replaying the whole transcript.
+          let output: string | undefined;
+          try {
+            const events = session.getEvents() as Array<{
+              type: string;
+              role?: string;
+              content?: Array<{ type: string; text?: string }>;
+            }>;
+            for (let i = events.length - 1; i >= 0; i--) {
+              const ev = events[i]!;
+              if (ev.type === "message" && ev.role === "assistant") {
+                const text = (ev.content ?? [])
+                  .filter((b) => b.type === "text")
+                  .map((b) => b.text ?? "")
+                  .join(" ")
+                  .trim();
+                if (text) {
+                  output = text.slice(-2000);
+                  break;
+                }
+              }
+            }
+          } catch {
+            /* output capture is best-effort — never fail the run over it */
+          }
+          return { ok: true, ...(output ? { output } : {}) };
         } finally {
           await session.dispose().catch(() => {});
         }

@@ -21,7 +21,7 @@ export interface StreamBodyRetryOptions {
   isTransient: (message: string) => boolean;
   /** Abort signal: a caller-initiated abort stops without retrying. */
   signal?: AbortSignal;
-  /** Total attempts including the first (default 5, matching codex). */
+  /** Total attempts including the first (default 5). */
   maxAttempts?: number;
   /** Body-retry notification with the same shape as fetchWithRetry's. */
   onRetry?: (attempt: number, delayMs: number, reason: string, maxAttempts: number) => void;

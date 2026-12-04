@@ -12,7 +12,10 @@
  * normal mode (see lineEditor.ts).
  */
 import React from "react";
+import { matchesBinding } from "./keymap.js";
+import { shouldPushUndoSnapshot, typingChainContinues } from "./inputUndo.js";
 import { Box, Text, useInput, type DOMElement } from "ink";
+import { parsePasteChunk } from "./pasteTokens.js";
 import { color as palette } from "./theme.js";
 import { isEscape } from "./keys.js";
 import { setCaretRegion, type CaretLocator } from "./caret.js";
@@ -49,6 +52,16 @@ import {
 } from "./history.js";
 
 export interface InputBoxProps {
+  /** Staged clipboard images count — rendered as a hint chip when nonzero. */
+  imageCount?: number;
+  /** Paste-trigger: read the system clipboard image, stage its bytes, and
+   * return the `[image #N]` token to insert at the cursor — null when the
+   * clipboard has no image. Tokens live in the text itself, so ordinary
+   * editing (backspace, undo) is the discard path. */
+  onPasteImage?: () => string | null;
+  /** Bracketed-paste payload handler: returns the collapse token to insert
+   * for large/multiline pastes, or null to insert the content inline. */
+  onPasteText?: (content: string) => string | null;
   value: string;
   onChange: (next: string) => void;
   /** Second arg names the busy-input lane: Enter steers; Ctrl+Q queues. */
@@ -131,14 +144,35 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
   const cursor = value === emittedRef.current ? Math.min(cursorPos, value.length) : value.length;
   const [vim, setVim] = React.useState<VimState>(initialVim);
   const normal = vimMode && vim.mode === "normal";
+  // Undo: snapshots of prior {value, cursor}
+  // pushed before mutations. Typing coalesces per word — whitespace or a
+  // broken chain pushes, same-word chars don't — so one undo removes one
+  // word, not one keystroke; every other mutation is atomic.
+  const undoRef = React.useRef<Array<{ value: string; cursor: number }>>([]);
+  const lastTypeRef = React.useRef(false);
   const apply = React.useCallback(
-    (next: EditState) => {
+    (next: EditState, typed?: string) => {
+      if (next.value !== value) {
+        if (shouldPushUndoSnapshot(typed, lastTypeRef.current)) {
+          undoRef.current.push({ value, cursor });
+          if (undoRef.current.length > 200) undoRef.current.shift();
+        }
+        lastTypeRef.current = typingChainContinues(typed);
+      }
       emittedRef.current = next.value;
       setCursorPos(next.cursor);
       if (next.value !== value) onChange(next.value);
     },
-    [value, onChange],
+    [value, cursor, onChange],
   );
+  const undo = React.useCallback(() => {
+    const snap = undoRef.current.pop();
+    if (!snap) return;
+    lastTypeRef.current = false;
+    emittedRef.current = snap.value;
+    setCursorPos(snap.cursor);
+    if (snap.value !== value) onChange(snap.value);
+  }, [value, onChange]);
 
  // ---- persistent history -------------------------------------------------
   const historyRef = React.useRef<HistoryEntry[] | null>(null);
@@ -286,7 +320,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
   useInput(
     (input, key) => {
  // Ctrl+C always cancels / exits.
-      if (key.ctrl && input === "c") {
+      if (matchesBinding("session.interrupt", input, key)) {
         onCancel();
         return;
       }
@@ -294,7 +328,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
 
  // Ctrl+K toggles the command palette (works with any input content —
  // the palette restores the prior input on Esc).
-      if (key.ctrl && input === "k") {
+      if (matchesBinding("session.palette", input, key)) {
         if (menu?.kind === "palette") {
           closeMenu(true);
         } else {
@@ -310,7 +344,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
       }
 
  // Ctrl+R opens/cycles reverse history search.
-      if (key.ctrl && input === "r") {
+      if (matchesBinding("prompt.history", input, key)) {
         if (menu?.kind === "history") {
  // Cycle to the next older match.
           const entries = historyRef.current ?? [];
@@ -396,7 +430,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
  // ---- plain editing ---------------------------------------------------
       const state: EditState = { value, cursor };
 
-      if (key.ctrl && input === "g") {
+      if (matchesBinding("prompt.externalEditor", input, key)) {
         const { stdin } = process;
         const raw = stdin.isTTY ? stdin.isRaw : false;
         if (stdin.isTTY) stdin.setRawMode(false);
@@ -410,6 +444,11 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
       const submit = (queue: boolean): void => {
         const text = value.trim();
         if (text.length === 0) return;
+        // A submitted prompt is a closed editing session — undoing into it
+        // from the empty next prompt would resurrect text the user already
+        // sent (they have history recall for that).
+        undoRef.current = [];
+        lastTypeRef.current = false;
  // Persist to history (skip exact duplicates of the latest entry).
         const entries = historyRef.current ?? [];
         if (entries[0]?.text !== text) {
@@ -462,6 +501,13 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
       // Ink exposes CR as key.return; PTYs and paste paths can deliver LF
       // instead. Ink cannot reliably distinguish ESC+CR/LF (Alt+Enter) from
       // those plain Enter bytes, so the explicit queue lane uses Ctrl+Q.
+      const paste = parsePasteChunk(input);
+      if (paste) {
+        const token = props.onPasteText?.(paste.content) ?? null;
+        apply(insertText(state, (token ?? paste.content) + paste.rest));
+        return;
+      }
+
       const enter = key.return || input === "\n" || input === "\r";
 
       if (vimMode && vim.mode === "insert" && isEscape(input, key)) {
@@ -530,8 +576,17 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         submit(key.ctrl || key.meta);
         return;
       }
-      if (key.return && key.shift) {
+      if (matchesBinding("prompt.pasteImage", input, key)) {
+        const token = props.onPasteImage?.();
+        if (token) apply(insertText(state, token));
+        return;
+      }
+      if (matchesBinding("prompt.newline", input, key)) {
         apply(insertText(state, "\n"));
+        return;
+      }
+      if (matchesBinding("input.undo", input, key)) {
+        undo();
         return;
       }
 
@@ -541,7 +596,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         if (next === null) {
           // Queued follow-ups take precedence over history on the way up: the
           // newest queued prompt comes back into the composer for editing,
-          // ahead of whatever draft was being typed (one per line, like cc).
+          // ahead of whatever draft was being typed (one per line).
           if (dir === -1 && onTakeBackQueued) {
             const text = onTakeBackQueued();
             if (text !== undefined) {
@@ -592,7 +647,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         return;
       }
       if (input.length > 0 && !key.ctrl && !key.meta) {
-        apply(insertText(state, input));
+        apply(insertText(state, input), input);
         return;
       }
     },
@@ -743,10 +798,11 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         <Box justifyContent="space-between">
           <Text dimColor wrap="truncate-end">
             {vimMode ? (normal ? "-- NORMAL -- " : "-- INSERT -- ") : ""}
+            {(props.imageCount ?? 0) > 0 ? `[${props.imageCount} image${props.imageCount === 1 ? "" : "s"} staged] ` : ""}
             {hint ??
               (busy
                 ? "↵ steer · ^Q queue · ↑ take back · ^C stop"
-                : "↵ send · ⇧↵ newline · / commands · @ files · ^R history")}
+                : "↵ send · ^J newline · / commands · @ files · ^R history")}
           </Text>
           {(props.queueCount ?? 0) > 0 || vimMode ? (
             <Text wrap="truncate-end">

@@ -15,14 +15,16 @@ import { render } from "ink";
 import React from "react";
 
 import { App as AppUI } from "./ui/App.js";
+import { Spinner } from "./ui/Spinner.js";
 import { TrustPrompt } from "./ui/TrustPrompt.js";
 import { installStderrCapture } from "./stderrCapture.js";
 import { MOUSE_OFF, MOUSE_ON, createMouseStdin } from "./ui/mouse.js";
+import { pasteReassemblingStdin } from "./ui/pasteStdin.js";
 import { createCaretStdout } from "./ui/caret.js";
 import { createGoalBridge, createPermissionBridge, createQuestionBridge } from "./ui/controller.js";
 import { createMockSession } from "./dev/mockSession.js";
 import { runHeadless, parseOutputFormat } from "./headless.js";
-import { installProcessGuards } from "@codepilot/core";
+import { clearExitReason, consumeExitReason, installProcessGuards, writeExitReason } from "@codepilot/core";
 import { runProtocolCli } from "@codepilot/protocol/cli";
 import {
   CLI_COMMANDS,
@@ -278,12 +280,12 @@ async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
   // Execute the staged code_mode runner script inside this binary when spawned as a subprocess.
   if (rawArgv[0] === "__code-mode-runner") {
-    const [, runnerPath, codePath, hasTools] = rawArgv;
+    const [, runnerPath, codePath, hasTools, storePath] = rawArgv;
     if (!runnerPath || !codePath) process.exit(2);
     const { readFileSync } = await import("node:fs");
     const { createRequire } = await import("node:module");
     const req = createRequire(import.meta.url);
-    process.argv = [process.execPath, runnerPath, codePath, hasTools ?? "0"];
+    process.argv = [process.execPath, runnerPath, codePath, hasTools ?? "0", storePath ?? "-"];
     const source = readFileSync(runnerPath, "utf-8");
     const mod = { exports: {} };
     const fn = new Function("require", "module", "exports", source);
@@ -332,11 +334,98 @@ async function main(): Promise<void> {
 
  // Ask before the first session in an untrusted folder: creating one loads
  // the folder's project config, hooks and MCP servers.
+  // Signal handlers register BEFORE any blocking prompt (trust, onboarding):
+  // the whole startup window is exposed to terminal death, and a session can
+  // only be lost once it exists — but the exit-reason record matters always.
+  // Mutable refs are filled in as startup progresses; cleanup reads whatever
+  // is live at fire time.
+  // Consumed inside the interactive gate the moment handlers are live — the
+  // record must not depend on daemon negotiation completing.
+  let exitNotice: string | undefined;
+  const teardownRefs: {
+    session?: { dispose(): Promise<void> };
+    instance?: { unmount(): void };
+    mouse?: { dispose(): void };
+    caret?: { dispose(): void };
+    restoreStderr?: () => void;
+  } = {};
+  let shuttingDown = false;
+  const cleanup = async (opts?: { silent?: boolean; exitCode?: number; reason?: string }): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const silent = opts?.silent === true;
+    if (!silent) {
+      if (teardownRefs.mouse) process.stdout.write(MOUSE_OFF);
+      teardownRefs.caret?.dispose();
+      teardownRefs.mouse?.dispose();
+      teardownRefs.instance?.unmount();
+      teardownRefs.restoreStderr?.();
+    }
+    try {
+      await teardownRefs.session?.dispose();
+    } catch {
+   /* ignore */
+    }
+    if (!silent) {
+      // A graceful exit supersedes any speculative crash record the guards
+      // wrote while keeping the process alive — it never actually crashed.
+      try {
+        clearExitReason();
+      } catch {
+        /* best-effort */
+      }
+    }
+    process.exit(opts?.exitCode ?? 0);
+  };
+  const terminalDeath = (detail: string): void => {
+    if (shuttingDown) return;
+    try {
+      writeExitReason({ kind: "terminal-death", detail, at: new Date().toISOString(), code: 129 });
+    } catch {
+   /* best-effort */
+    }
+    // Hard cap: disposal of a live session can block on provider streams.
+    setTimeout(() => process.exit(129), 5_000).unref();
+    void cleanup({ silent: true, exitCode: 129, reason: detail });
+  };
+
   if (!args.print && !args.mock && process.stdin.isTTY && process.stdout.isTTY) {
+    process.on("SIGINT", () => void cleanup());
+    process.on("SIGTERM", () => void cleanup());
+    // POSIX terminal death: the hangup signal itself.
+    process.on("SIGHUP", () => terminalDeath("SIGHUP received"));
+    // Windows / no-SIGHUP terminal death: the output pipe breaks instead. Once
+    // the pipe is dead, ink's next paint would throw uncaught — take the silent
+    // path first. EPIPE here is unambiguous: nothing else writes to stdout.
+    process.stdout.on("error", (err) => {
+      if ((err as NodeJS.ErrnoException).code === "EPIPE" || (err as NodeJS.ErrnoException).code === "EIO") {
+        terminalDeath(`write ${(err as NodeJS.ErrnoException).code} on stdout`);
+      }
+    });
+    try {
+      const last = consumeExitReason();
+      if (last && last.kind !== "clean") {
+        const when = last.at ? ` at ${last.at.slice(0, 19).replace("T", " ")}` : "";
+        exitNotice = `Previous exit${when}: ${last.detail} — the session was saved; resume with /resume.`;
+      }
+    } catch {
+      /* surfacing is best-effort */
+    }
+
     if (!(await confirmFolderTrust(args.cwd))) {
       process.stdout.write("Exited without trusting the folder.\n");
       process.exit(1);
     }
+  }
+
+ // Immediate boot feedback: daemon discovery + spawn +
+ // connect can take 10s+ cold — render a spinner frame NOW so the terminal
+ // never sits blank. `rerender` updates the phase label in place; the frame
+ // unmounts right before the real App mounts. Skipped for --print: headless
+ // output must stay pipe-clean.
+  let splash: { unmount(): void; rerender(node: React.ReactElement): void } | undefined;
+  if (!args.print && process.stdout.isTTY) {
+    splash = render(React.createElement(Spinner, { label: "Starting CodePilot…" }));
   }
 
  // Build a core session. In mock mode (or when core isn't installed yet),
@@ -365,6 +454,7 @@ async function main(): Promise<void> {
   let connection: import("./ui/App.js").ConnectionInfo | undefined;
   let currentRemote: import("./remoteSession.js").RemoteSession | null = null;
   if (!args.mock && !args.local && !args.print) {
+    splash?.rerender(React.createElement(Spinner, { label: "Connecting to the CodePilot daemon…" }));
     try {
       const { discoverOrSpawnDaemon } = await import("@codepilot/protocol");
       const launch = resolveDaemonLaunch(args.cwd);
@@ -601,6 +691,10 @@ async function main(): Promise<void> {
             remote = await remote.reopen(id);
             return remote as unknown as import("@codepilot/core").Session;
           },
+          renameSession: (id: string, name: string) => remote.renameSession(id, name),
+          deleteSession: (id: string) => remote.deleteSession(id),
+          setSessionPinned: (id: string, pinned: boolean) => remote.setSessionPinned(id, pinned),
+          setSessionArchived: (id: string, archived: boolean) => remote.setSessionArchived(id, archived),
         };
       })()
     : core === null
@@ -617,13 +711,23 @@ async function main(): Promise<void> {
         };
 
   const restoreStderr = installStderrCapture();
+  teardownRefs.restoreStderr = restoreStderr;
  // Mouse reports are consumed before Ink sees them (`stdin` is our filtered
  // stream); the App subscribes to the parsed events for click hit-testing.
-  const mouse = process.stdin.isTTY ? createMouseStdin(process.stdin) : undefined;
+  // Stdin proxy chain, outermost first: bracketed paste is reassembled into
+  // single events before any consumer parses bytes (paste newlines must never
+  // surface as lone submit keystrokes), then mouse reports are filtered out.
+  const pasteIn = process.stdin.isTTY ? pasteReassemblingStdin(process.stdin) : undefined;
+  const mouse = pasteIn ? createMouseStdin(pasteIn) : undefined;
+  if (mouse) teardownRefs.mouse = mouse;
  // The prompt declares its caret cell; this stream parks the terminal cursor
  // there after each frame so IME preedit is drawn inside the input, not at the
  // bottom-left of the screen.
   const caret = process.stdout.isTTY ? createCaretStdout(process.stdout) : undefined;
+  if (caret) teardownRefs.caret = caret;
+  teardownRefs.session = session;
+  splash?.unmount();
+  splash = undefined;
   const instance = render(
     React.createElement(AppUI, {
       session,
@@ -637,27 +741,12 @@ async function main(): Promise<void> {
       initialAgentMode: agentMode,
       initialPrompt: args.prompt,
       connection,
+      initialNotice: exitNotice,
     }),
     { ...(mouse ? { stdin: mouse.stdin } : {}), ...(caret ? { stdout: caret.stdout } : {}) },
   );
   if (mouse) process.stdout.write(MOUSE_ON);
-
- // Graceful shutdown: dispose session and unmount Ink on signals.
-  const cleanup = async (): Promise<void> => {
-    if (mouse) process.stdout.write(MOUSE_OFF);
-    caret?.dispose();
-    mouse?.dispose();
-    instance.unmount();
-    restoreStderr();
-    try {
-      await session.dispose();
-    } catch {
- /* ignore */
-    }
-    process.exit(0);
-  };
-  process.on("SIGINT", () => void cleanup());
-  process.on("SIGTERM", () => void cleanup());
+  teardownRefs.instance = instance;
 
   await instance.waitUntilExit();
   caret?.dispose();

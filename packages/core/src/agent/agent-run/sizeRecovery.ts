@@ -13,8 +13,8 @@ export interface AttemptSizeRecoveryInput {
   failureKind: ProviderFailureKind;
   payloadAttempt: number;
   overflowAttempt: number;
-  /** Mirrors config.autoCompact !== false. */
-  autoCompactEnabled: boolean;
+  /** Whether overflow recovery may use one emergency compaction. */
+  emergencyCompactionEnabled: boolean;
   /** Whether the host supplied compactNow. */
   compactNowAvailable: boolean;
   /** Whether this turn already ran the one overflow compaction. */
@@ -39,13 +39,16 @@ export function decideAttemptSizeRecovery(
     return step === null ? { kind: "none" } : { kind: "payload-shrink", step };
   }
 
-  if (input.failureKind === "context_overflow" && input.autoCompactEnabled) {
+  if (input.failureKind === "context_overflow") {
     const step = shrinkAction("overflow", input.overflowAttempt);
     if (step !== null) {
       return {
         kind: "overflow-shrink",
         step,
-        compact: !input.overflowCompacted && input.compactNowAvailable,
+        compact:
+          input.emergencyCompactionEnabled &&
+          !input.overflowCompacted &&
+          input.compactNowAvailable,
       };
     }
   }

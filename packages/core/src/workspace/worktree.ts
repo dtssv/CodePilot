@@ -3,10 +3,13 @@
 // Creates a linked git worktree for `isolation: "worktree"` sub-agents, so
 // parallel fan-outs can each mutate files without stomping each other or the
 // parent tree. Shares the .git object database; edits land in the worktree's
-// own working tree. We do NOT auto-merge back (the parent decides) nor sandbox
-// beyond the existing policy. Fail-soft: not-a-repo / missing git / creation
-// failure → returns { ok: false } and the caller falls back to the original
-// cwd. Removal failures are swallowed and logged.
+// own working tree. Before cleanup the harness snapshots remaining non-ignored
+// deliverables onto the harness-owned branch, so agents do not need user-git
+// permission just to preserve isolated work. We do NOT auto-merge back (the
+// parent decides) nor sandbox beyond the existing policy. Fail-soft: not-a-repo
+// / missing git / creation failure → returns { ok: false } and the caller falls
+// back to the original cwd. If preservation fails, callers keep the checkout
+// rather than deleting the only copy.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -42,6 +45,11 @@ export interface WorktreeHandle {
   branch: string;
  /** The base ref the worktree was created from. */
   baseRef: string;
+ /** Resolved commit of `baseRef` at creation time. `baseRef` is often the
+  * moving name "HEAD", so the immutable sha is required to measure the work
+  * after the worktree branch itself advances. Optional only for handles
+  * reconstructed from older persisted metadata. */
+  baseSha?: string;
  /** The original repo root (for diffing / merging back later). */
   repoRoot: string;
 }
@@ -87,6 +95,21 @@ export async function createWorktree(
     };
   }
   const baseRef = opts.baseRef ?? "HEAD";
+  let baseSha: string;
+  try {
+    const { stdout } = await execFileP(
+      "git",
+      ["rev-parse", `${baseRef}^{commit}`],
+      { cwd: repoRoot, timeout: GIT_TIMEOUT_MS }
+    );
+    baseSha = stdout.trim();
+  } catch (err) {
+    return {
+      ok: false,
+      reason: "create-failed",
+      message: `git rev-parse ${baseRef} failed: ${(err as Error).message ?? String(err)}`,
+    };
+  }
  // Sanitise the label: lowercase alnum + dashes only, capped at 20 chars.
   const safeLabel = (opts.label ?? "subagent")
     .toLowerCase()
@@ -107,7 +130,7 @@ export async function createWorktree(
  // branch and checks it out in the new worktree in one shot.
     await execFileP(
       "git",
-      ["worktree", "add", "-b", branch, worktreePath, baseRef],
+      ["worktree", "add", "-b", branch, worktreePath, baseSha],
       { cwd: repoRoot, timeout: GIT_TIMEOUT_MS }
     );
   } catch (err) {
@@ -128,6 +151,7 @@ export async function createWorktree(
       path: worktreePath,
       branch,
       baseRef,
+      baseSha,
       repoRoot,
     },
   };
@@ -146,6 +170,7 @@ export async function attachWorktree(prior: {
   path: string;
   branch: string;
   baseRef: string;
+  baseSha?: string;
   repoRoot: string;
 }): Promise<{ ok: true; worktree: WorktreeHandle; reused: boolean } | { ok: false; message: string }> {
   const repoRoot = (await resolveRepoRoot(prior.repoRoot)) ?? prior.repoRoot;
@@ -161,7 +186,7 @@ export async function attachWorktree(prior: {
         return {
           ok: true,
           reused: true,
-          worktree: { path: prior.path, branch: prior.branch, baseRef: prior.baseRef, repoRoot },
+          worktree: { path: prior.path, branch: prior.branch, baseRef: prior.baseRef, ...(prior.baseSha ? { baseSha: prior.baseSha } : {}), repoRoot },
         };
       }
     } catch {
@@ -196,15 +221,15 @@ export async function attachWorktree(prior: {
   return {
     ok: true,
     reused: false,
-    worktree: { path: worktreePath, branch: prior.branch, baseRef: prior.baseRef, repoRoot },
+    worktree: { path: worktreePath, branch: prior.branch, baseRef: prior.baseRef, ...(prior.baseSha ? { baseSha: prior.baseSha } : {}), repoRoot },
   };
 }
 
-/** Remove a worktree and delete its branch. By default this is a forced
- * removal (`--force`) so a sub-agent's uncommitted changes don't block
- * cleanup — the whole point of isolation is that we throw the experiment
- * away. Set `keepBranch: true` to retain the branch (e.g. the parent wants
- * to merge it later). */
+/** Remove a worktree checkout and optionally delete its branch. Callers are
+ * expected to snapshot deliverable work first; `--force` is still used so a
+ * clean post-snapshot checkout cannot block cleanup. Set `keepBranch: true`
+ * when the snapshot showed deliverable commits that the parent may review or
+ * merge later. */
 export async function removeWorktree(
   handle: WorktreeHandle,
   opts: { keepBranch?: boolean } = {}
@@ -256,6 +281,122 @@ export async function removeWorktree(
  /* not empty or already gone — fine */
   }
   return { ok: true };
+}
+
+export interface WorktreeSnapshotResult {
+  /** Whether the branch contains deliverable changes relative to its base. */
+  changed: boolean;
+  /** True when this call created a new snapshot commit for uncommitted work. */
+  snapshotCreated: boolean;
+  /** HEAD commit containing the deliverable when `changed` is true. */
+  commitSha?: string;
+  /** Diff stat from the immutable creation base to the deliverable HEAD. */
+  diffStat: string;
+  /** Present when preservation failed; callers must not delete the worktree. */
+  error?: string;
+}
+
+const SNAPSHOT_AUTHOR = ["-c", "user.name=CodePilot Agent", "-c", "user.email=codepilot-agent@localhost"];
+
+async function resolveWorktreeBaseSha(handle: WorktreeHandle): Promise<string | undefined> {
+  if (handle.baseSha) return handle.baseSha;
+  if (handle.baseRef === "HEAD") return undefined;
+  try {
+    const { stdout } = await execFileP(
+      "git",
+      ["rev-parse", `${handle.baseRef}^{commit}`],
+      { cwd: handle.repoRoot, timeout: GIT_TIMEOUT_MS }
+    );
+    return stdout.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Preserve all deliverable work in a worktree before its checkout is removed.
+ * Uncommitted and untracked files are committed onto the harness-owned branch
+ * with command-local identity (no git config is changed). Existing agent-made
+ * commits are detected too. On any failure the result carries `error`; callers
+ * must keep the worktree rather than silently deleting the only copy. */
+export async function snapshotWorktreeChanges(
+  handle: WorktreeHandle,
+  opts: { message?: string } = {},
+): Promise<WorktreeSnapshotResult> {
+  const message = opts.message ?? "codepilot: snapshot isolated agent worktree";
+  try {
+    const baseSha = await resolveWorktreeBaseSha(handle);
+    const diffFromBase = async (): Promise<string | undefined> => {
+      if (!baseSha) return undefined;
+      try {
+        const { stdout } = await execFileP(
+          "git",
+          ["diff", "--stat", baseSha, "HEAD"],
+          { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
+        );
+        return stdout.trim();
+      } catch {
+        return undefined;
+      }
+    };
+    const headSha = async (): Promise<string | undefined> => {
+      try {
+        const { stdout } = await execFileP(
+          "git",
+          ["rev-parse", "HEAD"],
+          { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
+        );
+        return stdout.trim() || undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const { stdout: status } = await execFileP(
+      "git",
+      ["status", "--porcelain", "--untracked-files=all"],
+      { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
+    );
+
+    if (status.trim() === "") {
+      const diffStat = await diffFromBase();
+      // Older persisted handles may not know the immutable base sha. Treat an
+      // unknown/unmeasurable diff as changed so cleanup never deletes a branch
+      // that might contain the only committed deliverable.
+      const changed = diffStat === undefined || diffStat.length > 0;
+      return {
+        changed,
+        snapshotCreated: false,
+        ...(changed ? { commitSha: await headSha() } : {}),
+        diffStat: diffStat ?? "",
+      };
+    }
+
+    await execFileP(
+      "git",
+      ["add", "-A"],
+      { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
+    );
+    await execFileP(
+      "git",
+      [...SNAPSHOT_AUTHOR, "commit", "-q", "--no-verify", "-m", message],
+      { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
+    );
+    const commitSha = await headSha();
+    return {
+      changed: true,
+      snapshotCreated: true,
+      ...(commitSha ? { commitSha } : {}),
+      diffStat: (await diffFromBase()) ?? "",
+    };
+  } catch (err) {
+    return {
+      // Conservative: preservation failed while the checkout may contain the
+      // only copy of the work. The caller uses this to avoid destructive cleanup.
+      changed: true,
+      snapshotCreated: false,
+      diffStat: "",
+      error: (err as Error).message ?? String(err),
+    };
+  }
 }
 
 /** Summarise the changes a sub-agent made in a worktree, as a unified diff

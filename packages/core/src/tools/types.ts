@@ -147,7 +147,7 @@ export interface ToolResult {
  * The agent loop emits them alongside the tool_result as image content
  * blocks so a multimodal model can see them. Non-multimodal models
  * simply never receive them (provider strips unsupported blocks). */
-  images?: { mediaType: string; base64: string }[];
+  images?: { mediaType: string; base64: string; fileName?: string; displayOnly?: boolean }[];
 }
 
 /**
@@ -250,6 +250,13 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
     toolName: string;
     jsonSchema: unknown;
     destructiveHint?: boolean;
+   /** Server/tool exposure configured `direct`: the wire policy declares the
+    * tool on the provider tools array instead of deferring it. */
+    directWire?: boolean;
+  };
+  /** For `source: "plugin"`: trusted host-derived plugin identity. */
+  pluginMeta?: {
+    pluginName: string;
   };
   /**
    * For `network`-tier tools: the hosts this call will contact, so the

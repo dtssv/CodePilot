@@ -2,8 +2,8 @@
  // vs modified in a dropped window. Survives as structured lists so a resuming
  // model does not have to re-discover them from prose Key-files bullets.
 
-import type { Event } from "../types.js";
 import { pathsFromPatchHeaders } from "../tools/patchPaths.js";
+import type { Event } from "../types.js";
 
 export interface FileLedger {
   read: string[];
@@ -75,7 +75,7 @@ export function mergeFileLedgers(
   };
 }
 
-/** Format for handoff injection (pi-style tags). */
+/** Format for handoff injection (tagged sections). */
 export function formatFileLedger(ledger: FileLedger): string {
   const lines: string[] = [];
   if (ledger.read.length > 0) {

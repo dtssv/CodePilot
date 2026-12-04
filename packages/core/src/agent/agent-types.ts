@@ -178,6 +178,9 @@ export interface AgentDeps {
     id?: string;
     source: "user" | "system";
     text: string;
+    /** True for a notice backed by a durable system_notice event; its id must
+     * be carried into the provider request receipt before it stops repeating. */
+    durable?: boolean;
     images?: import("../types.js").ImageAttachment[];
     savedFiles?: import("../types.js").SavedUpload[];
   }>;

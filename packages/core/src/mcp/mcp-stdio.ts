@@ -5,8 +5,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { BaseJsonRpcClient } from "./mcp-jsonrpc.js";
+import { BaseJsonRpcClient, McpRequestTimeoutError } from "./mcp-jsonrpc.js";
 import type { JsonRpcRequest, JsonRpcResponse } from "./mcp-jsonrpc.js";
+import { McpInitializeRejectedError } from "./mcpStateless.js";
 import type { McpStdioServerConfig, McpTransportContext } from "./mcp-types.js";
 import { resolveSandbox, shellQuote, wrapCommand } from "../sandbox/sandbox.js";
 
@@ -168,6 +169,7 @@ export class McpStdioClient extends BaseJsonRpcClient {
     private readonly ctx?: McpTransportContext,
   ) {
     super();
+    if (config.protocol === "2026-07-28") this.setProtocolMode("stateless");
   }
 
   /** Ring buffer of recent stderr (bytes) — not mirrored to process.stderr. */
@@ -224,7 +226,30 @@ export class McpStdioClient extends BaseJsonRpcClient {
       );
     }
     this.spawnProc();
-    await this.handshakeAndDiscover();
+    try {
+      await this.handshakeAndDiscover();
+    } catch (error) {
+      // stdio servers that only speak the stateless revision may exit after
+      // rejecting `initialize`, or refuse discovery on a process that saw it:
+      // start once more, speaking stateless from the outset. Not after a
+      // discover timeout — that server ignores requests it does not know,
+      // which is what legacy servers do, and a restart changes nothing.
+      const restart =
+        this.protocolMode === "auto" &&
+        error instanceof McpInitializeRejectedError &&
+        !(error.discoverError instanceof McpRequestTimeoutError);
+      if (!restart) throw error;
+      await this.stop().catch(() => undefined);
+      this.setProtocolMode("stateless");
+      this.spawnProc();
+      try {
+        await this.handshakeAndDiscover();
+      } catch {
+        // Report the original rejection: it classifies the server better
+        // than whatever the forced-stateless retry produced.
+        throw error;
+      }
+    }
     this.everStarted = true;
   }
 
@@ -246,6 +271,7 @@ export class McpStdioClient extends BaseJsonRpcClient {
   }
 
   async stop(): Promise<void> {
+    this.stopToolChangeListener();
     if (!this.proc) return;
     try {
       this.proc.stdin!.end();

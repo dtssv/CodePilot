@@ -88,7 +88,7 @@ export function TranscriptItem({
     case "usage":
       return null;
     default:
-      return <NoticeItem row={row} />;
+      return <NoticeItem row={row} view={view} />;
   }
 }
 
@@ -173,7 +173,7 @@ function UserItem({ text, steer }: { text: string; steer?: boolean }): React.Rea
     );
   }
   // Full-width surface band: the user prompt is the turn boundary, so it gets
-  // the one strong background in the transcript (the cc look). Each line is
+  // the one strong background in the transcript. Each line is
   // padded to the terminal width — Ink paints backgrounds per Text, not per Box.
   const { stdout } = useStdout();
   const width = Math.max(20, (stdout.columns || 80) - 1);
@@ -342,8 +342,7 @@ export function ShellCommand({ command, maxLines }: { command: string; maxLines?
   const all = command.replace(/\n+$/, "").split("\n");
   const lines = maxLines !== undefined ? all.slice(0, maxLines) : all;
   const bg = color.surface;
-  // The command panel is the one filled surface in a tool row (the oc/cc card
-  // look). Every span carries the background explicitly — Ink does not inherit
+  // The command panel is the one filled surface in a tool row. Every span carries the background explicitly — Ink does not inherit
   // parent backgrounds into colored children, and the right fill must be exact
   // so the band's edge lines up across rows.
   // Wrap, never truncate: a long one-liner is still the command the agent
@@ -580,6 +579,8 @@ export function isCollapsibleRow(row: Row): boolean {
       return isCollapsible(row.tool);
     case "assistant":
       return !!row.msg.reasoning?.trim();
+    case "system_notice":
+      return row.text.split("\n").filter((line) => line.trim().length > 0).length > 4;
     case "plan":
       return row.plan.length > 2;
     default:
@@ -630,11 +631,34 @@ function ToolBody({
     return runsNested ? null : <SubagentBody tool={tool} live={live} open={open} />;
   }
   if (tool.status === "running") {
-    return live ? (
+    if (!live) return null;
+    // Foreground bash streams a bounded output tail via bash_output events —
+    // show the newest lines as they land instead of a silent spinner (the
+    // live-output pattern). The preview replaces wholesale each emission, so
+    // rendering the tail slice is the whole state.
+    const preview = tool.category === "bash" ? tool.liveOutput : undefined;
+    if (preview && preview.tail.trim().length > 0) {
+      const lines = preview.tail.replace(/\n+$/, "").split("\n");
+      const shown = lines.slice(-8);
+      return (
+        <Result>
+          {preview.truncated ? (
+            <Text color={color.faint}>(output truncated — showing end)</Text>
+          ) : null}
+          {lines.length > shown.length ? <Text color={color.faint}>…</Text> : null}
+          {shown.map((line, i) => (
+            <Text key={i} color={color.faint} wrap="truncate-end">
+              {line}
+            </Text>
+          ))}
+        </Result>
+      );
+    }
+    return (
       <Result>
         <Text color={color.faint}>running…</Text>
       </Result>
-    ) : null;
+    );
   }
   if ((tool.category === "edit" || tool.category === "write") && tool.status === "ok") {
     const diff = editDiff(tool, open ? 200 : 3);
@@ -855,7 +879,7 @@ function PlanItem({
   );
 }
 
-function NoticeItem({ row }: { row: Exclude<Row, { kind: "user" | "assistant" | "tool" | "plan" | "usage" }> }): React.ReactElement | null {
+function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "assistant" | "tool" | "plan" | "usage" }>; view?: RowView }): React.ReactElement | null {
   switch (row.kind) {
     case "retry": {
       const wait = row.delayMs > 0 ? ` in ${formatDuration(row.delayMs)}` : "";
@@ -886,6 +910,41 @@ function NoticeItem({ row }: { row: Exclude<Row, { kind: "user" | "assistant" | 
           </Text>
         </Box>
       );
+    case "branch_summary":
+      return (
+        <Box marginTop={1}>
+          <Text color={color.faint}>
+            {glyph.compact} Branch exploration summarized {glyph.dot} {oneLine(row.summary, 100)}
+          </Text>
+        </Box>
+      );
+    case "user-bash": {
+      const outLines = row.output.replace(/\n+$/, "").split("\n");
+      const cap = 12;
+      const shown = outLines.slice(0, cap);
+      const hidden = Math.max(0, outLines.length - shown.length);
+      return (
+        <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.faint} paddingX={1}>
+          <Text bold color={color.accent}>
+            {glyph.dot} ! {row.command}
+            {row.running ? <Text color={color.warn}>  (running — Esc kills)</Text> : null}
+            {row.excluded ? <Text color={color.faint}>  (local only)</Text> : null}
+          </Text>
+          {row.output.trim().length === 0 ? (
+            <Text color={color.faint}>(no output)</Text>
+          ) : (
+            shown.map((line, i) => <Text key={i}>{line}</Text>)
+          )}
+          {hidden > 0 ? <Text color={color.faint}>… {hidden} more lines</Text> : null}
+          {row.truncated ? <Text color={color.faint}>(output truncated to newest bytes)</Text> : null}
+          {row.cancelled ? (
+            <Text color={color.warn}>(cancelled)</Text>
+          ) : row.exitCode !== null && row.exitCode !== 0 ? (
+            <Text color={color.warn}>exit code {row.exitCode}</Text>
+          ) : null}
+        </Box>
+      );
+    }
     case "system":
       return (
         <Box marginTop={1}>
@@ -894,6 +953,25 @@ function NoticeItem({ row }: { row: Exclude<Row, { kind: "user" | "assistant" | 
           </Text>
         </Box>
       );
+    case "system_notice": {
+      const lines = row.text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
+      const expanded = view?.open === true;
+      const cap = expanded ? 24 : 4;
+      const preview = lines.slice(0, cap);
+      const hidden = Math.max(0, lines.length - preview.length);
+      const label = row.noticeKind === "background_subagent_completion"
+        ? "Background sub-agent"
+        : "System notice";
+      return (
+        <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.accent} paddingX={1}>
+          <Text color={color.accent} bold>{glyph.dot} {label}</Text>
+          {preview.map((line, i) => (
+            <Text key={i} color={i === 0 ? undefined : color.faint}>{oneLine(line, 160)}</Text>
+          ))}
+          {hidden > 0 ? <Text color={color.faint}>… {hidden} more line{hidden === 1 ? "" : "s"}{expanded ? " (capped)" : ""}</Text> : null}
+        </Box>
+      );
+    }
     case "goal": {
       const cap = row.maxRounds ? `/${row.maxRounds}` : "";
       const head =

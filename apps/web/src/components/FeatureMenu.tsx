@@ -7,10 +7,10 @@ import { useEffect, useRef, useState } from "react";
 
 import { t } from "../i18n.js";
 import { openFeature } from "./FeatureDialog.js";
-import { BookIcon, ClockIcon, MoreHorizontalIcon, UsersIcon } from "./Icons.js";
+import { BookIcon, BrainIcon, ClockIcon, MoreHorizontalIcon, UsersIcon } from "./Icons.js";
 
 export type FeatureEntry = {
-  id: "hub" | "schedule" | "remote";
+  id: "hub" | "schedule" | "remote" | "subagents";
   label: string;
   Icon: (p: { className?: string }) => React.ReactElement;
   run: () => void;
@@ -22,6 +22,12 @@ export const FEATURE_ENTRIES: readonly FeatureEntry[] = [
     label: "Skills · Connectors",
     Icon: BookIcon,
     run: () => openFeature("skills"),
+  },
+  {
+    id: "subagents",
+    label: "Sub-agents",
+    Icon: BrainIcon,
+    run: () => openFeature("subagents"),
   },
   {
     id: "schedule",

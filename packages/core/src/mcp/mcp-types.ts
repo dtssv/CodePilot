@@ -148,16 +148,25 @@ export interface McpSseServerConfig {
   url: string;
  /** Optional HTTP headers (e.g. Authorization). */
   headers?: Record<string, string>;
+ /** Protocol revision preference; omitted probes legacy first. */
+  protocol?: "2026-07-28";
 }
 
 /** Discriminated union of all supported server-config shapes. We treat a
  * config object with a `type: "sse"` as SSE, `type: "http"` as Streamable
  * HTTP, anything else as stdio. This keeps existing configs (which have no
  * `type` field) backward compatible. */
+/** Exposure control is transport-independent: how the server's tools reach
+ * the model, with per-tool overrides keyed by exact name or `*` pattern. */
+export interface McpExposureFields {
+  exposure?: "direct" | "codemode" | "deferred" | "hidden";
+  toolExposure?: Record<string, "direct" | "codemode" | "deferred" | "hidden">;
+}
+
 export type McpServerConfigEntry =
-  | McpStdioServerConfig
-  | McpSseServerConfig
-  | McpHttpServerConfig;
+  | (McpStdioServerConfig & McpExposureFields)
+  | (McpSseServerConfig & McpExposureFields)
+  | (McpHttpServerConfig & McpExposureFields);
 
 /** Streamable HTTP MCP server (MCP 2025-03-26): a single endpoint that
  * answers POSTs with either JSON or an SSE stream, tracks sessions via the
@@ -166,6 +175,8 @@ export interface McpHttpServerConfig {
   type: "http";
   url: string;
   headers?: Record<string, string>;
+ /** Protocol revision preference; omitted probes legacy first. */
+  protocol?: "2026-07-28";
 }
 
 /** Type guard. */

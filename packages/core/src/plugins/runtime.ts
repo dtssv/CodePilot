@@ -91,7 +91,7 @@ export async function initPluginRuntimes(
     await store.load();
     trust = store;
   }
-  const loaded = await loadPluginRuntimes(plugins, opts.registry, trust);
+  const loaded = await loadPluginRuntimes(plugins, opts.registry, trust, opts.strictPermissions);
  // A plugin whose module failed to load must not be named as the default —
  // that would turn a load warning into a hard failure at prompt time.
   const loadable = new Map(

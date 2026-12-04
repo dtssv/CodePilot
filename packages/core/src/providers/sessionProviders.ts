@@ -1,7 +1,10 @@
 import type { CodepilotConfig } from "../types.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { createAwsSigV4Fetch } from "./awsSigV4.js";
+import { withProviderCapabilities } from "./capabilities.js";
 import { CopilotProvider } from "./copilot.js";
+import { withProviderErrorTaxonomy } from "./errorTaxonomy.js";
+import { assertVirtualModelConfig, isVirtualModelId, resolveWireModel } from "./virtualModels.js";
 import { FallbackProvider } from "./fallback.js";
 import { GeminiProvider } from "./gemini.js";
 import { OpenAIProvider } from "./openai.js";
@@ -20,22 +23,33 @@ function bedrockRegion(baseURL: string | undefined): string | undefined {
 }
 
 export function buildProvider(config: CodepilotConfig) {
-  const primary = buildSingleProvider(config);
+  assertVirtualModelConfig(config);
+  const primary = withProviderErrorTaxonomy(withProviderCapabilities(buildSingleProvider(config), config));
   const chain = [primary];
   for (const fb of config.fallbacks ?? []) {
-    chain.push(buildSingleProvider({ ...config, ...fb }));
+    const fallbackConfig = { ...config, ...fb };
+    chain.push(withProviderErrorTaxonomy(withProviderCapabilities(buildSingleProvider(fallbackConfig), fallbackConfig)));
   }
-  if (chain.length === 1) return primary;
-  return new FallbackProvider(
-    chain,
-    (from, to, reason, kind) => {
-      process.stderr.write(`[provider] failover ${from} → ${to} (${kind}): ${reason}\n`);
-    },
-    config.fallbackPolicy?.onQuota ?? "fail",
+  if (chain.length === 1) return withProviderErrorTaxonomy(primary);
+  return withProviderErrorTaxonomy(
+    new FallbackProvider(
+      chain,
+      (from, to, reason, kind) => {
+        process.stderr.write(`[provider] failover ${from} → ${to} (${kind}): ${reason}\n`);
+      },
+      config.fallbackPolicy?.onQuota ?? "fail",
+    ),
   );
 }
 
 export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
+  // Provider construction never sees a virtual id: resolve the physical
+  // model once here so `defaultModel`/aux paths that bypass the agent loop's
+  // per-request resolution still send a real model on the wire. The session
+  // config object itself keeps the virtual selection — this copy is local.
+  if (isVirtualModelId(config.model)) {
+    config = { ...config, model: resolveWireModel(config, config.model ?? "") };
+  }
   const provider = config.provider ?? "anthropic";
   switch (provider) {
     case "openai":
@@ -51,6 +65,7 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         baseDelayMs: config.baseRetryDelayMs,
         maxDelayMs: config.maxRetryDelayMs,
         abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       });
     case "azure":
       // Azure OpenAI speaks the same wire protocol as OpenAI; it differs only
@@ -68,6 +83,7 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         baseDelayMs: config.baseRetryDelayMs,
         maxDelayMs: config.maxRetryDelayMs,
         abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       });
     case "copilot":
       return new CopilotProvider({
@@ -78,6 +94,7 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         baseDelayMs: config.baseRetryDelayMs,
         maxDelayMs: config.maxRetryDelayMs,
         abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       });
     case "bedrock": {
       const region = bedrockRegion(config.baseURL);
@@ -106,6 +123,7 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
           baseDelayMs: config.baseRetryDelayMs,
           maxDelayMs: config.maxRetryDelayMs,
           abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
         });
       }
       return new OpenAIProvider({
@@ -123,6 +141,7 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         baseDelayMs: config.baseRetryDelayMs,
         maxDelayMs: config.maxRetryDelayMs,
         abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       });
     }
     case "gemini":
@@ -136,6 +155,7 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         baseDelayMs: config.baseRetryDelayMs,
         maxDelayMs: config.maxRetryDelayMs,
         abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       });
     case "anthropic":
     default:
@@ -150,10 +170,14 @@ export function buildSingleProvider(config: CodepilotConfig): ChatProvider {
         baseDelayMs: config.baseRetryDelayMs,
         maxDelayMs: config.maxRetryDelayMs,
         abortOnDelayMs: config.retryAbortOnDelayMs,
+          streamIdleTimeoutMs: config.streamIdleTimeoutMs,
       });
   }
 }
 
 export function buildSmallProvider(config: CodepilotConfig) {
-  return buildSingleProvider(config);
+  const smallConfig = config.smallModel
+    ? { ...config, model: config.smallModel }
+    : config;
+  return withProviderErrorTaxonomy(withProviderCapabilities(buildSingleProvider(smallConfig), smallConfig));
 }

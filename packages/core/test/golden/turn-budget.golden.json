@@ -1,0 +1,402 @@
+[
+  {
+    "type": "format",
+    "version": 1
+  },
+  {
+    "type": "message",
+    "id": "<id0>",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "go"
+      }
+    ],
+    "ts": "<ts>",
+    "turnStart": true,
+    "inboxItemId": "<id1>",
+    "nodeId": "<id2>",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 1,
+      "phase": "sampling"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id4>",
+    "treeParent": "n_test_golden_turn-budget_1",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 0,
+    "windDownAt": 2,
+    "maxTurns": 2,
+    "stalledTurns": 0,
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id5>",
+    "treeParent": "n_test_golden_turn-budget_2",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id6>",
+    "treeParent": "n_test_golden_turn-budget_3",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id7>",
+    "name": "read_file",
+    "input": {
+      "path": "x"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id0>",
+    "nodeId": "<id8>",
+    "treeParent": "n_test_golden_turn-budget_4",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id7>",
+    "name": "read_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id7>",
+    "nodeId": "<id9>",
+    "treeParent": "n_test_golden_turn-budget_5",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id10>",
+    "nodeId": "<id11>",
+    "treeParent": "n_test_golden_turn-budget_6",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id7>",
+    "name": "read_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_turn-budget_7",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id14>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id7>",
+        "name": "read_file",
+        "input": {
+          "path": "x"
+        }
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id12>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_turn-budget_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id7>",
+    "name": "read_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": false,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id14>",
+    "nodeId": "<id16>",
+    "treeParent": "n_test_golden_turn-budget_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 10,
+      "phase": "tools"
+    },
+    "ts": "<ts>",
+    "parentId": "<id14>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_turn-budget_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id7>",
+    "name": "read_file",
+    "content": "ENOENT: <cwd>/x (ENOENT: no such file or directory, stat '<cwd>/x')",
+    "isError": true,
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id14>",
+    "nodeId": "<id18>",
+    "treeParent": "n_test_golden_turn-budget_11",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "turn_budget",
+    "turn": 1,
+    "windDownAt": 2,
+    "maxTurns": 2,
+    "stalledTurns": 1,
+    "warning": true,
+    "ts": "<ts>",
+    "parentId": "<id19>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_turn-budget_12",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "ts": "<ts>",
+    "parentId": "<id19>",
+    "nodeId": "<id21>",
+    "treeParent": "n_test_golden_turn-budget_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_call",
+    "id": "<id22>",
+    "name": "read_file",
+    "input": {
+      "path": "x"
+    },
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id19>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_turn-budget_14",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id22>",
+    "name": "read_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id22>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_turn-budget_15",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "ts": "<ts>",
+    "parentId": "<id25>",
+    "nodeId": "<id26>",
+    "treeParent": "n_test_golden_turn-budget_16",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id22>",
+    "name": "read_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id28>",
+    "treeParent": "n_test_golden_turn-budget_17",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "message",
+    "id": "<id29>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "tool_use",
+        "id": "<id22>",
+        "name": "read_file",
+        "input": {
+          "path": "x"
+        }
+      }
+    ],
+    "model": "mock",
+    "ts": "<ts>",
+    "parentId": "<id27>",
+    "nodeId": "<id30>",
+    "treeParent": "n_test_golden_turn-budget_18",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id22>",
+    "name": "read_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": false,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id29>",
+    "nodeId": "<id31>",
+    "treeParent": "n_test_golden_turn-budget_19",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "running",
+    "claim": {
+      "executionId": "<id3>",
+      "turn": 1,
+      "model": "mock",
+      "fingerprint": "1:<id0>",
+      "startedAt": "<ts>",
+      "lastSeq": 20,
+      "phase": "tools"
+    },
+    "ts": "<ts>",
+    "parentId": "<id29>",
+    "nodeId": "<id32>",
+    "treeParent": "n_test_golden_turn-budget_20",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_result",
+    "toolCallId": "<id22>",
+    "name": "read_file",
+    "content": "ENOENT: <cwd>/x (ENOENT: no such file or directory, stat '<cwd>/x')",
+    "isError": true,
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id29>",
+    "nodeId": "<id33>",
+    "treeParent": "n_test_golden_turn-budget_21",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "error",
+    "message": "Reached maxTurns (2): the model was still calling tools, so the run stopped before finishing. Send another message to continue the conversation, or raise/remove maxTurns in config for long tasks.",
+    "recoverable": true,
+    "ts": "<ts>",
+    "parentId": "<id34>",
+    "nodeId": "<id35>",
+    "treeParent": "n_test_golden_turn-budget_22",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id36>",
+    "nodeId": "<id37>",
+    "treeParent": "n_test_golden_turn-budget_23",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  }
+]

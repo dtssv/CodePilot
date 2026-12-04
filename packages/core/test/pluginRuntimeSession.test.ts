@@ -519,6 +519,10 @@ describe("plugin-registered tools reach the session", () => {
       expect(offered).toContain("reverse_text");
       // The tool actually ran and its result reached the transcript.
       expect(toolResultText(provider.calls, "tc1")).toBe("cba");
+      const call = session.getEvents().find((e) => e.type === "tool_call" && e.id === "tc1");
+      expect(call).toMatchObject({
+        invocation: { source: "plugin", pluginName: "tooler" },
+      });
     } finally {
       await session.dispose();
     }

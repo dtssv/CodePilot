@@ -218,6 +218,34 @@ export function ThinkingRow({ label, sub }: { label: string; sub?: string }): Re
   );
 }
 
+function SystemNotice({ noticeKind, text }: { noticeKind: string; text: string }): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const lines = text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
+  const head = lines[0] ?? t("System notice");
+  const label = noticeKind === "background_subagent_completion"
+    ? t("Background sub-agent")
+    : t("System notice");
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
+        <Divider icon={<CheckIcon className="h-3 w-3" />}>
+          <span className="truncate">
+            <span className="font-medium text-[var(--color-ink-dim)]">{label}</span>
+            <span className="mx-1.5">·</span>
+            {head}
+          </span>
+          <ChevronIcon open={open} className="h-3 w-3" />
+        </Divider>
+      </button>
+      {open && (
+        <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-3 font-sans text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--color-ink-dim)]">
+          {text}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 export function MiscRow({
   row,
   canRetry,
@@ -278,6 +306,8 @@ export function MiscRow({
       return <CompactionNote summary={row.summary} foldKind={row.foldKind} />;
     case "mode":
       return <Divider icon={<SparkIcon className="h-3 w-3" />}>{t("Mode switched to")} {row.mode}</Divider>;
+    case "system_notice":
+      return <SystemNotice noticeKind={row.noticeKind} text={row.text} />;
     case "team":
       return <TeamNote team={row.team} />;
   }

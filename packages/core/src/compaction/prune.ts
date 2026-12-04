@@ -4,10 +4,10 @@
 
 import type { Event } from "../types.js";
 import {
-  FOLD_DEFER_TOOLS,
-  MIN_KEEP_RECENT_MESSAGES,
   buildToolResultStub,
+  FOLD_DEFER_TOOLS,
   findCutoff,
+  MIN_KEEP_RECENT_MESSAGES,
 } from "./fold.js";
 
 /** Minimum inline length before a result is eligible to prune. */

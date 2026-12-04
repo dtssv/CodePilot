@@ -11,6 +11,9 @@ export interface BranchNode {
   /** Index of the event in the persisted file (line order). */
   index: number;
   event: Event;
+  /** User-defined bookmark, resolved from `label` events targeting this node
+   * (last write wins). Undefined when unlabeled. */
+  label?: string;
 }
 
 export interface BranchTree {
@@ -54,6 +57,18 @@ export function buildBranchTree(events: readonly Event[]): BranchTree {
     nodes.set(id, { id, parentId, index, event });
     order.push(id);
     previous = id;
+  }
+  // Labels resolve last-write-wins over the whole log; a clear event (no
+  // label text) removes the bookmark. Targets are node ids as stamped.
+  const labels = new Map<string, string | undefined>();
+  for (const event of events) {
+    if (event.type === "label") labels.set(event.targetNodeId, event.label);
+  }
+  for (const [target, text] of labels) {
+    const node = nodes.get(target);
+    if (!node) continue;
+    if (text === undefined) delete node.label;
+    else node.label = text;
   }
   return { nodes, order, roots, lastId: previous };
 }

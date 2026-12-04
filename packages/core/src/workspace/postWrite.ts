@@ -8,8 +8,9 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { extname, relative } from "node:path";
+import { dirname, extname, relative } from "node:path";
 import { hashFileContent } from "./fsObservation.js";
+import { builtinFormatters, makeProbe, type BuiltinFormatter } from "./formattersBuiltin.js";
 import { lspPath } from "./lsp.js";
 import { shellQuote, wrapCommand } from "../sandbox/sandbox.js";
 import type { Diagnostic } from "../tools/diagnostics.js";
@@ -78,6 +79,24 @@ export function createPostWrite(opts: PostWriteOptions): PostWrite {
   const formatters = Object.entries(opts.formatters ?? {}).filter(
     ([, f]) => !f.disabled && f.command.length > 0,
   );
+  // A configured entry with `disabled: true` suppresses the same-named
+  // builtin, so a project can opt out of detection without replacing it.
+  const suppressed = new Set(
+    Object.entries(opts.formatters ?? {}).filter(([, f]) => f.disabled).map(([name]) => name),
+  );
+  const builtins = builtinFormatters().filter((b) => !suppressed.has(b.name));
+  // Positive detections memoize per formatter+directory; negatives do not —
+  // a project that gains biome.json or a manifest dependency mid-session
+  // starts formatting on the next write instead of staying silent.
+  const detectCache = new Map<string, string[]>();
+  const detect = async (builtin: BuiltinFormatter, fileDir: string, cwd: string): Promise<string[] | false> => {
+    const key = `${builtin.name}:${fileDir}`;
+    const cached = detectCache.get(key);
+    if (cached) return cached;
+    const argv: string[] | false = await builtin.detect(makeProbe(cwd, fileDir)).catch((): false => false);
+    if (argv !== false) detectCache.set(key, argv);
+    return argv;
+  };
   // file → error keys last shown to the model, so unchanged pre-existing errors
   // aren't repeated after every edit. Replaced (not merged) on each check, so a
   // fixed-then-reintroduced error is reported again.
@@ -88,15 +107,35 @@ export function createPostWrite(opts: PostWriteOptions): PostWrite {
     for (const file of files) {
       const ext = extname(file).toLowerCase();
       const matching = formatters.filter(([, f]) => f.extensions.some((e) => e.toLowerCase() === ext));
-      if (matching.length === 0) continue;
+      // Extensions a configured entry covers never fall through to detection:
+      // explicit configuration is the whole story for them. Everything else
+      // probes the builtin chain in precedence order — first success wins.
+      let chain: Array<[string, FormatterEntry]> = matching;
+      if (chain.length === 0 && builtins.length > 0) {
+        const detected: Array<[string, FormatterEntry]> = [];
+        for (const builtin of builtins) {
+          if (!builtin.extensions.some((e) => e.toLowerCase() === ext)) continue;
+          const argv = await detect(builtin, dirname(file), ctx.cwd);
+          if (argv) detected.push([builtin.name, { command: argv, extensions: [] }]);
+        }
+        chain = detected;
+      }
+      if (chain.length === 0) continue;
       const before = await readFile(file).catch(() => null);
       if (before === null) continue;
       const ran: string[] = [];
-      for (const [name, entry] of matching) {
+      const detectedChain = matching.length === 0;
+      for (const [name, entry] of chain) {
         if (ctx.signal?.aborted) return notes;
         const failure = await runFormatter(entry, file, ctx);
-        if (failure) notes.push(`formatter ${name} failed on ${relative(ctx.cwd, file)}: ${failure}`);
-        else ran.push(name);
+        if (failure) {
+          notes.push(`formatter ${name} failed on ${relative(ctx.cwd, file)}: ${failure}`);
+        } else {
+          ran.push(name);
+          // Detected chains are alternatives, not layers: once one formatter
+          // reformats the file, running the next would fight over style.
+          if (detectedChain) break;
+        }
       }
       const after = await readFile(file).catch(() => null);
       if (after === null || after.equals(before)) continue;
@@ -153,7 +192,7 @@ export function createPostWrite(opts: PostWriteOptions): PostWrite {
     try {
       const files = [...new Set(absPaths)].filter((p) => existsSync(p));
       if (files.length === 0 || ctx.signal?.aborted) return "";
-      const formatNotes = formatters.length > 0 ? await format(files, ctx) : [];
+      const formatNotes = formatters.length > 0 || builtins.length > 0 ? await format(files, ctx) : [];
       const errorLines = ctx.signal?.aborted ? [] : await check(files, ctx);
       let note = "";
       if (formatNotes.length > 0) note += `\n${formatNotes.join("\n")}`;

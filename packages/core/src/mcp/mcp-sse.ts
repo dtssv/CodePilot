@@ -185,6 +185,7 @@ export class McpSseClient extends BaseJsonRpcClient {
     ctx?: McpTransportContext,
   ) {
     super();
+    if ((config as { protocol?: string }).protocol === "2026-07-28") this.setProtocolMode("stateless");
     if (!config.url) {
       throw new Error(`MCP SSE server ${serverName}: url is required`);
     }
@@ -221,6 +222,7 @@ export class McpSseClient extends BaseJsonRpcClient {
   }
 
   async stop(): Promise<void> {
+    this.stopToolChangeListener();
     this.stopped = true;
     this.connected = false;
     if (this.sseAbort) {

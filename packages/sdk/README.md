@@ -49,6 +49,18 @@ await agent.dispose();
 
 `run(opts)` additionally takes `prompt: string` and optional `images`.
 
+## Session inspection
+
+```ts
+const ledger = agent.getToolInvocationLedger();
+const recovery = agent.getInterruptedRecovery();
+```
+
+`getToolInvocationLedger()` returns the canonical direct/nested/subagent tool
+invocation view derived from the session JSONL. `getInterruptedRecovery()`
+returns crash-recovery metadata captured when the session loaded, including
+which tool calls were sealed and whether their outcome is unknown.
+
 ## Cancellation
 
 ```ts

@@ -3,8 +3,13 @@
 // goal, members may share a worktree, same-file edits are detected, results
 // are merged. Built on `SubagentRunner`; members are peers (can't spawn teams).
 
+import { randomUUID } from "node:crypto";
+
 import {
   emitParentUsage,
+  linkAbortSignal,
+  SubagentTimeoutError,
+  withSubagentTimeout,
   type SubagentRunner,
   type SubagentRunResult,
   type SubagentRunSpec,
@@ -13,11 +18,13 @@ import type { Event, TeamMessageEvent } from "../types.js";
 import {
   createWorktree,
   removeWorktree,
-  worktreeDiffStat,
+  snapshotWorktreeChanges,
   gitTouchedFiles,
   resolveRepoRoot,
   type WorktreeHandle,
+  type WorktreeSnapshotResult,
 } from "../workspace/worktree.js";
+import { mergeMemberWorktrees, type TeamFileMergeResult } from "./teamMerge.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -66,9 +73,23 @@ export interface TeamSpec {
   members: TeamMemberSpec[];
  /** Default: `leader_summary` when the team has a leader, else `concat`. */
   merge_strategy?: MergeStrategy;
- /** Run every member in ONE linked git worktree instead of the parent cwd,
- * so a team that edits files leaves the user's working tree untouched. */
+ /** Run every member in one linked git worktree instead of the parent cwd,
+ * so a team that edits files leaves the user's working tree untouched.
+ * Default true; set false only when the members must edit the parent checkout.
+ * @deprecated Use {@link TeamSpec.isolation} — explicit true maps to "shared",
+ * explicit false to "none". When neither is set the default is "per-member". */
   shared_worktree?: boolean;
+ /** Filesystem isolation between members:
+ * - `"per-member"` (default): every editing member works in its OWN git
+ *   worktree; concurrent writes can never overwrite each other, and the
+ *   file-level merge into one integration worktree is a structured,
+ *   conflict-surfacing step (`git merge-file` per multiply-touched file).
+ * - `"shared"`: legacy single shared worktree — members see each other's
+ *   files mid-run, but concurrent same-file writes physically overwrite.
+ *   Explicit opt-in only.
+ * - `"none"`: members edit the parent checkout directly. Explicit opt-in
+ *   only — the riskiest mode. */
+  isolation?: "per-member" | "shared" | "none";
   /** Seed the shared task_board from the leader's assignments (one claimed task
  * per member) so members can coordinate mid-run. Off by default. */
   team_board?: boolean;
@@ -82,6 +103,11 @@ export interface TeamMemberResult {
   conclusion: string;
   steps: number;
   ok: boolean;
+ /** Stable durable session id of this member's sub-agent transcript. Use it
+ * with `task({ continue_session_id })` to inspect or continue the member. */
+  sessionId?: string;
+ /** Structured terminal cause for a failed member. Absent when ok. */
+  failureKind?: "cancelled" | "timeout" | "failed";
  /** Files the member's write/edit tool calls targeted, relative-ish as the
  * member named them. Used for conflict detection. */
   filesTouched: string[];
@@ -91,6 +117,11 @@ export interface TeamMemberResult {
 export interface TeamConflict {
   file: string;
   members: string[];
+  /** Merge-engine outcome for this file when per-member isolation produced a
+   * real merge — `conflict-markers` means the integration tree carries git
+   * conflict markers naming the members; absent when conflicts come from
+   * name-level detection (shared/none isolation). */
+  resolution?: "conflict-markers" | "conflict-modify-delete" | "conflict-binary";
 }
 
 export interface TeamRunResult {
@@ -100,7 +131,21 @@ export interface TeamRunResult {
   summary: string;
   mergeStrategy: MergeStrategy;
  /** Present when `shared_worktree` was requested and succeeded. */
-  worktree?: { path: string; branch: string; diffStat: string };
+  worktree?: {
+    path: string;
+    branch: string;
+    diffStat: string;
+    commitSha?: string;
+    branchKept?: boolean;
+    worktreeRemoved?: boolean;
+  };
+ /** Per-file merge outcomes when members ran isolated (per-member mode):
+ * exactly whose content each merged file carries and which files needed
+ * conflict resolution. Absent in shared/none modes. */
+  fileMerge?: {
+    outcomes: Array<{ path: string; members: string[]; resolution: string }>;
+    error?: string;
+  };
  /** Why a requested feature was unavailable (worktree fallback, missing
  * leader, …). Surfaced to the parent rather than silently swallowed. */
   notes: string[];
@@ -112,17 +157,23 @@ export interface TeamRunDeps {
  /** Emits `team_message` events (persisted + streamed, never sent to the
  * model). Usually `ToolContext.emitEvent`. */
   emitEvent?: (e: Event) => void | Promise<void>;
+ /** The parent `task` tool call id. When present together with emitEvent,
+ * each member's lifecycle and inner events are relayed as `subagent` events
+ * so the parent ledger can correlate team members with their transcripts. */
+  parentToolCallId?: string;
  /** Shared concurrency limiter so a team cannot exceed the session's
  * sub-agent budget. */
   semaphore?: {
     withPermit<T>(
       fn: () => Promise<T>,
-      opts?: { signal?: AbortSignal; timeoutMs?: number },
+      opts?: { signal?: AbortSignal; timeoutMs?: number; onTimeout?: () => void },
     ): Promise<T>;
   };
  /** Nesting depth of the spawned team members (caller depth + 1). */
   depth?: number;
   signal?: AbortSignal;
+  /** Optional per-member wall-clock budget. Timing out aborts that member. */
+  subagentTimeoutMs?: number;
   /** Project state dir for the shared task_board (team_board seeding). */
   projectStateDir?: string;
 }
@@ -355,6 +406,34 @@ export async function runTeam(
     await deps.emitEvent({ type: "team_message", timestamp: Date.now(), ...msg });
   };
 
+  // Relay one member's lifecycle/inner events into the parent session as
+  // `subagent` wrapper events — the same correlation shape fan-out and
+  // background sub-agents already produce. Best-effort like the other relay
+  // paths: relay failure must not fail the member itself.
+  const emitSubagent = (
+    index: number,
+    memberSpec: SubagentRunSpec,
+    extra: {
+      state?: "running" | "ok" | "failed" | "interrupted";
+      event?: Event;
+      summary?: string;
+      steps?: number;
+    },
+  ): Promise<void> => {
+    if (!deps.emitEvent || !deps.parentToolCallId) return Promise.resolve();
+    return Promise.resolve(
+      deps.emitEvent({
+        type: "subagent",
+        parentToolCallId: deps.parentToolCallId,
+        index,
+        objective: memberSpec.objective,
+        sessionId: memberSpec.ownerId,
+        ts: Date.now(),
+        ...extra,
+      } as Event),
+    ).then(() => undefined, () => undefined);
+  };
+
   const runSpec = (
     member: TeamMemberSpec,
     name: string,
@@ -364,6 +443,7 @@ export async function runTeam(
   ): SubagentRunSpec => ({
     objective: memberObjective,
     cwd,
+    ownerId: `sub_${randomUUID()}`,
  // Leaders plan and summarise; they never need write access.
     agentType: member.agent_type ?? (member.role === "leader" ? "explore" : "worker"),
     tools: member.tools,
@@ -372,21 +452,37 @@ export async function runTeam(
     depth: deps.depth,
     onEvent,
     signal: deps.signal,
- // Isolation is a team-level decision (one shared worktree), never
- // per-member: members with separate worktrees could not see each
- // other's work, which defeats the point of a shared goal.
+ // Members never spawn worktree isolation of their own — the team layer
+ // owns workspace topology. The cwd already IS the isolated checkout when
+ // one exists (shared mode: the shared worktree; per-member mode: the
+ // member's private worktree).
     isolation: "none",
-    // When a shared worktree was created, members run inside it (cwd ===
-    // memberCwd). Pass it so the runner re-anchors each member's sandbox /
-    // delivery roots to the shared checkout — otherwise writes outside the
-    // parent cwd would be rejected even though the cwd points at the worktree.
-    sharedWorktreePath: worktree && cwd === memberCwd ? worktree.path : undefined,
+    // Re-anchor the member's sandbox / delivery roots to its checkout when
+    // that checkout is not the parent cwd — otherwise writes outside the
+    // parent cwd would be rejected even though the cwd points there. Holds
+    // for both modes because the cwd IS the worktree path exactly when the
+    // member is isolated.
+    sharedWorktreePath: cwd !== deps.cwd ? cwd : undefined,
   });
 
- // --- shared worktree ---------------------------------------------------
-  let worktree: WorktreeHandle | null = null;
+ // --- workspace setup by isolation mode -------------------------------
+  // Default (neither field set) is per-member isolation:
+  // concurrent member writes can never physically overwrite each other, and
+  // the merge is a structured step. Legacy `shared_worktree` maps onto the
+  // explicit modes.
+  const isolation: "per-member" | "shared" | "none" =
+    spec.isolation ??
+    (spec.shared_worktree === true ? "shared" : spec.shared_worktree === false ? "none" : "per-member");
+
+  let worktree: WorktreeHandle | null = null; // shared mode: the one shared checkout
+  let worktreeSnapshot: WorktreeSnapshotResult | undefined;
   let memberCwd = deps.cwd;
-  if (spec.shared_worktree === true) {
+  /** per-member mode: doer index → that member's private worktree. */
+  const memberWorktrees = new Map<number, WorktreeHandle>();
+  const memberWorktreeCwd = (index: number): string =>
+    memberWorktrees.get(index)?.path ?? (isolation === "shared" ? memberCwd : deps.cwd);
+
+  if (isolation === "shared") {
     const wt = await createWorktree({ cwd: deps.cwd, label: "team" });
     if (wt.ok) {
       worktree = wt.worktree;
@@ -404,7 +500,82 @@ export async function runTeam(
         `shared worktree unavailable (${wt.reason}: ${wt.message}); members ran in the parent cwd`,
       );
     }
+  } else if (isolation === "per-member") {
+    // One worktree per editing member, all forked from the same base commit —
+    // created up-front so no member starts before its isolation exists. The
+    // leader is read-only and stays in the parent cwd: it sees exactly the
+    // baseline the members branched from. When the cwd is not a git repo at
+    // all, skip the per-member creation storm: one concise degradation note.
+    const repoRoot = await resolveRepoRoot(deps.cwd);
+    if (repoRoot === null) {
+      notes.push(
+        "per-member isolation unavailable (not a git repo); members ran in the parent cwd — " +
+          "concurrent same-file writes could overwrite each other",
+      );
+    } else {
+      const doerIndexes = spec.members
+        .map((m, i) => ({ m, i }))
+        .filter((x) => x.m.role !== "leader")
+        .map((x) => x.i);
+      const created = await Promise.all(
+        doerIndexes.map(async (i) => ({ i, wt: await createWorktree({ cwd: deps.cwd, label: `team-m${i}` }) })),
+      );
+      let failures = 0;
+      for (const { i, wt } of created) {
+        if (wt.ok) {
+          memberWorktrees.set(i, wt.worktree);
+        } else {
+          failures++;
+          notes.push(
+            `member ${names[i]} worktree unavailable (${wt.reason}: ${wt.message}); ` +
+              `that member ran in the parent cwd WITHOUT isolation`,
+          );
+        }
+      }
+      if (memberWorktrees.size > 0) {
+        await emit({
+          from: "team",
+          to: "all",
+          kind: "status",
+          content:
+            `per-member isolation: ${memberWorktrees.size} private worktree(s) ready ` +
+            `(base ${[...memberWorktrees.values()][0]!.baseRef}); ` +
+            `member writes cannot overwrite each other — conflicts merge structurally`,
+        });
+      }
+      if (failures > 0 && memberWorktrees.size === 0) {
+        notes.push(
+          "per-member isolation unavailable entirely; ALL members ran in the parent cwd — " +
+            "concurrent same-file writes could overwrite each other",
+        );
+      }
+    }
+  } else {
+    notes.push(
+      'isolation explicitly disabled (isolation: "none"); members edited the parent checkout directly',
+    );
   }
+
+  /** Snapshots already taken for member worktrees, so the finally cleanup
+   * never re-commits or loses the preservation error state. */
+  const memberSnapshots = new Map<number, WorktreeSnapshotResult>();
+  /** Hoisted for the finally cleanup: the file-merge outcome owns the
+   * integration worktree whose directory must be disposed either way. */
+  let fileMerge: TeamFileMergeResult | undefined;
+  const snapshotMember = async (index: number, wt: WorktreeHandle): Promise<WorktreeSnapshotResult> => {
+    const cached = memberSnapshots.get(index);
+    if (cached) return cached;
+    const snap = await snapshotWorktreeChanges(wt, {
+      message: `codepilot: snapshot team member ${names[index]}`,
+    }).catch((err) => ({
+      changed: true,
+      snapshotCreated: false,
+      diffStat: "",
+      error: (err as Error).message ?? String(err),
+    }));
+    memberSnapshots.set(index, snap);
+    return snap;
+  };
 
   try {
  // --- leader decomposition -------------------------------------------
@@ -439,7 +610,12 @@ export async function runTeam(
       const plan = await runMember(
         deps,
         {
-          ...runSpec(leader, leaderName, decomposePrompt(objective, roster), memberCwd),
+          ...runSpec(
+            leader,
+            leaderName,
+            decomposePrompt(objective, roster),
+            isolation === "shared" ? memberCwd : deps.cwd,
+          ),
           outputSchema: assignmentSchema(needAssignment.map((d) => d.name)),
         },
       );
@@ -501,9 +677,13 @@ export async function runTeam(
     // attribute the delta, so bash-only writes feed conflict detection. Under
     // parallelism attribution is conservative (may over-report to both — the
     // safe direction). No git / not a repo → tool-path evidence only.
-    const memberRepoRoot = await resolveRepoRoot(memberCwd);
-    const gitEvidence = memberRepoRoot !== null;
-    if (!gitEvidence) {
+    const evidenceCwd = isolation === "shared" ? memberCwd : deps.cwd;
+    const memberRepoRoot = isolation === "per-member" ? null : await resolveRepoRoot(evidenceCwd);
+    // Under per-member isolation the merge engine computes every member's real
+    // change set from git itself — the dirty-set delta below would misattribute
+    // across private checkouts, so it only runs for shared/none modes.
+    const gitEvidence = isolation !== "per-member" && memberRepoRoot !== null;
+    if (!gitEvidence && isolation !== "per-member") {
       notes.push(
         "git evidence unavailable (members ran outside a git repo); conflict detection used " +
           "write-tool paths only, so files changed via bash/sed may be under-reported",
@@ -511,7 +691,7 @@ export async function runTeam(
     }
     // Capture the git dirty-set baseline once before any member runs, so every
     // member diffs against the same starting point regardless of parallel scheduling.
-    const baseline = gitEvidence ? await gitTouchedFiles(memberCwd) : new Set<string>();
+    const baseline = gitEvidence ? await gitTouchedFiles(evidenceCwd) : new Set<string>();
     const results = await Promise.all(
       doers.map(async (d): Promise<TeamMemberResult> => {
         const memberObjective = objectives.get(d.index) ?? objective;
@@ -523,30 +703,41 @@ export async function runTeam(
           }
         };
         const before = baseline;
+        const memberSpec = runSpec(d.member, d.name, memberObjective, memberWorktreeCwd(d.index), onEvent);
+        const memberSessionId = memberSpec.ownerId;
+        // Relay inner events live so the parent ledger/background center can
+        // observe member progress; file-conflict tracking stays on the
+        // adopted-attempt onEvent callback.
+        memberSpec.onLiveEvent = (event) => {
+          void emitSubagent(d.index, memberSpec, { event });
+        };
         await emit({
           from: "team",
           to: d.name,
           kind: "status",
           content: `started (${d.member.agent_type ?? d.member.role})`,
         });
+        void emitSubagent(d.index, memberSpec, { state: "running" });
         const collectGitDelta = async (): Promise<void> => {
           if (!gitEvidence) return;
-          const after = await gitTouchedFiles(memberCwd);
+          const after = await gitTouchedFiles(evidenceCwd);
           for (const f of after) {
             if (!before.has(f)) filesTouched.add(f);
           }
         };
         try {
-          const r = await runMember(
-            deps,
-            runSpec(d.member, d.name, memberObjective, memberCwd, onEvent),
-          );
+          const r = await runMember(deps, memberSpec);
           await collectGitDelta();
           await emit({
             from: d.name,
             to: hasLeader ? names[leaderIndex]! : "all",
             kind: "conclusion",
             content: r.conclusion,
+          });
+          await emitSubagent(d.index, memberSpec, {
+            state: r.ok ? "ok" : "failed",
+            summary: r.conclusion,
+            steps: r.steps,
           });
           return {
             name: d.name,
@@ -555,49 +746,116 @@ export async function runTeam(
             conclusion: r.conclusion,
             steps: r.steps,
             ok: r.ok,
+            sessionId: r.sessionId ?? memberSessionId,
             filesTouched: [...filesTouched],
           };
         } catch (err) {
           await collectGitDelta();
           const message = (err as Error).message;
+          const failureKind: "cancelled" | "timeout" | "failed" =
+            err instanceof SubagentTimeoutError
+              ? "timeout"
+              : deps.signal?.aborted
+                ? "cancelled"
+                : "failed";
           await emit({
             from: d.name,
             to: hasLeader ? names[leaderIndex]! : "all",
             kind: "conclusion",
-            content: `FAILED: ${message}`,
+            content: `FAILED (${failureKind}): ${message}`,
+          });
+          await emitSubagent(d.index, memberSpec, {
+            state: failureKind === "failed" ? "failed" : "interrupted",
+            summary: `FAILED (${failureKind}): ${message}`,
+            steps: 0,
           });
           return {
             name: d.name,
             role: d.member.role,
             objective: memberObjective,
-            conclusion: `FAILED: ${message}`,
+            conclusion: `FAILED (${failureKind}): ${message}`,
             steps: 0,
             ok: false,
+            failureKind,
+            sessionId: memberSessionId,
             filesTouched: [...filesTouched],
           };
         }
       }),
     );
 
+ // --- file-level merge (per-member isolation) -------------------------
+    // Snapshot every private worktree (preserving even failed members' work
+    // on their branches), then merge the real git change sets into one
+    // integration worktree. Mechanical and agent-free — deterministic.
+    if (isolation === "per-member" && memberWorktrees.size > 0) {
+      const inputs: Array<{ name: string; worktree: WorktreeHandle; commitSha?: string }> = [];
+      for (const [index, wt] of memberWorktrees) {
+        const snap = await snapshotMember(index, wt);
+        if (snap.error) {
+          notes.push(
+            `member ${names[index]} worktree snapshot failed (${snap.error}); ` +
+              `its checkout was left at ${wt.path} to avoid losing work`,
+          );
+          continue;
+        }
+        inputs.push({ name: names[index]!, worktree: wt, ...(snap.commitSha ? { commitSha: snap.commitSha } : {}) });
+      }
+      if (inputs.length > 0) {
+        fileMerge = await mergeMemberWorktrees(inputs, { cwd: deps.cwd, label: "team-merge" });
+        if (!fileMerge.ok) {
+          notes.push(
+            `file merge failed (${fileMerge.error ?? "unknown"}); member branches keep every member's full work`,
+          );
+        } else {
+          const auto = fileMerge.outcomes.filter((o) => o.resolution === "auto-merged").length;
+          const single = fileMerge.outcomes.filter((o) => o.resolution === "single-member").length;
+          await emit({
+            from: "team",
+            to: "all",
+            kind: "status",
+            content:
+              `file merge: ${fileMerge.outcomes.length} file(s) integrated ` +
+              `(${single} single-member, ${auto} auto-merged, ${fileMerge.conflicts.length} conflicted)`,
+          });
+        }
+      }
+    }
+
  // --- conflict detection ---------------------------------------------
-    const conflicts = detectConflicts(results);
+    // With a real merge, conflicts are the merge engine's structured verdicts
+    // (identical edits and disjoint hunks are NOT conflicts — they merged).
+    // Otherwise fall back to name-level write overlap.
+    const conflicts: TeamConflict[] =
+      fileMerge?.ok === true
+        ? fileMerge.conflicts.map((c) => ({
+            file: c.path,
+            members: [...c.members].sort(),
+            resolution: c.resolution as TeamConflict["resolution"],
+          }))
+        : detectConflicts(results);
     if (conflicts.length > 0) {
       await emit({
         from: "team",
         to: "all",
         kind: "conflict",
         content:
-          `${conflicts.length} file(s) written by more than one member:\n` +
-          conflicts.map((c) => `- ${c.file}: ${c.members.join(", ")}`).join("\n"),
+          `${conflicts.length} file(s) in conflict after the merge:\n` +
+          conflicts
+            .map((c) => `- ${c.file}: ${c.members.join(", ")}${c.resolution ? ` (${c.resolution})` : ""}`)
+            .join("\n"),
       });
     }
 
  // --- merge -----------------------------------------------------------
+    // The conclusions-merge agent runs in the integration worktree when one
+    // exists, so it reads the final merged state — not one member's slice.
+    const mergeCwd = fileMerge?.worktree?.path ?? memberCwd;
     const merged = await mergeResults(
       strategy,
       { objective, results, conflicts, notes, hasLeader, leaderIndex, names, spec },
       deps,
-      memberCwd,
+      mergeCwd,
       runSpec,
     );
     await emit({
@@ -608,11 +866,33 @@ export async function runTeam(
     });
 
     let worktreeInfo: TeamRunResult["worktree"];
-    if (worktree) {
+    if (fileMerge?.ok === true && fileMerge.worktree) {
+      // Per-member mode: the integration worktree IS the deliverable. Already
+      // committed by the merge engine — remove the checkout, keep the branch.
+      worktreeInfo = {
+        path: fileMerge.worktree.path,
+        branch: fileMerge.worktree.branch,
+        diffStat: fileMerge.diffStat ?? "",
+        ...(fileMerge.commitSha ? { commitSha: fileMerge.commitSha } : {}),
+        branchKept: true,
+        worktreeRemoved: true,
+      };
+    } else if (worktree) {
+      worktreeSnapshot = await snapshotWorktreeChanges(worktree, {
+        message: "codepilot: snapshot team worktree",
+      });
+      if (worktreeSnapshot.error) {
+        notes.push(
+          `shared worktree snapshot failed (${worktreeSnapshot.error}); the checkout was left at ${worktree.path} to avoid losing work`,
+        );
+      }
       worktreeInfo = {
         path: worktree.path,
         branch: worktree.branch,
-        diffStat: await worktreeDiffStat(worktree),
+        diffStat: worktreeSnapshot.diffStat,
+        ...(worktreeSnapshot.commitSha ? { commitSha: worktreeSnapshot.commitSha } : {}),
+        branchKept: worktreeSnapshot.changed,
+        worktreeRemoved: worktreeSnapshot.error === undefined,
       };
     }
 
@@ -622,14 +902,52 @@ export async function runTeam(
       summary: merged.summary,
       mergeStrategy: merged.strategy,
       worktree: worktreeInfo,
-      notes: [...notes, ...merged.notes],
+      ...(fileMerge
+        ? {
+            fileMerge: {
+              outcomes: fileMerge.outcomes.map((o) => ({
+                path: o.path,
+                members: o.members,
+                resolution: o.resolution as string,
+              })),
+              ...(fileMerge.error ? { error: fileMerge.error } : {}),
+            },
+          }
+        : {}),
+      notes: [...notes, ...(fileMerge?.notes ?? []), ...merged.notes],
     };
   } finally {
- // The worktree is removed but its BRANCH is kept: the team's edits are
- // the deliverable, and a removed branch would throw them away. The
- // parent gets the branch name and the diff stat.
+    // Member worktrees: snapshot-then-remove, preserving branches with work.
+    // The merge already consumed their commits (shared object store), so this
+    // cleanup is safe even when it runs before a failed merge — the commits
+    // the merge needed live on the kept branches either way.
+    for (const [index, wt] of memberWorktrees) {
+      const snap = await snapshotMember(index, wt);
+      if (!snap.error) {
+        await removeWorktree(wt, { keepBranch: snap.changed }).catch(() => undefined);
+      }
+    }
+    // Integration worktree: everything in it is committed (the merge engine
+    // commits before returning), so the directory is disposable — the branch
+    // is the deliverable.
+    if (fileMerge?.worktree) {
+      await removeWorktree(fileMerge.worktree, { keepBranch: true }).catch(() => undefined);
+    }
     if (worktree) {
-      await removeWorktree(worktree, { keepBranch: true }).catch(() => undefined);
+      // Snapshot even on exceptional exits before removing the checkout. If
+      // preservation fails, keep the directory: deleting it would destroy the
+      // only copy of the team's work.
+      worktreeSnapshot ??= await snapshotWorktreeChanges(worktree, {
+        message: "codepilot: snapshot team worktree",
+      }).catch((err) => ({
+        changed: true,
+        snapshotCreated: false,
+        diffStat: "",
+        error: (err as Error).message ?? String(err),
+      }));
+      if (!worktreeSnapshot.error) {
+        await removeWorktree(worktree, { keepBranch: worktreeSnapshot.changed }).catch(() => undefined);
+      }
     }
   }
 }
@@ -740,12 +1058,30 @@ async function runMember(
   deps: TeamRunDeps,
   spec: SubagentRunSpec,
 ): Promise<SubagentRunResult> {
-  const r = deps.semaphore
-    ? await deps.semaphore.withPermit(() => deps.runner.run(spec), { signal: spec.signal })
-    : await deps.runner.run(spec);
-  // Same rollup as `task`: child tokens stay separate until the member ends.
-  emitParentUsage(deps.emitEvent, r.usage);
-  return r;
+  // Link the team/parent abort into a member-local controller. A timeout or a
+  // failed member must not cancel siblings, while parent cancellation still
+  // propagates to every in-flight member.
+  const memberAbort = new AbortController();
+  const unlink = linkAbortSignal(spec.signal, memberAbort);
+  try {
+    const memberSpec = { ...spec, signal: memberAbort.signal };
+    const r = deps.semaphore
+      ? await deps.semaphore.withPermit(() => deps.runner.run(memberSpec), {
+          signal: memberAbort.signal,
+          timeoutMs: deps.subagentTimeoutMs,
+          onTimeout: () => memberAbort.abort(),
+        })
+      : await withSubagentTimeout(
+          () => deps.runner.run(memberSpec),
+          deps.subagentTimeoutMs,
+          () => memberAbort.abort(),
+        );
+    // Same rollup as `task`: child tokens stay separate until the member ends.
+    emitParentUsage(deps.emitEvent, r.usage);
+    return r;
+  } finally {
+    unlink();
+  }
 }
 
 function firstObjective(spec: TeamSpec): string | undefined {
@@ -773,7 +1109,9 @@ export function concatSummary(
   const body = members
     .map(
       (m) =>
-        `### ${m.name} (${m.role}) — ${m.ok ? `${m.steps} step(s)` : "FAILED"}\n\n` +
+        `### ${m.name} (${m.role}) — ${m.ok ? `${m.steps} step(s)` : "FAILED"}` +
+        (m.sessionId ? ` — session ${m.sessionId}` : "") +
+        `${m.failureKind ? ` (${m.failureKind})` : ""}\n\n` +
         `_Objective:_ ${m.objective}\n\n${m.conclusion}`,
     )
     .join("\n\n---\n\n");
@@ -867,13 +1205,41 @@ export function renderTeamResult(result: TeamRunResult): string {
     ".";
   const parts = [head, "", result.summary];
   if (result.worktree) {
+    const wt = result.worktree;
+    const integrated = result.fileMerge !== undefined;
+    const label = integrated ? "merged team deliverable" : "shared worktree";
+    if (wt.worktreeRemoved === false) {
+      parts.push(
+        "",
+        `[${label} preservation warning — branch ${wt.branch}]`,
+        `Snapshotting the worktree failed, so the checkout was left at ${wt.path} rather than deleting the only copy.`,
+      );
+    } else if (wt.branchKept === false) {
+      parts.push(
+        "",
+        `[shared worktree — no changes]`,
+        "The temporary worktree and empty branch were removed.",
+      );
+    } else {
+      parts.push(
+        "",
+        `[${label} — branch ${wt.branch}${wt.commitSha ? `, commit ${wt.commitSha.slice(0, 12)}` : ""}]`,
+        wt.diffStat.length > 0 ? wt.diffStat : "(changes preserved)",
+        integrated
+          ? "Every member's file changes are merged into this branch; conflicted files carry git conflict markers naming the members. The worktree directory was removed."
+          : "The worktree directory was removed; the branch is kept for you to review or merge.",
+      );
+    }
+  }
+  if (result.fileMerge && result.fileMerge.outcomes.length > 0) {
+    const groups = new Map<string, number>();
+    for (const o of result.fileMerge.outcomes) {
+      groups.set(o.resolution, (groups.get(o.resolution) ?? 0) + 1);
+    }
     parts.push(
       "",
-      `[shared worktree — branch ${result.worktree.branch}]`,
-      result.worktree.diffStat.length > 0
-        ? result.worktree.diffStat
-        : "(no changes)",
-      `The worktree directory was removed; the branch is kept for you to review or merge.`,
+      "[file merge]",
+      ...[...groups.entries()].map(([res, n]) => `- ${n} file(s): ${res}`),
     );
   }
   if (result.notes.length > 0) {

@@ -18,6 +18,8 @@ export type SettingsExtraSection =
   | "skills"
   | "remote"
   | "schedule"
+  | "invocations"
+  | "subagents"
   | "gateway"
   | "general";
 

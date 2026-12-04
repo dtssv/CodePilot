@@ -14,6 +14,7 @@ import type {
   PluginProviderTemplate,
   PluginTrustGate,
 } from "./types.js";
+import { openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
 
 /**
  * Discover plugins from project + user sources. Project plugins take
@@ -29,7 +30,13 @@ export async function discoverPlugins(
   const out = new Map<string, Plugin>();
 
  // User plugins first (lower priority), then project plugins overwrite.
-  for (const [source, dir] of [["user", userDir], ["project", projectDir]] as const) {
+  // Project plugins load only for trusted projects — the per-plugin consent
+  // and content-hash gates stay in force beneath as defense-in-depth.
+  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  const sources: Array<["user" | "project", string]> = projectTrusted
+    ? [["user", userDir], ["project", projectDir]]
+    : [["user", userDir]];
+  for (const [source, dir] of sources) {
     const found = await scanPluginsDir(dir, source);
     for (const p of found) {
       if (p.manifest.enabled === false) continue;
@@ -197,7 +204,19 @@ export function mergePluginConfig(
     }
     for (const [event, entries] of Object.entries(p.manifest.hooks)) {
       if (Array.isArray(entries)) {
-        hooks[event] = [...(hooks[event] ?? []), ...entries];
+        const annotated = entries.map((entry) =>
+          entry && typeof entry === "object" && !Array.isArray(entry)
+            ? {
+                ...(entry as Record<string, unknown>),
+                provenance: {
+                  kind: "plugin",
+                  name: p.manifest.name,
+                  path: p.path,
+                },
+              }
+            : entry,
+        );
+        hooks[event] = [...(hooks[event] ?? []), ...annotated];
         hooksChanged = true;
       }
     }

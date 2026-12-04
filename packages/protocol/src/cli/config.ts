@@ -1,4 +1,6 @@
 import {
+  configJsonSchema,
+  mcpJsonSchema,
   loadConfigWithSources,
   listSelectableModels,
   resolveModelTarget,
@@ -11,7 +13,9 @@ import {
   type ProviderPreset,
   type ResolvedCodepilotConfig,
 } from "@codepilot/core";
-import { resolve } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 function configHelp(): string {
   return `codepilot config — manage user providers (~/.codepilot/config.json)
@@ -26,6 +30,8 @@ Usage:
                           [--from-template TEMPLATE_ID] [--use]
   codepilot config remove <id>
   codepilot config use <id> [--model M]
+  codepilot config schema [config|mcp] [--out DIR]
+                          write editor JSON schemas for config.json/mcp.json
 `;
 }
 
@@ -41,6 +47,39 @@ export async function cmdConfig(
     case "--help":
       process.stdout.write(configHelp() + "\n");
       return 0;
+    case "schema": {
+      // Generate editor-consumable JSON
+      // schemas from the live zod schemas — never hand-maintained, so they
+      // cannot drift from what the loader accepts. Writes into
+      // ~/.codepilot/schemas/ (or --out DIR) and prints the `$schema` lines to
+      // paste into config/mcp files.
+      const which = positional[1] ?? "all";
+      const outDir =
+        typeof flags["out"] === "string"
+          ? resolve(flags["out"])
+          : join(homedir(), ".codepilot", "schemas");
+      const targets: Array<[string, () => Record<string, unknown>]> = [];
+      if (which === "config" || which === "all") targets.push(["config.schema.json", configJsonSchema]);
+      if (which === "mcp" || which === "all") targets.push(["mcp.schema.json", mcpJsonSchema]);
+      if (targets.length === 0) {
+        process.stderr.write(`unknown schema target: ${which} (expected config|mcp)\n`);
+        return 2;
+      }
+      mkdirSync(outDir, { recursive: true });
+      for (const [name, gen] of targets) {
+        const dest = join(outDir, name);
+        writeFileSync(dest, JSON.stringify(gen(), null, 2) + "\n", "utf-8");
+        process.stdout.write(`wrote ${dest}\n`);
+      }
+      process.stdout.write(
+        "\nReference them for editor validation/completion:\n" +
+        `  config.json:  "$schema": "${join(outDir, "config.schema.json")}"\n` +
+        `  mcp.json:     "$schema": "${join(outDir, "mcp.schema.json")}"\n` +
+        "\nNote: cross-field rules (.refine invariants) are enforced by the loader\n" +
+        "at runtime and intentionally do not appear in the JSON schemas.\n",
+      );
+      return 0;
+    }
     case "show": {
       const { config, sources } = await loadConfigWithSources(cwd);
       const { hasApiKey, apiKeyHint } = redactApiKey(config.apiKey);

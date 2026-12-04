@@ -13,6 +13,8 @@ export const PRESET_OPTIONS: SelectOption[] = (
 ).map((name) => ({ value: name, label: name, description: PERMISSION_PRESETS[name].description }));
 
 export interface AppProps {
+  /** Surfaced once at startup when the previous exit was abnormal. */
+  initialNotice?: string;
   session: Session;
   controller: SessionController;
   permissionBridge: PermissionBridge;

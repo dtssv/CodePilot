@@ -33,6 +33,47 @@ async function drain(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]>
   return out;
 }
 
+describe("FallbackProvider structured failure metadata", () => {
+  it("cascades an otherwise unclassifiable error when the provider marks it transient", async () => {
+    const primaryCalls: StreamChatOptions[] = [];
+    const primary: ChatProvider = {
+      name: "primary",
+      defaultModel: "p",
+      smallModel: "p",
+      async *stream(o: StreamChatOptions): AsyncIterable<StreamEvent> {
+        primaryCalls.push(o);
+        yield { kind: "error", message: "upstream temporarily broken", failureKind: "transient" };
+      },
+    };
+    const backup = stubProvider({ name: "backup", defaultModel: "b" });
+    const fb = new FallbackProvider([primary, backup.provider]);
+
+    const events = await drain(fb.stream({ model: "p", messages: [] }));
+
+    expect(events.some((e) => e.kind === "provider_failover")).toBe(true);
+    expect(backup.calls).toHaveLength(1);
+    expect(events.some((e) => e.kind === "done")).toBe(true);
+  });
+
+  it("does not cascade an unclassifiable error marked fatal", async () => {
+    const primary: ChatProvider = {
+      name: "primary",
+      defaultModel: "p",
+      smallModel: "p",
+      async *stream(): AsyncIterable<StreamEvent> {
+        yield { kind: "error", message: "mystery failure", failureKind: "fatal" };
+      },
+    };
+    const backup = stubProvider({ name: "backup", defaultModel: "b" });
+    const fb = new FallbackProvider([primary, backup.provider]);
+
+    const events = await drain(fb.stream({ model: "p", messages: [] }));
+
+    expect(events.some((e) => e.kind === "provider_failover")).toBe(false);
+    expect(backup.calls).toHaveLength(0);
+  });
+});
+
 describe("FallbackProvider model retargeting", () => {
   it("re-writes the requested model to the fallback provider's default on failover", async () => {
     const primary = stubProvider({

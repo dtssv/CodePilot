@@ -246,6 +246,21 @@ describe("lookupContextWindow", () => {
     expect(capabilitiesForModel({ provider: "p1" }, "m1")).toBeUndefined();
     expect(capabilitiesForModel(config, undefined)).toBeUndefined();
   });
+
+  it("capabilitiesForModel resolves a named active preset rather than using the provider kind as a key", () => {
+    const config = {
+      provider: "openai",
+      model: "text-model",
+      providers: {
+        work: {
+          provider: "openai",
+          model: "text-model",
+          modelCapabilities: { "text-model": { contextWindow: 96_000 } },
+        },
+      },
+    };
+    expect(capabilitiesForModel(config, "text-model")?.contextWindow).toBe(96_000);
+  });
 });
 
 describe("resolveCompactionThreshold", () => {

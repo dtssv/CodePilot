@@ -65,6 +65,7 @@ describe("MCP tool annotations → permission tier", () => {
     acquireMock.mockReset();
     acquireMock.mockResolvedValue({
       listAllTools: () => tools,
+      getServerConfig: () => undefined,
       setServerRequestHandler: () => () => {},
       setToolsChangedHandler: () => () => {},
     });

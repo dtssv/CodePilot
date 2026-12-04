@@ -26,7 +26,7 @@ export default defineConfig({
     },
     coverage: {
       provider: "v8",
-      reporter: ["text", "lcov", "html"],
+      reporter: ["text", "lcov", "html", "json-summary"],
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts"],
       exclude: [
@@ -34,16 +34,24 @@ export default defineConfig({
         "src/**/__mocks__/**",
         "src/**/types.ts",
         "src/**/index.ts",
+        // Type-only modules (compile to nothing) and deprecated re-export
+        // barrels: measuring them as zero coverage is noise, not signal.
+        "src/types/**",
+        "src/**/*.d.ts",
+        "src/agent/agent-run.ts",
+        "src/agent/scheduler.ts",
+        "src/agent/agent-types.ts",
       ],
       thresholds: {
- // Coverage gate: core ≥60%. Providers (anthropic/openai/copilot/sse)
- // are real HTTP clients with minimal unit coverage and pull the average
- // down. The gate sits under the local floor with headroom for OS/CI
- // variance; raise it after adding provider HTTP coverage.
-        lines: 60,
-        functions: 60,
-        statements: 60,
-        branches: 60,
+ // Coverage gate, raised after measurement: the suite actually
+ // sits at lines 84 / functions 88 / branches 80 — the old 60% floor was
+ // a pre-provider-tests artifact. These carry 4-6 points of headroom for
+ // OS/CI variance; the per-file ratchet (scripts/check-coverage-ratchet.mjs)
+ // is the precise regression instrument, this is the coarse backstop.
+        lines: 78,
+        functions: 80,
+        statements: 78,
+        branches: 75,
       },
     },
   },

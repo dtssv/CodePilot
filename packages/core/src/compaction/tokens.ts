@@ -2,6 +2,7 @@
 // `estimateTokens` delegates to a swappable tokenizer: a zero-dependency
 // heuristic by default, or `gpt-tokenizer` (o200k_base) if installed.
 
+import { resolveConfiguredModelCapabilities } from "../config/activeProvider.js";
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -234,7 +235,7 @@ export function capabilitiesForModel(
   model: string | undefined,
 ): ModelWindowCapabilities | undefined {
   if (!model || !config.provider) return undefined;
-  return config.providers?.[config.provider]?.modelCapabilities?.[model];
+  return resolveConfiguredModelCapabilities(config, model);
 }
 
 /** Window used when `config.contextWindow` is unset. Prefers the provider's

@@ -196,6 +196,7 @@ type Step =
   | { kind: "plan"; id: string; at: number; steps: PlanStep[] }
   | { kind: "compaction"; id: string; at: number; summary: string }
   | { kind: "mode"; id: string; at: number; mode: string }
+  | { kind: "system_notice"; id: string; at: number; noticeKind: string; text: string }
   | { kind: "retry"; id: string; at: number; attempt: number; maxAttempts: number; reason: string }
   | { kind: "team"; id: string; at: number; from: string; to: string; text: string };
 
@@ -263,6 +264,14 @@ function buildSteps(rows: Row[]): Step[] {
         id: `mode-${row.at}-${i}`,
         at: row.at,
         mode: row.mode,
+      });
+    } else if (row.kind === "system_notice") {
+      steps.push({
+        kind: "system_notice",
+        id: `notice-${row.id}`,
+        at: row.at,
+        noticeKind: row.noticeKind,
+        text: row.text,
       });
     } else if (row.kind === "retry") {
       steps.push({
@@ -340,6 +349,14 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
         >
           <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-4 text-[var(--color-ink)]">
             {step.message}
+          </pre>
+        </Block>
+      );
+    case "system_notice":
+      return (
+        <Block index={index} label={step.noticeKind === "background_subagent_completion" ? t("Background sub-agent") : t("System notice")} tone="info" right={formatClock(step.at)}>
+          <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-4 text-[var(--color-ink)]">
+            {step.text}
           </pre>
         </Block>
       );
@@ -455,6 +472,15 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
             {formatInput(tool.input)}
           </pre>
         </details>
+      )}
+      {tool.status === "running" && tool.liveOutput && tool.liveOutput.tail.trim().length > 0 && (
+        // Live output streamed from the running foreground bash call —
+        // newest-last tail slice, replaced wholesale per emission. The
+        // authoritative result supersedes it on completion.
+        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] p-1.5 font-mono text-[10.5px] text-[var(--color-ink-dim)]">
+          {(tool.liveOutput.truncated ? "(output truncated — showing end)\n" : "") +
+            tool.liveOutput.tail.replace(/\n+$/, "").split("\n").slice(-12).join("\n")}
+        </pre>
       )}
       {tool.result !== undefined && (
         <div className="mt-1">

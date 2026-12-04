@@ -14,7 +14,8 @@ export interface CopilotProviderOptions {
   maxRetries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
-  abortOnDelayMs?: number;
+  abortOnDelayMs?: number;  /** Idle watchdog forwarded to the inner OpenAI-compatible stream. */
+  streamIdleTimeoutMs?: number;
 }
 
 const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
@@ -72,6 +73,7 @@ export class CopilotProvider implements ChatProvider {
     maxDelayMs?: number;
     abortOnDelayMs?: number;
   };
+  private readonly streamIdleTimeoutMs: number | undefined;
   private cached: CachedToken | null = null;
   private inflight: Promise<CachedToken> | null = null;
 
@@ -92,6 +94,9 @@ export class CopilotProvider implements ChatProvider {
       abortOnDelayMs: opts.abortOnDelayMs,
     };
     this.maxRetries = opts.maxRetries ?? 8;
+    // undefined here = the inner provider applies its own default — copilot
+    // only overrides when the user configured a value explicitly.
+    this.streamIdleTimeoutMs = opts.streamIdleTimeoutMs === 0 ? 0 : opts.streamIdleTimeoutMs;
   }
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
@@ -107,6 +112,7 @@ export class CopilotProvider implements ChatProvider {
       baseDelayMs: this.retryOpts.baseDelayMs,
       maxDelayMs: this.retryOpts.maxDelayMs,
       abortOnDelayMs: this.retryOpts.abortOnDelayMs,
+      streamIdleTimeoutMs: this.streamIdleTimeoutMs,
     };
     const inner = new OpenAIProvider(providerOpts);
  // Forward all events.

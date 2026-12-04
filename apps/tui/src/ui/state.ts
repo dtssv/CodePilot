@@ -57,6 +57,10 @@ export interface ToolRow {
   resultIsError?: boolean;
   artifactRef?: string;
   status: "running" | "ok" | "error";
+ /** Live output preview streamed by `bash_output` events while the tool runs
+  * (foreground bash only). Replaced wholesale per emission; cleared when the
+  * authoritative tool_result lands. */
+  liveOutput?: { tail: string; truncated: boolean };
  /** Raw tool input, for the detail viewer. */
   input?: unknown;
  /** Sub-agents dispatched by this call (task / spawn_agent), by fan-out index. */
@@ -145,9 +149,11 @@ export type Row =
   | { kind: "tool"; tool: ToolRow }
   | { kind: "plan"; plan: PlanStep[]; at: number }
   | { kind: "compaction"; summary: string; at: number }
+  | { kind: "branch_summary"; summary: string; at: number }
   | { kind: "usage"; usage: UsageInfo; at: number }
   | { kind: "error"; message: string; recoverable: boolean; at: number }
   | { kind: "system"; text: string; at: number }
+  | { kind: "system_notice"; id: string; noticeKind: string; text: string; at: number }
   | {
       kind: "goal";
       round: number;
@@ -157,6 +163,18 @@ export type Row =
       at: number;
     }
   | { kind: "retry"; attempt: number; maxAttempts: number; delayMs: number; reason: string; at: number }
+  | {
+      kind: "user-bash";
+      bashId?: string;
+      running: boolean;
+      command: string;
+      output: string;
+      exitCode: number | null;
+      cancelled: boolean;
+      truncated: boolean;
+      excluded: boolean;
+      at: number;
+    }
   | {
       kind: "team";
       from: string;
@@ -329,6 +347,9 @@ function finishToolRow(
     artifactRef: ev.artifactRef,
     status: ev.isError ? "error" : "ok",
     finishedAt,
+    // The result supersedes the live preview — drop it so a reopened row
+    // renders the authoritative output only.
+    liveOutput: undefined,
     ...(subagents ? { subagents } : {}),
   };
 }
@@ -377,6 +398,15 @@ function applySubagent(tool: ToolRow, ev: Extract<Event, { type: "subagent" }>):
       run.steps = [...run.steps, { ...newToolRow(inner.toolCallId, inner.name, undefined, at), input: undefined }];
     }
     run.steps = run.steps.map((s) => (s.id === inner.toolCallId ? finishToolRow(s, inner, at) : s));
+  } else if (inner?.type === "bash_output") {
+ // Live bash output relayed from inside a sub-agent run — same
+ // wholesale-replace semantics as top-level rows, immune when the step
+ // already finished (its result superseded the preview).
+    run.steps = run.steps.map((s) =>
+      s.id === inner.toolCallId && s.status === "running"
+        ? { ...s, liveOutput: { tail: inner.tail, truncated: inner.truncated } }
+        : s,
+    );
   } else if (inner?.type === "message_delta" && inner.delta?.type === "text" && inner.delta.text) {
     // Live assistant tokens from the sub-agent — without this the task row
     // stays empty until the final message, which looks like a silent reply.
@@ -739,6 +769,72 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
               { kind: "compaction", summary: ev.summary, at: Date.now() },
             ],
           };
+        case "branch_summary":
+          return {
+            ...state,
+            rows: [
+              ...state.rows,
+              { kind: "branch_summary", summary: ev.summary, at: Date.now() },
+            ],
+          };
+        case "user_bash_output": {
+          // Ephemeral streaming chunk: upsert the live row keyed by execution
+          // id. The durable user_bash replaces it on completion — same id.
+          const idx = state.rows.findIndex(
+            (r) => r.kind === "user-bash" && r.bashId === ev.id,
+          );
+          if (idx >= 0) {
+            const row = state.rows[idx]!;
+            if (row.kind !== "user-bash") return state;
+            const output = (row.output + ev.delta).slice(-48000);
+            const rows = [...state.rows];
+            rows[idx] = { ...row, output };
+            return { ...state, rows };
+          }
+          return {
+            ...state,
+            rows: [
+              ...state.rows,
+              {
+                kind: "user-bash",
+                bashId: ev.id,
+                running: true,
+                command: ev.command,
+                output: ev.delta,
+                exitCode: null,
+                cancelled: false,
+                truncated: false,
+                excluded: false,
+                at: Date.now(),
+              },
+            ],
+          };
+        }
+        case "user_bash": {
+          const finalRow = {
+            kind: "user-bash" as const,
+            bashId: ev.id,
+            running: false,
+            command: ev.command,
+            output: ev.output,
+            exitCode: ev.exitCode,
+            cancelled: ev.cancelled,
+            truncated: ev.truncated,
+            excluded: ev.excludeFromContext === true,
+            at: Date.now(),
+          };
+          // Replace the streaming row in place when one exists — completion
+          // must not duplicate what the user already watched scroll by.
+          const idx = ev.id === undefined
+            ? -1
+            : state.rows.findIndex((r) => r.kind === "user-bash" && r.bashId === ev.id);
+          if (idx >= 0) {
+            const rows = [...state.rows];
+            rows[idx] = finalRow;
+            return { ...state, rows };
+          }
+          return { ...state, rows: [...state.rows, finalRow] };
+        }
         case "team_message":
           return {
             ...state,
@@ -922,6 +1018,24 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
             notice: `Goal · round ${ev.round}${cap} · ${tail}`,
           };
         }
+        case "bash_output": {
+ // Live output from a running foreground bash call. Mirrors the
+ // tool_result backward scan; rows for calls that already finished
+ // ignore late previews (the result superseded them).
+          const rows = state.rows.slice();
+          for (let i = rows.length - 1; i >= 0; i--) {
+            const r = rows[i]!;
+            if (r.kind === "tool" && r.tool.id === ev.toolCallId) {
+              if (r.tool.status !== "running") return state;
+              rows[i] = {
+                kind: "tool",
+                tool: { ...r.tool, liveOutput: { tail: ev.tail, truncated: ev.truncated } },
+              };
+              return { ...state, rows };
+            }
+          }
+          return state;
+        }
         case "edit_delta": {
  // Live edit progress from edit_file (multi-edit / large file). The
  // tool_result still carries the authoritative summary; this is a
@@ -937,13 +1051,41 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
  // A prior run for this session was interrupted (crash / daemon kill) and
  // sealed to a clean idle. Advisory only — surface a notice so the user
  // knows they can continue.
+          const allNames = [
+            ...(ev.sealedTools ?? []).map((tool) => tool.name),
+            ...(ev.sealedNestedInvocations ?? []).map((row) => row.name),
+          ];
+          const names = [...new Set(allNames)].slice(0, 3);
+          const suffix = names.length > 0 ? `: ${names.join(", ")}${allNames.length > 3 ? ", …" : ""}` : "";
           const sealed =
             ev.sealedToolCalls > 0
-              ? ` (sealed ${ev.sealedToolCalls} tool call${ev.sealedToolCalls === 1 ? "" : "s"})`
+              ? ` (sealed ${ev.sealedToolCalls} tool call${ev.sealedToolCalls === 1 ? "" : "s"}${suffix})`
               : "";
           return {
             ...state,
             notice: `Previous run was interrupted — you can continue${sealed}`,
+          };
+        }
+        case "system_notice": {
+ // Durable engine control-plane notice (currently background sub-agent
+ // completion). It is not user/assistant transcript content, but it is
+ // user-visible operational evidence and must survive replay.
+          if (state.rows.some((r) => r.kind === "system_notice" && r.id === ev.id)) return state;
+          return {
+            ...state,
+            rows: [
+              ...state.rows,
+              {
+                kind: "system_notice",
+                id: ev.id,
+                noticeKind: ev.kind,
+                text: ev.text,
+                at: ev.ts ?? Date.now(),
+              },
+            ],
+            notice: ev.kind === "background_subagent_completion"
+              ? "Background sub-agent updated"
+              : "System notice",
           };
         }
         case "content_replacement":

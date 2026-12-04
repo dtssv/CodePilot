@@ -104,6 +104,15 @@ function isConcurrencySafeBash(command: string): boolean {
   return isReadOnlyCommand(command.trim());
 }
 
+/** Live-preview budget: merged-output tail bytes kept for streaming. Small on
+ * purpose — the preview is a progress glance; the tool_result (with artifact
+ * spill) is the authoritative output. */
+const PREVIEW_CAP = 4096;
+
+/** Minimum interval between live-preview emissions (throttle pattern:
+ * output bursts coalesce into one emission per window). */
+const PREVIEW_THROTTLE_MS = 100;
+
 export const bashTool: ToolDef<typeof schema> = {
   name: "bash",
   description:
@@ -180,6 +189,62 @@ export const bashTool: ToolDef<typeof schema> = {
     // Foreground uses a dedicated child so a wall-clock timeout can adopt the
     // still-running process into bashJobs (the session persistent shell cannot
     // detach one in-flight command without blocking later calls).
+    // Live output preview: bounded tail + dirty-flag throttling over the
+    // transient-event channel. Emitted only when the tool run carries an event
+    // channel AND a call id to correlate with — parallel tool calls
+    // (sub-agents) must not cross-attribute output.
+    const preview = ctx.emitEvent && ctx.toolCallId ? createByteTail(PREVIEW_CAP) : null;
+    let previewOverflow = false;
+    let previewBytes = 0;
+    let previewDirty = false;
+    let previewTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastPreviewAt = 0;
+    const emitPreview = (): void => {
+      if (!preview || !ctx.emitEvent || !ctx.toolCallId) return;
+      previewDirty = false;
+      lastPreviewAt = Date.now();
+      const tail = preview.toBuffer().toString("utf-8");
+      if (tail.length === 0) return;
+      void Promise.resolve(
+        ctx.emitEvent({
+          type: "bash_output",
+          toolCallId: ctx.toolCallId,
+          tail,
+          truncated: previewOverflow,
+        }),
+      ).catch(() => {
+        /* best-effort — preview never blocks the command */
+      });
+    };
+    const schedulePreview = (): void => {
+      if (!preview) return;
+      previewDirty = true;
+      const delay = PREVIEW_THROTTLE_MS - (Date.now() - lastPreviewAt);
+      if (delay <= 0) {
+        if (previewTimer) {
+          clearTimeout(previewTimer);
+          previewTimer = undefined;
+        }
+        emitPreview();
+        return;
+      }
+      previewTimer ??= setTimeout(() => {
+        previewTimer = undefined;
+        if (previewDirty) emitPreview();
+      }, delay);
+    };
+    const onOutput = preview
+      ? (stream: "out" | "err", chunk: Buffer): void => {
+          previewBytes += chunk.length;
+          preview.push(chunk);
+          // Saturating check — the byte tail caps its memory, overflow only
+          // flags that the preview shows the END of a larger stream.
+          if (previewBytes > PREVIEW_CAP) previewOverflow = true;
+          void stream;
+          schedulePreview();
+        }
+      : undefined;
+
     const r = await runCommand(wrapped.command, {
       cwd,
       timeout,
@@ -188,7 +253,17 @@ export const bashTool: ToolDef<typeof schema> = {
       shellArgs,
       shellEnv: ctx.config?.shellEnv,
       onTimeout: "detach",
+      onOutput,
     });
+    if (previewTimer) {
+      clearTimeout(previewTimer);
+      previewTimer = undefined;
+    }
+    // Final flush: output produced inside the last
+    // throttle window would otherwise never preview — a real loss for fast
+    // commands, and the "tail shows the END" contract depends on it. The
+    // tool_result still supersedes in the UI a frame later.
+    if (previewDirty) emitPreview();
 
     if (r.reason === "timeout" && r.proc) {
       const partial = [r.stdout, r.stderr].filter((s) => s.length > 0).join("\n");
@@ -357,6 +432,10 @@ interface RunOpts {
    * can adopt it into the background job registry.
    */
   onTimeout?: "kill" | "detach";
+  /** Fired synchronously as stdout/stderr chunks arrive — the live-preview
+   * hook. Consumers must be cheap (throttle downstream); the process is never
+   * blocked on this callback. */
+  onOutput?: (stream: "out" | "err", chunk: Buffer) => void;
 }
 
 interface RunResult {
@@ -601,10 +680,12 @@ function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
     child.stdout?.on("data", (b: Buffer) => {
       outTail.push(b);
       interleaved.push("out", b);
+      opts.onOutput?.("out", b);
     });
     child.stderr?.on("data", (b: Buffer) => {
       errTail.push(b);
       interleaved.push("err", b);
+      opts.onOutput?.("err", b);
     });
     child.on("error", (err) => {
       if (settled) return;

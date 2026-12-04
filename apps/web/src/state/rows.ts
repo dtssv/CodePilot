@@ -41,6 +41,10 @@ export interface ToolRow {
   status: "running" | "ok" | "error";
   result?: string;
   artifactRef?: string;
+ /** Live output preview streamed by `bash_output` events while a foreground
+  * bash call runs (wholesale-replace per emission). Cleared when the
+  * authoritative tool_result lands. */
+  liveOutput?: { tail: string; truncated: boolean };
  /** Images returned by image tools (read_image). */
   images?: ImageAttachment[];
  /** Present for file-mutating tools — drives the diff view. */
@@ -73,6 +77,7 @@ export type Row =
   | { kind: "compaction"; at: number; summary: string; foldKind?: "summary" | "micro-fold" }
   | { kind: "error"; at: number; message: string; recoverable: boolean }
   | { kind: "mode"; at: number; mode: string }
+  | { kind: "system_notice"; at: number; id: string; noticeKind: string; text: string }
   | { kind: "team"; at: number; team: TeamRow }
   | { kind: "retry"; at: number; retry: RetryRow };
 

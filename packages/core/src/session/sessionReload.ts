@@ -1,0 +1,219 @@
+// Mid-session resource reload. Editing MCP server files, skills, or custom
+// agents outside the session used to require a restart; reload re-reads the
+// file-backed configuration and reconciles the live session:
+//
+// - skills and custom agents re-discover against the fresh config (dirs and
+//   disabled lists may themselves have changed), the skill tool's store swaps
+//   atomically, and the system prompt rebuilds so the model sees the new
+//   surface on the next turn;
+// - MCP servers reconcile by diff: added entries start, removed entries
+//   stop, changed entries restart (which re-registers their tools under the
+//   current exposure), and entries freshly marked `disabled` stop in place.
+//
+// Refused while a turn is busy — swapping the tool surface mid-turn would
+// invalidate tool declarations the model is actively using.
+
+import { loadConfig } from "../config/load.js";
+import { discoverPlugins, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
+import { PluginTrustStore } from "../plugins/plugins-trust.js";
+import { wireSessionHooks } from "./session-assembly.js";
+import { wireHookResolvers } from "./session-runtime.js";
+import type { HookEngine } from "../hooks/hooks.js";
+import type { createSubagentRunner } from "../subagent/subagent.js";
+import type { McpManager } from "../mcp/mcp.js";
+import type { McpServerConfigEntry } from "../mcp/mcp-types.js";
+import { discoverCustomAgents, type CustomAgent } from "../skills/customAgents.js";
+import { discoverSkills } from "../skills/skills.js";
+import { StaticSkillStore, type SkillToolHandle } from "../tools/skill.js";
+import type { Skill } from "../skills/skills.js";
+import type { CodepilotConfig } from "../types.js";
+
+export interface ReloadHost {
+  cwd: string;
+  config: CodepilotConfig;
+  /** Live hook engine — swapped for a fresh-config rebuild during reload. */
+  hooks: HookEngine;
+  /** Runner captured at first resolver wiring; replayed onto the rebound engine. */
+  hookSubagentRunner?: ReturnType<typeof createSubagentRunner>;
+  discoveredSkills: Skill[];
+  customAgents: Map<string, CustomAgent>;
+  skillToolHandle: SkillToolHandle | null;
+  pluginSkillDirs: string[];
+  pluginAgentDirs: string[];
+  isBusy(): boolean;
+  getMcpManager(): McpManager | null;
+  rebuildSystemPrompt(): Promise<void>;
+  /** Late-boot assignment targets (same structural host-cast fields the
+   * lifecycle init path writes). */
+  mcp: McpManager | null;
+  mcpReady: Promise<McpManager | null>;
+}
+
+export interface ReloadReport {
+  skills: number;
+  agents: number;
+  mcpStarted: string[];
+  mcpStopped: string[];
+  mcpRestarted: string[];
+}
+
+/** Deterministic stringify with sorted keys — cold-path semantic comparison
+ * of server entries regardless of key order in handwritten JSON. */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
+}
+
+/** Reconcile the live manager to the freshly loaded server entries. Returns
+ * the per-action name lists for the report. Exported for tests. */
+export async function reconcileMcpServers(
+  manager: McpManager,
+  freshServers: Record<string, Record<string, unknown>>,
+): Promise<{ started: string[]; stopped: string[]; restarted: string[] }> {
+  const started: string[] = [];
+  const stopped: string[] = [];
+  const restarted: string[] = [];
+  const liveNames = new Set(manager.liveServerNames());
+  for (const [name, raw] of Object.entries(freshServers)) {
+    const entry = raw as McpServerConfigEntry & { disabled?: boolean };
+    const live = manager.getServerConfig(name);
+    liveNames.delete(name);
+    if (entry.disabled === true) {
+      if (live) {
+        await manager.setServerConfig(name, null);
+        stopped.push(name);
+      }
+      continue;
+    }
+    if (!live) {
+      await manager.setServerConfig(name, entry);
+      started.push(name);
+      continue;
+    }
+    if (stableStringify(live) !== stableStringify(entry)) {
+      await manager.setServerConfig(name, entry);
+      restarted.push(name);
+    }
+  }
+  // Live servers absent from the fresh file-backed config were removed on
+  // disk — stop them.
+  for (const name of liveNames) {
+    await manager.setServerConfig(name, null);
+    stopped.push(name);
+  }
+  return { started, stopped, restarted };
+}
+
+export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
+  if (host.isBusy()) {
+    throw new Error("wait for the current turn to finish before reloading");
+  }
+  const fileConfig = await loadConfig(host.cwd);
+  // Plugin contributions re-resolve on every reload — editing a plugin's
+  // hooks, MCP servers or skill/agent resources used to require a restart.
+  // Discovery, trust gating and the merge mirror session construction exactly;
+  // content-hash drift fails closed (the plugin drops out until re-approved).
+  // Fault-isolated per construction semantics: a broken plugin must never
+  // abort the reload, and the session keeps its previous plugin state then.
+  let fresh = fileConfig;
+  try {
+    const trust = new PluginTrustStore();
+    await trust.load().catch(() => {});
+    const plugins = await discoverPlugins(host.cwd);
+    const strictPermissions = fileConfig.pluginStrictPermissions === true;
+    const warn = (m: string): void => {
+      process.stderr.write(`[reload] plugin: ${m}\n`);
+    };
+    const merged = mergePluginConfig(
+      fileConfig as Record<string, unknown>,
+      plugins,
+      warn,
+      trust,
+      strictPermissions,
+    ) as typeof fileConfig;
+    // The merge exists to contribute hooks/MCP servers — the runtime field
+    // always stays whatever the file-backed config says (mirroring session
+    // construction, which never lets a merged module become the runtime).
+    fresh = { ...merged, runtime: fileConfig.runtime };
+    const paths = pluginResourcePaths(plugins, warn, trust);
+    // Empty arrays are correct when nothing contributes: the downstream
+    // spread treats them as no extra dirs either way.
+    host.pluginSkillDirs = paths.skills;
+    host.pluginAgentDirs = paths.agents;
+  } catch (err) {
+    process.stderr.write(
+      `[reload] plugin pipeline failed — keeping previous plugin state: ${(err as Error).message}\n`,
+    );
+  }
+  // The file-backed config layer swaps wholesale. Live session state —
+  // host.model/providerId/effort, turn overrides — is tracked on the host
+  // rather than inside config, so a mid-session /model switch survives the
+  // reload. What does NOT rebuild here: provider instances and hook bindings
+  // captured at construction. A fresh trust grant therefore brings config,
+  // instructions, skills, agents and MCP servers live immediately, while a
+  // project config that only re-points providers still asks for a restart.
+  host.config = fresh;
+
+  // Skills + agents re-discover under the FRESH skills config — dirs and the
+  // disabled list are themselves reloadable settings.
+  const skillsCfg = fresh.skills;
+  if (skillsCfg?.enabled === false) {
+    host.discoveredSkills = [];
+  } else {
+    const configuredDirs = (skillsCfg?.dirs ?? []).filter(
+      (d): d is string => typeof d === "string" && d.trim().length > 0,
+    );
+    host.discoveredSkills = await discoverSkills(host.cwd, {
+      extraDirs: [...host.pluginSkillDirs, ...configuredDirs],
+      ...(skillsCfg?.disabled ? { disabledNames: skillsCfg.disabled } : {}),
+    }).catch(() => host.discoveredSkills);
+  }
+  host.skillToolHandle?.setStore(new StaticSkillStore(host.discoveredSkills));
+  host.customAgents = await discoverCustomAgents(host.cwd, {
+    extraDirs: host.pluginAgentDirs,
+  }).catch(() => host.customAgents);
+  await host.rebuildSystemPrompt();
+
+  // MCP reconcile. No manager at startup + servers now configured → boot the
+  // whole subsystem late; otherwise diff in place.
+  let mcpStarted: string[] = [];
+  let mcpStopped: string[] = [];
+  let mcpRestarted: string[] = [];
+  const freshServers = (fresh.mcpServers ?? {}) as Record<string, Record<string, unknown>>;
+  let manager = host.getMcpManager();
+  if (!manager && Object.keys(freshServers).length > 0) {
+    const { sessionStartMcp } = await import("./session-lifecycle.js");
+    manager = await sessionStartMcp(
+      host as unknown as Parameters<typeof sessionStartMcp>[0],
+      { ...host.config, mcpServers: freshServers } as never,
+    );
+    host.mcp = manager;
+    host.mcpReady = Promise.resolve(manager);
+    if (manager) mcpStarted = Object.keys(freshServers).filter((n) => freshServers[n]?.disabled !== true);
+  } else if (manager) {
+    const result = await reconcileMcpServers(manager, freshServers);
+    mcpStarted = result.started;
+    mcpStopped = result.stopped;
+    mcpRestarted = result.restarted;
+  }
+
+  // Rebind the hook engine against the fresh config: construction wiring
+  // (command sandbox, trust file, warning/execution bridges) replays through
+  // the same assembly function, persisted hash approvals reload, and the
+  // resolvers replay with the session-stable runner. Consumers look up
+  // `hooks` per call, so the swap takes effect immediately.
+  wireSessionHooks(host as unknown as Parameters<typeof wireSessionHooks>[0]);
+  await host.hooks.loadTrustedHashes().catch(() => undefined);
+  wireHookResolvers(host as unknown as Parameters<typeof wireHookResolvers>[0], host.hookSubagentRunner);
+
+  return {
+    skills: host.discoveredSkills.length,
+    agents: host.customAgents.size,
+    mcpStarted,
+    mcpStopped,
+    mcpRestarted,
+  };
+}

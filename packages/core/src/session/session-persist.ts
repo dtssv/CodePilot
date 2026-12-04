@@ -528,6 +528,22 @@ export function rehydrateModelFromPersisted(host: PersistHost): void {
   }
 }
 
+/** Best-effort directory fsync after creating a session file: file fsync
+ * orders the bytes, but the directory entry itself needs a separate sync on
+ * POSIX filesystems. Unsupported platforms/filesystems simply skip it. */
+async function syncDirectoryEntry(path: string): Promise<void> {
+  try {
+    const fh = await open(path, "r");
+    try {
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    /* directory sync is best-effort */
+  }
+}
+
 export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<void> {
   // Read-only open: never touch the JSONL. The in-memory transcript is still
   // maintained by callers (they push to this.events); only the durable write
@@ -551,6 +567,15 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
   const prevLinkId = host.lastPersistedLinkId;
   const link = linkIdForEvent(stamped);
   if (link) host.lastPersistedLinkId = link;
+  // Advance the tree leaf synchronously, at stamp time. Persist callers are
+  // fire-and-forget (`void this.persistEvent(...)`), so the write queue — not
+  // the call order — is the only total order, and every event must chain off
+  // its queue predecessor. Deferring the leaf update to write completion let
+  // concurrent persists read the same stale leaf, forking accidental sibling
+  // branches that the branch projection then silently drops (taking write-
+  // ahead tool_started / invocation evidence with them).
+  const prevTreeLeaf = host.treeLeafNodeId;
+  host.treeLeafNodeId = nodeId;
   host.persisted.push(stamped);
   const path = sessionPath(host.id);
   const needHeaderCheck = host.persisted.length === 1;
@@ -590,19 +615,20 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
     } finally {
       await fh.close();
     }
+    if (prefix) await syncDirectoryEntry(SESSIONS_DIR);
   });
   host._persistQueue = write.catch(() => undefined);
   try {
     await write;
-    host.treeLeafNodeId = nodeId;
     host.allPersisted?.push(stamped);
   } catch (err) {
     // Roll back the in-memory markers so memory and disk don't fork. Splice
     // by identity (not pop): a later event may already sit behind this one,
-    // and the link head must only rewind when nothing newer claimed it.
+    // and the link/leaf heads must only rewind when nothing newer claimed them.
     const idx = host.persisted.lastIndexOf(stamped);
     if (idx >= 0) host.persisted.splice(idx, 1);
     if (link && host.lastPersistedLinkId === link) host.lastPersistedLinkId = prevLinkId;
+    if (host.treeLeafNodeId === nodeId) host.treeLeafNodeId = prevTreeLeaf;
     throw err;
   }
   // Additive mirror: hand the exact JSONL line to an optional external sink
