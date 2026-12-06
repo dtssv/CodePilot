@@ -10,17 +10,33 @@ import type {
   PluginTrustGate,
 } from "./types.js";
 
+/** True when the manifest ships executable surfaces (hooks / MCP servers /
+ * runtime code) — the content a trust decision must cover. Skills, commands
+ * and provider templates are data and stay outside this gate. */
+export function pluginShipsSensitiveContent(m: PluginManifest): boolean {
+  return (
+    (!!m.hooks && Object.keys(m.hooks).length > 0) ||
+    (!!m.mcpServers && Object.keys(m.mcpServers).length > 0) ||
+    m.runtime !== undefined
+  );
+}
+
 /**
  * Whether a plugin's sensitive parts (hooks / MCP servers / runtime code) may
- * load. A user plugin is trusted unless its content drifted from the hash
- * recorded at install. A project plugin ships inside the repository being
- * opened, so it needs an explicit approval matching its current content —
- * otherwise opening an untrusted repo would run its code.
+ * load. Any plugin shipping sensitive content needs an explicit approval whose
+ * recorded hash matches the current content — for project plugins because
+ * opening an untrusted repo must not run its code, and for user plugins
+ * because a process running as the user could otherwise drop a directory into
+ * the plugins folder and gain execution with no consent interaction. A plugin
+ * with no sensitive content is data-only and loads without a record.
  */
 export function pluginSensitiveTrusted(p: Plugin, trust: PluginTrustGate | undefined): boolean {
   if (!trust) return true;
   const hash = pluginContentHash(p.manifest, p.path);
   if (p.source === "project" && trust.recorded) return trust.recorded(p.manifest.name) === hash;
+  if (pluginShipsSensitiveContent(p.manifest) && trust.recorded) {
+    return trust.recorded(p.manifest.name) === hash;
+  }
   return trust.isTrusted(p.manifest.name, hash);
 }
 

@@ -4,7 +4,7 @@
 // re-confirmed. No recorded hash → not gated (legacy-compatible).
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -27,6 +27,52 @@ export function runtimeModuleRelPath(
 }
 
 /**
+ * Complete content fingerprint of the plugin tree: every regular file's bytes
+ * and every symlink's target text, keyed by path. Approval must cover the
+ * whole tree — the runtime module can import siblings, hooks reference script
+ * files, and MCP servers point at executables inside the plugin, so hashing
+ * only the entry module left every one of those bytes outside the trust
+ * decision. Symlinks hash as their target text rather than followed content,
+ * keeping the fingerprint inside the tree. No entry cap: a truncated hash is
+ * a bypassable hash.
+ */
+function pluginTreeContentHash(pluginPath: string): string {
+  const hash = createHash("sha256");
+  const entries: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      const st = lstatSync(full);
+      if (st.isDirectory()) walk(full);
+      else entries.push(full.slice(pluginPath.length + 1));
+    }
+  };
+  try {
+    walk(pluginPath);
+  } catch {
+    /* unreadable entries hash as their absence */
+  }
+  entries.sort();
+  for (const rel of entries) {
+    hash.update(rel);
+    hash.update("\0");
+    const full = join(pluginPath, rel);
+    try {
+      if (lstatSync(full).isSymbolicLink()) {
+        hash.update("symlink\0");
+        hash.update(readlinkSync(full));
+      } else {
+        hash.update(readFileSync(full));
+      }
+    } catch {
+      hash.update("unreadable");
+    }
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+
+/**
  * Canonical content a plugin is trusted AS: sensitive manifest parts
  * (hooks, mcpServers, runtime) plus the on-disk bytes of the runtime module
  * when `pluginPath` is provided and the file exists.
@@ -40,23 +86,14 @@ export function pluginContentHash(
     mcpServers: manifest.mcpServers ?? null,
     runtime: manifest.runtime ?? null,
   };
-  const rel = runtimeModuleRelPath(manifest.runtime);
-  // Only fold file bytes in when they can be read. A missing module must not
-  // change the hash vs a manifest-only fingerprint (install / approve paths
-  // that omit `pluginPath` stay comparable).
-  if (pluginPath && rel) {
-    const abs = join(pluginPath, rel);
-    if (existsSync(abs)) {
-      try {
-        sensitive.runtimeModuleSha256 = createHash("sha256")
-          .update(readFileSync(abs))
-          .digest("hex");
-      } catch {
-        /* unreadable → manifest-only hash */
-      }
-    }
+  // The trust decision covers the entire plugin tree — not just the runtime
+  // entry module — because siblings, hook scripts and shipped executables are
+  // all executable content reachable from the approved surfaces. Skipped when
+  // no pluginPath is available (manifest-only callers stay comparable).
+  if (pluginPath && existsSync(pluginPath)) {
+    sensitive.treeSha256 = pluginTreeContentHash(pluginPath);
   }
-  return createHash("sha256").update(stableStringify(sensitive)).digest("hex");
+  return createHash("sha256").update("v2").update(stableStringify(sensitive)).digest("hex");
 }
 
 /** Deterministic JSON stringify with sorted object keys (arrays keep order). */

@@ -4,10 +4,12 @@
 // machinery picks the changes up live.
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionReload, type ReloadHost } from "../src/session/sessionReload.js";
+import { pluginContentHash } from "../src/plugins/plugins-trust.js";
+import type { PluginManifest } from "../src/plugins/types.js";
 
 function minimalHost(cwd: string, overrides: Partial<ReloadHost> = {}): ReloadHost {
   return {
@@ -33,21 +35,30 @@ function writePlugin(
   manifest: Record<string, unknown>,
   files: Record<string, string> = {},
 ): string {
-  // User plugins: content-hash consent defaults to legacy-open when nothing
-  // is recorded, which keeps these tests focused on the reload pipeline
-  // rather than the consent UX. Home is test-redirected, so nothing escapes.
+  // Record the content hash the way the consent UX would, so the reload
+  // pipeline exercises its production trust path instead of an approval-free
+  // legacy bypass. Home is test-redirected, so nothing escapes.
   const dir = join(homedir(), ".codepilot", "plugins", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "plugin.json"),
-    JSON.stringify({ name, description: "test", version: "1.0.0", ...manifest }, null, 2),
-    "utf-8",
-  );
+  const manifestObj = { name, description: "test", version: "1.0.0", ...manifest };
+  writeFileSync(join(dir, "plugin.json"), JSON.stringify(manifestObj, null, 2), "utf-8");
   for (const [rel, content] of Object.entries(files)) {
     const fp = join(dir, rel);
     mkdirSync(join(fp, ".."), { recursive: true });
     writeFileSync(fp, content, "utf-8");
   }
+  const trustPath = join(homedir(), ".codepilot", "plugins", ".trust.json");
+  let trust: { plugins?: Record<string, string> } = {};
+  try {
+    trust = JSON.parse(readFileSync(trustPath, "utf-8")) as typeof trust;
+  } catch {
+    /* no trust file yet */
+  }
+  trust.plugins = {
+    ...(trust.plugins ?? {}),
+    [name]: pluginContentHash(manifestObj as unknown as PluginManifest, dir),
+  };
+  writeFileSync(trustPath, JSON.stringify(trust), "utf-8");
   return dir;
 }
 
@@ -57,6 +68,7 @@ describe("plugin hot reload", () => {
   beforeEach(() => {
     work = mkdtempSync(join(tmpdir(), "plugreload-"));
     for (const n of NAMES) rmSync(join(homedir(), ".codepilot", "plugins", n), { recursive: true, force: true });
+    rmSync(join(homedir(), ".codepilot", "plugins", ".trust.json"), { force: true });
   });
   afterEach(() => {
     rmSync(work, { recursive: true, force: true });

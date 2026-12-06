@@ -25,6 +25,7 @@ import {
 } from "../src/plugins/plugins.js";
 import { RuntimeRegistry } from "../src/agent/runtime.js";
 import { PluginTrustStore, pluginContentHash } from "../src/plugins/plugins-trust.js";
+import { pluginSensitiveTrusted } from "../src/plugins/capabilities.js";
 import { resetCatalogMemoryForTests } from "../src/config/remoteCatalog.js";
 
 // ---------------------------------------------------------------------------
@@ -84,6 +85,7 @@ describe("discoverPlugins", () => {
     writePlugin(projectPlugins, "my-plugin", { name: "my-plugin", description: "proj" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -101,6 +103,7 @@ describe("discoverPlugins", () => {
     writePlugin(userPlugins, "user-plugin", { name: "user-plugin", description: "user" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: join(work, ".codepilot", "plugins"),
       userDir: userPlugins,
     });
@@ -118,6 +121,7 @@ describe("discoverPlugins", () => {
     writePlugin(userPlugins, "shared", { name: "shared", description: "from user" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: userPlugins,
     });
@@ -137,6 +141,7 @@ describe("discoverPlugins", () => {
     writePlugin(projectPlugins, "enabled-one", { name: "enabled-one", description: "enabled" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -154,6 +159,7 @@ describe("discoverPlugins", () => {
     writePlugin(projectPlugins, "valid", { name: "valid", description: "ok" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -171,6 +177,7 @@ describe("discoverPlugins", () => {
     writePlugin(projectPlugins, "good", { name: "good", description: "ok" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -193,6 +200,7 @@ describe("discoverPlugins", () => {
     writePlugin(projectPlugins, "valid", { name: "valid", description: "ok", version: "1.0.0" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -203,6 +211,7 @@ describe("discoverPlugins", () => {
 
   it("returns an empty map when directories don't exist", async () => {
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: join(work, "nonexistent"),
       userDir: join(userDir, "nonexistent"),
     });
@@ -216,6 +225,7 @@ describe("discoverPlugins", () => {
     writePlugin(projectPlugins, "real-plugin", { name: "real-plugin", description: "ok" });
 
     const plugins = await discoverPlugins(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -259,6 +269,7 @@ describe("collectPluginProviderTemplates", () => {
     });
 
     const templates = await collectPluginProviderTemplates(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -285,6 +296,7 @@ describe("collectPluginProviderTemplates", () => {
     });
 
     const templates = await collectPluginProviderTemplates(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -296,6 +308,7 @@ describe("collectPluginProviderTemplates", () => {
     const projectPlugins = join(work, ".codepilot", "plugins");
     writePlugin(projectPlugins, "plain", { name: "plain", description: "no templates" });
     const templates = await collectPluginProviderTemplates(work, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(userDir, "plugins"),
     });
@@ -331,6 +344,7 @@ describe("pluginResourcePaths", () => {
     ]);
 
     const plugins = await discoverPlugins(base, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(base, "no-user"),
     });
@@ -357,6 +371,7 @@ describe("pluginResourcePaths", () => {
     writePlugin(projectPlugins, "bare", { name: "bare", description: "b" });
 
     const plugins = await discoverPlugins(base, {
+      trusted: true,
       projectDir: projectPlugins,
       userDir: join(base, "no-user"),
     });
@@ -555,12 +570,30 @@ describe("mergePluginConfig", () => {
     expect(Object.keys(merged.mcpServers as Record<string, unknown>)).toEqual(["s"]);
   });
 
-  it("does not gate a plugin with no recorded hash (legacy-compatible)", () => {
-    const p = fakePlugin("p1", { hooks: { PreToolUse: [{ command: "a" }] } });
+  it("gates a user plugin's sensitive content when never approved", () => {
+    const p: Plugin = { ...fakePlugin("p1", { hooks: { PreToolUse: [{ command: "a" }] } }), source: "user" };
     const plugins = new Map<string, Plugin>([["p1", p]]);
-    // Empty recorded set → never fingerprinted → not gated.
-    const merged = mergePluginConfig({}, plugins, () => {}, gate({}));
-    expect((merged.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
+    // Empty recorded set → never approved → sensitive content must not load:
+    // a process running as the user could otherwise drop a directory into the
+    // plugins folder and gain execution with no consent interaction.
+    const recorded: Record<string, string> = {};
+    const fullGate = { ...gate(recorded), recorded: (name: string) => recorded[name] ?? null };
+    const merged = mergePluginConfig({}, plugins, () => {}, fullGate);
+    expect(merged.hooks).toBeUndefined();
+    // Once approved (recorded hash matches), the same content loads.
+    recorded.p1 = pluginContentHash(p.manifest);
+    const approved = mergePluginConfig({}, plugins, () => {}, fullGate);
+    expect((approved.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
+  });
+
+  it("does not gate a data-only user plugin with no recorded hash", () => {
+    // Skills / commands / provider templates are data, not executable surfaces:
+    // placement in the user plugins directory is the consent for those.
+    const p: Plugin = { ...fakePlugin("p1", {}), source: "user" };
+    expect(pluginSensitiveTrusted(p, {
+      isTrusted: () => true,
+      recorded: () => null,
+    })).toBe(true);
   });
 
   it("requires explicit approval for a project plugin's hooks / MCP / runtime", async () => {
@@ -578,10 +611,11 @@ describe("mergePluginConfig", () => {
 
     const warns: string[] = [];
     const merged = mergePluginConfig({}, plugins, (m) => warns.push(m), fullGate);
-    const hooks = merged.hooks as Record<string, unknown[]>;
-    expect(hooks.PreToolUse).toBeUndefined();
-    expect(hooks.PostToolUse).toHaveLength(1);
+    expect(merged.hooks).toBeUndefined();
     expect(warns.join("\n")).toMatch(/project plugin "proj".*not approved/);
+    recorded.usr = pluginContentHash(user.manifest);
+    const userApproved = mergePluginConfig({}, plugins, () => {}, fullGate);
+    expect((userApproved.hooks as Record<string, unknown[]>).PostToolUse).toHaveLength(1);
     const loaded = await loadPluginRuntimes(new Map([["proj", proj]]), new RuntimeRegistry(), fullGate);
     expect(loaded.errors.get("proj")).toMatch(/not approved/);
 
@@ -729,7 +763,7 @@ describe("installPlugin", () => {
         fs.readFile(join(installRoot, "plugin.json"), "utf-8")
       )
     );
-    expect(fresh.recorded("source-plugin")).toBe(pluginContentHash(manifest));
+    expect(fresh.recorded("source-plugin")).toBe(pluginContentHash(manifest, installRoot));
   });
 
   it("throws when source directory does not exist", async () => {

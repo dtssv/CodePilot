@@ -11,14 +11,11 @@ export interface PluginTrustGate {
 }
 
 /**
- * SECURITY MODEL: plugins are in-process trusted code. A plugin runtime module
- * executes inside the agent process with full host privileges — the plugin
- * system is NOT a sandbox boundary, and declaring or omitting permissions here
- * does not confine what loaded code can do. The `permissions` gate is a
- * consent + audit surface (what did the user agree this plugin may contribute),
- * not a confinement mechanism. OS-level isolation would require child-process
- * or worker loading, which plugins do not currently use — treat plugin
- * installation itself as the trust decision.
+ * SECURITY MODEL: the permission list is a consent and audit surface, not a
+ * confinement mechanism. A runtime loaded in-host has full host privileges;
+ * the default isolated runtime moves execution into a worker process but is
+ * still not an OS sandbox. Treat plugin installation itself as the trust
+ * decision.
  *
  * Capabilities a plugin may declare under `permissions`.
  * `hooks`/`mcp`/`runtime`/`tools` gate the matching resource;
@@ -99,9 +96,11 @@ export interface PluginManifest {
  /**
   * Custom agent runtime: a JS module exporting a `RuntimeFactory` (default
   * export, or named `factory`/`runtimeFactory`). String = relative module path;
-  * object form adds `name`/`default`. Runs in-host with full Node access.
+  * object form adds `name`/`default`/`isolated`. Runs in a worker process by
+  * default; `isolated:false` opts back into in-host execution with full Node
+  * access — the trust store gates sensitive content either way.
   */
-  runtime?: string | { module: string; name?: string; default?: boolean };
+  runtime?: string | { module: string; name?: string; default?: boolean; isolated?: boolean };
 }
 
 /** A discovered plugin with its manifest and filesystem path. */
