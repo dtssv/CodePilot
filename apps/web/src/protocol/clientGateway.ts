@@ -87,12 +87,12 @@ export interface GatewayStats {
 }
 
 export async function getGateway(host: ClientRpcHost): Promise<GatewayInfo> {
-  return host.call("gateway/get", {});
+  return host.wire.gatewayGet({});
 }
 
 /** Replace the whole `gateway` block. Token hashes are restored server-side. */
 export async function setGateway(host: ClientRpcHost, gateway: GatewayInfo): Promise<GatewayInfo> {
-  return host.call("gateway/set", { gateway });
+  return host.wire.gatewaySet({ gateway });
 }
 
 /** Mint a token. The plaintext comes back exactly once. `expiresInDays` of 0 or
@@ -102,7 +102,7 @@ export async function createGatewayToken(
   label?: string,
   expiresInDays?: number,
 ): Promise<{ token: string; id: string; hint: string; gateway: GatewayInfo }> {
-  return host.call("gateway/tokenCreate", { label, expiresInDays });
+  return host.wire.gatewayTokenCreate({ label, expiresInDays });
 }
 
 /**
@@ -113,14 +113,14 @@ export async function revealGatewayToken(
   host: ClientRpcHost,
   id: string,
 ): Promise<{ id: string; token: string; hint?: string }> {
-  return host.call("gateway/tokenReveal", { id });
+  return host.wire.gatewayTokenReveal({ id });
 }
 
 export async function revokeGatewayToken(host: ClientRpcHost, id: string): Promise<GatewayInfo> {
-  return host.call("gateway/tokenRevoke", { id });
+  return host.wire.gatewayTokenRevoke({ id });
 }
 
 /** Usage roll-up for the last `days` calendar days (clamped to 30). */
 export async function getGatewayStats(host: ClientRpcHost, days: number): Promise<GatewayStats> {
-  return host.call("gateway/stats", { days });
+  return host.wire.gatewayStats({ days });
 }

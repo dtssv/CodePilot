@@ -8,8 +8,10 @@ import {
   applyProviderAndModel,
   useProvider,
   runHeadless,
+  defaultAgentFactory,
   parseOutputFormat,
   type OutputFormat,
+  type AgentFactoryOptions,
   type AgentMode,
   type Event,
   type PermissionMode,
@@ -309,6 +311,9 @@ export async function cmdRun(
       ...(effectiveMaxTurns !== undefined ? { maxTurns: effectiveMaxTurns } : {}),
     },
     model: opts.model,
+    ...(machine
+      ? { agentFactory: (factoryOpts: AgentFactoryOptions | undefined) => defaultAgentFactory({ ...factoryOpts, headless: true }) }
+      : {}),
     onPermissionRequest: async (req) => {
  // Non-interactive fallback: when a tool needs approval we can't get, deny
  // and note it. Machine formats keep stdout clean for the contract, so the

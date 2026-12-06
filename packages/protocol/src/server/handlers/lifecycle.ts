@@ -68,6 +68,21 @@ export async function handleInitialize(
       { supported: negotiated.supported },
     );
   }
+  // Hard client requirements fail the handshake with every missing key named —
+  // a feature the server lacks would otherwise surface as an opaque RPC error
+  // mid-session. Unknown/absent server keys count as missing (safe direction).
+  if (params.requiredFeatures && params.requiredFeatures.length > 0) {
+    const advertised = ctx.capabilities?.features ?? {};
+    const missing = params.requiredFeatures.filter((f) => advertised[f] !== true);
+    if (missing.length > 0) {
+      throw new RpcError(
+        ErrorCode.MissingCapabilities,
+        `server is missing required capabilities: ${missing.join(", ")}`,
+        { missing },
+      );
+    }
+  }
+  ctx.clientCapabilities = params.clientCapabilities ?? {};
   if (params.cwd && typeof params.cwd === "string") {
     // A scoped remote grant may only set its default cwd to an authorized
     // workspace — otherwise every cwd-defaulting RPC would silently operate

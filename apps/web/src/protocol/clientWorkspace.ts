@@ -5,14 +5,14 @@ export async function listWorkspace(
   path = ".",
   cwd?: string,
 ): Promise<{ path: string; entries: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }> }> {
-  return host.call("workspace/list", { path, cwd });
+  return host.wire.workspaceList({ path, cwd });
 }
 
 /** Native folder dialog on the serve host (may return null if cancelled). */
 export async function pickFolder(
   host: ClientRpcHost,
 ): Promise<{ path: string | null; supported: boolean }> {
-  return host.call("workspace/pickFolder", {});
+  return host.wire.workspacePickFolder({});
 }
 
 /** Browse absolute directories on the serve host (folder picker UI). */
@@ -25,7 +25,7 @@ export async function browseWorkspace(
   entries: Array<{ name: string; path: string; kind: "file" | "directory" }>;
   roots: Array<{ label: string; path: string }>;
 }> {
-  return host.call("workspace/browse", { path });
+  return host.wire.workspaceBrowse({ path });
 }
 
 export async function workspaceStat(
@@ -33,7 +33,7 @@ export async function workspaceStat(
   path: string,
   cwd?: string,
 ): Promise<{ path: string; exists: boolean; size: number; hash: string; modifiedAt?: number }> {
-  return host.call("workspace/stat", { path, cwd });
+  return host.wire.workspaceStat({ path, cwd });
 }
 
 /** List slash commands for the `/` menu (shared built-ins + md commands).
@@ -52,7 +52,7 @@ export async function commandsList(
   }>;
   warnings: string[];
 }> {
-  return host.call("commands/list", { cwd });
+  return host.wire.commandsList({ cwd });
 }
 
 /** Expand a prompt-kind slash command (markdown body or MCP prompts/get). */
@@ -67,7 +67,7 @@ export async function commandsExpand(
   allowedTools?: string[];
   source: "builtin" | "project" | "user" | "plugin" | "mcp";
 }> {
-  return host.call("commands/expand", { name, args, cwd });
+  return host.wire.commandsExpand({ name, args, cwd });
 }
 
 /** `@`-mention completion candidates (file/dir/mcp/git/skill). */
@@ -79,7 +79,7 @@ export async function workspaceComplete(
   candidates: Array<{ kind: "file" | "dir" | "mcp" | "git" | "skill"; value: string; label: string; detail?: string }>;
   truncated?: boolean;
 }> {
-  return host.call("workspace/complete", { query, ...opts });
+  return host.wire.workspaceComplete({ query, ...opts });
 }
 
 /** Subscribe to debounced disk-change notifications for a directory. */
@@ -88,7 +88,7 @@ export async function watchWorkspace(
   path = ".",
   cwd?: string,
 ): Promise<{ watching: boolean; path: string }> {
-  return host.call("workspace/watch", { path, cwd });
+  return host.wire.workspaceWatch({ path, cwd });
 }
 
 export async function gitDiff(
@@ -97,25 +97,25 @@ export async function gitDiff(
   staged = false,
   cwd?: string,
 ): Promise<{ path?: string; diff: string; truncated: boolean }> {
-  return host.call("workspace/git-diff", { path, staged, cwd });
+  return host.wire.workspaceGitDiff({ path, staged, cwd });
 }
 
 export async function gitStatus(
   host: ClientRpcHost,
   cwd?: string,
 ): Promise<{ branch: string; files: Array<{ path: string; index: string; worktree: string; status: string }> }> {
-  return host.call("workspace/git-status", { cwd });
+  return host.wire.workspaceGitStatus({ cwd });
 }
 
 export async function gitBranches(
   host: ClientRpcHost,
   cwd?: string,
 ): Promise<{ current: string; branches: Array<{ name: string; current: boolean; upstream?: string; ahead?: number; behind?: number }>; tags: string[]; detached: boolean }> {
-  return host.call("git/branches", { cwd });
+  return host.wire.gitBranches({ cwd });
 }
 
 export async function gitInit(host: ClientRpcHost, cwd?: string): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/init", { cwd });
+  return host.wire.gitInit({ cwd });
 }
 
 export async function gitStage(
@@ -123,7 +123,7 @@ export async function gitStage(
   paths?: string[],
   cwd?: string,
 ): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/stage", { paths, cwd });
+  return host.wire.gitStage({ paths, cwd });
 }
 
 export async function gitUnstage(
@@ -131,7 +131,7 @@ export async function gitUnstage(
   paths?: string[],
   cwd?: string,
 ): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/unstage", { paths, cwd });
+  return host.wire.gitUnstage({ paths, cwd });
 }
 
 export async function gitCommit(
@@ -140,25 +140,25 @@ export async function gitCommit(
   all = false,
   cwd?: string,
 ): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/commit", { message, all, cwd });
+  return host.wire.gitCommit({ message, all, cwd });
 }
 
 export async function gitPush(
   host: ClientRpcHost,
   opts: { remote?: string; branch?: string; setUpstream?: boolean; cwd?: string } = {},
 ): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/push", opts);
+  return host.wire.gitPush( opts);
 }
 
 export async function gitPull(
   host: ClientRpcHost,
   opts: { remote?: string; branch?: string; cwd?: string } = {},
 ): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/pull", opts);
+  return host.wire.gitPull( opts);
 }
 
 export async function gitFetch(host: ClientRpcHost, cwd?: string): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/fetch", { cwd });
+  return host.wire.gitFetch({ cwd });
 }
 
 export async function gitCheckout(
@@ -167,7 +167,7 @@ export async function gitCheckout(
   create = false,
   cwd?: string,
 ): Promise<{ ok: boolean; output: string }> {
-  return host.call("git/checkout", { branch, create, cwd });
+  return host.wire.gitCheckout({ branch, create, cwd });
 }
 
 export async function gitCommitMessage(
@@ -175,7 +175,7 @@ export async function gitCommitMessage(
   cwd?: string,
   sessionId?: string,
 ): Promise<{ message: string }> {
-  return host.call("git/commit-message", { cwd, sessionId });
+  return host.wire.gitCommitMessage({ cwd, sessionId });
 }
 
 export async function writeWorkspace(
@@ -186,7 +186,7 @@ export async function writeWorkspace(
   expectedHash?: string,
   cwd?: string,
 ): Promise<{ path: string; size: number; hash: string }> {
-  return host.call("workspace/write", { path, content, expectedSize, expectedHash, cwd });
+  return host.wire.workspaceWrite({ path, content, expectedSize, expectedHash, cwd });
 }
 
 export async function searchWorkspace(
@@ -196,7 +196,7 @@ export async function searchWorkspace(
   maxResults = 100,
   cwd?: string,
 ): Promise<{ matches: Array<{ path: string; line: number; text: string }>; truncated: boolean }> {
-  return host.call("workspace/search", { query, path, maxResults, cwd });
+  return host.wire.workspaceSearch({ query, path, maxResults, cwd });
 }
 
 export async function readWorkspace(
@@ -216,7 +216,7 @@ export async function readWorkspace(
   kind?: "file" | "directory";
   entries?: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }>;
 }> {
-  return host.call("workspace/read", { path, cwd });
+  return host.wire.workspaceRead({ path, cwd });
 }
 
 /** Resolve a (bare/relative) path to an absolute one the host can open,
@@ -230,7 +230,7 @@ export async function resolveWorkspace(
   absolute: string;
   exists: boolean;
 }> {
-  return host.call("workspace/resolve", { path, cwd });
+  return host.wire.workspaceResolve({ path, cwd });
 }
 
 export async function initWorkspace(
@@ -240,5 +240,5 @@ export async function initWorkspace(
     filename?: "AGENTS.md" | "CODEPILOT.md";
   },
 ): Promise<{ path: string; created: boolean; skipped: boolean }> {
-  return host.call("workspace/init", opts ?? {});
+  return host.wire.workspaceInit( opts ?? {});
 }

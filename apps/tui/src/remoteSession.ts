@@ -18,7 +18,6 @@ import type {
   PermissionResolution,
   QuestionAnswers,
   ReasoningEffort,
-  SandboxStatus,
   ToolInvocationLedgerEntry,
   BackgroundSubagentJob,
 } from "@codepilot/core";
@@ -31,6 +30,8 @@ import {
   type FeatureKey,
 } from "@codepilot/protocol/rpc";
 import { WebSocketTransport } from "@codepilot/protocol/ws";
+import { WireClient } from "@codepilot/protocol/wire-client";
+import type { SandboxStatusWire } from "@codepilot/protocol";
 
 export interface RemoteSessionOptions {
   url: string;
@@ -115,6 +116,21 @@ export class RemoteSession {
   id: string;
   private peer: Peer;
   private socket: { close(): void };
+ /** Typed wire facade over whatever peer is current — reconnects swap
+  * `this.peer`, so the adapter resolves it per call rather than capturing it.
+  * Direct variant: no retry (fire-and-forget and non-idempotent mutations —
+  * a retried prompt/send could double-execute if the first attempt reached
+  * the server before the socket dropped). */
+  private readonly wire = new WireClient({
+    request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> =>
+      this.peer.request<TParams, TResult>(method, params),
+  });
+ /** Retry-once variant for read-only/self-healing calls, same semantics as
+  * the `rpc` helper it delegates to. */
+  private readonly wireRetry = new WireClient({
+    request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> =>
+      this.rpc<TResult>(method, params),
+  });
  /** Capabilities of the server we are currently connected to, captured from
   * the initialize handshake. undefined only before the first connect. */
   private initResult: { capabilities?: { features?: Record<string, boolean> } } | undefined;
@@ -182,7 +198,7 @@ export class RemoteSession {
  /** Config snapshot fetched from the server (providers / statusLine), used
  * by read-only UI like the model picker and status bar. */
   private configSnapshot: Record<string, unknown> = {};
-  private sandboxStatus: SandboxStatus | null = null;
+  private sandboxStatus: SandboxStatusWire | null = null;
   private opts!: RemoteSessionOptions;
  /** In-flight reconnect, so overlapping failures await one attempt. */
   private reconnecting: Promise<void> | null = null;
@@ -237,10 +253,7 @@ export class RemoteSession {
  // and never hijacks whatever another client is already viewing.
     let sessionId = opts.sessionId;
     if (!sessionId && opts.attachNewest) {
-      const { sessions } = await peer.request<unknown, { sessions: { id: string; updatedAt?: number }[] }>(
-        "session/list",
-        {},
-      );
+      const { sessions } = await new WireClient(peer).sessionList({});
       sessionId = [...(sessions ?? [])].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0]?.id;
     }
     self.id = sessionId ?? "";
@@ -257,7 +270,7 @@ export class RemoteSession {
         void self.backfillHistory(res.historyBefore);
       }
     } else {
-      const res = await peer.request<unknown, { sessionId: string }>("session/new", { cwd: opts.cwd });
+      const res = await new WireClient(peer).sessionNew({ cwd: opts.cwd });
       self.id = res.sessionId;
     }
  // Seed the model/provider from the session's RESOLVED endpoint (what the
@@ -266,7 +279,7 @@ export class RemoteSession {
  // the first turn streams a `model` event.
     await self.fetchEndpoint();
     try {
-      const res = await self.rpc<{ sandbox: SandboxStatus }>("session/getSandboxStatus", { sessionId: self.id });
+      const res = await self.wireRetry.sessionGetSandboxStatus({ sessionId: self.id });
       self.sandboxStatus = res.sandbox;
     } catch {
       self.sandboxStatus = null;
@@ -294,16 +307,7 @@ export class RemoteSession {
     readOnly?: boolean;
   }> {
     try {
-      return await peer.request<
-        { sessionId: string },
-        {
-          sessionId: string;
-          events: Event[];
-          historyTruncated?: boolean;
-          historyBefore?: number;
-          readOnly?: boolean;
-        }
-      >("session/resume", { sessionId });
+      return await new WireClient(peer).sessionResume({ sessionId });
     } catch (err) {
       if (!(err instanceof RpcError) || err.code !== -32002) throw err;
       const owner = (err.data as { owner?: { pid: number; url?: string; token?: string } } | undefined)
@@ -325,7 +329,7 @@ export class RemoteSession {
         }
       }
       // No usable redirect — open a disk snapshot.
-      return peer.request("session/resume", { sessionId, readOnly: true });
+      return new WireClient(peer).sessionResume({ sessionId, readOnly: true });
     }
   }
 
@@ -334,15 +338,7 @@ export class RemoteSession {
     let cursor: number | undefined = before;
     for (let page = 0; page < 20 && cursor !== undefined && !this.disposed; page++) {
       try {
-        type HistoryPage = {
-          events: Event[];
-          historyTruncated: boolean;
-          historyBefore?: number;
-        };
-        const chunk: HistoryPage = await this.peer.request<
-          { sessionId: string; before: number },
-          HistoryPage
-        >("session/history", { sessionId: this.id, before: cursor });
+        const chunk = await this.wire.sessionHistory({ sessionId: this.id, before: cursor });
         const older = chunk.events ?? [];
         this.events = [...older, ...this.events];
         for (const e of older) this.deriveState(e);
@@ -404,13 +400,12 @@ export class RemoteSession {
       this.ingest(event);
     });
 
-    const initResult = await peer.request<unknown, {
-      capabilities?: { features?: Record<string, boolean> };
-    }>("initialize", {
+    const initResult = await new WireClient(peer).initialize({
       protocolVersion: PROTOCOL_VERSION,
       cwd: opts.cwd,
       permissionMode: "ask",
       clientInfo: { name: "codepilot-tui", version: "0" },
+      clientCapabilities: { interactivePrompts: true },
     });
     // Re-captured on every (re)connect: auto-reconnect can land on a DIFFERENT
     // server build (rediscover() respawns or follows a new daemon), so feature
@@ -432,11 +427,7 @@ export class RemoteSession {
  /** Best-effort config snapshot for read-only UI (model / providers). */
   private async fetchConfigSnapshot(): Promise<void> {
     try {
-      const cfg = await this.peer.request<unknown, {
-        active: { provider?: string; model?: string; providerId?: string; onboardedAt?: string };
-        providers: Record<string, unknown>;
-        selectableModels: unknown;
-      }>("config/get", { cwd: this.opts.cwd });
+      const cfg = await this.wire.configGet({ cwd: this.opts.cwd });
       this.configSnapshot = {
         provider: cfg.active?.provider,
         model: cfg.active?.model,
@@ -459,13 +450,7 @@ export class RemoteSession {
   private async fetchEndpoint(): Promise<void> {
     if (!this.id) return;
     try {
-      const ep = await this.peer.request<
-        unknown,
-        { model: string; providerId?: string; reasoningEffort?: ReasoningEffort }
-      >(
-        "session/getEndpoint",
-        { sessionId: this.id },
-      );
+      const ep = await this.wire.sessionGetEndpoint({ sessionId: this.id });
       if (ep.model) this.model = ep.model;
       if (ep.providerId) this.providerId = ep.providerId;
       this.reasoningEffort = ep.reasoningEffort;
@@ -591,12 +576,12 @@ export class RemoteSession {
  /** Rename any session the server hosts (the transcript lives server-side,
  * so the rename must round-trip). */
  async renameSession(sessionId: string, name: string): Promise<void> {
-    await this.peer.request("session/rename", { sessionId, name });
+    await this.wire.sessionRename({ sessionId, name });
   }
 
  /** Delete a non-live server session: transcript, sidecars, and lock. */
  async deleteSession(sessionId: string): Promise<void> {
-    await this.peer.request("session/delete", { sessionId });
+    await this.wire.sessionDelete({ sessionId });
   }
 
  /** Live MCP runtime status for this session, resolved server-side. */
@@ -606,90 +591,87 @@ export class RemoteSession {
     configured: string[];
     exposure: Record<string, string>;
   }> {
-    return await this.peer.request("mcp/runtime", { sessionId: this.id });
+    return await this.wire.mcpRuntime({ sessionId: this.id });
   }
 
  /** Restart one MCP server in the live session. */
  async mcpReconnect(name: string): Promise<void> {
-    await this.peer.request("mcp/reconnect", { sessionId: this.id, name });
+    await this.wire.mcpReconnect({ sessionId: this.id, name });
   }
 
  /** Enable/disable one MCP server: persists server-side and reconciles the
  * live manager without a session restart. */
  async mcpToggleLive(name: string, enabled: boolean): Promise<void> {
-    await this.peer.request("mcp/toggle-live", { sessionId: this.id, name, enabled });
+    await this.wire.mcpToggleLive({ sessionId: this.id, name, enabled });
   }
 
  /** Set one MCP server's tool exposure: persists server-side and reconciles
  * the live manager — tools re-register under the new reachability. */
   async mcpExposureLive(name: string, exposure: string | undefined): Promise<void> {
-    await this.peer.request("mcp/exposure-live", { sessionId: this.id, name, exposure });
+    await this.wire.mcpExposureLive({ sessionId: this.id, name, exposure });
   }
 
   /** Write one tool's exposure override and reconcile the live server. */
   async mcpToolExposureLive(name: string, tool: string, exposure: string | undefined): Promise<void> {
-    await this.peer.request("mcp/tool-exposure-live", { sessionId: this.id, name, tool, exposure });
+    await this.wire.mcpToolExposureLive({ sessionId: this.id, name, tool, exposure });
   }
 
   /** Delete the server's stored OAuth credentials on the remote host. */
   async mcpSignoutLive(name: string): Promise<{ removed: boolean }> {
-    return await this.peer.request("mcp/signout-live", { sessionId: this.id, name });
+    return await this.wire.mcpSignoutLive({ sessionId: this.id, name });
   }
 
   /** Subscription provider sign-in (device flow) on the daemon: start returns
    * the user code immediately, the poll finishes in the background. */
   async copilotAuthStart(): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
-    return await this.peer.request("provider/copilotAuth-start", {});
+    return await this.wire.providerCopilotAuthStart({});
   }
 
   async copilotAuthStatus(): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
-    return await this.peer.request("provider/copilotAuth-status", {});
+    return await this.wire.providerCopilotAuthStatus({});
   }
 
   async copilotAuthCancel(): Promise<unknown> {
-    return await this.peer.request("provider/copilotAuth-cancel", {});
+    return await this.wire.providerCopilotAuthCancel({});
   }
 
   /** Remove a subscription provider credential on the daemon host. */
   async providerLogout(providerId: string): Promise<{ removed: boolean }> {
-    return await this.peer.request("provider/logout", { providerId });
+    return await this.wire.providerLogout({ providerId });
   }
 
   /** Generic device-flow sign-in on the daemon host (kimi/xai): start returns
    * the user code immediately, the poll finishes in the background. */
   async deviceAuthStart(providerId: string): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
-    return await this.peer.request("provider/deviceAuth-start", { providerId });
+    return await this.wire.providerDeviceAuthStart({ providerId });
   }
 
   async deviceAuthStatus(providerId: string): Promise<{ state: string; userCode?: string; verificationUri?: string; error?: string }> {
-    return await this.peer.request("provider/deviceAuth-status", { providerId });
+    return await this.wire.providerDeviceAuthStatus({ providerId });
   }
 
   /** User-message fork points for the /fork picker (summaries only). */
   async forkPoints(): Promise<{ points: Array<{ index: number; text: string }> }> {
-    return await this.peer.request("session/fork-points", { sessionId: this.id });
+    return await this.wire.sessionForkPoints({ sessionId: this.id });
   }
 
   /** Fork this session into a new one at the given exclusive event index. */
   async fork(atEventIndex?: number): Promise<{ sessionId: string }> {
-    return await this.peer.request("session/fork", { sessionId: this.id, atEventIndex });
+    return await this.wire.sessionFork({ sessionId: this.id, atEventIndex });
   }
 
  /** Pin/unpin a server session within its workspace. */
  async setSessionPinned(sessionId: string, pinned: boolean): Promise<void> {
-    await this.peer.request("session/pin", { sessionId, pinned });
+    await this.wire.sessionPin({ sessionId, pinned });
   }
 
  /** Archive/unarchive a server session. */
  async setSessionArchived(sessionId: string, archived: boolean): Promise<void> {
-    await this.peer.request("session/archive", { sessionId, archived });
+    await this.wire.sessionArchive({ sessionId, archived });
   }
 
   async listSessions(): Promise<{ id: string; title: string; updatedAt: number; cwd: string; messageCount: number }[]> {
-    const res = await this.rpc<{ sessions: { id: string; title: string; updatedAt: number; cwd: string; messageCount?: number }[] }>(
-      "session/list",
-      {},
-    );
+    const res = await this.wireRetry.sessionList({});
     return (res.sessions ?? []).map((s) => ({ ...s, messageCount: s.messageCount ?? 0 }));
   }
 
@@ -705,50 +687,50 @@ export class RemoteSession {
   /** Branch-tree node summaries for the in-session navigator, summarized
    * server-side so the wire stays lean. */
   async getBranchNodes(): Promise<{ nodes: unknown[]; leafId?: string }> {
-    return await this.rpc("session/branch-nodes", { sessionId: this.id });
+    return await this.wireRetry.sessionBranchNodes({ sessionId: this.id });
   }
 
   /** Move the conversation leaf to an earlier node. The transcript reload
    * arrives through the normal event subscription afterwards. */
   /** Kill running user shell commands on the remote session. */
   async abortUserBash(): Promise<{ killed: number }> {
-    return await this.rpc("session/abort-user-bash", { sessionId: this.id });
+    return await this.wireRetry.sessionAbortUserBash({ sessionId: this.id });
   }
 
   /** Reload file-backed resources (skills, agents, MCP servers) on the remote
    * session. */
   async reload(): Promise<unknown> {
-    return await this.rpc("session/reload", { sessionId: this.id });
+    return await this.wireRetry.sessionReload({ sessionId: this.id });
   }
 
   async branchFrom(nodeId: string): Promise<unknown> {
-    return await this.rpc("session/branch-from", { sessionId: this.id, nodeId });
+    return await this.wireRetry.sessionBranchFrom({ sessionId: this.id, nodeId });
   }
 
   async setLabel(nodeId: string, label?: string): Promise<unknown> {
-    return await this.rpc("session/set-label", { sessionId: this.id, nodeId, label });
+    return await this.wireRetry.sessionSetLabel({ sessionId: this.id, nodeId, label });
   }
 
   async branchNodes(): Promise<{
     nodes: Array<{ id: string; parentId?: string; index: number; category: string; text: string; userLabel?: string }>;
     leafId?: string;
   }> {
-    return await this.rpc("session/branch-nodes", { sessionId: this.id });
+    return await this.wireRetry.sessionBranchNodes({ sessionId: this.id });
   }
 
   async getProjectTrust(): Promise<{ trusted: boolean; undecided: boolean; resourcesPresent: boolean }> {
-    return await this.rpc("session/project-trust", { sessionId: this.id });
+    return await this.wireRetry.sessionProjectTrust({ sessionId: this.id });
   }
 
   async setProjectTrust(trusted: boolean): Promise<unknown> {
-    return await this.rpc("session/set-project-trust", { sessionId: this.id, trusted });
+    return await this.wireRetry.sessionSetProjectTrust({ sessionId: this.id, trusted });
   }
 
   async runUserBash(
     command: string,
     opts?: { excludeFromContext?: boolean },
   ): Promise<unknown> {
-    return await this.rpc("session/user-bash", {
+    return await this.wireRetry.sessionUserBash({
       sessionId: this.id,
       command,
       excludeFromContext: opts?.excludeFromContext === true,
@@ -761,16 +743,15 @@ export class RemoteSession {
     files?: unknown,
     opts?: { delivery?: "auto" | "queue" | "steer" },
   ): Promise<"started" | "queued" | "steered" | "rejected"> {
-    const res = await this.rpc<{ delivery?: "started" | "queued" | "steered" | "rejected" }>(
-      "prompt/send",
-      { sessionId: this.id, text, images, files, delivery: opts?.delivery ?? "auto" },
+    const res = await this.wireRetry.promptSend(
+      { sessionId: this.id, text, images, files, delivery: opts?.delivery ?? "auto" } as never,
     );
     return res?.delivery ?? "started";
   }
 
   steer(text: string): void {
-    void this.peer
-      .request("prompt/send", { sessionId: this.id, text, delivery: "steer" })
+    void this.wire
+      .promptSend({ sessionId: this.id, text, delivery: "steer" })
       .catch(() => {});
   }
 
@@ -780,10 +761,7 @@ export class RemoteSession {
    * the TUI can fall back to re-sending the last prompt.
    */
   async resumeLastTurn(): Promise<"started" | "queued" | "noop"> {
-    const res = await this.rpc<{ delivery?: "started" | "queued" | "noop" }>(
-      "prompt/resume",
-      { sessionId: this.id },
-    );
+    const res = await this.wireRetry.promptResume({ sessionId: this.id });
     return res?.delivery ?? "noop";
   }
 
@@ -792,12 +770,12 @@ export class RemoteSession {
   }
 
   cancel(): void {
-    void this.peer.request("prompt/cancel", { sessionId: this.id }).catch(() => {});
+    void this.wire.promptCancel({ sessionId: this.id }).catch(() => {});
   }
 
   /** Working-tree git status for the session workspace. */
   async gitStatus(cwd?: string): Promise<{ branch: string; files: { path: string; status: string }[] }> {
-    return this.rpc("workspace/git-status", cwd === undefined ? {} : { cwd });
+    return this.wireRetry.workspaceGitStatus(cwd === undefined ? {} : { cwd });
   }
 
   /** Unified diff of the working tree (or one path) in the session workspace. */
@@ -806,12 +784,12 @@ export class RemoteSession {
     if (cwd !== undefined) params.cwd = cwd;
     if (path !== undefined) params.path = path;
     if (staged === true) params.staged = true;
-    return this.rpc("workspace/git-diff", params);
+    return this.wireRetry.workspaceGitDiff(params);
   }
 
   /** One-shot model explanation of a pending permission request. */
   async explainPermission(toolName: string, input: unknown, reason?: string): Promise<string> {
-    const res = await this.rpc<{ explanation: string }>("permission/explain", {
+    const res = await this.wireRetry.permissionExplain({
       sessionId: this.id,
       toolName,
       input,
@@ -822,21 +800,18 @@ export class RemoteSession {
 
   /** Drop a queued follow-up from the server-side queue. */
   async removeFollowUp(id: string): Promise<void> {
-    await this.peer.request("prompt/followup/remove", { sessionId: this.id, id });
+    await this.wire.promptFollowupRemove({ sessionId: this.id, id });
   }
 
   /** Edit the text of a queued follow-up in place. */
   async updateFollowUp(id: string, text: string): Promise<void> {
-    await this.peer.request("prompt/followup/update", { sessionId: this.id, id, text });
+    await this.wire.promptFollowupUpdate({ sessionId: this.id, id, text });
   }
 
   /** Promote a queued follow-up: inject into the running turn (steer) or start
    * it immediately when idle. */
   async sendFollowUpNow(id: string): Promise<"steered" | "started" | "queued" | "rejected" | "missing"> {
-    const res = await this.peer.request<
-      { sessionId: string; id: string },
-      { delivery?: "steered" | "started" | "queued" | "rejected" | "missing" }
-    >("prompt/followup/sendNow", { sessionId: this.id, id });
+    const res = await this.wire.promptFollowupSendNow({ sessionId: this.id, id });
     return res?.delivery ?? "missing";
   }
 
@@ -845,10 +820,7 @@ export class RemoteSession {
     providerId?: string,
     reasoningEffort?: ReasoningEffort | null,
   ): Promise<void> {
-    const res = await this.peer.request<
-      unknown,
-      { model: string; providerId?: string; reasoningEffort?: ReasoningEffort }
-    >("session/setModel", {
+    const res = await this.wire.sessionSetModel({
       sessionId: this.id,
       model,
       providerId,
@@ -876,7 +848,7 @@ export class RemoteSession {
   }
 
   async setAgentMode(mode: AgentMode): Promise<void> {
-    await this.peer.request("session/setMode", { sessionId: this.id, mode }).catch(() => {});
+    await this.wire.sessionSetMode({ sessionId: this.id, mode }).catch(() => {});
     this.mode = mode;
   }
 
@@ -895,38 +867,59 @@ export class RemoteSession {
   /** Canonical invocation ledger for the followed session. The server answers
    * from the live session when attached, or rebuilds cold sessions from JSONL. */
   async getToolInvocationLedger(): Promise<ToolInvocationLedgerEntry[]> {
-    const res = await this.rpc<{ entries: ToolInvocationLedgerEntry[] }>(
-      "session/invocationLedger",
-      { sessionId: this.id },
-    );
+    const res = await this.wireRetry.sessionInvocationLedger({ sessionId: this.id });
     return res.entries ?? [];
   }
 
   async listBackgroundSubagents(): Promise<BackgroundSubagentJob[]> {
-    const res = await this.rpc<{ jobs: BackgroundSubagentJob[] }>(
-      "session/subagents/list",
-      { sessionId: this.id },
-    );
+    const res = await this.wireRetry.sessionSubagentsList({ sessionId: this.id });
     return res.jobs ?? [];
   }
 
   async waitBackgroundSubagent(subagentSessionId: string): Promise<BackgroundSubagentJob | null> {
-    const res = await this.rpc<{ job: BackgroundSubagentJob | null }>(
-      "session/subagents/wait",
-      { sessionId: this.id, subagentSessionId },
-    );
+    const res = await this.wireRetry.sessionSubagentsWait({ sessionId: this.id, subagentSessionId });
     return res.job ?? null;
   }
 
   async interruptBackgroundSubagent(subagentSessionId: string): Promise<{ interrupted: boolean; job: BackgroundSubagentJob | null }> {
-    return this.rpc(
-      "session/subagents/interrupt",
-      { sessionId: this.id, subagentSessionId },
-    );
+    return this.wireRetry.sessionSubagentsInterrupt({ sessionId: this.id, subagentSessionId });
   }
 
   getUsage(): { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD: number } {
     return { ...this.usage };
+  }
+
+  /** Cache-waste attribution is computed server-side where the per-turn usage
+   * record lives; the wire client keeps the shape typed end-to-end. */
+  async getBudgetReport(): Promise<{
+    offloadCount: number;
+    totalBytes: number;
+    byTool: Array<{ tool: string; count: number; bytes: number }>;
+    byTarget: {
+      tool_result: { count: number; bytes: number };
+      tool_call_input: { count: number; bytes: number };
+      image: { count: number; bytes: number };
+    };
+    largest: Array<{ tool?: string; target: string; bytes: number; artifactRef: string }>;
+  }> {
+    return this.wireRetry.sessionGetBudgetReport({ sessionId: this.id });
+  }
+
+  async getCacheWaste(): Promise<{
+    misses: Array<{
+      turnIndex: number;
+      cause: string;
+      missedTokens: number;
+      missedCostUSD?: number;
+      idleMs: number;
+      breakFields?: string[];
+      toolBreaks?: string[];
+    }>;
+    wastedTokens: number;
+    wastedCostUSD: number;
+    expectedRebills: number;
+  }> {
+    return this.wireRetry.sessionGetCacheWaste({ sessionId: this.id });
   }
 
  // ---- Read-only / local-concept methods used by the TUI chrome ----------
@@ -948,7 +941,7 @@ export class RemoteSession {
 
   /** Last sandbox status fetched from the server, or null when the endpoint is
    * unavailable (older server). */
-  getSandboxStatus(): SandboxStatus | null {
+  getSandboxStatus(): SandboxStatusWire | null {
     return this.sandboxStatus;
   }
 
@@ -957,23 +950,19 @@ export class RemoteSession {
   async setPreset(name: PermissionPresetName): Promise<{
     preset: PermissionPresetName;
     permissionMode: PermissionMode;
-    sandbox: SandboxStatus;
+    sandbox: SandboxStatusWire;
   }> {
-    const res = await this.rpc<{
-      preset: PermissionPresetName;
-      permissionMode: PermissionMode;
-      sandbox: SandboxStatus;
-    }>("session/setPreset", { sessionId: this.id, preset: name });
+    const res = await this.wireRetry.sessionSetPreset({ sessionId: this.id, preset: name });
     this.sandboxStatus = res.sandbox;
     return res;
   }
 
   async setProvider(providerId: string, model?: string): Promise<void> {
-    const res = await this.peer
-      .request<unknown, { model: string; providerId?: string }>("session/setModel", {
+    const res = await this.wire
+      .sessionSetModel({
         sessionId: this.id,
-        provider: providerId,
-        model,
+        providerId,
+        model: model ?? this.model,
       })
       .catch(() => ({ model: model ?? this.model, providerId }));
     this.model = res.model ?? model ?? this.model;
@@ -1038,10 +1027,7 @@ export class RemoteSession {
    * it. `null` otherwise (fail-soft). */
   async preciseContextCount(): Promise<{ inputTokens: number } | null> {
     try {
-      return await this.peer.request<unknown, { inputTokens: number } | null>(
-        "session/contextCountPrecise",
-        { sessionId: this.id },
-      );
+      return await this.wire.sessionContextCountPrecise({ sessionId: this.id });
     } catch {
       return null;
     }

@@ -90,6 +90,7 @@ export async function cmdConnect(opts: ConnectOpts): Promise<number> {
     cwd: opts.cwd ?? process.cwd(),
     permissionMode: "ask",
     clientInfo: { name: "codepilot-connect", version: "0" },
+    clientCapabilities: { interactivePrompts: true },
   });
 
   // Surface server/client capability skew instead of letting features fail

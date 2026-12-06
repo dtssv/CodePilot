@@ -16,6 +16,7 @@ import type {
  * protocol package directly. */
 export type { CopilotAuthSnapshot };
 import type { RpcTransport } from "@codepilot/protocol/rpc";
+import type { WireClient } from "@codepilot/protocol/wire-client";
 
 /** OS sandbox enforcement status reported by the server. */
 export interface SandboxStatusInfo {
@@ -266,4 +267,8 @@ export type TransportOpener = () => Promise<OpenedTransport>;
 /** Minimal RPC surface used by split `client*.ts` method modules. */
 export interface ClientRpcHost {
   call<R>(method: string, params?: unknown): Promise<R>;
+ /** Typed facade over the same transport: one method per server registration,
+  * generated from `server.ts`. New code uses this; `call` remains for dynamic
+  * method names the static facade cannot express. */
+  wire: WireClient;
 }

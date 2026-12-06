@@ -23,7 +23,7 @@ export async function newSession(
     systemPromptExtra?: string;
   },
 ): Promise<string> {
-  const { sessionId } = await host.call<{ sessionId: string }>("session/new", params);
+  const { sessionId } = await host.wire.sessionNew( params);
   return sessionId;
 }
 
@@ -32,7 +32,7 @@ export async function resumeSession(
   sessionId: string,
   opts?: { readOnly?: boolean; historyLimit?: number },
 ): Promise<SessionResumeResult> {
-  return host.call<SessionResumeResult>("session/resume", {
+  return host.wire.sessionResume({
     sessionId,
     ...(opts?.readOnly ? { readOnly: true } : {}),
     ...(opts?.historyLimit !== undefined ? { historyLimit: opts.historyLimit } : {}),
@@ -46,7 +46,7 @@ export async function sessionHistory(
   before: number,
   limit?: number,
 ): Promise<{ events: Event[]; historyTruncated: boolean; historyBefore?: number }> {
-  return host.call("session/history", {
+  return host.wire.sessionHistory({
     sessionId,
     before,
     ...(limit !== undefined ? { limit } : {}),
@@ -58,7 +58,7 @@ export async function sessionInvocationLedger(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ entries: ToolInvocationLedgerEntry[] }> {
-  return host.call("session/invocationLedger", { sessionId });
+  return host.wire.sessionInvocationLedger({ sessionId });
 }
 
 /** Durable/live background sub-agent jobs for the session task center. */
@@ -66,7 +66,7 @@ export async function sessionSubagentList(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ jobs: BackgroundSubagentJob[] }> {
-  return host.call("session/subagents/list", { sessionId });
+  return host.wire.sessionSubagentsList({ sessionId });
 }
 
 export async function sessionSubagentWait(
@@ -74,7 +74,7 @@ export async function sessionSubagentWait(
   sessionId: string,
   subagentSessionId: string,
 ): Promise<{ job: BackgroundSubagentJob | null }> {
-  return host.call("session/subagents/wait", { sessionId, subagentSessionId });
+  return host.wire.sessionSubagentsWait({ sessionId, subagentSessionId });
 }
 
 export async function sessionSubagentInterrupt(
@@ -82,7 +82,7 @@ export async function sessionSubagentInterrupt(
   sessionId: string,
   subagentSessionId: string,
 ): Promise<{ interrupted: boolean; job: BackgroundSubagentJob | null }> {
-  return host.call("session/subagents/interrupt", { sessionId, subagentSessionId });
+  return host.wire.sessionSubagentsInterrupt({ sessionId, subagentSessionId });
 }
 
 /** Manual compaction (`/compact`): summarise now, keep going on the task. */
@@ -91,7 +91,7 @@ export async function sessionCompact(
   sessionId: string,
   focus?: string,
 ): Promise<{ ok: true }> {
-  return host.call("session/compact", { sessionId, ...(focus ? { focus } : {}) });
+  return host.wire.sessionCompact({ sessionId, ...(focus ? { focus } : {}) });
 }
 
 /** Task boundary (`/clear`): archive context, continue with a clean slate. */
@@ -100,7 +100,7 @@ export async function sessionClearContext(
   sessionId: string,
   reason?: string,
 ): Promise<{ cleared: boolean }> {
-  return host.call("session/clear-context", { sessionId, reason });
+  return host.wire.sessionClearContext({ sessionId, reason });
 }
 
 /** Context-window usage report for the live session: totals + a semantic
@@ -110,7 +110,7 @@ export async function sessionContextReport(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<ContextReport> {
-  return host.call("session/contextReport", { sessionId });
+  return host.wire.sessionContextReport({ sessionId });
 }
 
 /** Exact prompt token count via the server's provider count-tokens API,
@@ -120,28 +120,28 @@ export async function sessionContextCountPrecise(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ inputTokens: number } | null> {
-  return host.call("session/contextCountPrecise", { sessionId });
+  return host.wire.sessionContextCountPrecise({ sessionId });
 }
 
 export async function undoSession(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ restored: string[]; deleted: string[]; label: string }> {
-  return host.call("session/undo", { sessionId });
+  return host.wire.sessionUndo({ sessionId });
 }
 
 export async function redoSession(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ restored: string[]; deleted: string[]; label: string }> {
-  return host.call("session/redo", { sessionId });
+  return host.wire.sessionRedo({ sessionId });
 }
 
 export async function rewindTargets(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<Array<{ messageId: string; text: string; ts?: number }>> {
-  return host.call("session/rewindTargets", { sessionId });
+  return host.wire.sessionRewindTargets({ sessionId });
 }
 
 export async function rewindSession(
@@ -149,7 +149,7 @@ export async function rewindSession(
   sessionId: string,
   opts?: { messageId?: string; files?: boolean },
 ): Promise<{ messageId: string; text: string; turns: number; restored: string[]; deleted: string[] }> {
-  return host.call("session/rewind", { sessionId, ...opts });
+  return host.wire.sessionRewind({ sessionId, ...opts });
 }
 
 export async function gcSessionArtifacts(
@@ -157,7 +157,7 @@ export async function gcSessionArtifacts(
   sessionId: string,
   dryRun?: boolean,
 ): Promise<{ removed: number; bytesReclaimed: number; scanned: number; referenced: number }> {
-  return host.call("session/gc-artifacts", { sessionId, dryRun });
+  return host.wire.sessionGcArtifacts({ sessionId, dryRun });
 }
 
 export async function exportSessionTranscript(
@@ -165,7 +165,7 @@ export async function exportSessionTranscript(
   sessionId: string,
   format?: "markdown" | "jsonl" | "invocations" | "html",
 ): Promise<{ format: "markdown" | "jsonl" | "invocations" | "html"; body: string; suggestedName: string }> {
-  return host.call("session/export", { sessionId, format });
+  return host.wire.sessionExport({ sessionId, format });
 }
 
 export async function startSessionGoal(
@@ -174,7 +174,7 @@ export async function startSessionGoal(
   objective: string,
   maxRounds?: number,
 ): Promise<{ accepted: true; running: boolean }> {
-  return host.call("session/goal", { sessionId, objective, maxRounds });
+  return host.wire.sessionGoal({ sessionId, objective, maxRounds });
 }
 
 export async function setPermissionMode(
@@ -182,7 +182,7 @@ export async function setPermissionMode(
   sessionId: string,
   mode: import("@codepilot/core").PermissionMode,
 ): Promise<{ mode: import("@codepilot/core").PermissionMode }> {
-  return host.call("session/setPermissionMode", { sessionId, mode });
+  return host.wire.sessionSetPermissionMode({ sessionId, mode });
 }
 
 export async function setPreset(
@@ -194,35 +194,35 @@ export async function setPreset(
   permissionMode: import("@codepilot/core").PermissionMode;
   sandbox: SandboxStatusInfo;
 }> {
-  return host.call("session/setPreset", { sessionId, preset });
+  return host.wire.sessionSetPreset({ sessionId, preset });
 }
 
 export async function getSandboxStatus(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ sandbox: SandboxStatusInfo }> {
-  return host.call("session/getSandboxStatus", { sessionId });
+  return host.wire.sessionGetSandboxStatus({ sessionId });
 }
 
 export async function describeSessionHooks(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ text: string }> {
-  return host.call("session/describeHooks", { sessionId });
+  return host.wire.sessionDescribeHooks({ sessionId });
 }
 
 export async function describeSessionAgents(
   host: ClientRpcHost,
   opts?: { sessionId?: string; cwd?: string },
 ): Promise<{ text: string }> {
-  return host.call("session/describeAgents", opts ?? {});
+  return host.wire.sessionDescribeAgents( opts ?? {});
 }
 
 export async function listTerminalShells(host: ClientRpcHost): Promise<{
   platform: "darwin" | "linux" | "win32" | "other";
   shells: Array<{ id: string; path: string; label: string }>;
 }> {
-  return host.call("terminal/list-shells", {});
+  return host.wire.terminalListShells({});
 }
 
 export async function openTerminal(
@@ -234,11 +234,11 @@ export async function openTerminal(
     rows?: number;
   },
 ): Promise<{ terminalId: string; shell: string }> {
-  return host.call("terminal/open", opts);
+  return host.wire.terminalOpen( opts);
 }
 
 export async function writeTerminal(host: ClientRpcHost, terminalId: string, data: string): Promise<void> {
-  await host.call("terminal/write", { terminalId, data });
+  await host.wire.terminalWrite({ terminalId, data });
 }
 
 export async function resizeTerminal(
@@ -247,11 +247,11 @@ export async function resizeTerminal(
   cols: number,
   rows: number,
 ): Promise<void> {
-  await host.call("terminal/resize", { terminalId, cols, rows });
+  await host.wire.terminalResize({ terminalId, cols, rows });
 }
 
 export async function closeTerminal(host: ClientRpcHost, terminalId: string): Promise<void> {
-  await host.call("terminal/close", { terminalId });
+  await host.wire.terminalClose({ terminalId });
 }
 
 /**
@@ -259,8 +259,7 @@ export async function closeTerminal(host: ClientRpcHost, terminalId: string): Pr
  * (client groups them by workspace).
  */
 export async function listSessions(host: ClientRpcHost, cwd?: string): Promise<SessionSummary[]> {
-  const { sessions } = await host.call<{ sessions: SessionSummary[] }>(
-    "session/list",
+  const { sessions } = await host.wire.sessionList(
     cwd ? { cwd } : {},
   );
   return sessions;
@@ -268,12 +267,12 @@ export async function listSessions(host: ClientRpcHost, cwd?: string): Promise<S
 
 /** Pin / unpin a session (pin is one-per-workspace, enforced server-side). */
 export async function pinSession(host: ClientRpcHost, sessionId: string, pinned: boolean): Promise<void> {
-  await host.call("session/pin", { sessionId, pinned });
+  await host.wire.sessionPin({ sessionId, pinned });
 }
 
 /** Archive / unarchive a session (archived sessions are hidden by default). */
 export async function archiveSession(host: ClientRpcHost, sessionId: string, archived: boolean): Promise<void> {
-  await host.call("session/archive", { sessionId, archived });
+  await host.wire.sessionArchive({ sessionId, archived });
 }
 
 export async function send(
@@ -297,11 +296,11 @@ export async function send(
   if (images?.length) params.images = images;
   if (files?.length) params.files = files;
   if (delivery) params.delivery = delivery;
-  return host.call("prompt/send", params);
+  return host.wire.promptSend( params);
 }
 
 export async function removeFollowUp(host: ClientRpcHost, sessionId: string, id: string): Promise<void> {
-  await host.call("prompt/followup/remove", { sessionId, id });
+  await host.wire.promptFollowupRemove({ sessionId, id });
 }
 
 export async function updateFollowUp(
@@ -310,7 +309,7 @@ export async function updateFollowUp(
   id: string,
   text: string,
 ): Promise<void> {
-  await host.call("prompt/followup/update", { sessionId, id, text });
+  await host.wire.promptFollowupUpdate({ sessionId, id, text });
 }
 
 export async function sendFollowUpNow(
@@ -318,7 +317,7 @@ export async function sendFollowUpNow(
   sessionId: string,
   id: string,
 ): Promise<{ delivery: "steered" | "started" | "queued" | "rejected" | "missing" }> {
-  return host.call("prompt/followup/sendNow", { sessionId, id });
+  return host.wire.promptFollowupSendNow({ sessionId, id });
 }
 
 /**
@@ -330,15 +329,15 @@ export async function resumeTurn(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ delivery: "started" | "queued" | "noop" }> {
-  return host.call("prompt/resume", { sessionId });
+  return host.wire.promptResume({ sessionId });
 }
 
 export async function cancel(host: ClientRpcHost, sessionId: string): Promise<void> {
-  await host.call("prompt/cancel", { sessionId });
+  await host.wire.promptCancel({ sessionId });
 }
 
 export async function setMode(host: ClientRpcHost, sessionId: string, mode: AgentMode): Promise<void> {
-  await host.call("session/setMode", { sessionId, mode });
+  await host.wire.sessionSetMode({ sessionId, mode });
 }
 
 export async function setModel(
@@ -352,7 +351,7 @@ export async function setModel(
   providerId?: string;
   reasoningEffort?: ReasoningEffort;
 }> {
-  return host.call("session/setModel", {
+  return host.wire.sessionSetModel({
     sessionId,
     model,
     providerId,
@@ -365,7 +364,7 @@ export async function setReasoningEffort(
   sessionId: string,
   reasoningEffort: ReasoningEffort | null,
 ): Promise<{ reasoningEffort?: ReasoningEffort }> {
-  return host.call("session/setReasoningEffort", { sessionId, reasoningEffort });
+  return host.wire.sessionSetReasoningEffort({ sessionId, reasoningEffort });
 }
 
 export async function getEndpoint(
@@ -378,12 +377,11 @@ export async function getEndpoint(
   baseURL?: string;
   reasoningEffort?: ReasoningEffort;
 }> {
-  return host.call("session/getEndpoint", { sessionId });
+  return host.wire.sessionGetEndpoint({ sessionId });
 }
 
 export async function fork(host: ClientRpcHost, sessionId: string, atEventIndex?: number): Promise<string> {
-  const { sessionId: forked } = await host.call<{ sessionId: string }>(
-    "session/fork",
+  const { sessionId: forked } = await host.wire.sessionFork(
     { sessionId, atEventIndex },
   );
   return forked;
@@ -403,14 +401,14 @@ export async function branch(
   sessionId: string,
   nodeId: string,
 ): Promise<{ leaf?: string }> {
-  return host.call<{ leaf?: string }>("session/branch", { sessionId, nodeId });
+  return host.wire.sessionBranch({ sessionId, nodeId });
 }
 
 export async function branchTree(
   host: ClientRpcHost,
   sessionId: string,
 ): Promise<{ leaf?: string; nodes: BranchTreeNode[] }> {
-  return host.call<{ leaf?: string; nodes: BranchTreeNode[] }>("session/branchTree", { sessionId });
+  return host.wire.sessionBranchTree({ sessionId });
 }
 
 export async function respondPermission(
@@ -426,7 +424,7 @@ export async function respondPermission(
     decision === "deny" && feedback && feedback.trim().length > 0
       ? { requestId, decision, feedback: feedback.trim() }
       : { requestId, decision };
-  await host.call("permission/respond", params);
+  await host.wire.permissionRespond( params);
 }
 
 /** Persisted permission rules for a scope (repo default). */
@@ -435,7 +433,7 @@ export async function listPermissions(
   sessionId: string,
   scope: "repo" | "user" = "repo",
 ): Promise<{ scope: "repo" | "user"; allow: string[]; ask: string[]; deny: string[] }> {
-  return host.call("permissions/list", { sessionId, scope });
+  return host.wire.permissionsList({ sessionId, scope });
 }
 
 /** Persist a permission rule and hot-apply it to the live session. */
@@ -446,7 +444,7 @@ export async function addPermission(
   effect: "allow" | "ask" | "deny",
   scope: "repo" | "user" = "repo",
 ): Promise<{ path: string }> {
-  return host.call("permissions/add", { sessionId, rule, effect, scope });
+  return host.wire.permissionsAdd({ sessionId, rule, effect, scope });
 }
 
 /** Delete a persisted permission rule and hot-apply the removal. */
@@ -457,7 +455,7 @@ export async function removePermission(
   effect: "allow" | "ask" | "deny",
   scope: "repo" | "user" = "repo",
 ): Promise<{ removed: boolean }> {
-  return host.call("permissions/remove", { sessionId, rule, effect, scope });
+  return host.wire.permissionsRemove({ sessionId, rule, effect, scope });
 }
 
 export async function respondQuestion(
@@ -465,5 +463,5 @@ export async function respondQuestion(
   requestId: string,
   answers: QuestionAnswers,
 ): Promise<void> {
-  await host.call("question/respond", { requestId, answers });
+  await host.wire.questionRespond({ requestId, answers });
 }

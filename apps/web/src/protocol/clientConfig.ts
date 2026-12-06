@@ -11,7 +11,7 @@ import type {
 } from "./clientTypes.js";
 
 export async function getConfig(host: ClientRpcHost, cwd?: string): Promise<ConfigSnapshot> {
-  return host.call("config/get", { cwd });
+  return host.wire.configGet({ cwd });
 }
 
 export async function setImageGen(
@@ -23,7 +23,7 @@ export async function setImageGen(
     enabled?: boolean;
   },
 ): Promise<{ imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean } }> {
-  return host.call("config/setImageGen", patch);
+  return host.wire.configSetImageGen( patch);
 }
 
 /**
@@ -51,12 +51,12 @@ export async function setWebSearch(
     env?: Record<string, string>;
   };
 }> {
-  return host.call("config/setWebSearch", patch);
+  return host.wire.configSetWebSearch( patch);
 }
 
 /** Stamp the first-run marker in the shared config (idempotent). */
 export async function setOnboarded(host: ClientRpcHost): Promise<{ onboardedAt: string }> {
-  return host.call("config/setOnboarded", {});
+  return host.wire.configSetOnboarded({});
 }
 
 /**
@@ -73,7 +73,7 @@ export async function setSandbox(
 ): Promise<{
   sandbox: SandboxStatusInfo;
 }> {
-  return host.call("config/setSandbox", patch);
+  return host.wire.configSetSandbox( patch);
 }
 
 export async function upsertProvider(
@@ -82,7 +82,7 @@ export async function upsertProvider(
   preset: ConfigProviderPreset,
   opts?: { setActive?: boolean; sessionId?: string },
 ): Promise<{ providers: Record<string, ConfigProviderRedacted> }> {
-  return host.call("config/upsertProvider", {
+  return host.wire.configUpsertProvider({
     id,
     preset,
     setActive: opts?.setActive,
@@ -94,7 +94,7 @@ export async function deleteProvider(
   host: ClientRpcHost,
   id: string,
 ): Promise<{ providers: Record<string, ConfigProviderRedacted> }> {
-  return host.call("config/deleteProvider", { id });
+  return host.wire.configDeleteProvider({ id });
 }
 
 export async function setActiveProvider(
@@ -102,7 +102,7 @@ export async function setActiveProvider(
   providerId: string,
   opts?: { model?: string; sessionId?: string; persist?: boolean },
 ): Promise<{ model: string; providerId: string }> {
-  return host.call("config/setActive", {
+  return host.wire.configSetActive({
     providerId,
     model: opts?.model,
     sessionId: opts?.sessionId,
@@ -120,8 +120,7 @@ export async function listRemoteModels(
     headers?: Record<string, string>;
   },
 ): Promise<RemoteModelInfo[]> {
-  const { models } = await host.call<{ models: RemoteModelInfo[] }>(
-    "config/listRemoteModels",
+  const { models } = await host.wire.configListRemoteModels(
     opts,
   );
   return models;
@@ -135,15 +134,15 @@ export async function startCopilotAuth(
   host: ClientRpcHost,
   opts?: { providerId?: string; clientId?: string },
 ): Promise<CopilotAuthSnapshot> {
-  return host.call("provider/copilotAuth-start", opts ?? {});
+  return host.wire.providerCopilotAuthStart( opts ?? {});
 }
 
 /** Poll the in-flight device flow (token is persisted by the daemon on success). */
 export async function copilotAuthStatus(host: ClientRpcHost): Promise<CopilotAuthSnapshot> {
-  return host.call("provider/copilotAuth-status", {});
+  return host.wire.providerCopilotAuthStatus({});
 }
 
 /** Abort a pending device flow — safe to call when nothing is running. */
 export async function cancelCopilotAuth(host: ClientRpcHost): Promise<CopilotAuthSnapshot> {
-  return host.call("provider/copilotAuth-cancel", {});
+  return host.wire.providerCopilotAuthCancel({});
 }

@@ -1,5 +1,3 @@
-import { resolve } from "node:path";
-
 export interface ParsedArgs {
   positional: string[];
   flags: Record<string, string | boolean>;
@@ -76,6 +74,12 @@ Usage:
   codepilot export [session-id] [--format md|jsonl|invocations] [-o PATH]
                                          — export a session transcript or derived
                                            invocation ledger (default: newest)
+  codepilot replay <session-id|file.jsonl> [--out script.json] [--sidecar file]
+                       [--execute --cwd DIR] [--tool-mode fixture|live] [--model M]
+                                         — derive a keyless replay script, or execute
+                                           the loop in an explicit workspace. fixture
+                                           (default) replays recorded tool results;
+                                           live runs the tools named by the transcript.
   codepilot update [--check]             — in-place update from GitHub Releases
                                          (or only check with --check)
   codepilot --help

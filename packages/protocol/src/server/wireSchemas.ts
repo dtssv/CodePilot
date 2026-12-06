@@ -67,7 +67,7 @@ const PermissionRuleScopeSchema = z.enum(["repo", "user"]);
 const PermissionRuleEffectSchema = z.enum(["allow", "ask", "deny"]);
 const WorkspaceEntryKindSchema = z.enum(["file", "directory"]);
 const WorkspaceEncodingSchema = z.enum(["utf8", "base64"]);
-const PromptDeliverySchema = z.enum(["auto", "queue", "steer"]);
+const PromptDeliverySchema = z.enum(["auto", "queue", "steer", "interrupt"]);
 const PromptSendDeliveryResultSchema = z.enum(["started", "queued", "steered", "rejected"]);
 const PromptResumeDeliveryResultSchema = z.enum(["started", "queued", "noop"]);
 const ServerChannelSchema = z.literal("engine");
@@ -75,6 +75,10 @@ const ServerChannelSchema = z.literal("engine");
 export const EventParamsSchema = z.object({
   sessionId: SessionId,
   event: zEvent,
+  // Monotonic per-session cursor assigned at the server relay. Absent only
+  // from servers predating the cursor — clients must treat a missing seq as
+  // "cursor unknown" and fall back to full history on reconnect.
+  seq: z.number().int().positive().optional(),
 });
 export type EventParams = z.infer<typeof EventParamsSchema>;
 
@@ -84,6 +88,18 @@ export const UsageParamsSchema = z.object({
 });
 export type UsageParams = z.infer<typeof UsageParamsSchema>;
 
+export const SessionEventsSinceParamsSchema = z.object({
+  sessionId: SessionId,
+  sinceSeq: z.number().int().nonnegative(),
+});
+export type SessionEventsSinceParams = z.infer<typeof SessionEventsSinceParamsSchema>;
+export const SessionEventsSinceResultSchema = z.object({
+  events: z.array(z.object({ seq: z.number().int().positive(), event: zEvent })),
+  currentSeq: z.number().int().nonnegative(),
+  reset: z.boolean(),
+});
+export type SessionEventsSinceResult = z.infer<typeof SessionEventsSinceResultSchema>;
+
 export const InitializeParamsSchema = z.object({
   protocolVersion: z.number().int().nonnegative(),
   // Both are optional on the wire: a minimal client (e.g. the Desktop engine
@@ -91,6 +107,14 @@ export const InitializeParamsSchema = z.object({
   cwd: z.string().optional(),
   permissionMode: PermissionModeSchema.optional(),
   clientInfo: z.object({ name: z.string(), version: z.string() }),
+  // Hard requirements the client cannot operate without: the handshake fails
+  // with a typed error listing every missing key rather than letting feature
+  // calls fail later with opaque RPC errors. Absent = no requirements.
+  requiredFeatures: z.array(z.string()).optional(),
+  // What the client can handle, as keys mirroring the server `features` map —
+  // absent key means the legacy/default behavior, so pre-capability clients
+  // are unaffected; only an explicit `false` narrows server behavior.
+  clientCapabilities: z.record(z.string(), z.boolean()).optional(),
 });
 export type InitializeParams = z.infer<typeof InitializeParamsSchema>;
 
@@ -820,6 +844,8 @@ export type SessionGetSandboxStatusResult = z.infer<typeof SessionGetSandboxStat
 export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
   EventParams: EventParamsSchema,
   UsageParams: UsageParamsSchema,
+  SessionEventsSinceParams: SessionEventsSinceParamsSchema,
+  SessionEventsSinceResult: SessionEventsSinceResultSchema,
   InitializeParams: InitializeParamsSchema,
   InitializeResult: InitializeResultSchema,
   SystemUpdateCheckResult: SystemUpdateCheckResultSchema,

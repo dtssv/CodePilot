@@ -9,6 +9,7 @@ import type {
 } from "@codepilot/core";
 import { driveGoalRounds } from "@codepilot/core";
 import type { ServerContext } from "./context.js";
+import { clientAcceptsPrompts } from "../rpc.js";
 import type {
   EventParams,
   PermissionRequestParams,
@@ -45,6 +46,16 @@ export interface LiveSession {
   holders: Set<ServerContext>;
   /** Permission / question requests awaiting an answer from ANY holder. */
   prompts: Map<string, PendingPrompt>;
+  /** Monotonic per-session event cursor, assigned at the shared relay. Every
+   * follower sees the same numbering, so a reconnecting client can present its
+   * last seen seq and receive exactly what it missed. */
+  seq: number;
+  /** Bounded replay backlog of `{seq, event}` for reconnect catch-up. When a
+   * client's cursor falls off the back the only correct answer is a reset —
+   * silent gaps would corrupt client state worse than a refetch. */
+  backlog: Array<{ seq: number; event: import("@codepilot/core").Event }>;
+  /** Unsubscribe of the single shared relay subscription, when started. */
+  relay?: () => void;
 }
 
 export const liveSessions = new Map<string, LiveSession>();
@@ -62,7 +73,7 @@ export function retainSession(ctx: ServerContext, session: Session): void {
   ctx.sessions.set(session.id, session);
   const live = liveSessions.get(session.id);
   if (live) live.holders.add(ctx);
-  else liveSessions.set(session.id, { session, holders: new Set([ctx]), prompts: new Map() });
+  else liveSessions.set(session.id, { session, holders: new Set([ctx]), prompts: new Map(), seq: 0, backlog: [] });
 }
 
 /** Release `sessionId` for this connection. When no holders remain: keep a busy
@@ -90,6 +101,7 @@ export async function releaseSession(
     }
     for (const p of Array.from(live.prompts.values())) failClosed(live, p, ctx.defaultPermissionMode);
     liveSessions.delete(sessionId);
+    if (live.relay) { try { live.relay(); } catch { /* ignore */ } live.relay = undefined; }
     try { await live.session.dispose(); } catch { /* ignore */ }
   } else {
  // Another client may still answer; only give up if every remaining
@@ -232,12 +244,18 @@ function maybeStartGoalLoop(ctx: ServerContext, session: Session): void {
     });
 }
 
+/** Backlog cap per live session. A turn emits tens of events; 2000 covers even
+ * a long disconnect mid-turn without unbounded memory per idle-live session. */
+const EVENT_BACKLOG_CAP = 2000;
+
 function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscribe: () => void } {
- // Subscribe THIS connection to the session's event stream. Keyed per-ctx
- // (not globally) so multiple clients can follow the same live session and a
- // reconnect re-subscribes without clobbering another connection's stream.
-  const prev = ctx.sessionSubs.get(session.id);
-  if (prev) return { unsubscribe: prev };
+ // One shared subscription per live session, fanning out to every holder.
+ // Numbering events at this single point is what makes the reconnect cursor
+ // meaningful: a per-connection counter could never align with what another
+ // connection (or a reconnection of the same client) has seen.
+  const live = liveSessions.get(session.id);
+  if (live?.relay) return { unsubscribe: live.relay };
+
  // `subscribe` replays the history synchronously before returning. Clients
  // get that history in the `session/new` / `session/resume` result, so only
  // stream what happens from now on — replaying it here as well delivered
@@ -245,17 +263,27 @@ function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscrib
   let replaying = true;
   const unsubscribe = session.subscribe((e) => {
     if (replaying) return;
- // Fire-and-forget; the peer logs failures itself.
-    void ctx.peer
-      .notify<EventParams>("event", { sessionId: session.id, event: e })
-      .catch(() => {});
-    if (e.type === "usage") {
-      void ctx.peer
-        .notify<UsageParams>("session/usage", {
-          sessionId: session.id,
-          usage: e.usage,
-        })
+    const entry = liveSessions.get(session.id);
+    if (!entry) return;
+    entry.seq += 1;
+    const seq = entry.seq;
+    entry.backlog.push({ seq, event: e });
+    if (entry.backlog.length > EVENT_BACKLOG_CAP) {
+      entry.backlog.splice(0, entry.backlog.length - EVENT_BACKLOG_CAP);
+    }
+ // Fan out to every current holder. Fire-and-forget; the peer logs failures.
+    for (const holder of entry.holders) {
+      void holder.peer
+        .notify<EventParams>("event", { sessionId: session.id, event: e, seq })
         .catch(() => {});
+      if (e.type === "usage") {
+        void holder.peer
+          .notify<UsageParams>("session/usage", {
+            sessionId: session.id,
+            usage: e.usage,
+          })
+          .catch(() => {});
+      }
     }
   // When a turn settles (idle) and the model requested a goal loop this
   // session (via `start_goal`), take over driving rounds now. We wait for the
@@ -266,8 +294,24 @@ function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscrib
     }
   });
   replaying = false;
-  ctx.sessionSubs.set(session.id, unsubscribe);
+  if (live) live.relay = unsubscribe;
   return { unsubscribe };
+}
+
+/**
+ * Events a reconnecting client missed, by cursor. `reset: true` means the
+ * cursor fell off the bounded backlog (or the session is not live): the client
+ * must refetch full history — guessing across a silent gap corrupts state.
+ */
+export function eventsSince(
+  sessionId: string,
+  sinceSeq: number,
+): { events: Array<{ seq: number; event: import("@codepilot/core").Event }>; currentSeq: number; reset: boolean } {
+  const live = liveSessions.get(sessionId);
+  if (!live) return { events: [], currentSeq: 0, reset: true };
+  const missed = live.backlog.filter((b) => b.seq > sinceSeq);
+  const covered = sinceSeq >= live.seq || (live.backlog.length > 0 && sinceSeq >= live.backlog[0]!.seq - 1);
+  return { events: missed, currentSeq: live.seq, reset: !covered };
 }
 
 export function registerSession(
@@ -288,7 +332,7 @@ export function liveForRequest(requestId: string): LiveSession | undefined {
 /** The shared live entry for `session`, or a private one for a session that
  * is not (or no longer) registered — then only `ctx` is asked. */
 export function liveFor(ctx: ServerContext, session: Session): LiveSession {
-  return liveSessions.get(session.id) ?? { session, holders: new Set([ctx]), prompts: new Map() };
+  return liveSessions.get(session.id) ?? { session, holders: new Set([ctx]), prompts: new Map(), seq: 0, backlog: [] };
 }
 
 /** Build a core `PermissionResolution` from a wire decision + optional
@@ -346,7 +390,16 @@ export async function requestPermissionFromClient(
   return new Promise<PermissionResolution>((settle) => {
     const p: PendingPrompt = { kind: "permission", params, settle, declined: new Set() };
     live.prompts.set(params.requestId, p);
-    for (const h of live.holders) sendPrompt(live, p, h);
+    // Headless connections (interactivePrompts explicitly false) cannot answer;
+    // routing to them would hang the prompt. When no capable holder exists the
+    // prompt fails closed immediately instead of waiting forever.
+    const capable = [...live.holders].filter((h) => clientAcceptsPrompts(h.clientCapabilities));
+    if (capable.length === 0) {
+      live.prompts.delete(params.requestId);
+      settle("deny");
+      return;
+    }
+    for (const h of capable) sendPrompt(live, p, h);
   });
 }
 
@@ -369,6 +422,12 @@ export async function requestQuestionFromClient(
   return new Promise<QuestionAnswers>((settle) => {
     const p: PendingPrompt = { kind: "question", params, settle, declined: new Set() };
     live.prompts.set(params.requestId, p);
-    for (const h of live.holders) sendPrompt(live, p, h);
+    const capable = [...live.holders].filter((h) => clientAcceptsPrompts(h.clientCapabilities));
+    if (capable.length === 0) {
+      live.prompts.delete(params.requestId);
+      settle({});
+      return;
+    }
+    for (const h of capable) sendPrompt(live, p, h);
   });
 }

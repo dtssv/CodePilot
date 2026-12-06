@@ -3,7 +3,7 @@
 // detect a live server and attach instead of starting a conflicting
 // in-process engine. Only loopback servers are advertised.
 
-import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -45,9 +45,15 @@ export async function writeServeInfo(info: ServeInfo): Promise<void> {
     const dir = codepilotHome();
     await mkdir(dir, { recursive: true });
     const body = JSON.stringify(info, null, 2);
-    await writeFile(serveInfoPath(), body, "utf-8");
+    // The file carries a bearer token that authorizes arbitrary command
+    // execution as this user, so it is owner-only even on a shared host. The
+    // writeFile mode applies only at creation; chmod covers pre-existing
+    // files written before this hardening.
+    await writeFile(serveInfoPath(), body, { encoding: "utf-8", mode: 0o600 });
+    await chmod(serveInfoPath(), 0o600).catch(() => undefined);
     // Plan alias so plugins looking for server.json find the same daemon.
-    await writeFile(serverJsonPath(), body, "utf-8");
+    await writeFile(serverJsonPath(), body, { encoding: "utf-8", mode: 0o600 });
+    await chmod(serverJsonPath(), 0o600).catch(() => undefined);
   } catch {
  /* best-effort */
   }

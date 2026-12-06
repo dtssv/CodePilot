@@ -9,7 +9,12 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]{1,128}$"
         },
-        "event": {}
+        "event": {},
+        "seq": {
+          "type": "integer",
+          "exclusiveMinimum": true,
+          "minimum": 0
+        }
       },
       "required": [
         "sessionId"
@@ -27,6 +32,60 @@
       },
       "required": [
         "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionEventsSinceParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "sinceSeq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "sessionId",
+        "sinceSeq"
+      ],
+      "additionalProperties": false
+    },
+    "SessionEventsSinceResult": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": true,
+                "minimum": 0
+              },
+              "event": {}
+            },
+            "required": [
+              "seq"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "currentSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reset": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "currentSeq",
+        "reset"
       ],
       "additionalProperties": false
     },
@@ -65,6 +124,18 @@
             "version"
           ],
           "additionalProperties": false
+        },
+        "requiredFeatures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clientCapabilities": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
         }
       },
       "required": [
@@ -1901,7 +1972,8 @@
           "enum": [
             "auto",
             "queue",
-            "steer"
+            "steer",
+            "interrupt"
           ]
         }
       },

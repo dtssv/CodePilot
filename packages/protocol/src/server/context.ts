@@ -26,6 +26,10 @@ export interface ServerContext {
   defaultCwd: string;
   defaultPermissionMode: PermissionMode;
   capabilities: ServerCapabilities;
+  /** Capabilities the client declared in initialize; `{}` before/without
+   * declaration. Read through clientAcceptsPrompts()-style helpers — absence
+   * preserves legacy behavior. */
+  clientCapabilities: Record<string, boolean>;
   initialized: boolean;
   /** At most one workspace watcher per connection (re-watch replaces). */
   watcher?: {

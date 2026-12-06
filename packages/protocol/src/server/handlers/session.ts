@@ -7,6 +7,7 @@ import type {
   PermissionPresetName,
   ReasoningEffort,
   Session,
+  BranchNodeSummary,
 } from "@codepilot/core";
 import {
   deleteSession as coreDeleteSession,
@@ -149,7 +150,7 @@ export function handleSessionUserBash(
 export function handleSessionBranchNodes(
   ctx: ServerContext,
   params: { sessionId: string },
-): { nodes: unknown[]; leafId?: string } {
+): { nodes: BranchNodeSummary[]; leafId?: string } {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   if (typeof session.getBranchTree !== "function") {
     throw new RpcError(ErrorCode.InvalidRequest, "branch navigation not supported");
@@ -493,6 +494,40 @@ export async function handleSessionGetEndpoint(
     baseURL: cfg.baseURL,
     reasoningEffort: session.getReasoningEffort(),
   };
+}
+
+/**
+ * `session/getCacheWaste`: cache-waste attribution for the session — per-miss
+ * causes (idle expiry / model switch / prefix drift), re-billed tokens and
+ * dollar cost. Pure read over the session's recorded per-turn usage.
+ */
+export async function handleSessionGetCacheWaste(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<ReturnType<Session["getCacheWaste"]>> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  const session = requireSession(ctx, params.sessionId);
+  return session.getCacheWaste();
+}
+
+/**
+ * `session/getBudgetReport`: output-budget attribution — per-tool/per-target
+ * offload volumes and the largest payloads. Pure projection over the
+ * session's durable offload records.
+ */
+export async function handleSessionGetBudgetReport(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<ReturnType<Session["getBudgetReport"]>> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  const session = requireSession(ctx, params.sessionId);
+  return session.getBudgetReport();
 }
 
 /**

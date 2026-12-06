@@ -294,7 +294,7 @@ export async function cmdServeWeb(
   })();
 
   // Idle / scheduled tasks: run when no live session is busy.
-  const { startSchedulerWatcher, createSession } = await import("@codepilot/core");
+  const { startSchedulerWatcher, createSession, runScheduledShellCommand } = await import("@codepilot/core");
   const { anyLiveSessionBusy, deliverScheduledFollowup } = await import("../server.js");
   let idleSince = Date.now();
   const scheduler = startSchedulerWatcher({
@@ -305,41 +305,9 @@ export async function cmdServeWeb(
     },
     idleForMs: () => (anyLiveSessionBusy() ? 0 : Date.now() - idleSince),
     run: async (task) => {
-      // Shell automations need no agent session: run the command in the task's
-      // project and capture the output tail exactly. They execute with the
-      // daemon's own privileges — the same trust bar as user crontab entries,
-      // since creating one is already a permissioned agent action.
-      if (task.shellCommand) {
-        const { spawn } = await import("node:child_process");
-        return await new Promise<{ ok: boolean; error?: string; output?: string }>((resolveRun) => {
-          const win = process.platform === "win32";
-          const child = spawn(win ? "cmd.exe" : "/bin/sh", win ? ["/c", task.shellCommand!] : ["-c", task.shellCommand!], {
-            cwd: task.cwd,
-            env: process.env,
-          });
-          let out = "";
-          const append = (chunk: Buffer): void => {
-            out += chunk.toString("utf-8");
-            if (out.length > 64_000) out = out.slice(-64_000);
-          };
-          child.stdout.on("data", append);
-          child.stderr.on("data", append);
-          const killer = setTimeout(() => child.kill("SIGKILL"), 30 * 60 * 1000);
-          child.on("error", (err) => {
-            clearTimeout(killer);
-            resolveRun({ ok: false, error: err.message, output: out.trim() || undefined });
-          });
-          child.on("close", (code) => {
-            clearTimeout(killer);
-            const tail = out.trim();
-            resolveRun({
-              ok: code === 0,
-              ...(code !== 0 ? { error: `exited with code ${code ?? "?"}` } : {}),
-              ...(tail ? { output: tail.slice(-2000) } : {}),
-            });
-          });
-        });
-      }
+      // Shell automations need no agent session. Execution still uses the
+      // approved definition MAC, OS sandbox and a minimal non-secret env.
+      if (task.shellCommand) return runScheduledShellCommand(task);
       // Follow-up delivery: post the prompt into an existing session instead of
       // opening a fresh one, so results land in a conversation the user has.
       if (task.delivery && task.delivery !== "new_session") {

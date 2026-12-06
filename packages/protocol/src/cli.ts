@@ -13,6 +13,7 @@ import { cmdConfig } from "./cli/config.js";
 import { cmdServe, cmdServeWeb } from "./cli/serve.js";
 import { cmdRun, cmdGoal, cmdRepl, cmdAgent } from "./cli/run.js";
 import { cmdUpdate, cmdExport, cmdAcp } from "./cli/update.js";
+import { cmdReplay } from "./cli/replay.js";
 
 export async function runProtocolCli(rawArgv?: readonly string[]): Promise<number> {
   installProcessGuards();
@@ -27,7 +28,7 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
     process.env.CODEPILOT_NO_UPDATE === "1";
   // Background update watcher: once at startup, then every 24h while alive.
   // Skipped for explicit `update` (handled below) and when disabled.
-  if (!skipUpdate && argv[0] !== "update") {
+  if (!skipUpdate && argv[0] !== "update" && argv[0] !== "__subagent") {
     startSelfUpdateWatcher();
   }
   if (argv.length === 0) {
@@ -49,6 +50,15 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
       // loopback port and open the browser (unless --no-open). Honours
       // --port / --host / --token like `serve --web`.
       return cmdServeWeb({ ...flags, web: true, "web-root": true });
+    case "__subagent": {
+      const { runDetachedSubagent } = await import("@codepilot/core");
+      const [specPath, resultPath] = positional.slice(1);
+      if (!specPath || !resultPath) {
+        process.stderr.write("usage: codepilot __subagent <specPath> <resultPath>\n");
+        return 2;
+      }
+      return runDetachedSubagent(specPath, resultPath);
+    }
     case "run":
       return cmdRun(positional.slice(1), flags);
     case "goal":
@@ -59,6 +69,8 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
       return cmdConfig(positional.slice(1), flags);
     case "export":
       return cmdExport(positional.slice(1), flags);
+    case "replay":
+      return cmdReplay(positional.slice(1), flags);
     case "update":
       return cmdUpdate(flags);
     case "chat":

@@ -84,6 +84,26 @@ export const FEATURE_KEYS = [
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
+/**
+ * Capability keys a client may declare in initialize `clientCapabilities`.
+ * Unlike server features, absence does NOT mean unsupported — pre-capability
+ * clients must keep working unchanged, so only an explicit `false` narrows
+ * server behavior:
+ * - `interactivePrompts`: the client implements permission/question reverse
+ *   requests. Explicitly false for headless automation; prompts skip such
+ *   connections, and a prompt with no capable holder fails closed instead of
+ *   hanging unanswered.
+ */
+export const CLIENT_CAPABILITY_KEYS = ["interactivePrompts"] as const;
+export type ClientCapabilityKey = (typeof CLIENT_CAPABILITY_KEYS)[number];
+
+/** True unless the connection explicitly opted out of interactive prompts. */
+export function clientAcceptsPrompts(
+  caps: Record<string, boolean> | undefined,
+): boolean {
+  return caps?.interactivePrompts !== false;
+}
+
 /** True when the initialize result advertises a feature. Absent key, absent
  * map, or a pre-features server (minor 0) all mean unsupported — the safe
  * direction for a new client talking to an old server. */
@@ -154,6 +174,9 @@ export const ErrorCode = {
    * carries the owner's attach info ({ pid, url, token }) so the client can
    * attach to the holding daemon as a subscriber or re-open read-only. */
   SessionLocked: -32002,
+  /** Handshake failed: the client required features the server does not
+   * advertise. The error `data` carries `{ missing: string[] }`. */
+  MissingCapabilities: -32003,
 } as const;
 
 /** Structured error thrown / sent over the wire. */

@@ -4,6 +4,23 @@
  */
 
 
+// Types that cross the wire inside registered RPC params/results. They are
+// defined in core (or the oauth handler) rather than the zod schemas, but
+// clients need them to type those payloads — the barrel is incomplete without
+// them.
+export type {
+  PermissionMode,
+  ProviderName,
+  CustomSearchTemplate,
+  ReasoningEffort,
+  WebSearchConfig,
+  PermissionPresetName,
+  CatalogListTab,
+  SkillListTab,
+  Session,
+} from "@codepilot/core";
+export type { McpOauthState } from "./mcpOpenAuth.js";
+
 export type {
   CommandInfoRpc,
   CommandsExpandParams,
@@ -22,6 +39,8 @@ export type {
   DiagnosticsRequestParams,
   DiagnosticsRequestResult,
   EventParams,
+  SessionEventsSinceParams,
+  SessionEventsSinceResult,
   GitActionParams,
   GitBranchesResult,
   GitCheckoutParams,

@@ -92,6 +92,8 @@ import {
   handleSessionDescribeHooks,
   handleSessionExport,
   handleSessionFork,
+  handleSessionGetBudgetReport,
+  handleSessionGetCacheWaste,
   handleSessionGetEndpoint,
   handleSessionGetSandboxStatus,
   handleSessionGoal,
@@ -138,7 +140,7 @@ import {
   handleWorkspaceWatch,
   handleWorkspaceWrite,
 } from "./server/handlers/workspace.js";
-import { type LiveSession, liveSessions } from "./server/liveSessions.js";
+import { eventsSince, type LiveSession, liveSessions } from "./server/liveSessions.js";
 import type { McpOauthState } from "./server/mcpOpenAuth.js";
 import { METHOD_PARAM_SCHEMAS, SessionIdSchema } from "./server/wireTypes.js";
 import { listTerminalShells, TerminalHost } from "./terminalHost.js";
@@ -266,6 +268,8 @@ import type {
   SessionBranchTreeParams,
   SessionForkParams,
   SessionHistoryParams,
+  SessionEventsSinceParams,
+  SessionEventsSinceResult,
   SessionHistoryResult,
   SessionInvocationLedgerParams,
   SessionInvocationLedgerResult,
@@ -342,6 +346,7 @@ export function registerServer(
           config: false,
         }
       : baseCaps,
+    clientCapabilities: {},
     initialized: false,
     sessionSubs: new Map(),
     pendingGoals: new Map(),
@@ -361,6 +366,13 @@ export function registerServer(
         return handler(params);
       });
     }) as typeof peer.onRequest;
+    const origNotify = peer.onNotification.bind(peer);
+    peer.onNotification = (<P>(method: string, handler: (params: P) => void | Promise<void>): void => {
+      origNotify(method, async (params: P) => {
+        assertRemoteMethodAllowed(grant, method);
+        return handler(params);
+      });
+    }) as typeof peer.onNotification;
   }
 
   // Trust-boundary validation: handler params are typed at compile time only.
@@ -414,7 +426,7 @@ export function registerServer(
     "permissions/remove",
     (p) => handlePermissionsRemove(ctx, p),
   );
-  peer.onRequest<SessionSetModelParams, { model: string; providerId?: string }>(
+  peer.onRequest<SessionSetModelParams, Awaited<ReturnType<typeof handleSessionSetModel>>>(
     "session/setModel",
     (p) => handleSessionSetModel(ctx, p),
   );
@@ -422,10 +434,9 @@ export function registerServer(
     "session/setReasoningEffort",
     (p) => handleSessionSetReasoningEffort(ctx, p),
   );
-  peer.onRequest<
-    { sessionId: string },
-    { model: string; providerId?: string; provider?: string; baseURL?: string }
-  >("session/getEndpoint", (p) => handleSessionGetEndpoint(ctx, p));
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionGetEndpoint>>>("session/getEndpoint", (p) => handleSessionGetEndpoint(ctx, p));
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionGetCacheWaste>>>("session/getCacheWaste", (p) => handleSessionGetCacheWaste(ctx, p));
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionGetBudgetReport>>>("session/getBudgetReport", (p) => handleSessionGetBudgetReport(ctx, p));
   peer.onRequest<
     { cwd?: string },
     Awaited<ReturnType<typeof handleConfigGet>>
@@ -461,13 +472,13 @@ export function registerServer(
     "provider/copilotAuth-cancel",
     () => handleCopilotAuthCancel(ctx),
   );
-  peer.onRequest<{ providerId?: string }, unknown>("provider/deviceAuth-start", (p) =>
+  peer.onRequest<{ providerId?: string }, Awaited<ReturnType<typeof handleDeviceAuthStart>>>("provider/deviceAuth-start", (p) =>
     handleDeviceAuthStart(ctx, p),
   );
-  peer.onRequest<{ providerId?: string }, unknown>("provider/deviceAuth-status", (p) =>
+  peer.onRequest<{ providerId?: string }, Awaited<ReturnType<typeof handleDeviceAuthStatus>>>("provider/deviceAuth-status", (p) =>
     handleDeviceAuthStatus(ctx, p),
   );
-  peer.onRequest<{ providerId?: string }, unknown>("provider/deviceAuth-cancel", (p) =>
+  peer.onRequest<{ providerId?: string }, Awaited<ReturnType<typeof handleDeviceAuthCancel>>>("provider/deviceAuth-cancel", (p) =>
     handleDeviceAuthCancel(ctx, p),
   );
   peer.onRequest<{ providerId?: string }, { removed: boolean }>("provider/logout", (p) =>
@@ -551,6 +562,14 @@ export function registerServer(
   peer.onRequest<SessionHistoryParams, SessionHistoryResult>(
     "session/history",
     (p) => handleSessionHistory(ctx, p),
+  );
+  peer.onRequest<SessionEventsSinceParams, SessionEventsSinceResult>(
+    "session/eventsSince",
+    (p) => {
+      assertInitialized(ctx);
+      if (!p?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+      return eventsSince(p.sessionId, p.sinceSeq ?? 0);
+    },
   );
   peer.onRequest<SessionInvocationLedgerParams, SessionInvocationLedgerResult>(
     "session/invocationLedger",
@@ -759,7 +778,7 @@ export function registerServer(
     "session/user-bash",
     (p) => handleSessionUserBash(ctx, p),
   );
-  peer.onRequest<{ sessionId: string }, unknown>("session/branch-nodes", (p) =>
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionBranchNodes>>>("session/branch-nodes", (p) =>
     handleSessionBranchNodes(ctx, p),
   );
   peer.onRequest<{ sessionId: string; nodeId: string }, { ok: true }>("session/branch-from", (p) =>
@@ -768,7 +787,7 @@ export function registerServer(
   peer.onRequest<{ sessionId: string; nodeId: string; label?: string }, { ok: true }>("session/set-label", (p) =>
     handleSessionSetLabel(ctx, p),
   );
-  peer.onRequest<{ sessionId: string }, unknown>("session/project-trust", (p) =>
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionProjectTrust>>>("session/project-trust", (p) =>
     handleSessionProjectTrust(ctx, p),
   );
   peer.onRequest<{ sessionId: string; trusted: boolean }, { ok: true }>("session/set-project-trust", (p) =>
@@ -777,9 +796,12 @@ export function registerServer(
   peer.onRequest<{ sessionId: string }, { killed: number }>("session/abort-user-bash", (p) =>
     handleSessionAbortUserBash(ctx, p),
   );
-  peer.onRequest<{ sessionId: string }, unknown>("mcp/runtime", (p) => handleMcpRuntime(ctx, p));
-  peer.onRequest<{ sessionId: string }, unknown>("mcp/exposure-live", (p) => handleMcpExposureLive(ctx, p));
-  peer.onRequest<{ sessionId: string; name?: string; tool?: string; exposure?: string }, unknown>("mcp/tool-exposure-live", (p) =>
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionReload>>>("session/reload", (p) =>
+    handleSessionReload(ctx, p),
+  );
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleMcpRuntime>>>("mcp/runtime", (p) => handleMcpRuntime(ctx, p));
+  peer.onRequest<{ sessionId: string; name?: string; exposure?: string }, Awaited<ReturnType<typeof handleMcpExposureLive>>>("mcp/exposure-live", (p) => handleMcpExposureLive(ctx, p));
+  peer.onRequest<{ sessionId: string; name?: string; tool?: string; exposure?: string }, Awaited<ReturnType<typeof handleMcpToolExposureLive>>>("mcp/tool-exposure-live", (p) =>
     handleMcpToolExposureLive(ctx, p),
   );
   peer.onRequest<{ sessionId: string; name?: string }, { removed: boolean }>("mcp/signout-live", (p) =>
@@ -857,7 +879,7 @@ export function registerServer(
     Awaited<ReturnType<typeof handleSessionGetSandboxStatus>>
   >("session/getSandboxStatus", (p) => handleSessionGetSandboxStatus(ctx, p));
   peer.onRequest<
-    { sessionId: string; format?: "markdown" | "jsonl" },
+    { sessionId: string; format?: "markdown" | "jsonl" | "invocations" | "html" },
     Awaited<ReturnType<typeof handleSessionExport>>
   >("session/export", (p) => handleSessionExport(ctx, p));
   peer.onRequest<
@@ -1041,7 +1063,7 @@ export function registerServer(
     "session/fork",
     (p) => handleSessionFork(ctx, p),
   );
-  peer.onRequest<{ sessionId: string }, unknown>("session/fork-points", (p) =>
+  peer.onRequest<{ sessionId: string }, Awaited<ReturnType<typeof handleSessionForkPoints>>>("session/fork-points", (p) =>
     handleSessionForkPoints(ctx, p),
   );
   peer.onRequest<SessionBranchParams, { leaf?: string }>(
@@ -1197,9 +1219,10 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "permission/explain": "follow",
   "permission/respond": "answer",
   "question/respond": "answer",
+  "completion/cancel": "cancel",
 };
 
-function assertRemoteMethodAllowed(grant: RemoteGrant, method: string): void {
+export function assertRemoteMethodAllowed(grant: RemoteGrant, method: string): void {
   const need = REMOTE_METHOD_CAPS[method];
   if (need === undefined) {
     throw new RpcError(

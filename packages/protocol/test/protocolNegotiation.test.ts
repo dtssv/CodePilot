@@ -159,3 +159,113 @@ describe("compatibility matrix (pinned semantics)", () => {
     // would never read it, and nothing breaks either way.
   });
 });
+
+// ---------------------------------------------------------------------------
+// Bidirectional negotiation: client requirements/capabilities in initialize
+// ---------------------------------------------------------------------------
+
+describe("bidirectional capability negotiation", () => {
+  const ctxWith = (features: Record<string, boolean>) =>
+    ({
+      capabilities: { features },
+      clientCapabilities: {},
+      sessions: new Map(),
+      sessionSubs: new Map(),
+      terminals: { disposeAll() {} },
+    }) as never;
+
+  it("handshake fails fast naming every missing required feature", async () => {
+    const { handleInitialize } = await import("../src/server/handlers/lifecycle.js");
+    const ctx = ctxWith({ task: true });
+    await expect(
+      handleInitialize(ctx, {
+        protocolVersion: 1,
+        clientInfo: { name: "test", version: "0" },
+        requiredFeatures: ["task", "mcp", "hooks"],
+      }),
+    ).rejects.toMatchObject({
+      code: -32003,
+      data: { missing: ["mcp", "hooks"] },
+    });
+  });
+
+  it("satisfied requirements pass and client capabilities are recorded per connection", async () => {
+    const { handleInitialize } = await import("../src/server/handlers/lifecycle.js");
+    const ctx = ctxWith({ task: true, mcp: true }) as {
+      clientCapabilities: Record<string, boolean>;
+    };
+    await handleInitialize(ctx, {
+      protocolVersion: 1,
+      clientInfo: { name: "test", version: "0" },
+      requiredFeatures: ["task"],
+      clientCapabilities: { interactivePrompts: false },
+    });
+    expect(ctx.clientCapabilities).toEqual({ interactivePrompts: false });
+  });
+
+  it("undeclared requiredFeatures imposes nothing (forward tolerance)", async () => {
+    const { handleInitialize } = await import("../src/server/handlers/lifecycle.js");
+    const ctx = ctxWith({});
+    const result = await handleInitialize(ctx, {
+      protocolVersion: 1,
+      clientInfo: { name: "test", version: "0" },
+    });
+    expect(result.protocolVersion).toBe(1);
+  });
+
+  it("prompt routing gate: absent key keeps legacy capable, explicit false opts out", async () => {
+    const { clientAcceptsPrompts } = await import("../src/rpc.js");
+    expect(clientAcceptsPrompts(undefined)).toBe(true);
+    expect(clientAcceptsPrompts({})).toBe(true);
+    expect(clientAcceptsPrompts({ interactivePrompts: true })).toBe(true);
+    expect(clientAcceptsPrompts({ interactivePrompts: false })).toBe(false);
+  });
+});
+
+describe("bidirectional negotiation", () => {
+  async function initWith(params: Record<string, unknown>, features: Record<string, boolean> = { task: true }) {
+    const { handleInitialize } = await import("../src/server/handlers/lifecycle.js");
+    const ctx = {
+      capabilities: { tools: [], providers: [], modes: [], features },
+      clientCapabilities: undefined as unknown,
+      initialized: false,
+    };
+    const result = await handleInitialize(ctx as never, {
+      protocolVersion: PROTOCOL_VERSION,
+      clientInfo: { name: "test", version: "0" },
+      ...params,
+    } as never);
+    return { result, ctx };
+  }
+
+  it("requiredFeatures the server advertises negotiates cleanly", async () => {
+    const { result } = await initWith({ requiredFeatures: ["task"] }, { task: true });
+    expect(result.capabilities.features?.task).toBe(true);
+  });
+
+  it("requiredFeatures the server lacks fails the handshake naming every missing key", async () => {
+    await expect(
+      initWith({ requiredFeatures: ["task", "telepathy", "timeTravel"] }, { task: true }),
+    ).rejects.toThrow(/missing required capabilities: telepathy, timeTravel/);
+  });
+
+  it("absent requiredFeatures imposes no constraint", async () => {
+    const { result } = await initWith({}, {});
+    expect(result.protocolVersion).toBe(PROTOCOL_VERSION);
+  });
+
+  it("clientCapabilities land on the connection context for server-side narrowing", async () => {
+    const { ctx } = await initWith({ clientCapabilities: { interactivePrompts: false } });
+    expect((ctx as { clientCapabilities: Record<string, boolean> }).clientCapabilities).toEqual({
+      interactivePrompts: false,
+    });
+  });
+
+  it("clientAcceptsPrompts: explicit false narrows, absence and true accept", async () => {
+    const { clientAcceptsPrompts } = await import("../src/rpc.js");
+    expect(clientAcceptsPrompts({ interactivePrompts: false })).toBe(false);
+    expect(clientAcceptsPrompts({ interactivePrompts: true })).toBe(true);
+    expect(clientAcceptsPrompts({})).toBe(true);
+    expect(clientAcceptsPrompts(undefined)).toBe(true);
+  });
+});

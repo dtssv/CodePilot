@@ -71,7 +71,12 @@ class FakeSession {
 
 const sessionsById = new Map<string, FakeSession>();
 
-vi.mock("@codepilot/core", () => ({
+vi.mock("@codepilot/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@codepilot/core")>();
+  return {
+  // Artifact publishing is pure file I/O — keep the real implementation so
+  // the /artifacts/ serving path can be exercised end to end.
+  PublishStore: actual.PublishStore,
   // The real core exports this runtime constant; defaultCapabilities() spreads
   // it for the advertised providers list, so the mock must provide it too.
   PROVIDER_NAMES: ["anthropic", "openai", "copilot", "gemini", "azure"],
@@ -176,7 +181,8 @@ vi.mock("@codepilot/core", () => ({
   authorizeMcpServer: vi.fn(async () => ({ name: "x", authorized: true })),
   listLanIPv4: vi.fn(() => ["192.168.1.2"]),
   remoteGrantAllows: vi.fn(() => true),
-}));
+};
+});
 
 import {
   startWebSocketServer,
@@ -597,6 +603,35 @@ describe("startWebSocketServer", () => {
     const err = await connectError(`ws://${handle.host}:${handle.port}/rpc?token=wrong`);
     expect(err.message).toMatch(/401/);
     expect(handle.connectionCount()).toBe(0);
+  });
+
+  it("serves published artifacts with a sandboxed-opaque-origin CSP", async () => {
+    // End-to-end: real PublishStore write, real HTTP listener, real GET. The
+    // artifact channel carries agent-written (hence injection-steerable)
+    // markup; the CSP must confine it to an opaque origin so its scripts can
+    // never act with the control-plane origin's reach.
+    const home = mkdtempSync(join(tmpdir(), "cp-ws-art-"));
+    process.env.CODEPILOT_HOME = home;
+    try {
+      const { PublishStore } = await import("@codepilot/core");
+      const store = new PublishStore();
+      const info = await store.create({
+        title: "probe",
+        entry: "index.html",
+        files: { "index.html": "<script>window.x=1</script><h1>report</h1>" },
+      });
+      const handle = await serve();
+      const res = await fetch(`http://127.0.0.1:${handle.port}/artifacts/${info.id}/index.html`);
+      expect(res.status).toBe(200);
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp).toContain("sandbox");
+      expect(csp).toContain("allow-scripts");
+      expect(csp).not.toContain("allow-same-origin");
+      expect(await res.text()).toContain("report");
+    } finally {
+      delete process.env.CODEPILOT_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("rejects a foreign browser origin with 403", async () => {

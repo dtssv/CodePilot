@@ -18,6 +18,10 @@
       "types": "./dist/rpc.d.ts",
       "import": "./dist/rpc.js"
     },
+    "./wire-client": {
+      "types": "./dist/generated/wireClient.d.ts",
+      "import": "./dist/generated/wireClient.js"
+    },
     "./tool-meta": {
       "types": "./dist/toolMeta.d.ts",
       "import": "./dist/toolMeta.js"
@@ -63,7 +67,9 @@
     "test:coverage": "vitest run --coverage",
     "gen:schema": "tsc -b && node scripts/gen-wire-json-schema.mjs",
     "check:schema": "tsc -b && node scripts/gen-wire-json-schema.mjs --check",
-    "postinstall": "node -e \"const f='./scripts/fix-node-pty-spawn-helper.mjs';require('fs').existsSync(f)&&import(f).catch(()=>{})\""
+    "postinstall": "node -e \"const f='./scripts/fix-node-pty-spawn-helper.mjs';require('fs').existsSync(f)&&import(f).catch(()=>{})\"",
+    "gen:client": "node scripts/gen-wire-client.mjs",
+    "check:client": "node scripts/gen-wire-client.mjs --check"
   },
   "dependencies": {
     "@codepilot/core": "workspace:*",

@@ -14,7 +14,7 @@ export async function checkEngineUpdate(host: ClientRpcHost): Promise<{
     canAutoApply: boolean;
   };
 }> {
-  return host.call("system/update-check", {});
+  return host.wire.systemUpdateCheck({});
 }
 
 export async function applyEngineUpdate(host: ClientRpcHost): Promise<{
@@ -22,7 +22,7 @@ export async function applyEngineUpdate(host: ClientRpcHost): Promise<{
   version: string;
   message?: string;
 }> {
-  return host.call("system/update-apply", {});
+  return host.wire.systemUpdateApply({});
 }
 
 export async function mintRemotePairing(
@@ -43,13 +43,13 @@ export async function mintRemotePairing(
   warning?: string;
   lanIp?: string;
 }> {
-  return host.call("remote/pair-mint", opts);
+  return host.wire.remotePairMint( opts);
 }
 
 export async function listMcpMarkets(host: ClientRpcHost): Promise<{
   markets: Array<{ id: string; name: string; description: string; url: string }>;
 }> {
-  return host.call("mcp/markets", {});
+  return host.wire.mcpMarkets({});
 }
 
 export async function installMcpJson(
@@ -61,7 +61,7 @@ export async function installMcpJson(
   names: string[];
   message: string;
 }> {
-  return host.call("mcp/install-json", { json, name });
+  return host.wire.mcpInstallJson({ json, name });
 }
 
 export async function listInstalledMcp(host: ClientRpcHost): Promise<{
@@ -74,7 +74,7 @@ export async function listInstalledMcp(host: ClientRpcHost): Promise<{
     type?: string;
   }>;
 }> {
-  return host.call("mcp/list", {});
+  return host.wire.mcpList({});
 }
 
 export async function setMcpEnabled(
@@ -82,7 +82,7 @@ export async function setMcpEnabled(
   name: string,
   enabled: boolean,
 ): Promise<{ name: string; enabled: boolean; message: string }> {
-  return host.call("mcp/set-enabled", { name, enabled });
+  return host.wire.mcpSetEnabled({ name, enabled });
 }
 
 export async function inspectMcp(
@@ -97,7 +97,7 @@ export async function inspectMcp(
   error?: string;
   needsAuth?: boolean;
 }> {
-  return host.call("mcp/inspect", { name });
+  return host.wire.mcpInspect({ name });
 }
 
 export async function startMcpOauth(host: ClientRpcHost, name: string): Promise<{
@@ -105,7 +105,7 @@ export async function startMcpOauth(host: ClientRpcHost, name: string): Promise<
   url?: string;
   error?: string;
 }> {
-  return host.call("mcp/oauth-start", { name });
+  return host.wire.mcpOauthStart({ name });
 }
 
 export async function mcpOauthStatus(host: ClientRpcHost, name: string): Promise<{
@@ -113,14 +113,14 @@ export async function mcpOauthStatus(host: ClientRpcHost, name: string): Promise
   url?: string;
   error?: string;
 }> {
-  return host.call("mcp/oauth-status", { name });
+  return host.wire.mcpOauthStatus({ name });
 }
 
 export async function cancelMcpOauth(
   host: ClientRpcHost,
   name: string,
 ): Promise<{ state: "idle" | "pending" | "authorized" | "error" }> {
-  return host.call("mcp/oauth-cancel", { name });
+  return host.wire.mcpOauthCancel({ name });
 }
 
 export async function listPluginMarket(host: ClientRpcHost, query?: string): Promise<{
@@ -134,7 +134,7 @@ export async function listPluginMarket(host: ClientRpcHost, query?: string): Pro
   }>;
   describe: Record<string, string>;
 }> {
-  return host.call("plugins/market", query ? { query } : {});
+  return host.wire.pluginsMarket( query ? { query } : {});
 }
 
 export async function listInstalledPlugins(host: ClientRpcHost): Promise<{
@@ -148,15 +148,15 @@ export async function listInstalledPlugins(host: ClientRpcHost): Promise<{
     trusted?: boolean;
   }>;
 }> {
-  return host.call("plugins/list", {});
+  return host.wire.pluginsList({});
 }
 
 export async function trustPlugin(host: ClientRpcHost, name: string): Promise<{ trusted: boolean }> {
-  return host.call("plugins/trust", { name });
+  return host.wire.pluginsTrust({ name });
 }
 
 export async function inspectPlugin(host: ClientRpcHost, source: string): Promise<PluginCapabilityReport> {
-  return host.call("plugins/inspect", { source });
+  return host.wire.pluginsInspect({ source });
 }
 
 export async function installPlugin(
@@ -164,15 +164,15 @@ export async function installPlugin(
   source: string,
   force?: boolean,
 ): Promise<{ name: string; path: string }> {
-  return host.call("plugins/install", force ? { source, force } : { source });
+  return host.wire.pluginsInstall( force ? { source, force } : { source });
 }
 
 export async function uninstallPlugin(host: ClientRpcHost, name: string): Promise<{ removed: boolean }> {
-  return host.call("plugins/uninstall", { name });
+  return host.wire.pluginsUninstall({ name });
 }
 
 export async function revokeAllRemote(host: ClientRpcHost): Promise<{ revoked: boolean }> {
-  return host.call("remote/revoke-all", {});
+  return host.wire.remoteRevokeAll({});
 }
 
 export async function listConnectors(
@@ -189,7 +189,7 @@ export async function listConnectors(
   offset: number;
   limit: number;
 }> {
-  return host.call("connectors/list", opts ?? {});
+  return host.wire.connectorsList( opts ?? {});
 }
 
 export async function installConnector(
@@ -197,7 +197,7 @@ export async function installConnector(
   connectorId: string,
   values: Record<string, string>,
 ): Promise<{ mcpName?: string; skillPath?: string; mcpConfigPath: string; message: string }> {
-  return host.call("connectors/install", { connectorId, values });
+  return host.wire.connectorsInstall({ connectorId, values });
 }
 
 export async function updateConnector(
@@ -205,7 +205,7 @@ export async function updateConnector(
   connectorId: string,
   values: Record<string, string>,
 ): Promise<{ mcpName?: string; skillPath?: string; mcpConfigPath: string; message: string }> {
-  return host.call("connectors/update", { connectorId, values });
+  return host.wire.connectorsUpdate({ connectorId, values });
 }
 
 export async function setConnectorEnabled(
@@ -213,7 +213,7 @@ export async function setConnectorEnabled(
   connectorId: string,
   enabled: boolean,
 ): Promise<{ connectorId: string; enabled: boolean; message: string }> {
-  return host.call("connectors/set-enabled", { connectorId, enabled });
+  return host.wire.connectorsSetEnabled({ connectorId, enabled });
 }
 
 export async function listSkills(
@@ -238,14 +238,14 @@ export async function listSkills(
   offset: number;
   limit: number;
 }> {
-  return host.call("skills/list", opts ?? {});
+  return host.wire.skillsList( opts ?? {});
 }
 
 export async function installSkill(
   host: ClientRpcHost,
   connectorId: string,
 ): Promise<{ skillPath: string; message: string }> {
-  return host.call("skills/install", { connectorId });
+  return host.wire.skillsInstall({ connectorId });
 }
 
 export async function installSkillArchive(
@@ -258,7 +258,7 @@ export async function installSkillArchive(
   skillPaths: string[];
   message: string;
 }> {
-  return host.call("skills/install-archive", { filename, dataBase64 });
+  return host.wire.skillsInstallArchive({ filename, dataBase64 });
 }
 
 /**
@@ -272,7 +272,7 @@ export async function installSkillSource(host: ClientRpcHost, source: string): P
   skillPaths: string[];
   message: string;
 }> {
-  return host.call("skills/install-source", { source });
+  return host.wire.skillsInstallSource({ source });
 }
 
 export async function setSkillEnabled(
@@ -280,7 +280,7 @@ export async function setSkillEnabled(
   name: string,
   enabled: boolean,
 ): Promise<{ name: string; enabled: boolean; message: string }> {
-  return host.call("skills/set-enabled", { name, enabled });
+  return host.wire.skillsSetEnabled({ name, enabled });
 }
 
 export async function getSkillContent(host: ClientRpcHost, name: string): Promise<{
@@ -293,7 +293,7 @@ export async function getSkillContent(host: ClientRpcHost, name: string): Promis
   rootDir?: string;
   files?: string[];
 }> {
-  return host.call("skills/get", { name });
+  return host.wire.skillsGet({ name });
 }
 
 export async function getSkillFile(
@@ -307,7 +307,7 @@ export async function getSkillFile(
   rootDir: string;
   readOnlySource: boolean;
 }> {
-  return host.call("skills/get-file", { name, relativePath });
+  return host.wire.skillsGetFile({ name, relativePath });
 }
 
 export async function saveSkillContent(
@@ -315,7 +315,7 @@ export async function saveSkillContent(
   name: string,
   markdown: string,
 ): Promise<{ name: string; path: string; message: string }> {
-  return host.call("skills/save", { name, markdown });
+  return host.wire.skillsSave({ name, markdown });
 }
 
 export async function saveSkillFile(
@@ -324,15 +324,15 @@ export async function saveSkillFile(
   relativePath: string,
   content: string,
 ): Promise<{ name: string; path: string; message: string }> {
-  return host.call("skills/save-file", { name, relativePath, content });
+  return host.wire.skillsSaveFile({ name, relativePath, content });
 }
 
 export async function skillCreatorPrompt(host: ClientRpcHost): Promise<{ prompt: string }> {
-  return host.call("skills/creator-prompt", {});
+  return host.wire.skillsCreatorPrompt({});
 }
 
 export async function listScheduledTasks(host: ClientRpcHost): Promise<{ tasks: unknown[] }> {
-  return host.call("schedule/list", {});
+  return host.wire.scheduleList({});
 }
 
 export async function addScheduledTask(
@@ -357,7 +357,7 @@ export async function addScheduledTask(
     agentMode?: "chat" | "plan" | "agent";
   },
 ): Promise<{ task: unknown }> {
-  return host.call("schedule/add", task);
+  return host.wire.scheduleAdd( task);
 }
 
 export async function updateScheduledTask(
@@ -383,9 +383,9 @@ export async function updateScheduledTask(
     enabled?: boolean;
   },
 ): Promise<{ task: unknown }> {
-  return host.call("schedule/update", { id, ...patch });
+  return host.wire.scheduleUpdate({ id, ...patch });
 }
 
 export async function removeScheduledTask(host: ClientRpcHost, id: string): Promise<{ removed: boolean }> {
-  return host.call("schedule/remove", { id });
+  return host.wire.scheduleRemove({ id });
 }

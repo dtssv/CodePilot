@@ -788,6 +788,13 @@ async function serveArtifact(
       "x-content-type-options": "nosniff",
       // Published content iterates at a stable URL; every load must revalidate.
       "cache-control": "no-cache",
+      // Artifacts are agent-written bundles whose content can be steered by
+      // what the agent read. Serving them as live documents of the daemon
+      // origin would let injected markup act with that origin's reach, so the
+      // browser runs them in a sandboxed opaque origin instead: scripts still
+      // execute (interactive artifacts keep working) but the document shares
+      // nothing with the control plane — no storage, no ambient authority.
+      "content-security-policy": "sandbox allow-scripts allow-modals allow-downloads",
     });
     if (req.method === "HEAD") res.end();
     else res.end(body);

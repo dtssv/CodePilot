@@ -30,6 +30,7 @@ import * as clientConfig from "./clientConfig.js";
 import { buildUrl } from "./clientErrors.js";
 import * as clientGateway from "./clientGateway.js";
 import * as clientPlugins from "./clientPlugins.js";
+import { WireClient } from "@codepilot/protocol/wire-client";
 import * as clientSession from "./clientSession.js";
 import type {
   ClientCallbacks,
@@ -242,7 +243,7 @@ export class CodepilotClient {
       if (this.peer === peer) this.handleClosed("socket closed");
     });
 
-    const init = await peer.request<unknown, InitializeResult>("initialize", {
+    const init = await new WireClient(peer).initialize({
       protocolVersion: PROTOCOL_VERSION,
       cwd: opts.cwd,
       permissionMode: opts.permissionMode ?? "ask",
@@ -309,7 +310,13 @@ export class CodepilotClient {
  // ----- protocol methods -----
 
   private rpcHost(): ClientRpcHost {
-    return { call: (method, params) => this.call(method, params) };
+    return {
+      call: (method, params) => this.call(method, params),
+      wire: new WireClient({
+        request: <TParams, TResult>(method: string, params: TParams): Promise<TResult> =>
+          this.call<TResult>(method, params),
+      }),
+    };
   }
 
   async newSession(params: {
@@ -1013,7 +1020,7 @@ export class CodepilotClient {
     const peer = this.peer;
     if (!peer) throw new RpcError(-32603, "not connected");
     const last = this.lastConnect;
-    await peer.request("initialize", {
+    await new WireClient(peer).initialize({
       protocolVersion: PROTOCOL_VERSION,
       cwd,
       permissionMode: last?.opts.permissionMode ?? "ask",

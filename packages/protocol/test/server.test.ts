@@ -1499,6 +1499,50 @@ describe("server / protocol handlers", () => {
     ).rejects.toBeInstanceOf(RpcError);
   });
 
+  it("assertRemoteMethodAllowed enforces the default-deny map directly", async () => {
+    const { assertRemoteMethodAllowed } = await import("../src/server.js");
+    const full = {
+      token: "t", createdAt: 0, expiresAt: 1, cwd: "/w", caps: ["prompt", "cancel", "follow", "answer"] as const,
+    };
+    const followOnly = { ...full, caps: ["follow"] as ("follow")[] };
+    const fullGrant = { ...full, caps: [...full.caps] as ("prompt" | "cancel" | "follow" | "answer")[] };
+    // Unknown methods are denied even for a fully-capable grant.
+    for (const m of ["workspace/write", "terminal/open", "config/set", "completion/complete", "nonexistent/method"]) {
+      expect(() => assertRemoteMethodAllowed(fullGrant, m), m).toThrow(/does not allow/);
+    }
+    // Capability-gated methods respect the caps list.
+    expect(() => assertRemoteMethodAllowed(fullGrant, "prompt/send")).not.toThrow();
+    expect(() => assertRemoteMethodAllowed(fullGrant, "completion/cancel")).not.toThrow();
+    expect(() => assertRemoteMethodAllowed(followOnly, "prompt/send")).toThrow(/missing capability/);
+    expect(() => assertRemoteMethodAllowed(followOnly, "completion/cancel")).toThrow(/missing capability/);
+    expect(() => assertRemoteMethodAllowed(followOnly, "session/list")).not.toThrow();
+    expect(() => assertRemoteMethodAllowed(followOnly, "initialize")).not.toThrow();
+  });
+
+  it("completion/cancel over a cancel-capable grant leaves the connection healthy", async () => {
+    serverHandle = registerServer(server, {
+      defaultCwd: "/work/a",
+      remoteGrant: {
+        token: "t",
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 3_600_000,
+        cwd: "/work/a",
+        cwds: ["/work/a"],
+        caps: ["prompt", "cancel", "follow", "answer"],
+      },
+    });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work/a",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    client.notify("completion/cancel", { requestId: "no-such-completion" });
+    // The channel must survive the notification: a follow-up request round-trips.
+    const res = await client.request<{}, { sessions: unknown[] }>("session/list", {});
+    expect(Array.isArray(res.sessions)).toBe(true);
+  });
+
   it("a remote grant denies-by-default any method not in the allowlist", async () => {
     // Security invariant: the scoped-grant gate is a DEFAULT-DENY per-method
     // allowlist (REMOTE_METHOD_CAPS). A privileged RPC that nobody added to the

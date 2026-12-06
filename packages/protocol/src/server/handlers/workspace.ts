@@ -482,7 +482,12 @@ export async function handleCommandsList(
     } catch {
       /* plugin discovery is best-effort; fall back to project/user commands */
     }
-    const discovered = await discoverSlashCommands(cwd, { reservedNames: reserved, extraDirs });
+    const session = liveSessionForCwd(ctx, cwd);
+    const discovered = await discoverSlashCommands(cwd, {
+      reservedNames: reserved,
+      extraDirs,
+      ...(session?.getProjectTrust ? { trusted: session.getProjectTrust().trusted } : {}),
+    });
     for (const c of discovered.commands) {
       commands.push({
         name: c.name,
@@ -497,7 +502,6 @@ export async function handleCommandsList(
     warnings.push(...discovered.warnings);
     // MCP prompts as dynamic slash commands (live from a session's manager).
     const taken = new Set(commands.map((c) => c.name.toLowerCase()));
-    const session = liveSessionForCwd(ctx, cwd);
     const mcpCmds = listMcpPromptSlashCommands(session?.getMcpManager?.() ?? null, {
       takenNames: taken,
       onWarn: (msg) => warnings.push(msg),
@@ -531,13 +535,17 @@ async function discoverAllPromptCommands(
   } catch {
     /* best-effort */
   }
-  const discovered = await discoverSlashCommands(cwd, { reservedNames: reserved, extraDirs });
+  const session = liveSessionForCwd(ctx, cwd);
+  const discovered = await discoverSlashCommands(cwd, {
+    reservedNames: reserved,
+    extraDirs,
+    ...(session?.getProjectTrust ? { trusted: session.getProjectTrust().trusted } : {}),
+  });
   warnings.push(...discovered.warnings);
   const taken = new Set([
     ...reserved,
     ...discovered.commands.map((c) => c.name.toLowerCase()),
   ]);
-  const session = liveSessionForCwd(ctx, cwd);
   const mcpCmds = listMcpPromptSlashCommands(session?.getMcpManager?.() ?? null, {
     takenNames: taken,
     onWarn: (msg) => warnings.push(msg),
