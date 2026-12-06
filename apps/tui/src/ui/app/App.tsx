@@ -17,6 +17,7 @@ import {
   summarizeBranchEvent,
   type AgentMode,
   discoverSlashCommands,
+  projectCommandToolGrants,
   driveGoalRounds,
   type Event,
   killAllJobs,
@@ -30,7 +31,8 @@ import {
   type SlashCommand,
   sameCwd
 } from "@codepilot/core";
-import { Box, type DOMElement, measureElement, Text, useInput, useStdout } from "ink";
+import { Box, type DOMElement, measureElement, useInput, useStdout } from "ink";
+import { Text } from "../safeText.js";
 import React from "react";
 import { onCapturedStderr } from "../../stderrCapture.js";
 import { readClipboardImage } from "../clipboardImage.js";
@@ -86,7 +88,8 @@ import { flattenSessionTree, hasAnyLineage } from "../sessionTree.js";
 import { SetupWizard } from "../SetupWizard.js";
 import { Spinner } from "../Spinner.js";
 import { StatusBar } from "../StatusBar.js";
-import { initialState, nextAgentMode, reducer, rowKeys, settledCount } from "../state.js";
+import {
+  reclaimablePrompt, initialState, nextAgentMode, reducer, rowKeys, settledCount } from "../state.js";
 import { ToolViewer } from "../ToolViewer.js";
 import { WelcomeBanner } from "../TranscriptView.js";
 import { entryAtScreenY, mergeMeasurements, TranscriptViewport, viewportLayout } from "../TranscriptViewport.js";
@@ -299,6 +302,7 @@ export function App(props: AppProps): React.ReactElement {
     try {
       const { commands, warnings } = await discoverSlashCommands(cwd, {
         reservedNames: BUILTIN_COMMAND_NAMES,
+        ...(session.getProjectTrust ? { trusted: session.getProjectTrust().trusted } : {}),
       });
       setCustomCommands(commands);
       if (warnings.length > 0) {
@@ -315,7 +319,7 @@ export function App(props: AppProps): React.ReactElement {
         text: `Custom command discovery failed: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
-  }, [cwd]);
+  }, [cwd, session]);
   React.useEffect(() => {
     void reloadCustomCommands();
   }, [reloadCustomCommands]);
@@ -535,8 +539,15 @@ export function App(props: AppProps): React.ReactElement {
     if (typeof s.getProjectTrust !== "function" || s.id === undefined) return;
     if (trustAskedFor.current === s.id) return;
     trustAskedFor.current = s.id;
-    void s.getProjectTrust().then((t) => {
+    void (async () => {
+      const t = await s.getProjectTrust!();
       if (!t.undecided || !t.resourcesPresent) return;
+      const grants = await projectCommandToolGrants(cwd).catch(() => []);
+      const warning = grants.length > 0
+        ? `Project slash commands pre-approve tools for one turn:\n${grants
+            .map((g) => `  /${g.name}: ${g.allowedTools.join(", ")}`)
+            .join("\n")}`
+        : undefined;
       dispatch({
         type: "question-pending",
         req: {
@@ -545,7 +556,8 @@ export function App(props: AppProps): React.ReactElement {
             id: "trust",
             header: "Project trust",
             question:
-              "Trust this project? Its .codepilot config, .mcp.json, skills and workspace instructions (AGENTS.md/CODEPILOT.md) only load for trusted projects.",
+              "Trust this project? Its .codepilot config, .mcp.json, skills, commands and workspace instructions (AGENTS.md/CODEPILOT.md) only load for trusted projects.",
+            ...(warning !== undefined ? { warning } : {}),
             options: [
               { label: "Trust project", description: "Remembered — applies to every session in this project." },
               { label: "Do not trust", description: "Remembered — project resources stay unloaded." },
@@ -554,7 +566,7 @@ export function App(props: AppProps): React.ReactElement {
           }],
         },
       });
-    }).catch(() => undefined);
+    })().catch(() => undefined);
   }, [session]);
 
   const onQuestionDone = React.useCallback(
@@ -1257,7 +1269,7 @@ export function App(props: AppProps): React.ReactElement {
 
  // 3. Submit handler.
   const doSubmit = React.useCallback(
-    async (text: string, delivery: "auto" | "queue" | "steer" = "auto") => {
+    async (text: string, delivery: "auto" | "queue" | "steer" | "interrupt" = "auto") => {
       const taken = new Set(customCommands.map((c) => c.name.toLowerCase()));
       const slash = await executeSlashCommand(text, {
         session,
@@ -1335,7 +1347,10 @@ export function App(props: AppProps): React.ReactElement {
             if (pasteStoreRef.current.size) pasteStoreRef.current.clear();
           }
           if (admission === "steered") {
-            dispatch({ type: "set-notice", text: "Will apply after the current step." });
+            dispatch({
+              type: "set-notice",
+              text: delivery === "interrupt" ? "Interrupting to apply now." : "Will apply after the current step.",
+            });
           } else if (admission === "rejected") {
             dispatch({ type: "set-notice", text: "Input was rejected; nothing was queued." });
             if (inputRef.current.trim().length === 0) {
@@ -1410,14 +1425,70 @@ export function App(props: AppProps): React.ReactElement {
  // 5. Cancel handler (Ctrl+C).
   const doCancel = React.useCallback(() => {
     if (state.busy || state.status === "waiting_permission" || state.status === "waiting_question") {
+      // Cancelling before the model produced anything means the prompt was
+      // never really answered — take it back into the composer so it can be
+      // rephrased and sent again rather than dying as an empty bubble. The
+      // rewind is non-destructive (append-only marker), and files are left
+      // alone because no tool can have run before the first output. Waiting
+      // states are excluded by construction: a permission or question means
+      // a tool call already happened. Requires an empty composer — restoring
+      // over typed text would destroy work.
+      const target =
+        state.input.trim() === "" &&
+        state.status !== "waiting_permission" &&
+        state.status !== "waiting_question"
+          ? reclaimablePrompt(state.rows)
+          : undefined;
+      const rewinder = session as unknown as {
+        rewindConversation?: (
+          id: string,
+          opts: { files: boolean },
+        ) => Promise<{ text: string; images?: import("@codepilot/core").ImageAttachment[] }>;
+      };
+      const canReclaim = target !== undefined && typeof rewinder.rewindConversation === "function";
       try {
         session.cancel();
-        dispatch({ type: "set-notice", text: "(cancelling…)" });
+        if (!canReclaim) dispatch({ type: "set-notice", text: "(cancelling…)" });
       } catch (err: unknown) {
         dispatch({
           type: "set-notice",
           text: `Cancel failed: ${err instanceof Error ? err.message : String(err)}`,
         });
+        return;
+      }
+      if (canReclaim && target) {
+        void (async () => {
+          // The rewind refuses while the turn is still unwinding — retry
+          // through a short deadline; cancellation of a turn that never
+          // produced output settles fast (one in-flight stream at most).
+          const deadline = Date.now() + 3_000;
+          for (;;) {
+            try {
+              const r = await rewinder.rewindConversation!(target.id, { files: false });
+              dispatch({ type: "clear" });
+              setHistoryEpoch((n) => n + 1);
+              // Attached images re-stage as fresh composer tokens — positions
+              // inside the original text are not recoverable, so they append
+              // at the end; the bytes themselves are preserved exactly.
+              let restored = r.text;
+              for (const img of r.images ?? []) {
+                const n = ++imageCounterRef.current;
+                stagedImagesRef.current.set(n, img);
+                restored += `${restored.endsWith(" ") || restored === "" ? "" : " "}[image #${n}]`;
+              }
+              if (restored.trim() !== "") dispatch({ type: "set-input", value: restored });
+              dispatch({ type: "set-notice", text: "(message back in composer — edit and send again)" });
+              return;
+            } catch (err: unknown) {
+              const unwinding = err instanceof Error && /while a turn is running/.test(err.message);
+              if (!unwinding || Date.now() > deadline) {
+                dispatch({ type: "set-notice", text: "(cancelled)" });
+                return;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          }
+        })();
       }
       return;
     }
@@ -1445,7 +1516,7 @@ export function App(props: AppProps): React.ReactElement {
       return;
     }
     setExitPending(true);
-  }, [state.busy, state.status, state.rows, session]);
+  }, [state.busy, state.status, state.rows, state.input, session]);
 
   // Take the newest queued follow-up back into the composer (Up on the first
   // input line). The server-side queue is the source of truth; removing here
@@ -2128,7 +2199,7 @@ export function App(props: AppProps): React.ReactElement {
             commands={commandList}
             placeholder={
               state.busy
-                ? "Working… Enter steers · Ctrl+Q queues"
+                ? "Working… Enter steers · Ctrl+Q queues · Ctrl+X interrupts"
                 : "Ask anything · / for commands · @ to add files"
             }
           />

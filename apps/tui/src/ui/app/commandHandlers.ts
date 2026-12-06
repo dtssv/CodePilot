@@ -27,6 +27,7 @@ import {
   describeSkills,
   discoverPlugins,
   exportSession,
+  shareSessionViaGist,
   formatAgents,
   formatContext,
   formatHooks,
@@ -1168,12 +1169,48 @@ export async function executeSlashCommand(
               const u = host.session.getUsage();
               const billed = u.input + u.cacheRead + u.cacheWrite;
               const hitRate = billed > 0 ? (u.cacheRead / billed) * 100 : 0;
-              const waste = host.session.getCacheWaste();
+              const waste = await host.session.getCacheWaste();
               const wasteText =
                 waste.wastedTokens > 0
                   ? `${waste.wastedTokens.toLocaleString()} tokens` +
                     (waste.wastedCostUSD > 0 ? ` ($${waste.wastedCostUSD.toFixed(4)})` : "")
                   : "none";
+              // Per-cause attribution: the cause is what makes the number
+              // actionable — idle expiry suggests keeping the session warm,
+              // model switch is expected when the user swaps models, and an
+              // unknown cause means prompt-prefix drift worth investigating.
+              const causeLabels: Record<string, string> = {
+                idle_expiry: "idle expiry (cache TTL elapsed between turns)",
+                model_switch: "model switch (different model = different cache)",
+                unknown: "unattributed (prompt-prefix drift)",
+              };
+              const byCause = new Map<string, { tokens: number; cost: number; count: number }>();
+              for (const miss of waste.misses) {
+                if (miss.cause === "cold_start") continue;
+                const cur = byCause.get(miss.cause) ?? { tokens: 0, cost: 0, count: 0 };
+                cur.tokens += miss.missedTokens;
+                cur.cost += miss.missedCostUSD ?? 0;
+                cur.count++;
+                byCause.set(miss.cause, cur);
+              }
+              const causeLines = [...byCause.entries()]
+                .sort((a, b) => b[1].tokens - a[1].tokens)
+                .map(([cause, agg]) => {
+                  const cost = agg.cost > 0 ? ` ($${agg.cost.toFixed(4)})` : "";
+                  return `    ${causeLabels[cause] ?? cause}: ${agg.tokens.toLocaleString()} tokens${cost} across ${agg.count} turn(s)`;
+                });
+              // Surface the worst unattributed break in detail: which prompt-shape
+              // field drifted, and which tool schema changed when known.
+              const worstUnknown = waste.misses
+                .filter((m) => m.cause === "unknown" && (m.breakFields?.length || m.toolBreaks?.length))
+                .sort((a, b) => b.missedTokens - a.missedTokens)[0];
+              const breakLine = worstUnknown
+                ? `\n  worst prefix break: turn ${worstUnknown.turnIndex + 1} — ` +
+                  [
+                    ...(worstUnknown.breakFields?.length ? [`fields: ${worstUnknown.breakFields.join(", ")}`] : []),
+                    ...(worstUnknown.toolBreaks?.length ? [`tools: ${worstUnknown.toolBreaks.join(", ")}`] : []),
+                  ].join("; ")
+                : "";
               host.dispatch({
                 type: "set-notice",
                 text:
@@ -1183,8 +1220,45 @@ export async function executeSlashCommand(
                   `  cache read ${u.cacheRead.toLocaleString()}\n` +
                   `  cache write ${u.cacheWrite.toLocaleString()}\n` +
                   `  cache hit ${hitRate.toFixed(1)}%\n` +
-                  `  attributed re-bill ${wasteText}`,
+                  `  attributed re-bill ${wasteText}` +
+                  (causeLines.length > 0 ? `\n${causeLines.join("\n")}` : "") +
+                  breakLine +
+                  (waste.expectedRebills > 0
+                    ? `\n  expected re-bills (compaction/branch boundaries): ${waste.expectedRebills}`
+                    : ""),
               });
+              return { kind: "done" };
+            }
+            case "show-artifacts": {
+              const report = await host.session.getBudgetReport();
+              if (report.offloadCount === 0) {
+                host.dispatch({
+                  type: "set-notice",
+                  text: "Output budget: no spills — every tool result fit inline.",
+                });
+                return { kind: "done" };
+              }
+              const fmtBytes = (n: number) =>
+                n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`;
+              const lines: string[] = [
+                `Output budget: ${report.offloadCount} spill(s), ${fmtBytes(report.totalBytes)} moved to artifacts`,
+              ];
+              for (const share of report.byTool.slice(0, 5)) {
+                lines.push(`  ${share.tool}: ${share.count}x, ${fmtBytes(share.bytes)}`);
+              }
+              const tgt = report.byTarget;
+              const parts: string[] = [];
+              if (tgt.tool_result.count > 0) parts.push(`tool results ${fmtBytes(tgt.tool_result.bytes)}`);
+              if (tgt.tool_call_input.count > 0) parts.push(`tool inputs ${fmtBytes(tgt.tool_call_input.bytes)}`);
+              if (tgt.image.count > 0) parts.push(`images ${fmtBytes(tgt.image.bytes)}`);
+              if (parts.length > 0) lines.push(`  by kind: ${parts.join(" · ")}`);
+              const biggest = report.largest[0];
+              if (biggest) {
+                lines.push(
+                  `  largest: ${fmtBytes(biggest.bytes)}${biggest.tool ? ` from ${biggest.tool}` : ""} — read_artifact ${biggest.artifactRef}`,
+                );
+              }
+              host.dispatch({ type: "set-notice", text: lines.join("\n") });
               return { kind: "done" };
             }
             case "show-tree": {
@@ -1689,6 +1763,7 @@ export async function executeSlashCommand(
               const reloadable = host.session as unknown as { reload?: () => Promise<{
                 skills: number; agents: number;
                 mcpStarted: string[]; mcpStopped: string[]; mcpRestarted: string[];
+                runtimeNote?: string;
               }> };
               if (typeof reloadable.reload !== "function") {
                 host.dispatch({ type: "set-notice", text: "Reload is unavailable in this session." });
@@ -1707,6 +1782,7 @@ export async function executeSlashCommand(
                   type: "set-notice",
                   text: `Reloaded: ${report.skills} skills, ${report.agents} agents` +
                     (mcpBits ? ` · MCP ${mcpBits}` : " · MCP unchanged") +
+                    (report.runtimeNote ? ` · ${report.runtimeNote}` : "") +
                     ` · keybindings + commands re-resolved`,
                 });
               } catch (err: unknown) {
@@ -2350,6 +2426,27 @@ export async function executeSlashCommand(
                     ? "No clipboard helper found — select and copy by hand"
                     : `Copied ${text.length} chars to the clipboard${how === "osc52" ? " (via OSC 52)" : ""}`,
               });
+              return { kind: "done" };
+            }
+            case "share": {
+              host.dispatch({ type: "set-notice", text: "Sharing session as a secret gist…" });
+              void shareSessionViaGist(host.session.id)
+                .then((share) => {
+                  if (share.ok) {
+                    host.dispatch({
+                      type: "set-notice",
+                      text: `Shared — anyone with this link can read the transcript: ${share.gistUrl}`,
+                    });
+                  } else if (share.reason !== "aborted") {
+                    host.dispatch({ type: "set-notice", text: `Share failed: ${share.detail}` });
+                  }
+                })
+                .catch((err: unknown) => {
+                  host.dispatch({
+                    type: "set-notice",
+                    text: `Share failed: ${err instanceof Error ? err.message : String(err)}`,
+                  });
+                });
               return { kind: "done" };
             }
             case "export": {

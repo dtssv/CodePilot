@@ -11,7 +11,8 @@
  * finished run only needs a handful of rows.
  */
 import React from "react";
-import { Box, Text } from "ink";
+import { Box } from "ink";
+import { Text } from "../safeText.js";
 
 import type { SubagentRun } from "../state.js";
 import { color, formatDuration, glyph, oneLine, shortPath } from "../theme.js";

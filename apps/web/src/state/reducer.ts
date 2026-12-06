@@ -605,6 +605,12 @@ function applyEvent(state: AppState, e: Event, replay = false): AppState {
       return { ...state, rows, subagents: closedSubagents };
     }
 
+    case "attempt":
+      return {
+        ...state,
+        rows: [...workingRows(state, replay), { kind: "attempt", at, attempt: e }],
+      };
+
     case "retry": {
  // The discarded attempt's partial text and its never-started tool calls
  // are dropped; the regenerated turn streams in fresh. Core only sends

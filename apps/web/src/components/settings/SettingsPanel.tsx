@@ -46,6 +46,7 @@ import {
   templateLabel,
   wireFromSaved,
 } from "./panelHelpers.js";
+import { safeExternalUrl } from "../../state/safeUrl.js";
 
 /** Provider + model settings drawer — endpoints are independent of vendor templates. */
 export function SettingsPanel({
@@ -321,7 +322,7 @@ export function SettingsPanel({
       const next = await client.startCopilotAuth(id ? { providerId: id } : undefined);
       setCopilotAuth(next);
       if (next.state === "error") setError(next.error ?? t("GitHub authorization failed"));
-      else if (next.verificationUri) window.open(next.verificationUri, "_blank", "noopener");
+      else if (next.verificationUri) { const u = safeExternalUrl(next.verificationUri); if (u) window.open(u, "_blank", "noopener"); }
     } catch (err) {
       setError(describeError(err));
     } finally {

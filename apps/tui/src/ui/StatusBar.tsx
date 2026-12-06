@@ -12,7 +12,8 @@
  * status bar content. ANSI color codes are preserved.
  */
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, useStdout } from "ink";
+import { Text } from "./safeText.js";
 import type { AgentMode, StatusLineConfig } from "@codepilot/core";
 import {
   runStatusLine,

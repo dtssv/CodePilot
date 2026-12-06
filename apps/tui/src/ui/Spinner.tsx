@@ -2,7 +2,7 @@
  * Tiny self-contained spinner — no external dep, just a stateful counter.
  */
 import React from "react";
-import { Text } from "ink";
+import { Text } from "./safeText.js";
 import { color as palette } from "./theme.js";
 
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];

@@ -4,7 +4,8 @@
  * links, tables. Pure (no I/O); colors from theme.ts.
  */
 import React from "react";
-import { Text, Box } from "ink";
+import { Box } from "ink";
+import { Text } from "./safeText.js";
 import { splitThinking, type ThinkingSegment } from "@codepilot/core";
 import { color as palette, syntax } from "./theme.js";
 import { isHighlightable, tokenizeLine, type TokenKind } from "./highlight.js";

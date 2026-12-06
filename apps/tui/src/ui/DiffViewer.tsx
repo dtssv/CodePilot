@@ -6,7 +6,8 @@
  * the same constraint as ToolViewer (Ink reprints the screen otherwise).
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import { color, glyph } from "./theme.js";
 import { isEscape } from "./keys.js";
 import { truncateToWidth, wrapLine } from "./textWidth.js";

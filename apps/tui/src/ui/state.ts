@@ -163,6 +163,7 @@ export type Row =
       at: number;
     }
   | { kind: "retry"; attempt: number; maxAttempts: number; delayMs: number; reason: string; at: number }
+  | { kind: "attempt"; attempt: Extract<Event, { type: "attempt" }>; at: number }
   | {
       kind: "user-bash";
       bashId?: string;
@@ -421,6 +422,32 @@ function applySubagent(tool: ToolRow, ev: Extract<Event, { type: "subagent" }>):
 }
 
 /** Stable identity for a row, used as the `<Static>` key once it is printed. */
+/**
+ * The prompt eligible for cancel-time reclaim, if any. Cancelling a turn
+ * before the model produced anything — no assistant text, no tool call, no
+ * plan — means the prompt was never really answered, so the user can take it
+ * back into the composer and rephrase instead of leaving a dead bubble in
+ * the transcript. Steering messages are excluded: they ride an in-flight
+ * turn, which by definition already produced the activity they steer.
+ */
+export function reclaimablePrompt(rows: readonly Row[]): { id: string; text: string } | undefined {
+  let lastUser = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.kind === "user" && !r.steer) {
+      lastUser = i;
+      break;
+    }
+  }
+  if (lastUser < 0) return undefined;
+  const produced = rows
+    .slice(lastUser + 1)
+    .some((r) => r.kind === "assistant" || r.kind === "tool" || r.kind === "plan");
+  if (produced) return undefined;
+  const row = rows[lastUser] as Extract<Row, { kind: "user" }>;
+  return { id: row.id, text: row.text };
+}
+
 export function rowKeys(rows: readonly Row[]): string[] {
   const seen = new Map<string, number>();
   return rows.map((r) => {
@@ -924,6 +951,11 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
               ...state.rows,
               { kind: "error", message: ev.message, recoverable: ev.recoverable, at: Date.now() },
             ],
+          };
+        case "attempt":
+          return {
+            ...state,
+            rows: [...state.rows, { kind: "attempt", attempt: ev, at: ev.ts ?? Date.now() }],
           };
         case "retry": {
  // The failed attempt's partial output is replayed by the retry;

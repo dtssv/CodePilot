@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Codepilot } from "../state/useCodepilot.js";
 import { describeError } from "../protocol/client.js";
 import { t } from "../i18n.js";
+import { safeExternalUrl } from "../state/safeUrl.js";
 
 type MarketLink = {
   id: string;
@@ -93,7 +94,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
       }));
       setNotice(`${t("Authorize")} ${p.name}: ${t("Open the URL if the browser did not.")}`);
       try {
-        window.open(p.url, "_blank", "noopener,noreferrer");
+        { const u = safeExternalUrl(p.url); if (u) window.open(u, "_blank", "noopener,noreferrer"); }
       } catch {
         /* ignore */
       }
@@ -167,7 +168,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
       }));
       if (start.url) {
         try {
-          window.open(start.url, "_blank", "noopener,noreferrer");
+          { const u = safeExternalUrl(start.url); if (u) window.open(u, "_blank", "noopener,noreferrer"); }
         } catch {
           /* ignore */
         }
@@ -298,7 +299,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {hub && (
               <a
-                href={hub.url}
+                href={safeExternalUrl(hub.url) ?? undefined}
                 target="_blank"
                 rel="noreferrer"
                 className="text-[12px] text-[var(--color-accent)] underline-offset-2 hover:underline"
@@ -333,7 +334,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
             />
             {hub && (
               <a
-                href={hub.url}
+                href={safeExternalUrl(hub.url) ?? undefined}
                 target="_blank"
                 rel="noreferrer"
                 className="cp-btn-ghost shrink-0 whitespace-nowrap px-2.5 py-1.5 text-[12px]"
@@ -349,7 +350,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
               {markets.slice(1).map((m) => (
                 <a
                   key={m.id}
-                  href={m.url}
+                  href={safeExternalUrl(m.url) ?? undefined}
                   target="_blank"
                   rel="noreferrer"
                   className="rounded-lg border border-[var(--color-edge-subtle)] px-2 py-1 text-[11px] text-[var(--color-ink-dim)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
@@ -450,7 +451,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                       {oauth?.url && oauth.state === "pending" && (
                         <p className="break-all text-[11px] text-[var(--color-ink-dim)]">
                           <a
-                            href={oauth.url}
+                            href={safeExternalUrl(oauth.url) ?? undefined}
                             target="_blank"
                             rel="noreferrer"
                             className="text-[var(--color-accent)] underline"

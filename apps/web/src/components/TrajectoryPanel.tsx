@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { PlanStep, UsageInfo } from "@codepilot/core";
+import type { Event, PlanStep, UsageInfo } from "@codepilot/core";
 import type { Row, ToolRow } from "../state/rows.js";
 import {
   assistantTtftMs,
@@ -198,6 +198,7 @@ type Step =
   | { kind: "mode"; id: string; at: number; mode: string }
   | { kind: "system_notice"; id: string; at: number; noticeKind: string; text: string }
   | { kind: "retry"; id: string; at: number; attempt: number; maxAttempts: number; reason: string }
+  | { kind: "attempt"; id: string; at: number; attempt: Extract<Event, { type: "attempt" }> }
   | { kind: "team"; id: string; at: number; from: string; to: string; text: string };
 
 function buildSteps(rows: Row[]): Step[] {
@@ -272,6 +273,13 @@ function buildSteps(rows: Row[]): Step[] {
         at: row.at,
         noticeKind: row.noticeKind,
         text: row.text,
+      });
+    } else if (row.kind === "attempt") {
+      steps.push({
+        kind: "attempt",
+        id: `attempt-${row.at}-${i}`,
+        at: row.at,
+        attempt: row.attempt,
       });
     } else if (row.kind === "retry") {
       steps.push({
@@ -386,6 +394,20 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
           <span className="font-mono text-[11px] text-[var(--color-ink)]">{step.mode}</span>
         </Block>
       );
+    case "attempt": {
+      const a = step.attempt;
+      const bits = [
+        `attempt ${a.attemptIndex + 1} ${a.outcome}`,
+        a.failureKind,
+        a.sealedToolCalls !== undefined ? `${a.sealedToolCalls} tool${a.sealedToolCalls === 1 ? "" : "s"} kept` : undefined,
+        a.shrinkStep ? `${a.shrinkStep} shrink` : undefined,
+      ].filter((x): x is string => x !== undefined);
+      return (
+        <Block index={index} label={t("Provider attempt")} tone="info" right={formatClock(step.at)}>
+          <span className="text-[11px] text-[var(--color-ink-dim)]">{bits.join(" · ")}</span>
+        </Block>
+      );
+    }
     case "retry": {
       const showReason =
         step.reason.trim() !== "" &&

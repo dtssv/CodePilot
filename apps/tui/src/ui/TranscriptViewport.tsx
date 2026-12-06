@@ -12,7 +12,8 @@
  * than its guess scroll completely out of the clip, leaving a blank gap.
  */
 import React from "react";
-import { Box, Text, measureElement, type DOMElement } from "ink";
+import { Box, measureElement, type DOMElement } from "ink";
+import { Text } from "./safeText.js";
 
 import { color, glyph } from "./theme.js";
 import { rowsInWindow, viewportWindow, type ViewportWindow } from "./viewport.js";

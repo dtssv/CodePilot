@@ -25,6 +25,7 @@ export const SUBCOMMANDS = ["bundle"] as const;
  * unified binary routes these to `runProtocolCli`; a bare invocation (or any
  * other first token) opens the interactive TUI. */
 export const CLI_COMMANDS = new Set([
+  "__subagent",
   "web",
   "serve",
   "acp",

@@ -61,6 +61,7 @@ export type CommandResult =
   | { kind: "show-context"; precise?: boolean }
   | { kind: "show-cost" }
   | { kind: "show-usage" }
+  | { kind: "show-artifacts" }
   | { kind: "show-tree" }
   | { kind: "reload" }
   | { kind: "login" }
@@ -75,6 +76,7 @@ export type CommandResult =
   | { kind: "show-invocations"; args?: string }
   | { kind: "show-tasks" }
   | { kind: "export"; format: "markdown" | "jsonl" | "invocations" | "html"; outPath?: string }
+  | { kind: "share" }
   | { kind: "copy" }
   | { kind: "find"; query?: string }
   | { kind: "rename"; name?: string }
@@ -157,7 +159,7 @@ const HELP_SECTIONS: readonly { title: string; names: readonly string[] }[] = [
   { title: "Model & mode", names: ["model", "think", "provider", "agent", "chat", "plan", "mode", "preset", "theme", "vim"] },
   { title: "Conversation", names: ["compact", "retry", "copy", "find", "rename", "rewind", "undo", "redo", "clear"] },
   { title: "Sessions & goals", names: ["sessions", "resume", "goal", "schedule"] },
-  { title: "Project & context", names: ["init", "export", "tasks", "invocations", "diff", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
+  { title: "Project & context", names: ["init", "export", "share", "tasks", "invocations", "diff", "artifacts", "gc-artifacts", "mcp", "hooks", "agents", "skills", "context", "cost", "usage", "plugins"] },
   { title: "Terminal", names: ["setup", "connect", "web", "remote", "help", "exit"] },
 ];
 
@@ -340,6 +342,8 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "show-cost" };
     case "usage":
       return { kind: "show-usage" };
+    case "artifacts":
+      return { kind: "show-artifacts" };
     case "tree":
       return { kind: "show-tree" };
     case "reload":
@@ -396,6 +400,8 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "show-invocations", ...(rest ? { args: rest } : {}) };
     case "tasks":
       return { kind: "show-tasks" };
+    case "share":
+      return { kind: "share" };
     case "export": {
       const parts = rest.split(/\s+/).filter(Boolean);
       let format: "markdown" | "jsonl" | "invocations" | "html" = "markdown";

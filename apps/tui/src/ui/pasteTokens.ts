@@ -17,6 +17,7 @@ export interface PasteChunk {
   rest: string;
 }
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: bracketed-paste frames are control sequences by definition
 const PASTE_RE = /^\[200~([\s\S]*?)\x1b\[201~/;
 const PASTE_OPEN_ONLY = /^\[200~([\s\S]*)$/;
 

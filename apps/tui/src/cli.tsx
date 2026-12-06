@@ -24,7 +24,7 @@ import { createCaretStdout } from "./ui/caret.js";
 import { createGoalBridge, createPermissionBridge, createQuestionBridge } from "./ui/controller.js";
 import { createMockSession } from "./dev/mockSession.js";
 import { runHeadless, parseOutputFormat } from "./headless.js";
-import { clearExitReason, consumeExitReason, installProcessGuards, writeExitReason } from "@codepilot/core";
+import { clearExitReason, consumeExitReason, defaultAgentFactory, installProcessGuards, writeExitReason, type AgentFactoryOptions } from "@codepilot/core";
 import { runProtocolCli } from "@codepilot/protocol/cli";
 import {
   CLI_COMMANDS,
@@ -570,6 +570,9 @@ async function main(): Promise<void> {
       sessionId: args.resume,
       model: args.model,
       agentMode,
+      ...(args.print
+        ? { agentFactory: (factoryOpts: AgentFactoryOptions | undefined) => defaultAgentFactory({ ...factoryOpts, headless: true }) }
+        : {}),
       onPermissionRequest: (req) => bridge.waitDecision(req),
       onAskUser: (req) => questionBridge.waitAnswers(req),
       onGoalRequest: (req) => goalBridge.request(session.id, req),

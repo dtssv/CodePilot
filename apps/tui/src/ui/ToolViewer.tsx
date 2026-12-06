@@ -6,7 +6,8 @@
  * the terminal (Ink reprints the whole screen otherwise).
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import type { Row, SubagentRun, ToolRow } from "./state.js";
 import { color, formatDuration, glyph } from "./theme.js";
 import { isEscape } from "./keys.js";

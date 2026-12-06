@@ -14,7 +14,8 @@
 import React from "react";
 import { matchesBinding } from "./keymap.js";
 import { shouldPushUndoSnapshot, typingChainContinues } from "./inputUndo.js";
-import { Box, Text, useInput, type DOMElement } from "ink";
+import { Box, useInput, type DOMElement } from "ink";
+import { Text } from "./safeText.js";
 import { parsePasteChunk } from "./pasteTokens.js";
 import { color as palette } from "./theme.js";
 import { isEscape } from "./keys.js";
@@ -65,7 +66,7 @@ export interface InputBoxProps {
   value: string;
   onChange: (next: string) => void;
   /** Second arg names the busy-input lane: Enter steers; Ctrl+Q queues. */
-  onSubmit: (text: string, delivery?: "auto" | "queue" | "steer") => void;
+  onSubmit: (text: string, delivery?: "auto" | "queue" | "steer" | "interrupt") => void;
   onCancel: () => void;
  /** When true, input is disabled (e.g. waiting for permission). Busy runs
   * stay editable so the user can queue or inject. */
@@ -441,7 +442,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         return;
       }
 
-      const submit = (queue: boolean): void => {
+      const submit = (queue: boolean, interrupt = false): void => {
         const text = value.trim();
         if (text.length === 0) return;
         // A submitted prompt is a closed editing session — undoing into it
@@ -461,12 +462,17 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         histNavIdxRef.current = -1;
         draftRef.current = "";
         if (vimMode) setVim((v) => ({ ...v, mode: "insert", pending: "", undo: [] }));
-        const delivery = busy ? (queue ? "queue" : "steer") : "auto";
+        const delivery = busy ? (interrupt ? "interrupt" : queue ? "queue" : "steer") : "auto";
         onSubmit(text, delivery);
       };
 
       if (busy && key.ctrl && input === "q") {
         submit(true);
+        return;
+      }
+
+      if (busy && key.ctrl && input === "x") {
+        submit(false, true);
         return;
       }
 

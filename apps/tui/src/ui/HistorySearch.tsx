@@ -5,7 +5,8 @@
  * and the selection; this only renders the ranked results.
  */
 import React from "react";
-import { Box, Text } from "ink";
+import { Box } from "ink";
+import { Text } from "./safeText.js";
 import { color, glyph } from "./theme.js";
 import type { HistoryEntry } from "./history.js";
 import { searchHistory } from "./history.js";

@@ -6,7 +6,8 @@
  * r refresh, Esc/q close.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 
 import type { ToolInvocationLedgerEntry, ToolInvocationOutcome } from "@codepilot/core";
 import {

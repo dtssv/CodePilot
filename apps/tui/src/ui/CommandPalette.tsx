@@ -6,7 +6,8 @@
  * (InputBox) owns all key handling, so input focus logic stays in one place.
  */
 import React from "react";
-import { Box, Text } from "ink";
+import { Box } from "ink";
+import { Text } from "./safeText.js";
 import { color, glyph } from "./theme.js";
 import type { CommandInfo } from "./commands.js";
 import { filterCommands } from "./palette.js";

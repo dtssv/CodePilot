@@ -79,7 +79,8 @@ export type Row =
   | { kind: "mode"; at: number; mode: string }
   | { kind: "system_notice"; at: number; id: string; noticeKind: string; text: string }
   | { kind: "team"; at: number; team: TeamRow }
-  | { kind: "retry"; at: number; retry: RetryRow };
+  | { kind: "retry"; at: number; retry: RetryRow }
+  | { kind: "attempt"; at: number; attempt: Extract<Event, { type: "attempt" }> };
 
 /** Text of a message event (the blocks the model produced). */
 export function messageText(e: Extract<Event, { type: "message" }>): string {

@@ -2,7 +2,8 @@
  * Generic ↑/↓ + Enter picker used by /mode, /agent, /provider, /resume, etc.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import { color as palette } from "./theme.js";
 import { isCancel } from "./keys.js";
 
@@ -72,6 +73,7 @@ export function SelectMenu(props: SelectMenuProps): React.ReactElement {
       // Bare printable characters (space included) extend the query; control
       // chords reach navigation/actions, and control bytes like \r or \t
       // must never land in the query — enter still picks.
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: excluding control bytes from query input is the purpose
       if (!key.ctrl && !key.meta && input.length >= 1 && !/[\x00-\x1f\x7f]/.test(input)) {
         search.onQuery(search.query + input);
         return;

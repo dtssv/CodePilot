@@ -5,7 +5,8 @@
  * the queue (mirrored from core `followup` events) and the take-back action.
  */
 import React from "react";
-import { Box, Text } from "ink";
+import { Box } from "ink";
+import { Text } from "./safeText.js";
 import { color, glyph, oneLine } from "./theme.js";
 import type { FollowUpItem } from "@codepilot/core";
 

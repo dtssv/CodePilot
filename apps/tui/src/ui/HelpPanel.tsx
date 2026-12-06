@@ -12,7 +12,8 @@
  * straight onto a layout row with no scroll bookkeeping.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 
 import { helpSections, type CommandInfo } from "./commands.js";
 import { KEYMAP, displayKeys } from "./keymap.js";

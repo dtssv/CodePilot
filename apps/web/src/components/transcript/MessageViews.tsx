@@ -256,6 +256,16 @@ export function MiscRow({
   onRetry(): void;
 }): React.ReactElement {
   switch (row.kind) {
+    case "attempt": {
+      const a = row.attempt;
+      const bits = [
+        `attempt ${a.attemptIndex + 1} ${a.outcome}`,
+        a.failureKind,
+        a.sealedToolCalls !== undefined ? `${a.sealedToolCalls} tool${a.sealedToolCalls === 1 ? "" : "s"} kept` : undefined,
+        a.shrinkStep ? `${a.shrinkStep} shrink` : undefined,
+      ].filter((x): x is string => x !== undefined);
+      return <Divider icon={<RefreshIcon className="h-3 w-3" />}>{t("Provider")} {bits.join(" · ")}</Divider>;
+    }
     case "retry": {
       // Don't surface raw "HTTP 429" / rate-limit codes — the friendly label
       // is enough while backoff runs; the row is cleared once the stream resumes.

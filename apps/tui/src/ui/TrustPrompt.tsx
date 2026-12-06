@@ -3,7 +3,8 @@
  * project config, hooks or MCP servers) is loaded for a directory.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import { brand, color, glyph, shortPath } from "./theme.js";
 import { isEscape } from "./keys.js";
 

@@ -6,7 +6,8 @@
  * switches on animation and the compact "tail" views.
  */
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, useStdout } from "ink";
+import { Text } from "./safeText.js";
 import { hasVisibleAssistantContent, type PlanStep } from "@codepilot/core";
 import { Markdown } from "./Markdown.js";
 import type { MessageRow, Row, SubagentRun, ToolRow } from "./state.js";
@@ -157,6 +158,7 @@ export function WelcomeBanner({
 /* ---------------- user / assistant ---------------- */
 
 function UserItem({ text, steer }: { text: string; steer?: boolean }): React.ReactElement {
+  const { stdout } = useStdout();
   if (steer) {
     return (
       <Box marginTop={1} flexDirection="row">
@@ -175,7 +177,7 @@ function UserItem({ text, steer }: { text: string; steer?: boolean }): React.Rea
   // Full-width surface band: the user prompt is the turn boundary, so it gets
   // the one strong background in the transcript. Each line is
   // padded to the terminal width — Ink paints backgrounds per Text, not per Box.
-  const { stdout } = useStdout();
+
   const width = Math.max(20, (stdout.columns || 80) - 1);
   // Pre-wrap so long prompts keep every word: each visual row gets the band,
   // continuations align under the text (past the glyph gutter).
@@ -881,6 +883,21 @@ function PlanItem({
 
 function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "assistant" | "tool" | "plan" | "usage" }>; view?: RowView }): React.ReactElement | null {
   switch (row.kind) {
+    case "attempt": {
+      const a = row.attempt;
+      const bits = [
+        `attempt ${a.attemptIndex + 1} ${a.outcome}`,
+        a.failureKind,
+        a.finishReason ? `finish=${a.finishReason}` : undefined,
+        a.sealedToolCalls !== undefined ? `${a.sealedToolCalls} tool${a.sealedToolCalls === 1 ? "" : "s"} kept` : undefined,
+        a.shrinkStep ? `${a.shrinkStep} shrink` : undefined,
+      ].filter((x): x is string => x !== undefined);
+      return (
+        <Box marginTop={1}>
+          <Text color={color.faint}>{glyph.dot} provider {bits.join(` ${glyph.dot} `)}</Text>
+        </Box>
+      );
+    }
     case "retry": {
       const wait = row.delayMs > 0 ? ` in ${formatDuration(row.delayMs)}` : "";
       return (

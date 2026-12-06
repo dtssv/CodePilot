@@ -11,7 +11,8 @@
  * by question id (option label, list of labels, or free text).
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import { color as palette } from "./theme.js";
 import type { QuestionAnswers, QuestionRequest, QuestionSpec } from "@codepilot/core";
 
@@ -63,6 +64,13 @@ export function QuestionPrompt(props: QuestionPromptProps): React.ReactElement {
         </Text>
       </Text>
       <Text>{question.question}</Text>
+      {question.warning ? (
+        <Box marginTop={1}>
+          <Text color={palette.warn} bold>
+            {question.warning}
+          </Text>
+        </Box>
+      ) : null}
       <Box marginTop={1}>
         {showFreeText ? (
           <FreeTextInput

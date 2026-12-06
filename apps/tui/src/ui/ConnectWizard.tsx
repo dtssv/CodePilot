@@ -17,7 +17,8 @@ import {
   startCopilotDeviceFlow,
   upsertUserProvider,
 } from "@codepilot/core";
-import { Box, Text, useInput, useStdout } from "ink";
+import { Box, useInput, useStdout } from "ink";
+import { Text } from "./safeText.js";
 import React from "react";
 import { copyToClipboard } from "./clipboard.js";
 import {

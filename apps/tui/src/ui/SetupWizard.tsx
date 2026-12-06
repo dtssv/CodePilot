@@ -6,7 +6,8 @@
  * never reopens; settings persist to `~/.codepilot/config.json`.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import {
   readUserConfigFile,
   writeUserConfigFile,

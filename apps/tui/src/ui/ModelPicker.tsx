@@ -2,7 +2,8 @@
  * Interactive `/model` picker — ↑/↓ to move, Enter to switch, Esc to cancel.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import type { SelectableModel } from "@codepilot/core";
 import { color as palette } from "./theme.js";
 import { isCancel } from "./keys.js";

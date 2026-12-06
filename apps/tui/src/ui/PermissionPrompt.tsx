@@ -12,7 +12,8 @@
  * binding still fires, so muscle memory is unaffected. ←→/↑↓+↵ mouse-free.
  */
 import React from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, useInput } from "ink";
+import { Text } from "./safeText.js";
 import type { PermissionResolution } from "@codepilot/core";
 import { changeCounts, color, glyph, oneLine, patchTouches, toolCategory, toolTarget, toolVerb } from "./theme.js";
 import { isEscape } from "./keys.js";
