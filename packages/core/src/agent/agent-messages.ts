@@ -10,7 +10,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "../providers/types.js";
-import { resolveWireModel } from "../providers/virtualModels.js";
+import { resolveWireModel } from "../config/virtualModels.js";
 import { ToolRegistry, type ToolDef } from "../tools/types.js";
 import { userBashWireText } from "../compaction/geometry.js";
 import { toProviderToolDef } from "../tools/schemaCache.js";
@@ -115,15 +115,18 @@ export function selectToolsForTurn(
   opts: TurnToolFilterOptions = {},
 ): ToolDef[] {
   let visible = filterToolsByMode(tools.all(), mode);
+  // Deferred discovery depends on code_mode being callable. Restricted modes
+  // deny that meta-tool, so shrinking their wire would remove the tools with
+  // no replacement path.
+  const deferredWire = opts.deferredWire === true && mode === "agent";
   // deferredWire implies MCP/plugin schemas never ride the wire (even if
   // discovery is "eager"); otherwise honour explicit lazy flags.
-  if (opts.deferredWire || opts.lazyMcp) {
-    // Direct-exposure tools carry the directWire marker and ride the wire
-    // like builtins — the source filter must not swallow them before the
-    // marker is consulted below.
-    visible = visible.filter((t) => t.source !== "mcp" || t.mcpMeta?.directWire === true);
+  if (deferredWire || opts.lazyMcp) {
+    // Direct-exposure MCP tools ride the wire like builtins — the source
+    // filter must not swallow them before the evaluator is consulted below.
+    visible = visible.filter((t) => t.source !== "mcp" || isDirectWireTool(t));
   }
-  if (opts.deferredWire || opts.lazyPlugin) {
+  if (deferredWire || opts.lazyPlugin) {
     visible = visible.filter((t) => t.source !== "plugin");
   }
   // Per-model downgrade + single edit primitive (see tools/modes).
@@ -131,7 +134,7 @@ export function selectToolsForTurn(
     toolExposure: opts.toolExposure,
     editTool: opts.editTool,
   });
-  if (opts.deferredWire) {
+  if (deferredWire) {
     visible = visible.filter(isDirectWireTool);
   }
 
@@ -140,11 +143,10 @@ export function selectToolsForTurn(
     const byName = new Map(visible.map((t) => [t.name, t]));
     for (const name of prev) {
       if (byName.has(name)) continue;
-      // Never sticky-advertise deferred tools under deferredWire.
-      if (opts.deferredWire && !isDirectWireTool(name)) continue;
       const kept = tools.get(name);
       if (!kept) continue;
-      if (opts.deferredWire && !isDirectWireTool(kept)) continue;
+      // Never sticky-advertise deferred tools under deferredWire.
+      if (deferredWire && !isDirectWireTool(kept)) continue;
       byName.set(name, kept);
     }
     visible = [...byName.values()];
@@ -171,6 +173,18 @@ export function rememberAdvertisedToolNames(
   for (const n of names) advertised.add(n);
 }
 
+/** Reseed the monotonic union from persisted `tool_surface` control events so a
+ * reload continues the same wire surface the pre-restart session advertised. */
+export function seedAdvertisedToolNames(
+  advertised: Set<string>,
+  events: readonly { type: string; names?: string[] }[],
+): void {
+  for (const e of events) {
+    if (e.type !== "tool_surface" || !Array.isArray(e.names)) continue;
+    for (const n of e.names) advertised.add(n);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Transcript → provider messages
 // ---------------------------------------------------------------------------
@@ -181,8 +195,8 @@ export function rememberAdvertisedToolNames(
  * `contextBudget`, then hard-trims to `hardBudget`. Operates on a COPY.
  */
 export function buildProviderMessages(
-  history: Event[],
-  newEvents: Event[],
+  history: readonly Event[],
+  newEvents: readonly Event[],
   userText: string,
   images?: ImageAttachment[],
   opts: {
@@ -195,14 +209,17 @@ export function buildProviderMessages(
     maxUnfoldedToolResults?: number;
  /** Freeze map so a folded toolCallId keeps the same stub across turns. */
     stubMemo?: Map<string, string>;
- /** Default path: size-fold large old results with a fixed keep window (no
-  * rolling count, no soft escalate). */
-    stableSizeFold?: boolean;
  /** Invoked when micro-compaction folds ≥1 tool_result (observability). */
     onFolded?: (foldedCount: number) => void;
  /** Drop every inline image from the send view. Used by the payload-too-large
   * recovery path (images are the usual byte-size cause and can't be token-compacted). */
     dropImages?: boolean;
+ /** Drop every signed reasoning block from the send view. Signatures bind to
+  * the exact request prefix they were minted under — once the tool list,
+  * system prompt, or earlier history shifts mid-session (compaction, live
+  * reload) the replay is a guaranteed 400. The strip-and-retry recovery uses
+  * this after the server names the failure. */
+    dropReasoning?: boolean;
   } = {},
 ): ProviderMessage[] {
   const all = [...history, ...newEvents];
@@ -212,7 +229,6 @@ export function buildProviderMessages(
     opts.hardBudget,
     opts.maxUnfoldedToolResults,
     opts.stubMemo,
-    opts.stableSizeFold === true,
   );
   if (foldedCount > 0) {
     try {
@@ -226,7 +242,9 @@ export function buildProviderMessages(
   const runUser = newEvents.find(
     (e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user",
   );
-  const sendEvents = opts.dropImages ? folded.map(stripEventImages) : folded;
+  const sendEvents = folded.map((e) =>
+    stripEventImages(opts.dropReasoning ? stripEventReasoning(e) : e, opts.dropImages === true),
+  );
   return compactTranscriptToProviderMessages(
     sendEvents,
     userText,
@@ -237,10 +255,21 @@ export function buildProviderMessages(
 
 /** Return a copy of `e` with any inline images removed (the image block on a
  * message/tool_result). Non-image events pass through unchanged. */
-function stripEventImages(e: Event): Event {
-  if ((e.type === "message" || e.type === "tool_result") && "images" in e && e.images) {
+function stripEventImages(e: Event, drop: boolean): Event {
+  if (drop && (e.type === "message" || e.type === "tool_result") && "images" in e && e.images) {
     const { images: _drop, ...rest } = e;
     return rest as Event;
+  }
+  return e;
+}
+
+/** Return a copy of `e` with every reasoning content block removed. Reasoning
+ * stays in the persisted transcript — this rewrites only the send view, and
+ * only on the recovery attempt after signature validation fails. */
+function stripEventReasoning(e: Event): Event {
+  if (e.type === "message" && Array.isArray(e.content)) {
+    if (!e.content.some((b) => b.type === "reasoning")) return e;
+    return { ...e, content: e.content.filter((b) => b.type !== "reasoning") } as Event;
   }
   return e;
 }
@@ -257,7 +286,6 @@ function foldForBudget(
   hardBudget?: number,
   maxUnfoldedToolResults?: number,
   stubMemo?: Map<string, string>,
-  stableSizeFold = false,
 ): { events: Event[]; foldedCount: number } {
   let out = events;
   let totalFolded = 0;
@@ -267,13 +295,13 @@ function foldForBudget(
       ? maxUnfoldedToolResults
       : undefined;
 
-  if (soft !== undefined || rolling !== undefined || stableSizeFold) {
+  if (soft !== undefined || rolling !== undefined) {
     const first = foldToolResults(events, {
       keepRecentMessages: 8,
       ...(rolling !== undefined ? { maxUnfoldedToolResults: rolling } : {}),
-      // Rolling-only: skip size gate (count pressure alone). Soft / stable
-      // size-fold use the default minChars (~1200).
-      ...(soft === undefined && rolling !== undefined && !stableSizeFold
+      // Rolling-only: skip size gate (count pressure alone). A soft budget
+      // keeps the default minChars (~1200) size gate.
+      ...(soft === undefined && rolling !== undefined
         ? { minChars: Number.POSITIVE_INFINITY }
         : {}),
       ...(stubMemo ? { stubMemo } : {}),
@@ -496,6 +524,9 @@ export function compactTranscriptToProviderMessages(
   };
 
   for (const e of transcript) {
+    // Attempt rows are retry-state evidence for replay/audit; they are not
+    // model history even though they persist beside the sealed transcript.
+    if (e.type === "attempt") continue;
     if (e.type === "user_bash") {
       // Passive context: the shell command the user ran directly. Excluded
       // entries never reach the model. Included ones become a user-role text

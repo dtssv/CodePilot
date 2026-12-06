@@ -88,13 +88,15 @@ function makeDeps(cwd: string, provider: MockProvider, autoEdit = true) {
   const echo = makeTool("echo", "read", "echoed!");
   tools.register(echo);
   // A write-permission tool so tests can simulate durable progress (resets the
-  // no-progress stall streak), mirroring write_file/edit_file.
-  tools.register(makeTool("write_file", "write", "wrote!"));
+  // no-progress stall streak), mirroring write_file/edit_file — including the
+  // real tools' direct wire exposure.
+  tools.register({ ...makeTool("write_file", "write", "wrote!"), exposure: "direct" as const });
   // A read tool in EXPLORATION_READ_TOOLS that echoes a distinct body per call
   // (the input `x`), so a varied call is a dedup-cache MISS and reads as NEW
   // evidence — exercising the exploration-stall track rather than the write one.
   tools.register({
     name: "read_file",
+    exposure: "direct" as const,
     description: "mock read_file",
     inputSchema: z.object({ x: z.string() }),
     permission: "read" as const,

@@ -48,7 +48,7 @@ export interface StepContinuationInput {
   assistantText: string[];
   resumedText: string;
   history: readonly Event[];
-  produced: Event[];
+  produced: readonly Event[];
   sawToolCalls: boolean;
   lockToolsThisTurn: boolean;
   reachedTurnBudget: boolean;

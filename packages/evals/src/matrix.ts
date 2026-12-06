@@ -11,10 +11,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { CodepilotConfig } from "@codepilot/core";
+import { defaultStepPolicies, type CodepilotConfig, type StepPolicy } from "@codepilot/core";
 import { runEvalCase } from "./harness.js";
 import type { EvalTask } from "./plan.js";
-import { withHttpRecorder, type RecordReplayMode, type ReplayFault } from "./recorder.js";
+import { nonProviderTraffic, withHttpRecorder, type RecordReplayMode, type ReplayFault } from "./recorder.js";
 import { createLiveSessionHostRunner, type LiveSessionRunnerOptions } from "./runners/sessionHost.js";
 import type { HostRunner } from "./runners/types.js";
 import type { EvalUsage, TranscriptEvent } from "./types.js";
@@ -255,7 +255,7 @@ export async function runMatrix(opts: RunMatrixOptions): Promise<MatrixReport> {
               cassettePath,
               mode: opts.recordMode ?? "auto",
               ...(faults ? { faults } : {}),
-              ...(opts.recordInclude ? { include: opts.recordInclude } : {}),
+              include: opts.recordInclude ?? nonProviderTraffic,
             },
             run,
           )
@@ -327,8 +327,18 @@ export function heuristicAblationVariants(base: LiveSessionRunnerOptions = {}): 
     createRunner: () =>
       createLiveSessionHostRunner({ ...base, config: { ...base.config, ...override } }),
   });
+  const makePolicy = (id: string, description: string, policies: readonly StepPolicy[]): EvalVariant => ({
+    id,
+    description,
+    createRunner: () => createLiveSessionHostRunner({ ...base, policies }),
+  });
   return [
     make("baseline", "all heuristics on (defaults)", {}),
+    makePolicy(
+      "no-progress-policy",
+      "no-progress stall policy off (exact kernel ablation)",
+      defaultStepPolicies.filter((p) => p.name !== "noProgress"),
+    ),
     make("no-degeneration", "live text-degeneration guard off", { degeneration: { enabled: false } }),
     make("no-convergence-cap", "soft convergence ceiling off", { convergenceCap: 0 }),
     make("doomloop-warn-only", "doom-loop guard warns but never refuses", {

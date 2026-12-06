@@ -76,6 +76,33 @@ export interface HttpRecorderOptions {
 
 export const REDACTED = "[REDACTED]";
 
+/** Provider completion endpoints. The cassette layer is a patch mechanism for
+ * webfetch/MCP traffic only: provider streams are reproduced from the session
+ * log itself (log-driven replay), which unlike raw HTTP survives client-side
+ * retry/failover semantics and needs no key-shaped matching. */
+export const PROVIDER_API_HOSTS = new Set([
+  "api.anthropic.com",
+  "api.openai.com",
+  "api.openai.azure.com",
+  "openrouter.ai",
+  "api.openrouter.ai",
+  "generativelanguage.googleapis.com",
+  "api.mistral.ai",
+  "api.groq.com",
+  "api.deepseek.com",
+  "api.moonshot.cn",
+  "api.moonshot.ai",
+]);
+
+export function isProviderApiUrl(url: URL): boolean {
+  return PROVIDER_API_HOSTS.has(url.hostname) || url.hostname.endsWith(".openai.azure.com");
+}
+
+/** Default cassette scope: everything except provider completion APIs. */
+export function nonProviderTraffic(url: URL): boolean {
+  return !isProviderApiUrl(url);
+}
+
 const DEFAULT_REDACT_HEADERS = [
   "authorization",
   "proxy-authorization",

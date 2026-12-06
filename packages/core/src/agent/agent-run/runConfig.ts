@@ -24,7 +24,7 @@ import {
   NO_PROGRESS_STRONG_TURNS,
 } from "../agent-convergence.js";
 import type { AgentMode } from "../../types.js";
-import { resolveWireModel } from "../../providers/virtualModels.js";
+import { resolveWireModel } from "../../config/virtualModels.js";
 import type { AgentDeps } from "../agent-types.js";
 
 export interface ResolvedRunConfig {
@@ -49,7 +49,6 @@ export interface ResolvedRunConfig {
   policy: ReturnType<typeof resolveCompactionPolicy>;
   contextBudget: number | undefined;
   maxUnfoldedToolResults: number | undefined;
-  stableSizeFold: false;
   foldStubMemo: AgentDeps["foldedToolResultStubs"];
   planStallTurns: number;
 }
@@ -156,7 +155,6 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
     policy,
     contextBudget,
     maxUnfoldedToolResults,
-    stableSizeFold: false,
     foldStubMemo: deps.foldedToolResultStubs,
     planStallTurns,
   };

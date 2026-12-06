@@ -18,7 +18,7 @@ import {
 import type { CompactionOptions } from "./geometry.js";
 import {
   estimateEventTokens,
-  FORCED_SHRINK_RATIO,
+  forcedShrinkTarget,
   shouldCompact,
 } from "./geometry.js";
 import { extractPlan, ledgerFromDropped, trimEventsToBudget } from "./hardTrim.js";
@@ -59,7 +59,7 @@ export async function compact(
   // Forced runs (API already over window) must aim well below the trigger;
   // otherwise the under-counting estimator thinks we're "fine" and drops nothing.
   const target = opts.force
-    ? Math.min(opts.contextWindow, Math.max(8_000, Math.floor(opts.contextWindow * FORCED_SHRINK_RATIO)))
+    ? forcedShrinkTarget(opts.contextWindow, opts.shrinkRung ?? 0)
     : opts.contextWindow;
   // Never let the verbatim tail claim more than half of what we aim to keep.
   const keepTokens = tokenMode
@@ -207,6 +207,7 @@ async function callSummariser(
         toolChoice: "none",
         promptCacheKey: cacheFriendlyPrefix.promptCacheKey,
         maxTokens: summaryOutputCap(budgetTokens),
+        auxiliary: true,
         signal,
       });
       for await (const ev of stream) {
@@ -231,6 +232,7 @@ async function callSummariser(
     systemPrompt,
     maxTokens: summaryOutputCap(budgetTokens),
     signal,
+    auxiliary: true,
   });
   for await (const ev of stream) {
     if (ev.kind === "text_delta") collected.push(ev.text);

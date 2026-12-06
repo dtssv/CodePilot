@@ -180,7 +180,7 @@ export function isNewReadEvidence(
   return true;
 }
 
-const PLAN_STALL_NOTICE = `<plan_stall>
+export const PLAN_STALL_NOTICE = `<plan_stall>
 You've called tools for several turns without advancing your plan. Check whether the current step's deliverable already exists — if so, mark it completed via \`plan\` now; otherwise finish only that step or report the blocker instead of looping on minor tweaks.
 </plan_stall>`;
 
@@ -206,9 +206,9 @@ const ENGINE_NOTICE_PREFIXES = [
  * open a new window.
  */
 export function windowEventsForProgressLedger(
-  events: Event[],
+  events: readonly Event[],
   turnWindow: number = LEDGER_USER_TURN_WINDOW,
-): Event[] {
+): readonly Event[] {
   if (turnWindow <= 0 || events.length === 0) return events;
   const userAt: number[] = [];
   for (let i = 0; i < events.length; i++) {
@@ -235,8 +235,8 @@ export function windowEventsForProgressLedger(
  * static evidence rule still demands cites.
  */
 export function buildLiveContext(
-  all: Event[],
-  _produced: Event[],
+  all: readonly Event[],
+  _produced: readonly Event[],
   opts: { planStalled?: boolean; systemNotices?: string[]; relevantMemories?: string } = {},
 ): string {
   const parts: string[] = [];
@@ -254,7 +254,7 @@ export function buildLiveContext(
   return parts.join("\n\n");
 }
 
-export function buildProgressLedger(events: Event[]): string {
+export function buildProgressLedger(events: readonly Event[]): string {
   const results = new Map<string, { isError: boolean }>();
   for (const e of events) {
     if (e.type === "tool_result") results.set(e.toolCallId, { isError: e.isError === true });

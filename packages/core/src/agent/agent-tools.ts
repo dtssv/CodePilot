@@ -3,10 +3,12 @@
 // and telemetry spans.
 
 import { randomUUID } from "node:crypto";
-import { resolveWireModel } from "../providers/virtualModels.js";
+import { resolveWireModel } from "../config/virtualModels.js";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { validateToolOutput, type ToolContext } from "../tools/types.js";
+import { invalidInputContent, validateToolOutput, type ToolContext } from "../tools/types.js";
+import { backstopToolOutput, spillHeadTail } from "../tools/_shared.js";
+import { finalizeToolResultText } from "./toolResultFinalize.js";
 import type {
   AgentDeps,
   AgentRunInput,
@@ -20,7 +22,7 @@ import type {
 import { filterToolsByMode } from "../tools/modes.js";
 import { executeLeafTool } from "../tools/executeLeaf.js";
 import { invocationForTool } from "../tools/toolInvocation.js";
-import { PermissionEngine } from "../permissions/permissions.js";
+import { PermissionEngine, permissionDenialContent } from "../permissions/permissions.js";
 import { isReadOnlyCommand } from "../permissions/commandSafety.js";
 import type { HookEngine } from "../hooks/hooks.js";
 import { DoomLoopDetector } from "./doomLoop.js";
@@ -36,12 +38,12 @@ import { getTracer } from "../telemetry/telemetry.js";
  * whether to compact or write a checkpoint. */
 export function emitTokenEstimateIfNeeded(
   deps: AgentDeps,
-  input: AgentRunInput,
-  produced: Event[],
+  history: readonly Event[],
+  produced: readonly Event[],
   turn: number,
 ): void {
   if (!deps.onTokenEstimate) return;
-  const all = [...input.history, ...produced];
+  const all = [...history, ...produced];
   // Use the canonical estimator (compaction.ts) so the session-level estimate
   // matches the compaction and checkpoint gates.
   const tokens = estimateEventTokens(all, estimateTokens);
@@ -74,6 +76,12 @@ function safeInputSize(input: unknown): number {
     return 0;
   }
 }
+
+/** Backstop for the model-visible tool result text. Tools spill their own
+ * large output at tighter thresholds; this ceiling exists so a tool that does
+ * not cannot push unbounded text into the context. Over the limit the full
+ * body spills to the artifact store (secret-redacting path) and the inline
+ * view keeps a bounded head+tail. */
 
 export interface ToolExecResult {
   content: string;
@@ -592,7 +600,7 @@ async function runOneToolImpl(
       };
     }
     return {
-      content: `permission denied for tool ${tc.name}`,
+      content: permissionDenialContent(tc.name, permScope, permReason),
       isError: true,
       error: { code: "permission_denied", retryable: false, origin: "permission" },
     };
@@ -623,15 +631,9 @@ async function runOneToolImpl(
   let parsed: unknown = effectiveInput;
   const safe = tool.inputSchema.safeParse(effectiveInput);
   if (!safe.success) {
-    const issues = safe.error.issues
-      .slice(0, 5)
-      .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
-      .join("\n");
     endToolSpan(new Error(`invalid arguments for tool ${tc.name}`));
     return {
-      content:
-        `invalid arguments for tool ${tc.name}:\n${issues}\n` +
-        `Fix the arguments and call the tool again.`,
+      content: invalidInputContent(tc.name, safe.error.issues, effectiveInput),
       isError: true,
       error: { code: "validation_failed", retryable: true, origin: "runtime" },
     };
@@ -710,41 +712,22 @@ async function runOneToolImpl(
   await emit({ type: "tool_started", toolCallId: tc.id, name: tc.name, invocation: invocationForTool(tool) });
 
   try {
-    const result = validateToolOutput(tool, await tool.execute(parsed as never, ctx));
+    const result = validateToolOutput(
+      tool,
+      deps.toolResultReplay
+        ? await deps.toolResultReplay.execute({ id: tc.id, name: tc.name, input: parsed }, tool)
+        : await tool.execute(parsed as never, ctx),
+    );
     let content = result.content;
- // Doom-loop warning (post-execution). Do NOT call doomLoop.check again —
-    // the pre-execution check already recorded this call. Peek the current
-    // count without incrementing to decide whether to warn.
-    if (doomLoop) {
-      const count = doomLoop.peekCount(tc.name, tc.input);
-      if (count >= DoomLoopDetector.WARN_THRESHOLD) {
-        content = `[doom_loop warning: you've called ${tc.name} with this exact input ${count} times. If previous calls didn't help, STOP and try a different approach.]\n\n${content}`;
-      } else if (doomLoopPreWarn) {
-        content = `[${doomLoopPreWarn}]\n\n${content}`;
-      }
-    }
- // PostToolUse hooks: a hook may REPLACE the result text (redact/sanitize),
- // and/or append feedback for the model. Replacement happens first so
- // feedback is appended to the rewritten text.
-    if (deps.hooks?.hasHooks("PostToolUse")) {
-      const post = await deps.hooks.runPostToolUse(
-        tc.name,
-        effectiveInput,
-        content,
-        result.isError === true,
-      );
-      if (post.updatedResult !== undefined) content = post.updatedResult;
-      if (post.feedback) content += `\n\n[hook feedback]\n${post.feedback}`;
-    }
-    if (result.isError === true && deps.hooks?.hasHooks("PostToolUseFailure")) {
-      const fail = await deps.hooks
-        .runPostToolUseFailure(tc.name, effectiveInput, content)
-        .catch(() => null);
-      if (fail) {
-        if (fail.updatedResult !== undefined) content = fail.updatedResult;
-        if (fail.feedback) content += `\n\n[hook feedback]\n${fail.feedback}`;
-      }
-    }
+    let artifactRef = result.artifactRef;
+    ({ content, artifactRef } = await finalizeToolResultText(
+      { hooks: deps.hooks, doomLoop, doomLoopPreWarn, ctx },
+      tc,
+      effectiveInput,
+      result,
+      content,
+      artifactRef,
+    ));
     if (result.isError === true)
       endToolSpan(new Error(`tool ${tc.name} returned an error`));
     else endToolSpan();
@@ -758,7 +741,7 @@ async function runOneToolImpl(
         effectiveInput,
         {
           content,
-          artifactRef: result.artifactRef,
+          artifactRef,
           isError: false,
         },
         decidedPolicyVersion,
@@ -790,7 +773,7 @@ async function runOneToolImpl(
     return {
       content,
       isError: result.isError === true,
-      artifactRef: result.artifactRef,
+      artifactRef,
       blocks,
       images: result.images,
     };

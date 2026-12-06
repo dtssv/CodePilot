@@ -7,7 +7,7 @@ import { detectOutputIssue } from "../../compaction/textDegeneration.js";
 import { getTracer } from "../../telemetry/telemetry.js";
 import { DEFAULT_FETCH_MAX_RETRIES } from "../../providers/retry.js";
 import type { ProviderFailureKind, ProviderMessage, ProviderToolDef } from "../../providers/types.js";
-import { resolveWireModel } from "../../providers/virtualModels.js";
+import { resolveWireModel } from "../../config/virtualModels.js";
 import { attachJobCommandForDisplay, JOB_DISPLAY_TOOLS } from "../../tools/bashJobs.js";
 import { invocationForTool } from "../../tools/toolInvocation.js";
 import type { Event, ToolUseBlock } from "../../types.js";
@@ -15,6 +15,12 @@ import { streamOnce } from "../agent-messages.js";
 import { isAbortError } from "../agent-barrier.js";
 import type { AgentDeps } from "../agent-types.js";
 import type { ToolScheduler } from "../toolScheduler.js";
+import {
+  applyUsageSnapshot,
+  buildRequestEvent,
+  emptyRequestUsage,
+  type RequestUsage,
+} from "./streamAccounting.js";
 export type SealedReasoning = { text: string; signature?: string; id?: string };
 
 export interface StreamTurnState {
@@ -47,8 +53,11 @@ export interface StreamTurnResult {
   callIds: Set<string>;
   steeredMidStream: boolean;
   finishReason: string;
+  /** True when the provider emitted a terminal done event carrying finishReason. */
+  finishReasonObserved: boolean;
   sendMessages: ProviderMessage[];
   lastInputTokens: number;
+  usage: RequestUsage;
 }
 
 /** Consume one provider stream, emitting live deltas and the durable per-request
@@ -77,6 +86,7 @@ export async function streamProviderTurn(
   let retryAfterMs: number | undefined;
   let steeredMidStream = false;
   let finishReason = "stop";
+  let finishReasonObserved = false;
   let servedByProvider: string | undefined;
   let servedByModel: string | undefined;
   // Snapshot the steer signal for THIS request. The host may rotate the
@@ -114,7 +124,7 @@ export async function streamProviderTurn(
         kind: 3, // client
       })
     : undefined;
-  const llmUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheBreakpoints: 0 };
+  const llmUsage = emptyRequestUsage();
   const onRetry = (info: { attempt: number; maxAttempts?: number; delayMs: number; reason: string }): void => {
     void emitAux({
       type: "retry",
@@ -131,7 +141,7 @@ export async function streamProviderTurn(
   // copy, after the consistency check (which validates CodePilot's own
   // view), validated + fail-soft so a bad transform never sends a malformed
   // request. The persisted transcript is untouched.
-  const sendMessages = applyContextTransform(
+  const sendMessages = await applyContextTransform(
     providerMessages,
     deps.contextTransform,
     (reason) =>
@@ -262,44 +272,8 @@ export async function streamProviderTurn(
           break;
         }
         case "usage": {
-          // Providers often emit the same usage snapshot twice (chunk + final).
-          // Treat each stream event as an absolute snapshot for THIS request,
-          // credit only the increase, and pass that delta to onUsage (session
-          // sums deltas — never pass the run-cumulative total).
-          const snap = {
-            input: ev.usage.input ?? 0,
-            output: ev.usage.output ?? 0,
-            cacheRead: ev.usage.cacheRead ?? 0,
-            cacheWrite: ev.usage.cacheWrite ?? 0,
-            cacheBreakpoints: ev.usage.cacheBreakpoints ?? 0,
-          };
-          const dIn = Math.max(0, snap.input - (llmUsage.input || 0));
-          const dOut = Math.max(0, snap.output - (llmUsage.output || 0));
-          const dCr = Math.max(0, snap.cacheRead - (llmUsage.cacheRead || 0));
-          const dCw = Math.max(0, snap.cacheWrite - (llmUsage.cacheWrite || 0));
-          const dCb = Math.max(0, snap.cacheBreakpoints - (llmUsage.cacheBreakpoints || 0));
-          if (dIn === 0 && dOut === 0 && dCr === 0 && dCw === 0 && dCb === 0) break;
-          llmUsage.input = snap.input;
-          llmUsage.output = snap.output;
-          llmUsage.cacheRead = snap.cacheRead;
-          llmUsage.cacheWrite = snap.cacheWrite;
-          llmUsage.cacheBreakpoints = snap.cacheBreakpoints;
-          state.totalUsage.input = (state.totalUsage.input || 0) + dIn;
-          state.totalUsage.output = (state.totalUsage.output || 0) + dOut;
-          state.totalUsage.cacheRead = (state.totalUsage.cacheRead || 0) + dCr;
-          state.totalUsage.cacheWrite = (state.totalUsage.cacheWrite || 0) + dCw;
-          // Prefer the latest request's input size.
-          // Do not add cacheRead — providers already include cached tokens
-          // in `input` (or report them separately without double-billing).
-          if (snap.input > 0) state.lastInputTokens = snap.input;
-          if (deps.onUsage) {
-            deps.onUsage({
-              input: dIn,
-              output: dOut,
-              cacheRead: dCr,
-              cacheWrite: dCw,
-            });
-          }
+          const snap = applyUsageSnapshot(state, llmUsage, ev.usage, deps.onUsage);
+          if (!snap) break;
           await emit({ type: "usage", usage: snap });
           break;
         }
@@ -328,6 +302,7 @@ export async function streamProviderTurn(
           break;
         case "done":
           finishReason = ev.finishReason;
+          finishReasonObserved = true;
           break;
       }
       // Steers wait for this stream + tool batch to finish (no mid-stream
@@ -372,24 +347,30 @@ export async function streamProviderTurn(
  // Persist per-request timing so slow turns are diagnosable from the
  // session log (start / end / duration / time-to-first-token / tokens).
   const finishedAt = Date.now();
-  await emit({
-    type: "request",
+  await emit(buildRequestEvent({
     startedAt,
     finishedAt,
-    durationMs: finishedAt - startedAt,
     ...(ttftMs !== undefined ? { ttftMs } : {}),
     model: servedByModel ?? resolveWireModel(deps.config, deps.provider.defaultModel),
     ...(servedByProvider ? { provider: servedByProvider } : {}),
-    inputTokens: llmUsage.input || undefined,
-    outputTokens: llmUsage.output || undefined,
-    cacheReadTokens: llmUsage.cacheRead || undefined,
-    cacheWriteTokens: llmUsage.cacheWrite || undefined,
-    cacheBreakpoints: llmUsage.cacheBreakpoints || undefined,
+    usage: llmUsage,
     ok: !error && !deps.signal?.aborted,
-    ...(systemNoticeIds && systemNoticeIds.length > 0 ? { systemNoticeIds: [...systemNoticeIds] } : {}),
-    ...(error && failureKind ? { failureKind } : {}),
-  });
-  return { error, failureKind, retryAfterMs, callIds, steeredMidStream, finishReason, sendMessages, lastInputTokens: state.lastInputTokens };
+    ...(systemNoticeIds ? { systemNoticeIds } : {}),
+    ...(error ? { error } : {}),
+    ...(failureKind ? { failureKind } : {}),
+  }));
+  return {
+    error,
+    failureKind,
+    retryAfterMs,
+    callIds,
+    steeredMidStream,
+    finishReason,
+    finishReasonObserved,
+    sendMessages,
+    lastInputTokens: state.lastInputTokens,
+    usage: { ...llmUsage },
+  };
 }
 
 

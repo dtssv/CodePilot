@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Event } from "../../src/types.js";
-import { projectStateRoot } from "../../src/workspace/projectState.js";
+import { projectStateRoot } from "../../src/paths/projectState.js";
 
 const GOLDEN_DIR = new URL("../golden/", import.meta.url).pathname;
 

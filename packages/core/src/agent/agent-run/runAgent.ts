@@ -10,6 +10,7 @@ import {
   sleepUnlessAborted,
 } from "../agent-resume.js";
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "../agent-types.js";
+import type { AgentFactoryOptions } from "../agent.js";
 import { resolveRunConfig } from "./runConfig.js";
 import {
   type TurnProgressState,
@@ -17,16 +18,14 @@ import {
 import { SealLadder } from "./sealLadder.js";
 import { ResumeLadder } from "./resumePolicy.js";
 import { runStep, type StepCarry } from "./stepRunner.js";
+import { RunTranscriptState } from "./transcriptState.js";
 
 export async function runAgent(
   rawInput: AgentRunInput,
-  deps: AgentDeps
+  deps: AgentDeps,
+  factoryOpts?: AgentFactoryOptions,
 ): Promise<AgentRunResult> {
- // Hosts often pass their live transcript array, which their `onEvent`
- // appends to. Without a snapshot every event of this run would be in both
- // `history` and `produced`, so the model would see the user's prompt again
- // after each tool result and re-run it (e.g. asking the same question twice).
-  let input: AgentRunInput = { ...rawInput, history: rawInput.history.slice() };
+  const input: AgentRunInput = { ...rawInput };
   const {
     maxTurns,
     configuredMax,
@@ -48,11 +47,10 @@ export async function runAgent(
     policy,
     contextBudget,
     maxUnfoldedToolResults,
-    stableSizeFold,
     foldStubMemo,
     planStallTurns: PLAN_STALL_TURNS,
   } = resolveRunConfig(deps);
-  const produced: Event[] = [];
+  const transcript = RunTranscriptState.init(rawInput.history);
   const doomLoop = new DoomLoopDetector(deps.dedupCache, deps.config.doomLoop);
  // Plan-progress tracking: if the model keeps calling tools but the plan
  // never advances (no step moves to completed/in_progress), it's spinning.
@@ -68,10 +66,7 @@ export async function runAgent(
     consecutiveFailureTurns: 0,
     seenReadCommandSigs: new Set<string>(),
     priorIntentText: "",
-    madeDurableProgress: false,
-    madeExplorationProgress: false,
-    turnToolSuccesses: 0,
-    turnToolFailures: 0,
+    rewordedSpin: false,
   };
   const emit = async (e: Event): Promise<void> => {
  // Stamp a wall-clock timestamp on content-bearing events (if not already
@@ -83,7 +78,7 @@ export async function runAgent(
     ) {
       e.ts = Date.now();
     }
-    produced.push(e);
+    transcript.append(e);
     if (deps.onEvent) await deps.onEvent(e);
   };
  // Host-only notices (retries): shown to the user, never part of the run's
@@ -95,8 +90,8 @@ export async function runAgent(
  // one of these fields is visible to the next step. The orchestrator loop
  // below only reads carry for ceiling control and the final result shape.
   const carry: StepCarry = {
+    transcript,
     input,
-    produced,
     lastInputTokens: Math.max(0, deps.lastProviderInputTokens ?? 0),
     pendingProviderResume: input.systemContinue?.trim() ? input.systemContinue : null,
     resumedText: "",
@@ -115,8 +110,8 @@ export async function runAgent(
   } => {
     let goal = carry.input.userText?.trim();
     if (!goal) {
-      for (let i = carry.input.history.length - 1; i >= 0; i--) {
-        const e = carry.input.history[i]!;
+      for (let i = carry.transcript.history.length - 1; i >= 0; i--) {
+        const e = carry.transcript.history[i]!;
         if (e.type !== "message" || e.role !== "user") continue;
         const text = e.content
           .flatMap((b) => (b.type === "text" ? [b.text] : []))
@@ -128,7 +123,7 @@ export async function runAgent(
         }
       }
     }
-    const recentActivity = summarizeToolActivityForReview([...carry.input.history, ...produced]);
+    const recentActivity = summarizeToolActivityForReview([...carry.transcript.history, ...transcript.produced]);
     return {
       ...(goal ? { goal } : {}),
       ...(recentActivity ? { recentActivity } : {}),
@@ -174,7 +169,6 @@ export async function runAgent(
     policy,
     contextBudget,
     maxUnfoldedToolResults,
-    stableSizeFold,
     foldStubMemo,
     planStallTurns: PLAN_STALL_TURNS,
     windDownAt,
@@ -182,8 +176,11 @@ export async function runAgent(
     maxTurns,
     subagentSynthesisBonus: false,
     subagentProfile: deps.subagentProfile,
+    isSubagent: deps.isSubagent === true,
     noProgress: { soft: noProgressSoft, strong: noProgressStrong, lock: noProgressLock },
     noExploration: { soft: noExplorationSoft, strong: noExplorationStrong, lock: noExplorationLock },
+    policies: factoryOpts?.policies,
+    headless: factoryOpts?.headless === true,
   };
   for (let turn = 0; ; turn++) {
     const sealBackoffWaitMs = sealLadder.takeBackoffWaitMs();
@@ -265,7 +262,7 @@ export async function runAgent(
 
   await emit({ type: "status", status: "idle" });
   return {
-    events: produced,
+    events: [...transcript.evicted, ...transcript.produced],
     hadToolCalls: carry.sawToolCalls,
     finalText: "",
     reachedTurnBudget: carry.reachedTurnBudget,

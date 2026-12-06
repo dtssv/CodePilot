@@ -19,24 +19,24 @@ const baseView: ProviderMessage[] = [
 ];
 
 describe("validateTransformedView", () => {
-  it("accepts a well-formed, pruned view with paired tool calls", () => {
+  it("accepts a well-formed, pruned view with paired tool calls", async () => {
     expect(validateTransformedView(baseView).ok).toBe(true);
   });
 
-  it("rejects an empty or non-array view", () => {
+  it("rejects an empty or non-array view", async () => {
     expect(validateTransformedView([]).ok).toBe(false);
     expect(validateTransformedView(null).ok).toBe(false);
     expect(validateTransformedView("nope").ok).toBe(false);
   });
 
-  it("rejects an illegal role", () => {
+  it("rejects an illegal role", async () => {
     const bad = [{ role: "robot", content: [{ type: "text", text: "x" }] }];
     const r = validateTransformedView(bad);
     expect(r.ok).toBe(false);
     expect(r.reason).toMatch(/role/);
   });
 
-  it("rejects a dropped tool_result for a kept tool_use", () => {
+  it("rejects a dropped tool_result for a kept tool_use", async () => {
     const bad: ProviderMessage[] = [
       {
         role: "assistant",
@@ -48,7 +48,7 @@ describe("validateTransformedView", () => {
     expect(r.reason).toMatch(/tool_use t1/);
   });
 
-  it("rejects an orphan tool_result answering no tool_use", () => {
+  it("rejects an orphan tool_result answering no tool_use", async () => {
     const bad: ProviderMessage[] = [
       { role: "user", content: [{ type: "tool_result", toolCallId: "ghost", content: "x" }] },
     ];
@@ -59,12 +59,12 @@ describe("validateTransformedView", () => {
 });
 
 describe("applyContextTransform", () => {
-  it("returns the original view when no transform is set", () => {
-    expect(applyContextTransform(baseView, undefined)).toBe(baseView);
+  it("returns the original view when no transform is set", async () => {
+    expect(await applyContextTransform(baseView, undefined)).toBe(baseView);
   });
 
-  it("applies a valid transform and returns the new view", () => {
-    const out = applyContextTransform(baseView, (v) =>
+  it("applies a valid transform and returns the new view", async () => {
+    const out = await applyContextTransform(baseView, (v) =>
       v.filter((m) => m.content.every((c) => c.type !== "tool_use" && c.type !== "tool_result")),
     );
     // The paired tool_use/tool_result were dropped together → still valid.
@@ -73,21 +73,21 @@ describe("applyContextTransform", () => {
     expect(JSON.stringify(out)).not.toMatch(/tool_use|tool_result/);
   });
 
-  it("does not mutate the caller's view even if the transform edits in place", () => {
+  it("does not mutate the caller's view even if the transform edits in place", async () => {
     const transform = (v: ProviderMessage[]): ProviderMessage[] => {
       v[0]!.content = [{ type: "text", text: "MUTATED" }];
       return v;
     };
-    const out = applyContextTransform(baseView, transform);
+    const out = await applyContextTransform(baseView, transform);
     // The returned (copied) view reflects the edit...
     expect(JSON.stringify(out[0])).toMatch(/MUTATED/);
     // ...but the original is untouched.
     expect(JSON.stringify(baseView[0])).toMatch(/hello/);
   });
 
-  it("falls back to the original view when the transform throws", () => {
+  it("falls back to the original view when the transform throws", async () => {
     const reasons: string[] = [];
-    const out = applyContextTransform(
+    const out = await applyContextTransform(
       baseView,
       () => {
         throw new Error("boom");
@@ -98,9 +98,9 @@ describe("applyContextTransform", () => {
     expect(reasons[0]).toMatch(/threw.*boom/);
   });
 
-  it("falls back when the transform breaks tool pairing (fail-soft)", () => {
+  it("falls back when the transform breaks tool pairing (fail-soft)", async () => {
     const reasons: string[] = [];
-    const out = applyContextTransform(
+    const out = await applyContextTransform(
       baseView,
       // Drop ONLY the tool_result, leaving an unpaired tool_use.
       (v) => v.filter((m) => !m.content.some((c) => c.type === "tool_result")),

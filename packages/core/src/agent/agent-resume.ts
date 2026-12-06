@@ -105,17 +105,24 @@ export const TRUNCATED_CALL =
   "e.g. write a large file in several parts (write_file for the first part, then edit_file / " +
   "apply_patch to append the rest).";
 
+export const WRITE_SIBLING_FAILED_CALL =
+  "This tool call never started: an earlier write/execute call in the same batch failed, so the " +
+  "remaining write/execute calls were cancelled before running. It had no effect. Check the failure " +
+  "first, then re-issue the calls that are still needed.";
+
 /** Appended to the REAL result of a call that finished before the truncation. */
 export const TRUNCATED_AFTER_RUN_NOTE =
   "\n\n[note: this call had already finished before the output-token limit cut the rest of the " +
   "response off. The result above is real — do not re-issue it.]";
 
-/** Replaces the result of a call that was still running when the truncation hit. */
-export const TRUNCATED_WHILE_RUNNING =
-  "[interrupted: the output-token limit cut the response off while this tool was still running. " +
-  "It was sent an abort, so it may have completed, stopped partway, or had no effect — its outcome " +
-  "is UNKNOWN. Inspect the current state (files, git status, processes) before running it again.]";
+/** Appended to the REAL result of a call still in flight when the truncation
+ * hit: in-flight work is never revoked, so the result it finished with is
+ * its true outcome. */
+export const TRUNCATED_COMPLETED_NOTE =
+  "\n\n[note: this call was still running when the output-token limit cut the rest of the response " +
+  "off, but it ran to completion. The result above is real — do not re-issue it.]";
 
+/** Replaces the result of a call that was still running when the truncation hit. */
 /** Stub for a call that had not started when the provider stream failed. */
 export const STREAM_INTERRUPTED_CALL =
   "[interrupted: the response stream failed before this tool started, so it had no effect. " +
@@ -134,15 +141,9 @@ export function sealTruncatedResult(
     return { ...result, content: result.content + TRUNCATED_AFTER_RUN_NOTE };
   }
   if (atTruncation?.state === "running") {
-    const partial = result.content.trim();
-    return {
-      ...result,
-      content: partial
-        ? `${TRUNCATED_WHILE_RUNNING}\n\n[output captured from the aborted run]\n${partial}`
-        : TRUNCATED_WHILE_RUNNING,
-      isError: true,
-      error: outcomeUnknownError("runtime"),
-    };
+    // Running calls are not revoked by truncation: this result is the real,
+    // completed outcome. Say so — the model must not re-issue it.
+    return { ...result, content: result.content + TRUNCATED_COMPLETED_NOTE };
   }
   return result;
 }

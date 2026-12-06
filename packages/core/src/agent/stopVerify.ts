@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import type { Event } from "../types.js";
 import type { PreHookResult } from "../hooks/hooks.js";
 import type { HookResolvers } from "../hooks/hooks-handlers.js";
-import { isTransientError } from "./transientError.js";
+import { isTransientError } from "../providers/transientError.js";
 
 export type StopVerifyMode = "off" | "prompt" | "tests";
 

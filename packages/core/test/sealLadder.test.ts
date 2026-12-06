@@ -4,7 +4,7 @@ import { SealLadder } from "../src/agent/agent-run/sealLadder.js";
 
 describe("SealLadder", () => {
   it("backs off transient seals exponentially and clears the wait once taken", () => {
-    const ladder = new SealLadder();
+    const ladder = new SealLadder(() => 0.5);
     const first = ladder.recordSeal("transient", 0, 3, 1_000);
     expect(first).toEqual({ retryable: true, delayMs: 1_500 });
     expect(ladder.takeBackoffWaitMs(1_500)).toBe(1_000);
@@ -17,7 +17,7 @@ describe("SealLadder", () => {
   });
 
   it("keeps the size-shrink ladder run-scoped across successful attempts", () => {
-    const ladder = new SealLadder();
+    const ladder = new SealLadder(() => 0.5);
     const steps = shrinkStepsFor("payload");
     ladder.recordSeal("payload_too_large", 0, 10, 1_000);
     expect(ladder.takeShrinkStep()).toEqual({ kind: "payload", step: steps[0] });

@@ -18,6 +18,9 @@ export interface CacheFriendlySummaryPrefix {
 }
 
 export interface CompactionOptions {
+  /** Escalation rung for forced-shrink depth (0 = standard gear). Callers
+   * pass the session's consecutive-failure streak so retries dig deeper. */
+  shrinkRung?: number;
   contextWindow: number;
   /** Message floor of the verbatim tail (default 5 in token mode). Passing
    * ONLY this (no `keepRecentTokens`) keeps the legacy count-only cutoff. */
@@ -79,9 +82,24 @@ export const PROVIDER_INPUT_COMPACTION_RATIO = 0.9;
 /** Hard-trim the provider prompt to this fraction of the usable budget to
  * absorb estimator lag vs. the gateway's tokenizer. */
 export const HARD_TRIM_RATIO = 0.8;
-/** Task-boundary / forced-shrink target: collapse toward this fraction of the
- * window so a cleared context starts small. */
-export const FORCED_SHRINK_RATIO = 0.5;
+/** Forced-shrink target ratios by escalation rung. The first forced
+ * compaction aims at the standard half-window gear; when compaction keeps
+ * failing to hold (the fail streak the breaker counts), retries escalate to
+ * deeper gears instead of repeating a shrink that already proved
+ * insufficient — fewer dead-end retries before the breaker has to trip. */
+export const FORCED_SHRINK_RUNG_RATIOS: readonly number[] = [0.5, 0.4, 0.3];
+/** Standard gear, kept exported for the task-boundary trigger sizing. */
+export const FORCED_SHRINK_RATIO = FORCED_SHRINK_RUNG_RATIOS[0]!;
+
+/** Forced-shrink target for escalation `rung` (clamped to the ladder). The
+ * result never exceeds the trigger and never drops below the 8k floor a
+ * usable session needs. */
+export function forcedShrinkTarget(trigger: number, rung = 0): number {
+  const idx = Math.min(Math.max(0, Math.floor(rung)), FORCED_SHRINK_RUNG_RATIOS.length - 1);
+  const ratio = FORCED_SHRINK_RUNG_RATIOS[idx]!;
+  return Math.min(trigger, Math.max(8_000, Math.floor(trigger * ratio)));
+}
+
 /** Floor for any derived trigger so a tiny/unknown window still leaves room. */
 const MIN_TRIGGER_TOKENS = 4_000;
 
@@ -185,7 +203,7 @@ export function resolveCompactionPolicy(input: {
  * says nothing about it. */
 
 export function estimateEventTokens(
-  events: Event[],
+  events: readonly Event[],
   estimate: (s: string) => number
 ): number {
   let total = 0;
@@ -216,12 +234,15 @@ export function userBashWireText(e: {
 function serializeEventForEstimate(e: Event): string {
   switch (e.type) {
     case "message":
-      // Match the send path: reasoning is persisted for UI/audit only, never
-      // counted in compaction pressure (counting it inflated estimates ~2×).
+      // Match the send path: unsigned reasoning is audit-only and never hits
+      // the wire, but SIGNED thinking is replayed verbatim on every turn —
+      // text and signature both occupy real input tokens. Leaving it out
+      // undercounts thinking-heavy sessions badly, so compaction triggers
+      // late and the kept tail blows the budget it was cut to.
       return e.content
         .map((b) => {
           if (b.type === "text") return b.text;
-          if (b.type === "reasoning") return "";
+          if (b.type === "reasoning") return b.signature ? b.text + (b.signature ?? "") : "";
           if (b.type === "tool_use") {
             return JSON.stringify({
               ...b,
@@ -271,14 +292,17 @@ function serializeEventForEstimate(e: Event): string {
       return e.excludeFromContext ? "" : userBashWireText(e);
     case "model":
       return `model:${e.model}${e.providerId ? `@${e.providerId}` : ""}`;
+    case "attempt":
     case "retry":
     case "activity":
+    case "policy_verdict":
     case "stop_continue":
     case "interrupted_run":
     case "content_replacement":
     case "subagent":
     case "followup":
     case "pin":
+    case "tool_surface":
     case "degeneration":
     case "undo_boundary":
     case "system_notice":
@@ -289,6 +313,7 @@ function serializeEventForEstimate(e: Event): string {
     case "tool_invocation":
     case "hook_execution":
     case "hook_rewrite":
+    case "net_proxy":
     case "file_ledger":
     case "doom_loop":
     case "turn_budget":

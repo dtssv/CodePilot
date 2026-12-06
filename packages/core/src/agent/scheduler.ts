@@ -15,6 +15,8 @@ export {
   schedulerTick,
   startSchedulerWatcher,
 } from "./scheduledTasks.js";
+export { runScheduledShellCommand, schedulerShellEnv } from "./scheduledShell.js";
+export type { ScheduledShellRunOptions, ScheduledShellRunResult } from "./scheduledShell.js";
 export type {
   ScheduledTask,
   ScheduledTaskKind,

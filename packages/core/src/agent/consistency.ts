@@ -53,9 +53,19 @@ export function assertConsistency(
       }
     );
   }
-  for (let i = 0; i < tailGroundTruth.length; i++) {
+  // Strict pairwise comparison walking from the newest message backwards.
+  // A compaction/trim summary boundary rewrites everything older than it by
+  // design (dropped content is merged into the handoff stub), so comparison
+  // stops at the first summary marker — messages newer than the boundary are
+  // never legitimately rewritten and must match exactly.
+  const SUMMARY_MARKER = "[Earlier conversation summary]";
+  const isSummary = (m: ProviderMessage): boolean =>
+    m.content.some((b) => b.type === "text" && b.text.startsWith(SUMMARY_MARKER));
+  const compareCount = Math.min(providerTail.length, tailGroundTruth.length);
+  for (let i = 0; i < compareCount; i++) {
     const expected = tailGroundTruth[tailGroundTruth.length - 1 - i]!;
     const actual = providerTail[providerTail.length - 1 - i]!;
+    if (isSummary(actual) || isSummary(expected)) break;
     assertMessageEqual(actual, expected, `tail[${i}]`);
   }
 }
@@ -152,4 +162,45 @@ function isCompactedToolResult(actual: string, expected: string): boolean {
     return true;
   }
   return false;
+}
+/**
+ * I7 — attempt events are control-plane records and must never reach the
+ * model. Proven by reconstruction: conversion of the raw event log must be
+ * identical to conversion of the attempt-filtered log. Any difference means
+ * an attempt leaked into the send view.
+ */
+export function assertNoAttemptLeak(events: Event[]): void {
+  const unfiltered = compactTranscriptToProviderMessages(events, "");
+  const filtered = compactTranscriptToProviderMessages(
+    events.filter((e) => e.type !== "attempt"),
+    "",
+  );
+  if (JSON.stringify(unfiltered) !== JSON.stringify(filtered)) {
+    throw new ConsistencyError(
+      "attempt events leaked into the provider send view",
+      { expected: filtered.length, actual: unfiltered.length, context: "attempt-leak" },
+    );
+  }
+}
+
+/**
+ * I4 — engine notices ride the transient `<runtime_context>` envelope and must
+ * never be persisted as user messages. A forged user message rewrites what the
+ * human actually said; the durable log is the audit source of truth, so any
+ * occurrence is a hard violation.
+ */
+export function assertNoForgedUserMessages(events: Event[]): void {
+  for (const e of events) {
+    if (e.type !== "message" || e.role !== "user") continue;
+    const text = e.content
+      .filter((b) => b.type === "text")
+      .map((b) => (b as { text: string }).text)
+      .join("\n");
+    if (text.includes("<runtime_context>")) {
+      throw new ConsistencyError(
+        "engine notice persisted as a user message",
+        { expected: "transient runtime_context", actual: text.slice(0, 200), context: "forged-user" },
+      );
+    }
+  }
 }

@@ -15,7 +15,19 @@ import type {
 import type { ReviewEvidence } from "../../permissions/permissionClassifier.js";
 import { buildProviderMessages } from "../agent-messages.js";
 import { runOneTool } from "../agent-tools.js";
-import { classifyProviderFailure } from "../transientError.js";
+import { withExecLedger, type ExecLedger } from "./execLedger.js";
+import { classifyProviderFailure } from "../../providers/transientError.js";
+
+/** Anthropic signature validation names the failure two ways: the block
+ * mismatch itself and the conversation-binding explanation. */
+const INVALID_THINKING_SIGNATURE =
+  /invalid signature in (?:a )?thinking block|thinking block[^.]*bound to a different conversation/i;
+
+/** True when a provider error is the deterministic thinking-signature
+ * rejection — recoverable by stripping stale reasoning from the send view. */
+export function isInvalidThinkingSignatureError(message: string): boolean {
+  return INVALID_THINKING_SIGNATURE.test(message);
+}
 import {
   ToolScheduler,
   parallelSafeFromTools,
@@ -27,15 +39,21 @@ import {
   STREAM_INTERRUPTED_CALL,
   USER_INTERRUPTED_CALL,
   hasUnparsedInput,
+  WRITE_SIBLING_FAILED_CALL,
   sleepUnlessAborted,
 } from "../agent-resume.js";
-import { unexecutedInvocationFinished } from "../../tools/toolInvocation.js";
 import type { DoomLoopDetector } from "../doomLoop.js";
 import type { AgentDeps, AgentRunInput } from "../agent-types.js";
 import { decideAttemptFailureRecovery } from "./attemptRecovery.js";
 import { streamProviderTurn, type SealedReasoning } from "./streamTurn.js";
 import { decideAttemptSizeRecovery } from "./sizeRecovery.js";
 import type { SealLadder } from "./sealLadder.js";
+import {
+  discardAttemptScheduler,
+  isDiscardedPartialEvent,
+  emitSupersededInvocationAudit,
+} from "./attemptSealing.js";
+import { buildAttemptEvent, usageForAttempt } from "./attemptEvents.js";
 
 export type { SealedReasoning } from "./streamTurn.js";
 
@@ -47,16 +65,15 @@ export interface StreamAttemptParams {
   reviewEvidence: () => ReviewEvidence;
   agentMode: AgentMode;
   turnRetries: number;
-  input: AgentRunInput;
-  setInput: (next: AgentRunInput) => void;
-  produced: Event[];
+  turn: number;
+  transcript: import("./transcriptState.js").RunTranscriptState;
+  userText: string;
   providerMessages: ProviderMessage[];
   sendMessages: ProviderMessage[];
   userImages?: ImageAttachment[];
   contextBudget?: number;
   sendHardBudget: number;
   maxUnfoldedToolResults?: number;
-  stableSizeFold: boolean;
   foldStubMemo?: Map<string, string>;
   providerTools: ProviderToolDef[];
   liveContext: string;
@@ -66,6 +83,7 @@ export interface StreamAttemptParams {
    * timing row so only a successful provider request acknowledges delivery. */
   systemNoticeIds?: readonly string[];
   sealLadder: SealLadder;
+  execLedger?: import("./execLedger.js").ExecLedger;
   interruptResumes: number;
   pendingProviderResume: string | null;
   lastInputTokens: number;
@@ -73,7 +91,6 @@ export interface StreamAttemptParams {
 }
 
 export interface StreamAttemptResult {
-  input: AgentRunInput;
   sendMessages: ProviderMessage[];
   lastInputTokens: number;
   interruptResumes: number;
@@ -104,12 +121,11 @@ export async function runStreamAttempts(
     reviewEvidence,
     agentMode,
     turnRetries,
-    produced,
+    turn,
     userImages,
     contextBudget,
     sendHardBudget,
     maxUnfoldedToolResults,
-    stableSizeFold,
     foldStubMemo,
     providerTools,
     liveContext,
@@ -117,13 +133,11 @@ export async function runStreamAttempts(
     wrapUpTrailingUser,
     systemNoticeIds,
     sealLadder,
+    execLedger,
     totalUsage,
   } = params;
-  let input = params.input;
-  const replaceInput = (next: AgentRunInput): void => {
-    input = next;
-    params.setInput(next);
-  };
+  const transcript = params.transcript;
+  const userText = params.userText;
   let providerMessages = params.providerMessages;
   let sendMessages = params.sendMessages;
   let lastInputTokens = params.lastInputTokens;
@@ -143,6 +157,7 @@ export async function runStreamAttempts(
   let overflowCompacted = false;
   let overflowAttempt = 0;
   let payloadAttempt = 0;
+  let reasoningStripped = false;
   let sealedFatalError: string | null = null;
   let abortedAtSeal: ToolCallSnapshot[] | null = null;
   let toolScheduler: ToolScheduler | null = null;
@@ -151,10 +166,7 @@ export async function runStreamAttempts(
       const prev = toolScheduler;
       toolScheduler = null;
       if (!prev) return;
-      prev.discard();
-      if (waitForInFlight && prev.pending > 0) {
-        await prev.awaitAll().catch(() => undefined);
-      }
+      await discardAttemptScheduler(prev, waitForInFlight);
     };
 
     for (let attempt = 0; ; attempt++) {
@@ -176,7 +188,7 @@ export async function runStreamAttempts(
         mayEarlyStart: (tc) => !hasUnparsedInput(tc),
         isNonExecutable: (tc) => hasUnparsedInput(tc),
         maxConcurrency: deps.config.maxToolConcurrency,
-        run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop, attemptScheduler.signal, reviewEvidence),
+        run: (tc) => withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, attemptScheduler.signal, reviewEvidence))(tc),
         onSettled: (tc) => {
           settledIds.add(tc.id);
           // Notify UI of remaining in-flight tools while keeping batch-level
@@ -222,6 +234,23 @@ export async function runStreamAttempts(
       retryAfterMs = streamed.retryAfterMs;
       steeredMidStream = streamed.steeredMidStream;
       finishReason = streamed.finishReason;
+      const emitAttempt = async (
+        outcome: Extract<Event, { type: "attempt" }>["outcome"],
+        extra: Partial<Pick<
+          Extract<Event, { type: "attempt" }>,
+          "failureKind" | "sealedToolCalls" | "shrinkStep"
+        >> = {},
+      ): Promise<void> => {
+        const usage = usageForAttempt(streamed.usage);
+        await emit(buildAttemptEvent({
+          turn,
+          attemptIndex: attempt,
+          outcome,
+          ...(streamed.finishReasonObserved ? { finishReason } : {}),
+          ...(usage ? { usage } : {}),
+          ...extra,
+        })).catch(() => undefined);
+      };
       if (deps.signal?.aborted) {
         // User stop: same rule as retryGate. Nothing further starts; running
         // calls get the abort, pending ones a not-started stub, settled ones
@@ -233,6 +262,7 @@ export async function runStreamAttempts(
           retryable: true,
           origin: "user",
         });
+        await emitAttempt("aborted");
         break;
       }
       if (!sawError) {
@@ -258,12 +288,19 @@ export async function runStreamAttempts(
         // A size rejection can't just be re-sent after a seal: the sealed
         // results only make the next request bigger. The ladder carries the
         // next body/budget shrink step into the follow-up request.
-        const { retryable, delayMs } = sealLadder.recordSeal(
+        const seal = sealLadder.recordSeal(
           failureKind,
           attempt,
           turnRetries,
         );
+        const { retryable, delayMs } = seal;
+        const sealedToolCalls = attemptScheduler.snapshot().filter((slot) => slot.ran).length;
         if (!retryable) sealedFatalError = sawError;
+        await emitAttempt(retryable ? "sealed" : "error", {
+          failureKind,
+          sealedToolCalls,
+          ...(seal.shrinkStep ? { shrinkStep: seal.shrinkStep } : {}),
+        });
         await emitAux({
           type: "retry",
           attempt: attempt + 1,
@@ -279,13 +316,7 @@ export async function runStreamAttempts(
       // Helper: drop THIS attempt's discarded partial output (only reached when
       // retryGate allowed regeneration, i.e. no tool of the attempt started).
       const dropDiscardedPartial = (): void => {
-        for (let i = produced.length - 1; i >= 0; i--) {
-          const e = produced[i]!;
-          if ((e.type === "message_delta" && e.messageId === messageId) ||
-              (e.type === "tool_call" && streamed.callIds.has(e.id))) {
-            produced.splice(i, 1);
-          }
-        }
+        transcript.dropProduced((e) => isDiscardedPartialEvent(e, messageId, streamed.callIds));
       };
 
       // A regenerated attempt is deliberately absent from the model-visible
@@ -293,21 +324,58 @@ export async function runStreamAttempts(
       // need a durable terminal fact. Canonical lifecycle rows carry that fact
       // without reintroducing the discarded call into the model context.
       const emitSupersededAudit = async (): Promise<void> => {
-        for (const id of gate.discardToolCallIds) {
-          const tc = toolCalls.find((call) => call.id === id);
-          if (!tc) continue;
-          await emit(unexecutedInvocationFinished(
-            tc,
-            deps.tools.get(tc.name),
-            { code: "superseded", retryable: true, origin: "runtime" },
-          )).catch(() => undefined);
-        }
+        await emitSupersededInvocationAudit({
+          toolCallIds: gate.discardToolCallIds,
+          toolCalls,
+          deps,
+          emit,
+        });
       };
 
       // Payload-too-large (byte/size rejection): shrink the REQUEST BODY, not
       // the transcript's token count. Fold every tool result, drop inline
       // images, and tighten the send budget hard — compaction would not help a
       // size rejection. Kept on its own bounded ladder so it cannot loop.
+      // Signature-invalid thinking is a deterministic wire-validity failure,
+      // not a size problem: reasoning signatures bind to the exact request
+      // prefix they were minted under, so once the tool list, system prompt,
+      // or earlier history shifts mid-session the replay is a guaranteed 400
+      // on every retry. The server naming it is the definitive signal — strip
+      // reasoning from the send view once and retry. The transcript keeps the
+      // blocks; only the wire loses them.
+      if (!reasoningStripped && INVALID_THINKING_SIGNATURE.test(sawError)) {
+        reasoningStripped = true;
+        try {
+          await emitSupersededAudit();
+          await discardScheduler(true);
+          dropDiscardedPartial();
+          providerMessages = buildProviderMessages(
+            transcript.history,
+            transcript.produced,
+            userText,
+            userImages,
+            {
+              contextBudget,
+              hardBudget: sendHardBudget,
+              maxUnfoldedToolResults,
+              dropReasoning: true,
+              ...(foldStubMemo ? { stubMemo: foldStubMemo } : {}),
+            },
+          );
+          await emitAux({
+            type: "retry",
+            attempt: attempt + 1,
+            maxAttempts: turnRetries,
+            delayMs: 0,
+            reason: "thinking-block signature rejected — retrying without replaying stale reasoning",
+          });
+          await emitAttempt("retry", { failureKind });
+          continue;
+        } catch {
+          /* strip rebuild failed — fall through to normal error handling */
+        }
+      }
+
       const sizeRecovery = decideAttemptSizeRecovery({
         failureKind,
         payloadAttempt,
@@ -324,9 +392,9 @@ export async function runStreamAttempts(
           await discardScheduler(true);
           dropDiscardedPartial();
           providerMessages = buildProviderMessages(
-            input.history,
-            produced,
-            input.userText,
+            transcript.history,
+            transcript.produced,
+            userText,
             userImages,
             {
               contextBudget,
@@ -337,7 +405,6 @@ export async function runStreamAttempts(
               // rejection and neither is fixed by token compaction.
               maxUnfoldedToolResults: 0,
               dropImages: true,
-              stableSizeFold: false,
               ...(foldStubMemo ? { stubMemo: foldStubMemo } : {}),
             },
           );
@@ -348,6 +415,7 @@ export async function runStreamAttempts(
             delayMs: 0,
             reason: `request too large — shrinking the request body to ${Math.round(step * 100)}% and retrying`,
           });
+          await emitAttempt("retry", { failureKind, shrinkStep: "payload" });
           continue;
         } catch {
           /* body shrink failed — fall through to normal error handling */
@@ -368,17 +436,16 @@ export async function runStreamAttempts(
           if (sizeRecovery.compact && deps.compactNow) {
             overflowCompacted = true;
             const next = await deps.compactNow();
-            if (next) replaceInput({ ...input, history: next });
+            if (next) transcript.replaceHistory(next);
           }
           // Abort any early-started tools, drop discarded partial output, then rebuild smaller.
           await emitSupersededAudit();
           await discardScheduler(true);
           dropDiscardedPartial();
-          providerMessages = buildProviderMessages(input.history, produced, input.userText, userImages, {
+          providerMessages = buildProviderMessages(transcript.history, transcript.produced, userText, userImages, {
             contextBudget,
             hardBudget: Math.max(3_000, Math.floor(sendHardBudget * step)),
             maxUnfoldedToolResults,
-            stableSizeFold,
             ...(foldStubMemo ? { stubMemo: foldStubMemo } : {}),
           });
           await emitAux({
@@ -388,6 +455,7 @@ export async function runStreamAttempts(
             delayMs: 0,
             reason: `context overflow — shrinking to ${Math.round(step * 100)}% and retrying`,
           });
+          await emitAttempt("retry", { failureKind, shrinkStep: "overflow" });
           continue;
         } catch {
           /* compaction failed — fall through to normal error handling */
@@ -404,6 +472,7 @@ export async function runStreamAttempts(
         interruptResumes,
       });
       if (recovery.kind === "end") {
+        await emitAttempt("error", { failureKind });
         await discardScheduler(true);
         break;
       }
@@ -419,6 +488,7 @@ export async function runStreamAttempts(
           reason: `${sawError} — continuing from the interrupted point`,
         });
         if (!(await sleepUnlessAborted(delayMs, deps.signal))) break;
+        await emitAttempt("retry", { failureKind });
         // Keep the partial output: it stays in `produced` and the persisted
         // assistant message carries it into the next request. Clearing
         // sawError makes the post-loop flow re-enter the turn loop with
@@ -450,11 +520,11 @@ export async function runStreamAttempts(
       // only keeps the turn that succeeded.
       dropDiscardedPartial();
       if (!(await sleepUnlessAborted(delayMs, deps.signal))) break;
+      await emitAttempt("retry", { failureKind });
     }
 
 
   return {
-    input,
     sendMessages,
     lastInputTokens,
     interruptResumes,

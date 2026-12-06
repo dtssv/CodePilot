@@ -14,7 +14,7 @@ import {
 } from "../agent-messages.js";
 import { resolveDeferredWire } from "../../tools/wirePolicy.js";
 import type { ProviderToolDef } from "../../providers/types.js";
-import { resolveWireModel } from "../../providers/virtualModels.js";
+import { resolveWireModel } from "../../config/virtualModels.js";
 import type { AgentDeps } from "../agent-types.js";
 import type { AgentMode } from "../../types.js";
 

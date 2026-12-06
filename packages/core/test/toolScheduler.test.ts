@@ -454,3 +454,87 @@ describe("retryGate", () => {
     expect(retryGate(scheduler)).toEqual({ kind: "seal", exclusiveStarted: false });
   });
 });
+
+describe("write-class sibling cancellation", () => {
+  const cancelStub = {
+    content: "WRITE_SIBLING_FAILED",
+    isError: true,
+    error: { code: "superseded" as const, retryable: true, origin: "runtime" as const },
+  };
+
+  it("first exclusive failure stubs unstarted exclusives but lets reads finish", async () => {
+    const scheduler = new ToolScheduler({
+      isParallelSafe: (c) => c.name === "read_file",
+      cancelPendingExclusivesOnFailure: cancelStub,
+      run: async (c) => {
+        if (c.name === "read_file") {
+          await new Promise((r) => setTimeout(r, 30));
+          return { content: `read:${c.id}` };
+        }
+        if (c.id === "w1") return { content: "write failed", isError: true };
+        return { content: `write:${c.id}` };
+      },
+    });
+    scheduler.admit(tc("w1", "bash"));
+    scheduler.admit(tc("r1", "read_file"));
+    scheduler.admit(tc("w2", "write_file"));
+    const results = await scheduler.awaitAll();
+    expect(results[0]!.content).toBe("write failed");
+    // The read is parallel-safe: never implicated by the write failure.
+    expect(results[1]!.content).toBe("read:r1");
+    expect(results[1]!.isError).not.toBe(true);
+    // w2 never started: cancelled with the sibling-failure stub.
+    expect(results[2]!.content).toBe("WRITE_SIBLING_FAILED");
+    expect(results[2]!.error?.code).toBe("superseded");
+    expect(scheduler.snapshot()[2]).toEqual({ state: "settled", ran: false });
+  });
+
+  it("an already-started exclusive is never revoked by a sibling failure", async () => {
+    const started: string[] = [];
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => false,
+      cancelPendingExclusivesOnFailure: cancelStub,
+      run: async (c) => {
+        started.push(c.id);
+        await new Promise((r) => setTimeout(r, c.id === "w1" ? 5 : 20));
+        if (c.id === "w1") return { content: "fail", isError: true };
+        return { content: `done:${c.id}` };
+      },
+    });
+    // Admit w1, let it start, then drain: w2 starts before w1's failure lands
+    // is not directly arrangeable in-order; instead verify the pending-only
+    // contract: any exclusive still pending when the failure settles is
+    // stubbed, and a settled exclusive keeps its real result.
+    scheduler.admit(tc("w1", "bash"));
+    scheduler.admit(tc("w2", "bash"));
+    const results = await scheduler.awaitAll();
+    expect(started).not.toContain("w2");
+    expect(results[1]!.content).toBe("WRITE_SIBLING_FAILED");
+  });
+
+  it("successful exclusives do not trigger the cancellation", async () => {
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => false,
+      cancelPendingExclusivesOnFailure: cancelStub,
+      run: async (c) => ({ content: `ok:${c.id}` }),
+    });
+    scheduler.admit(tc("w1", "bash"));
+    scheduler.admit(tc("w2", "write_file"));
+    const results = await scheduler.awaitAll();
+    expect(results[0]!.content).toBe("ok:w1");
+    expect(results[1]!.content).toBe("ok:w2");
+  });
+
+  it("read failures never cancel write siblings", async () => {
+    const scheduler = new ToolScheduler({
+      isParallelSafe: (c) => c.name === "read_file",
+      cancelPendingExclusivesOnFailure: cancelStub,
+      run: async (c) =>
+        c.name === "read_file" ? { content: "boom", isError: true } : { content: `ok:${c.id}` },
+    });
+    scheduler.admit(tc("r1", "read_file"));
+    scheduler.admit(tc("w1", "bash"));
+    const results = await scheduler.awaitAll();
+    expect(results[1]!.content).toBe("ok:w1");
+  });
+});

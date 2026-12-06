@@ -4,10 +4,10 @@
  * execution is host-driven.
  */
 
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const STORE = join(homedir(), ".codepilot", "scheduled-tasks.json");
 
@@ -64,6 +64,10 @@ export interface ScheduledTask {
    * prompting a session — for automations that need no agent (nightly tests,
    * backups, polling a status endpoint). Output capture is exact. */
   shellCommand?: string;
+  /** Approval MAC over the executable shell definition. Created only through
+   * a permissioned creation/edit path; direct store edits or definition drift
+   * fail verification and the task is skipped. */
+  shellApproval?: { v: 1; digest: string };
   enabled: boolean;
   createdAt: number;
   lastRunAt?: number;
@@ -93,6 +97,46 @@ async function load(): Promise<StoreFile> {
 async function save(s: StoreFile): Promise<void> {
   await mkdir(join(homedir(), ".codepilot"), { recursive: true });
   await writeFile(STORE, JSON.stringify(s, null, 2) + "\n", "utf-8");
+}
+
+
+const APPROVAL_KEY_FILE = join(homedir(), ".codepilot", "scheduler-shell-approval-key");
+
+async function approvalKey(): Promise<Buffer> {
+  await mkdir(join(homedir(), ".codepilot"), { recursive: true });
+  try {
+    const raw = (await readFile(APPROVAL_KEY_FILE, "utf-8")).trim();
+    if (/^[0-9a-f]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  } catch {
+    // create below
+  }
+  const key = randomBytes(32);
+  await writeFile(APPROVAL_KEY_FILE, key.toString("hex") + "\n", { encoding: "utf-8", mode: 0o600 });
+  await chmod(APPROVAL_KEY_FILE, 0o600).catch(() => undefined);
+  return key;
+}
+
+function canonicalShellDefinition(cwd: string, shellCommand: string): string {
+  return JSON.stringify({ v: 1, cwd: resolve(cwd), shellCommand });
+}
+
+async function signShellDefinition(cwd: string, shellCommand: string): Promise<{ v: 1; digest: string }> {
+  const digest = createHmac("sha256", await approvalKey())
+    .update(canonicalShellDefinition(cwd, shellCommand))
+    .digest("hex");
+  return { v: 1, digest };
+}
+
+/** Verify the MAC binding a shell task to the exact command+cwd approved when
+ * it was created or edited. Timing-safe and fail-closed. */
+export async function shellTaskDefinitionApproved(task: Pick<ScheduledTask, "cwd" | "shellCommand" | "shellApproval">): Promise<boolean> {
+  if (!task.shellCommand || task.shellApproval?.v !== 1) return false;
+  const expected = createHmac("sha256", await approvalKey())
+    .update(canonicalShellDefinition(task.cwd, task.shellCommand))
+    .digest("hex");
+  const a = Buffer.from(task.shellApproval.digest, "hex");
+  const b = Buffer.from(expected, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export async function listScheduledTasks(): Promise<ScheduledTask[]> {
@@ -126,6 +170,7 @@ export async function addScheduledTask(
     createdAt: Date.now(),
     enabled: input.enabled !== false,
   };
+  if (task.shellCommand) task.shellApproval = await signShellDefinition(task.cwd, task.shellCommand);
   store.tasks.push(task);
   await save(store);
   return task;
@@ -138,7 +183,12 @@ export async function updateScheduledTask(
   const store = await load();
   const i = store.tasks.findIndex((t) => t.id === id);
   if (i < 0) return null;
-  store.tasks[i] = { ...store.tasks[i]!, ...patch, id };
+  const next = { ...store.tasks[i]!, ...patch, id };
+  const definitionEdited = patch.shellCommand !== undefined || patch.cwd !== undefined;
+  if (next.shellCommand && definitionEdited) {
+    next.shellApproval = await signShellDefinition(next.cwd, next.shellCommand);
+  }
+  store.tasks[i] = next;
   await save(store);
   return store.tasks[i]!;
 }

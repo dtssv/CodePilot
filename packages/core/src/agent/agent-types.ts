@@ -13,6 +13,7 @@ import type {
   StreamChatOptions,
 } from "../providers/types.js";
 import type { ToolRegistry } from "../tools/types.js";
+import type { ToolResultReplay } from "./toolResultReplay.js";
 import type { ArtifactStore } from "../tools/artifacts.js";
 import type { PermissionEngine } from "../permissions/permissions.js";
 import type {
@@ -46,6 +47,14 @@ export interface AgentDeps {
   * parallel sub-agents fall back to a shared parent cwd (worktree isolation
   * unavailable). Omitted in minimal contexts → no ownership stamping. */
   sessionId?: string;
+  /** Strict deterministic playback for leaf tool results. When set, permission,
+   * hooks and input validation still run, but the tool body is replaced by the
+   * recorded result. */
+  toolResultReplay?: ToolResultReplay;
+  /** Names in the latest persisted `tool_surface` snapshot. Owned by the session;
+   * the loop compares the live union against it and emits a new snapshot when
+   * they differ, then copies the union in. Absent → no surface persistence. */
+  persistedToolSurface?: Set<string>;
  /** Optional: prebuilt system prompt. `staticPrefix` + `stableContext` form the
  * cached system block; `volatileSuffix` is the per-turn tail. `dynamicSuffix`
  * kept for back-compat. */
@@ -276,8 +285,11 @@ export interface AgentRunInput {
 }
 
 export interface AgentRunResult {
- /** All events produced during this run (in order). */
-  events: Event[];
+ /** All events produced during this run (in order), including any the
+  * send-view increment dropped when a mid-turn compaction folded them into
+  * the compacted history — the output record is complete regardless of how
+  * many compactions fired inside the run. */
+  events: readonly Event[];
  /** True if the model emitted at least one tool call this run. */
   hadToolCalls: boolean;
  /** Final assistant text, if any. */

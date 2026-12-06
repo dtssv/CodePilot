@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { projectStateRoot } from "../src/workspace/projectState.js";
+import { projectStateRoot } from "../src/paths/projectState.js";
 import {
   readPersistedEvents,
   textTurn,

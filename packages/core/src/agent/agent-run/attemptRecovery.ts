@@ -1,7 +1,8 @@
 // Pure recovery policy for one failed provider attempt.
 
 import { MAX_INTERRUPT_RESUMES } from "../agent-resume.js";
-import type { ProviderFailureKind } from "../transientError.js";
+import { backoffDelayMs } from "./backoff.js";
+import type { ProviderFailureKind } from "../../providers/transientError.js";
 
 /** Terminal recovery action after size-shrink handling has been considered. */
 export type AttemptFailureRecovery =
@@ -33,9 +34,7 @@ export function decideAttemptFailureRecovery(
     return { kind: "end" };
   }
 
-  const exponentialMs = Math.min(8_000, 1_500 * 2 ** input.attempt);
-  const jitteredMs = exponentialMs * (0.9 + (input.random ?? Math.random)() * 0.2);
-  const delayMs = Math.min(60_000, Math.max(jitteredMs, input.retryAfterMs ?? 0));
+  const delayMs = Math.min(60_000, Math.max(backoffDelayMs(input.attempt, input.random), input.retryAfterMs ?? 0));
 
   if (
     input.streamedToolCallCount === 0 &&

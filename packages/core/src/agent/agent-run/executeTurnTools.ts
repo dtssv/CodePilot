@@ -5,6 +5,7 @@ import type { ReviewEvidence } from "../../permissions/permissionClassifier.js";
 import { redactSecrets } from "../../permissions/redact.js";
 import { enforceToolResultBudget } from "../agent-toolBudget.js";
 import { runOneTool, type ToolExecResult } from "../agent-tools.js";
+import { withExecLedger, type ExecLedger } from "./execLedger.js";
 import { invocationForTool, unexecutedInvocationFinished } from "../../tools/toolInvocation.js";
 import {
   DURABLE_PROGRESS_TOOLS,
@@ -12,6 +13,7 @@ import {
 } from "../agent-convergence.js";
 import {
   hasUnparsedInput,
+  WRITE_SIBLING_FAILED_CALL,
   MALFORMED_CALL,
   PLAN_ONLY_TURN,
   sealTruncatedResult,
@@ -21,11 +23,7 @@ import {
   parallelSafeFromTools,
   ToolScheduler,
 } from "../toolScheduler.js";
-import {
-  type DoomLoopDetector,
-  questionSimilarity,
-  QUESTION_SIMILARITY_THRESHOLD,
-} from "../doomLoop.js";
+import type { DoomLoopDetector } from "../doomLoop.js";
 import type { AgentDeps } from "../agent-types.js";
 
 /** Mutable progress/stall state carried across turns by the agent loop. */
@@ -38,13 +36,11 @@ export interface TurnProgressState {
   consecutiveFailureTurns: number;
   seenReadCommandSigs: Set<string>;
   priorIntentText: string;
-  madeDurableProgress: boolean;
-  madeExplorationProgress: boolean;
-  turnToolSuccesses: number;
-  turnToolFailures: number;
+  rewordedSpin: boolean;
 }
 
 export interface ExecuteTurnToolsParams {
+  execLedger?: ExecLedger;
   deps: AgentDeps;
   emit: (e: Event) => Promise<void>;
   emitAux: (e: Event) => Promise<void>;
@@ -59,8 +55,22 @@ export interface ExecuteTurnToolsParams {
   progress: TurnProgressState;
 }
 
+export interface TurnProgressFacts {
+  toolCallCount: number;
+  assistantText: string;
+  planSigBefore: string;
+  planProgressSig: string;
+  planChanged: boolean;
+  madeDurableProgress: boolean;
+  madeExplorationProgress: boolean;
+  turnToolSuccesses: number;
+  turnToolFailures: number;
+  seenReadCommandSigs: ReadonlySet<string>;
+}
+
 export interface ExecuteTurnToolsResult {
   abortedByPermission: boolean;
+  progressFacts: TurnProgressFacts;
 }
 
 /** Drain one assistant turn's tool batch, emit results in call order, and update stall state. */
@@ -81,6 +91,7 @@ export async function executeTurnTools(
     planSigBefore,
     progress,
   } = params;
+  const execLedger = params.execLedger;
 
   // Drain the stream-overlapping scheduler. Early-started reads (and a first
   // exclusive when args were complete) are awaited; remaining exclusives and
@@ -101,20 +112,24 @@ export async function executeTurnTools(
       mayEarlyStart: (tc) => !hasUnparsedInput(tc),
       isNonExecutable: (tc) => hasUnparsedInput(tc),
       maxConcurrency: deps.config.maxToolConcurrency,
-      run: (tc) => runOneTool(tc, deps, emit, agentMode, doomLoop, undefined, reviewEvidence),
+      run: (tc) => withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, undefined, reviewEvidence))(tc),
     });
   const runCall = (tc: ToolUseBlock): Promise<ToolExecResult> =>
     hasUnparsedInput(tc)
       ? Promise.resolve(stubForUnparsed(tc))
-      : runOneTool(tc, deps, emit, agentMode, doomLoop, scheduler.signal, reviewEvidence);
+      : withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, scheduler.signal, reviewEvidence))(tc);
   // Per-call lifecycle at the moment the batch is sealed (before discard()).
   const atSeal = scheduler.snapshot();
   if (truncated) {
-    // Output hit the token ceiling: nothing further starts. Pending calls get
-    // TRUNCATED_CALL; running ones are aborted and reported as outcome
-    // UNKNOWN; settled ones keep their REAL result (sealTruncatedResult) —
-    // early-started calls may already have had side effects.
-    scheduler.discard(TRUNCATED_CALL, { code: "interrupted", retryable: true, origin: "runtime" });
+    // Output hit the token ceiling: only the unparseable debris is refused.
+    // Fully-parsed pending calls are complete model intent and run normally;
+    // running calls finish — nothing in flight is revoked because the stream
+    // ran out of tokens after those calls started.
+    scheduler.stubMatching(hasUnparsedInput, {
+      content: TRUNCATED_CALL,
+      isError: true,
+      error: { code: "interrupted", retryable: true, origin: "runtime" },
+    });
   } else {
     // Never execute calls whose JSON arguments failed to parse (they never
     // early-start, so they are still pending here).
@@ -148,6 +163,14 @@ export async function executeTurnTools(
   // the loop ends cleanly (no further model turns, no fake user message).
   const abortedByPermission = toolResults.some((r) => r.aborted);
 
+  const nextSeenReadCommandSigs = new Set(progress.seenReadCommandSigs);
+  let madeDurableProgress = false;
+  let madeExplorationProgress = false;
+  let turnToolSuccesses = 0;
+  let turnToolFailures = 0;
+  let nextPlanProgressSig = progress.planProgressSig;
+  let planChanged = false;
+
   // Phase 1: redact + fold-safety artifact, collect inline bodies.
   const prepared: {
     tc: ToolUseBlock;
@@ -161,15 +184,15 @@ export async function executeTurnTools(
     if (!r.isError) {
       const perm = deps.tools.get(tc.name)?.permission;
       if (perm === "write" || DURABLE_PROGRESS_TOOLS.has(tc.name)) {
-        progress.madeDurableProgress = true;
+        madeDurableProgress = true;
       }
     }
-    if (isNewReadEvidence(tc.name, r, progress.seenReadCommandSigs, tc.input)) {
-      progress.madeExplorationProgress = true;
+    if (isNewReadEvidence(tc.name, r, nextSeenReadCommandSigs, tc.input)) {
+      madeExplorationProgress = true;
     }
     if (!r.aborted) {
-      if (r.isError) progress.turnToolFailures++;
-      else progress.turnToolSuccesses++;
+      if (r.isError) turnToolFailures++;
+      else turnToolSuccesses++;
     }
     let safeContent = redactSecrets(r.content, deps.redactPatterns);
     if (planOnlyTurn && !r.isError) safeContent += PLAN_ONLY_TURN;
@@ -257,14 +280,10 @@ export async function executeTurnTools(
               // and in_progress steps; if it changed, the plan advanced.
               const done = steps.filter((s) => s.status === "completed" || s.status === "in_progress").length;
               const sig = `${steps.length}:${done}`;
-              if (sig !== progress.planProgressSig) {
-                progress.planProgressSig = sig;
-                progress.turnsSincePlanProgress = 0;
-                // The plan moved — clear any pending stall notice so the
-                // next turn's context doesn't keep nagging.
-                progress.planStalled = false;
-                // A plan advance is durable progress for the no-progress ladder.
-                progress.madeDurableProgress = true;
+              if (sig !== nextPlanProgressSig) {
+                nextPlanProgressSig = sig;
+                planChanged = true;
+                madeDurableProgress = true;
               }
             } else if (parsed.type === "exit_plan_mode" && parsed.approved === true) {
               // Only leave plan mode when we are actually in it. Models often
@@ -323,55 +342,19 @@ export async function executeTurnTools(
     }
   }
 
-  // Plan-stall accounting: if this turn ran tools but the plan signature
-  // didn't change, the work didn't move the plan forward.
-  if (toolCalls.length > 0 && progress.planProgressSig === planSigBefore && progress.planProgressSig !== "") {
-    progress.turnsSincePlanProgress++;
-  }
-  // Reworded-spin guard shared by both ladders: reading a fresh file while
-  // restating the previous turn's plan near-verbatim ("next I'll check X") is
-  // not real progress, so a high-similarity intent cancels the exploration
-  // reset. Computed once per turn.
-  const turnIntent = assistantText.join("").trim();
-  const rewordedSpin =
-    turnIntent !== "" &&
-    progress.priorIntentText !== "" &&
-    questionSimilarity(turnIntent, progress.priorIntentText) >= QUESTION_SIMILARITY_THRESHOLD;
-  // Genuine exploration progress = new read-only evidence that is not reworded
-  // spinning. Holds off the write-ladder soft/strong nudges while a debug
-  // session keeps turning up facts. Exploration soft/strong still escalate
-  // (synthesis urge); lock tiers stay opt-in.
-  const exploringForward = progress.madeExplorationProgress && !rewordedSpin;
-  // Progress-gated stall accounting: a turn that made durable progress (or is
-  // exploring forward) resets the streak; a turn that ran tools without either
-  // extends it. A turn with no tool calls at all is not counted (the model is
-  // answering).
-  if (progress.madeDurableProgress || exploringForward) {
-    progress.turnsSinceNoProgress = 0;
-  } else if (toolCalls.length > 0) {
-    progress.turnsSinceNoProgress++;
-  }
-  // Exploration-stall accounting: only a durable write fully resets this wider
-  // track. Exploring forward does NOT reset it — it only avoids the write
-  // ladder nudges — so a long read-only session still gets synthesis nudges
-  // (and an opt-in lock if configured).
-  if (progress.madeDurableProgress) {
-    progress.turnsSinceNoExploration = 0;
-  } else if (toolCalls.length > 0) {
-    progress.turnsSinceNoExploration++;
-  }
-  if (turnIntent !== "") progress.priorIntentText = turnIntent;
-  // Consecutive-failure accounting. A turn that ran tools and had at least one
-  // succeed resets the streak; a turn whose every executed (non-aborted) call
-  // errored extends it. A turn that ran no tools is neutral (the model is
-  // thinking/answering, not failing). This is independent of the progress
-  // ladders: those ask "did state change / did we learn something"; this asks
-  // "are the attempts even landing".
-  if (progress.turnToolSuccesses > 0) {
-    progress.consecutiveFailureTurns = 0;
-  } else if (progress.turnToolFailures > 0) {
-    progress.consecutiveFailureTurns++;
-  }
-
-  return { abortedByPermission };
+  return {
+    abortedByPermission,
+    progressFacts: {
+      toolCallCount: toolCalls.length,
+      assistantText: assistantText.join(""),
+      planSigBefore,
+      planProgressSig: nextPlanProgressSig,
+      planChanged,
+      madeDurableProgress,
+      madeExplorationProgress,
+      turnToolSuccesses,
+      turnToolFailures,
+      seenReadCommandSigs: nextSeenReadCommandSigs,
+    },
+  };
 }

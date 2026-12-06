@@ -131,7 +131,7 @@ describe("P0-1 length truncation keeps results of calls that already ran", () =>
     }
   }, 15_000);
 
-  it("running call: reported as outcome UNKNOWN, never as not-executed", async () => {
+  it("running call: completes for real, reported as real with a do-not-repeat note", async () => {
     const dir = mkdtempSync(join(tmpdir(), "m1-len-run-"));
     const counter = { n: 0 };
     const log: string[] = [];
@@ -156,14 +156,14 @@ describe("P0-1 length truncation keeps results of calls that already ran", () =>
       }) as typeof tool.execute;
       const r = await runAgent({ history: [], userText: "go" }, deps);
       const t1 = toolResultOf(r.events, "t1");
-      expect(t1?.isError).toBe(true);
-      expect(t1?.content).toMatch(/outcome\s+is UNKNOWN/);
+      // In-flight work is never revoked by truncation: the call runs to
+      // completion and its REAL result is reported, with a note so the model
+      // does not re-issue it.
+      expect(t1?.isError).toBeFalsy();
+      expect(t1?.content).toContain("appended:SLOW#1");
+      expect(t1?.content).toContain("ran to completion");
+      expect(t1?.content).toContain("do not re-issue it");
       expect(t1?.content ?? "").not.toMatch(/NOT executed/);
-      expect((t1 as { error?: unknown } | undefined)?.error).toEqual({
-        code: "outcome_unknown",
-        retryable: false,
-        origin: "runtime",
-      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,4 +1,10 @@
-import { createSession, type CodepilotConfig, type Event } from "@codepilot/core";
+import {
+  createSession,
+  defaultAgentFactory,
+  type CodepilotConfig,
+  type Event,
+  type StepPolicy,
+} from "@codepilot/core";
 import type { EvalTask } from "../plan.js";
 import type { HostRunner, RunnerPartialResult } from "./types.js";
 import { estimateCostUsd, type EvalUsage, type ModelPricing, type TranscriptEvent } from "../types.js";
@@ -39,6 +45,8 @@ export interface LiveSessionRunnerOptions {
   config?: CodepilotConfig;
   /** Price table for cost estimates when the provider reports no `costUSD`. */
   pricing?: ModelPricing;
+  /** Exact step-policy set for ablation arms; undefined keeps the default kernel set. */
+  policies?: readonly StepPolicy[];
 }
 
 type UsageSnapshot = Extract<Event, { type: "usage" }>["usage"];
@@ -93,7 +101,7 @@ export function usageFromEvents(events: readonly Event[], pricing?: ModelPricing
 }
 
 /** Convert core `Event` items into eval `TranscriptEvent` entries. */
-function mapSessionEvents(events: readonly Event[]): TranscriptEvent[] {
+export function mapSessionEvents(events: readonly Event[]): TranscriptEvent[] {
   const out: TranscriptEvent[] = [];
   for (const e of events) {
     if (e.type === "message") {
@@ -150,6 +158,9 @@ export function createLiveSessionHostRunner(opts: LiveSessionRunnerOptions = {})
       cwd: workspaceDir,
       config,
       model,
+      ...(opts.policies
+        ? { agentFactory: (factoryOpts: Parameters<typeof defaultAgentFactory>[0]) => defaultAgentFactory({ ...factoryOpts, policies: opts.policies }) }
+        : {}),
     });
     return {
       async runPrompt(prompt: string) {

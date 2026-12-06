@@ -3,8 +3,8 @@
 // register custom runtimes. Factories get a {@link RuntimeToolkit} so custom
 // runtimes run tools through the same pipeline (permissions, hooks, validation).
 
-import { runAgent } from "./agent.js";
-import type { AgentDeps, AgentRunInput, AgentRunResult } from "./agent.js";
+import { defaultAgentFactory, runAgent } from "./agent.js";
+import type { Agent, AgentDeps, AgentFactory, AgentRunInput, AgentRunResult } from "./agent.js";
 import { runOneTool, type ToolExecResult } from "./agent-tools.js";
 import { DoomLoopDetector } from "./doomLoop.js";
 import { filterToolNames } from "../tools/modes.js";
@@ -69,7 +69,7 @@ export interface PluginContextMessage {
  */
 export type PluginContextTransform = (
   view: PluginContextMessage[],
-) => PluginContextMessage[];
+) => PluginContextMessage[] | Promise<PluginContextMessage[]>;
 
 /**
  * Additive sink mirroring the session JSONL event log to an external source.
@@ -232,6 +232,9 @@ export interface RuntimeFactoryDeps {
  */
 export interface RuntimeResolveOptions {
   cwd: string;
+  /** Kernel-internal factory for the built-in loop. Never exposed through the
+   * plugin runtime toolkit or config. */
+  agentFactory?: AgentFactory;
   toolkit?: RuntimeToolkit;
   /**
    * Registrar for plugin-contributed tools, bound to the caller's tool
@@ -259,6 +262,11 @@ export interface RuntimeFactory {
 export class DefaultRuntime implements AgentRuntime {
   readonly name = "default";
   private currentState: AgentRuntimeState = "idle";
+  private readonly agent: Agent;
+
+  constructor(agent: Agent = defaultAgentFactory()) {
+    this.agent = agent;
+  }
 
   async prompt(input: AgentRunInput, deps: AgentDeps): Promise<AgentRunResult> {
     if (this.currentState === "running") {
@@ -266,7 +274,7 @@ export class DefaultRuntime implements AgentRuntime {
     }
     this.currentState = "running";
     try {
-      return await runAgent(input, deps);
+      return await this.agent.run(input, deps);
     } finally {
       this.currentState = "idle";
     }
@@ -352,6 +360,9 @@ export class RuntimeRegistry {
     opts: RuntimeResolveOptions,
     allowDefaultFallback: boolean,
   ): AgentRuntime {
+    if (effective === DEFAULT_RUNTIME_NAME) {
+      return new DefaultRuntime((opts.agentFactory ?? defaultAgentFactory)());
+    }
     const factory = this.factories.get(effective);
     if (!factory) {
       throw new Error(`Unknown agent runtime: "${effective}" (registered: ${this.list().join(", ")})`);

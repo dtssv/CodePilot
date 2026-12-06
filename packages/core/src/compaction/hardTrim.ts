@@ -27,7 +27,7 @@ import { truncateToolCallInput } from "./toolInput.js";
 
 
 /** Internal helper used by session — extract the most recent plan. */
-export function extractPlan(events: Event[]): PlanStep[] | undefined {
+export function extractPlan(events: readonly Event[]): PlanStep[] | undefined {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
     if (e.type === "plan") {

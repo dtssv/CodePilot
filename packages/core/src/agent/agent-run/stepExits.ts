@@ -27,7 +27,7 @@ export interface StepExitInput {
   toolCalls: ToolUseBlock[];
   toolScheduler: import("../toolScheduler.js").ToolScheduler | null;
   abortedAtSeal: ToolCallSnapshot[] | null;
-  produced: Event[];
+  produced: readonly Event[];
   sawToolCalls: boolean;
   assistantText: string[];
   reachedTurnBudget: boolean;
@@ -41,7 +41,7 @@ export interface StepExit {
 }
 
 function endRun(
-  produced: Event[],
+  produced: readonly Event[],
   sawToolCalls: boolean,
   finalText: string,
   reachedTurnBudget: boolean,

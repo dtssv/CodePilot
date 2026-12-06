@@ -48,6 +48,11 @@ export interface ToolSchedulerOpts {
   run: ToolSchedulerRun;
   /** Optional notification fired as each non-discarded call settles. */
   onSettled?: (tc: ToolUseBlock, result: ToolExecResult) => void;
+  /** When an exclusive (write/execute) call settles with an error, settle
+   * every still-pending exclusive with this stub instead of starting it.
+   * Read/network calls are never touched, and any call that already started
+   * runs to completion — the cancellation is cooperative, not a revocation. */
+  cancelPendingExclusivesOnFailure?: ToolExecResult;
 }
 
 /**
@@ -130,6 +135,8 @@ export class ToolScheduler {
   private readonly isNonExecutable: (tc: ToolUseBlock) => boolean;
   private readonly maxConcurrency: number;
   private readonly onSettled?: (tc: ToolUseBlock, result: ToolExecResult) => void;
+  private readonly cancelOnFailure?: ToolExecResult;
+  private cancelArmed = false;
   private run: ToolSchedulerRun;
   private discarded = false;
   // Eagerly allocated so tools started before discard() bind to the same signal.
@@ -145,6 +152,7 @@ export class ToolScheduler {
     this.isNonExecutable = opts.isNonExecutable ?? (() => false);
     this.maxConcurrency = normalizeToolConcurrency(opts.maxConcurrency);
     this.onSettled = opts.onSettled;
+    this.cancelOnFailure = opts.cancelPendingExclusivesOnFailure;
     this.run = opts.run;
   }
 
@@ -250,6 +258,15 @@ export class ToolScheduler {
       .then((result) => {
         slot.result = result;
         slot.state = "settled";
+        if (
+          !this.cancelArmed &&
+          this.cancelOnFailure &&
+          result.isError === true &&
+          !this.isParallelSafe(slot.tc)
+        ) {
+          this.cancelArmed = true;
+          this.stubMatching((tc) => !this.isParallelSafe(tc), this.cancelOnFailure);
+        }
         if (!slot.discarded && this.onSettled) {
           try {
             this.onSettled(slot.tc, result);

@@ -1,13 +1,16 @@
 // Run-scoped state for retryGate seals: backoff, seal streak, and size-shrink ladder.
 
 import { shrinkStepsFor } from "../agent-resume.js";
-import type { ProviderFailureKind } from "../transientError.js";
+import type { ProviderFailureKind } from "../../providers/transientError.js";
+import { backoffDelayMs } from "./backoff.js";
 
 export type SealShrinkStep = { kind: "payload" | "overflow"; step: number };
 
 export interface SealRecord {
   retryable: boolean;
   delayMs: number;
+  /** Size-shrink family queued for the follow-up request, when this seal added one. */
+  shrinkStep?: "payload" | "overflow";
 }
 
 /** State machine for failures sealed because at least one tool had started. */
@@ -16,6 +19,11 @@ export class SealLadder {
   private consecutiveSeals = 0;
   private shrinkStep: SealShrinkStep | null = null;
   private shrinkCount = 0;
+  private readonly random: () => number;
+
+  constructor(random: () => number = Math.random) {
+    this.random = random;
+  }
 
   /** Take the currently owed backoff wait, clearing it even when already expired. */
   takeBackoffWaitMs(now = Date.now()): number {
@@ -47,21 +55,23 @@ export class SealLadder {
     this.consecutiveSeals += 1;
     let retryable =
       failureKind !== "fatal" && attempt < turnRetries && this.consecutiveSeals <= turnRetries;
+    let shrinkStep: "payload" | "overflow" | undefined;
     if (retryable && (failureKind === "payload_too_large" || failureKind === "context_overflow")) {
       const kind = failureKind === "payload_too_large" ? ("payload" as const) : ("overflow" as const);
       const steps = shrinkStepsFor(kind);
       if (this.shrinkCount < steps.length) {
         this.shrinkStep = { kind, step: steps[this.shrinkCount]! };
         this.shrinkCount += 1;
+        shrinkStep = kind;
       } else {
         retryable = false;
       }
     }
     const delayMs =
       retryable && failureKind === "transient"
-        ? Math.min(8000, 1500 * 2 ** (this.consecutiveSeals - 1))
+        ? backoffDelayMs(this.consecutiveSeals - 1, this.random)
         : 0;
     if (delayMs > 0) this.backoffUntil = now + delayMs;
-    return { retryable, delayMs };
+    return { retryable, delayMs, ...(shrinkStep ? { shrinkStep } : {}) };
   }
 }

@@ -67,17 +67,19 @@ export function validateTransformedView(
  * transform on a structural copy, validates it, returns the transformed view —
  * or the ORIGINAL when absent/throwing/invalid (`onReject` gets the reason).
  */
-export function applyContextTransform(
+export async function applyContextTransform(
   view: ProviderMessage[],
-  transform: ((view: ProviderMessage[]) => ProviderMessage[]) | undefined,
+  transform: ((view: ProviderMessage[]) => ProviderMessage[] | Promise<ProviderMessage[]>) | undefined,
   onReject?: (reason: string) => void,
-): ProviderMessage[] {
+): Promise<ProviderMessage[]> {
   if (!transform) return view;
   let next: ProviderMessage[];
   try {
     // structuredClone keeps the transform from mutating the live view even if
-    // it edits in place and returns the same reference.
-    next = transform(structuredClone(view));
+    // it edits in place and returns the same reference. Promise-returning
+    // transforms are first-class: isolated plugin runtimes apply theirs in
+    // the worker process over RPC.
+    next = await transform(structuredClone(view));
   } catch (err) {
     onReject?.(`context transform threw: ${(err as Error).message}`);
     return view;

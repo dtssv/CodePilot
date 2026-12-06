@@ -59,9 +59,13 @@ export function transcriptViolations(events: readonly Event[]): InvariantViolati
 
   // 4. Write-ahead ordering: a tool_started row never precedes the tool_call
   // it belongs to.
+  // First occurrence wins: a retry may re-issue the same tool_use id after the
+  // original lifecycle closed (real result recorded). The started row belongs
+  // to the first invocation chain, so later re-issues must not overwrite the
+  // position map — the invariant is "no started row without an earlier call".
   const callPositions = new Map<string, number>();
   events.forEach((e, i) => {
-    if (e.type === "tool_call") callPositions.set(e.id, i);
+    if (e.type === "tool_call" && !callPositions.has(e.id)) callPositions.set(e.id, i);
     if (e.type === "message" && e.role === "assistant") {
       for (const b of e.content) {
         if (b.type === "tool_use" && !callPositions.has(b.id)) callPositions.set(b.id, i);

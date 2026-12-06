@@ -1,7 +1,7 @@
 // Pure size-recovery policy for provider rejections caused by request size.
 
 import { shrinkStepsFor, type ShrinkCause } from "../agent-resume.js";
-import type { ProviderFailureKind } from "../transientError.js";
+import type { ProviderFailureKind } from "../../providers/transientError.js";
 
 /** Size recovery action for one failed attempt. */
 export type AttemptSizeRecovery =

@@ -19,8 +19,8 @@ export interface MidTurnCompactionArgs {
   pruneNow?: () => Promise<Event[] | null>;
   compactNow?: () => Promise<Event[] | null>;
   autoCompactEnabled: boolean;
-  history: Event[];
-  produced: Event[];
+  history: readonly Event[];
+  produced: readonly Event[];
   lastInputTokens: number;
   hardTrigger: number;
   contextWindow: number;

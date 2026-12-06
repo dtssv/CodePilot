@@ -14,20 +14,22 @@
 // with only ceiling control and outcome dispatch.
 
 import type { ProviderMessage } from "../../providers/types.js";
-import { resolveWireModel } from "../../providers/virtualModels.js";
+import { resolveWireModel } from "../../config/virtualModels.js";
 import type { Event, ToolUseBlock } from "../../types.js";
 import type { AgentDeps, AgentRunInput, AgentRunResult } from "../agent-types.js";
+import type { AttributedPolicyVerdict, PolicyContext, StepOutcomeSummary, StepPolicy } from "../stepPolicy.js";
+import { defaultStepPolicies } from "../stepPolicies.js";
 import type { AgentMode } from "../../types.js";
 import type { DoomLoopDetector } from "../doomLoop.js";
-import { consistencyAssertEnabled, assertConsistency } from "../consistency.js";
+import { consistencyAssertEnabled, assertConsistency, assertNoAttemptLeak, assertNoForgedUserMessages } from "../consistency.js";
+import { createExecLedger } from "./execLedger.js";
 import { emitTokenEstimateIfNeeded } from "../agent-tools.js";
 import type { ToolCallSnapshot, ToolScheduler } from "../toolScheduler.js";
 import { buildLiveContext } from "../agent-convergence.js";
 import { drainTurnSteering } from "./drainTurnSteering.js";
-import { executeTurnTools, type TurnProgressState } from "./executeTurnTools.js";
+import { executeTurnTools, type TurnProgressFacts, type TurnProgressState } from "./executeTurnTools.js";
 import type { SealLadder } from "./sealLadder.js";
 import { runStreamAttempts } from "./streamAttempt.js";
-import { decideWindDown } from "./windDown.js";
 import type { ResumeLadder } from "./resumePolicy.js";
 import { buildAssistantSeal } from "./assistantSeal.js";
 import { prepareTurnWire } from "./sendPreparation.js";
@@ -37,8 +39,9 @@ import { prepareSendView } from "./prepareSendView.js";
 
 /** State carried across steps of one run. Mutated in place by runStep. */
 export interface StepCarry {
+  execLedger?: import("./execLedger.js").ExecLedger;
+  transcript: import("./transcriptState.js").RunTranscriptState;
   input: AgentRunInput;
-  produced: Event[];
   lastInputTokens: number;
   pendingProviderResume: string | null;
   resumedText: string;
@@ -75,31 +78,28 @@ export interface StepContext {
     policy: { calibrationRatio: number; hardTrimRatio: number; providerInputRatio: number };
     contextBudget: number | undefined;
     maxUnfoldedToolResults: number | undefined;
-    stableSizeFold: false;
     foldStubMemo: AgentDeps["foldedToolResultStubs"];
     planStallTurns: number;
     windDownAt: number;
     remainingNudgeAt: number;
     maxTurns: number;
     subagentSynthesisBonus: boolean;
-    subagentProfile?: Parameters<typeof decideWindDown>[0]["subagentProfile"];
+    subagentProfile?: "explore" | "plan" | "worker";
+    isSubagent: boolean;
     noProgress: { soft: number; strong: number; lock: number };
     noExploration: { soft: number; strong: number; lock: number };
+    policies: readonly StepPolicy[] | undefined;
+    headless: boolean;
   };
 }
 
 export async function runStep(ctx: StepContext): Promise<StepResult> {
   const { deps, emit, emitAux, doomLoop, reviewEvidence, progress, sealLadder, resumeLadder, carry, turn } = ctx;
   const cfg = ctx.config;
-  const PLAN_STALL_TURNS = cfg.planStallTurns;
-
-  // Snapshot the plan-progress signature at the start of the turn so we
-  // can tell whether this turn's tool calls advanced the plan.
+  // Snapshot the plan-progress signature at the start of the turn so policy
+  // accounting can tell whether this turn's tool calls advanced the plan.
   const planSigBefore = progress.planProgressSig;
-  progress.madeDurableProgress = false;
-  progress.madeExplorationProgress = false;
-  progress.turnToolSuccesses = 0;
-  progress.turnToolFailures = 0;
+  progress.rewordedSpin = false;
 
   // Drain queued steering. Genuine user input enters the transcript as a
   // user message (so the model acts on it immediately and it persists on
@@ -109,31 +109,50 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
   const steeringDrain = await drainTurnSteering(deps, emit);
   const systemSteerNotices = steeringDrain.notices;
 
-  // Plan-stall notice: flag in <runtime_context> when several tool turns pass
-  // without a plan step advancing, then reset the counter. Never persisted as a
-  // message so it can't be mistaken for user input.
-  if (progress.planProgressSig !== "" && progress.turnsSincePlanProgress >= PLAN_STALL_TURNS) {
-    progress.turnsSincePlanProgress = 0;
-    progress.planStalled = true;
+  const policies = cfg.policies ?? defaultStepPolicies;
+  const policyCtx: PolicyContext = { turn, progress, carry, config: cfg };
+  const attributedVerdicts: AttributedPolicyVerdict[] = [];
+  for (const policy of policies) {
+    for (const verdict of policy.beforeSend?.(policyCtx) ?? []) {
+      attributedVerdicts.push({ policy: policy.name, verdict });
+      await emitAux({ type: "policy_verdict", turn, policy: policy.name, verdict: verdict.kind });
+    }
   }
 
-  const windDown = decideWindDown({
-    turn,
-    windDownAt: cfg.windDownAt,
-    remainingNudgeAt: cfg.remainingNudgeAt,
-    isSubagent: deps.isSubagent === true,
-    subagentProfile: cfg.subagentProfile,
-    subagentSynthesisBonus: cfg.subagentSynthesisBonus,
-    turnsSinceNoProgress: progress.turnsSinceNoProgress,
-    turnsSinceNoExploration: progress.turnsSinceNoExploration,
-    consecutiveFailureTurns: progress.consecutiveFailureTurns,
-    noProgress: cfg.noProgress,
-    noExploration: cfg.noExploration,
-  });
-  const lockToolsThisTurn = windDown.lockToolsThisTurn;
-  const wrapUpTrailingUser = windDown.wrapUpTrailingUser;
-  const budgetWarning = windDown.budgetWarning;
-  systemSteerNotices.push(...windDown.notices);
+  let lockToolsThisTurn = false;
+  let wrapUpTrailingUser: string | undefined;
+  let budgetWarning = false;
+  for (const { verdict } of attributedVerdicts) {
+    if (verdict.budgetWarning === true) budgetWarning = true;
+    if (verdict.kind === "notice") systemSteerNotices.push(verdict.text);
+    else if (verdict.kind === "lockTools") lockToolsThisTurn = true;
+    else wrapUpTrailingUser = verdict.text;
+  }
+
+  const runAfterStep = (
+    kind: StepOutcomeSummary["kind"],
+    result: AgentRunResult | undefined,
+    facts?: TurnProgressFacts,
+  ): void => {
+    const outcome: StepOutcomeSummary = {
+      kind,
+      ...(result !== undefined ? { result } : {}),
+      sawToolCalls: carry.sawToolCalls,
+      turnToolSuccesses: facts?.turnToolSuccesses ?? 0,
+      turnToolFailures: facts?.turnToolFailures ?? 0,
+      dispatched: facts !== undefined,
+      toolCallCount: facts?.toolCallCount ?? 0,
+      assistantText: facts?.assistantText ?? "",
+      planSigBefore,
+      planProgressSig: facts?.planProgressSig ?? progress.planProgressSig,
+      planChanged: facts?.planChanged ?? false,
+      madeDurableProgress: facts?.madeDurableProgress ?? false,
+      madeExplorationProgress: facts?.madeExplorationProgress ?? false,
+      seenReadCommandSigs: facts?.seenReadCommandSigs ?? progress.seenReadCommandSigs,
+      verdicts: attributedVerdicts,
+    };
+    for (const policy of policies) policy.afterStep?.(policyCtx, outcome);
+  };
 
   // Per-turn budget snapshot for the client status line (non-persisted). A
   // UI can show turn/ceiling and the stall streak; `warning` is set on the
@@ -152,8 +171,9 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
 
   const sendPrep = await prepareSendView({
     deps,
-    input: carry.input,
-    produced: carry.produced,
+    history: carry.transcript.history,
+    produced: carry.transcript.produced,
+    userText: carry.input.userText,
     userImages: ctx.userImages,
     lastInputTokens: carry.lastInputTokens,
     pendingProviderResume: carry.pendingProviderResume,
@@ -163,10 +183,10 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     policy: cfg.policy,
     contextBudget: cfg.contextBudget,
     maxUnfoldedToolResults: cfg.maxUnfoldedToolResults,
-    stableSizeFold: cfg.stableSizeFold,
     foldStubMemo: cfg.foldStubMemo,
     sealLadder,
   });
+  if (sendPrep.compactedHistory) carry.transcript.applyCompaction(sendPrep.compactedHistory);
   carry.lastInputTokens = sendPrep.lastInputTokens;
   if (sendPrep.consumedPendingResume) carry.pendingProviderResume = null;
   const providerMessages = sendPrep.providerMessages;
@@ -178,14 +198,24 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
   let sendMessages: ProviderMessage[] = providerMessages;
 
   const wire = prepareTurnWire(deps, cfg.agentMode, carry.toolAvailabilityNoticeSig);
+  if (deps.advertisedToolNames && deps.persistedToolSurface) {
+    const union = [...deps.advertisedToolNames].sort();
+    const persisted = deps.persistedToolSurface;
+    const drifted =
+      union.length !== persisted.size || union.some((n) => !persisted.has(n));
+    if (drifted) {
+      await emit({ type: "tool_surface", names: union });
+      persisted.clear();
+      for (const n of union) persisted.add(n);
+    }
+  }
   const providerTools = wire.providerTools;
   const freshNotices = wire.notices;
   carry.toolAvailabilityNoticeSig = wire.noticeSig;
   const liveContext = buildLiveContext(
-    [...carry.input.history, ...carry.produced],
-    carry.produced,
+    [...carry.transcript.history, ...carry.transcript.produced],
+    carry.transcript.produced,
     {
-      planStalled: progress.planStalled,
       systemNotices: [...systemSteerNotices, ...freshNotices],
       relevantMemories: deps.relevantMemories,
     },
@@ -199,10 +229,13 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     ? providerMessages.slice(0, providerMessages.length - providerOnlyTrailing)
     : providerMessages;
   if (consistencyAssertEnabled() || (deps.config.consistencyCheck ?? "warn") === "throw") {
-    assertConsistency(consistencyView, [...carry.input.history, ...carry.produced], 8);
+    const allEvents = [...carry.transcript.history, ...carry.transcript.produced];
+    assertConsistency(consistencyView, allEvents, 8);
+    assertNoAttemptLeak(allEvents);
+    assertNoForgedUserMessages(allEvents);
   } else if ((deps.config.consistencyCheck ?? "warn") === "warn") {
     try {
-      assertConsistency(consistencyView, [...carry.input.history, ...carry.produced], 8);
+      assertConsistency(consistencyView, [...carry.transcript.history, ...carry.transcript.produced], 8);
     } catch (err) {
       await emitAux({
         type: "error",
@@ -224,7 +257,9 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
       await prev.awaitAll().catch(() => undefined);
     }
   };
+  const execLedger = ctx.carry.execLedger ?? (ctx.carry.execLedger = createExecLedger());
   const attemptOutcome = await runStreamAttempts({
+    execLedger,
     deps,
     emit,
     emitAux,
@@ -232,18 +267,15 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     reviewEvidence,
     agentMode: cfg.agentMode,
     turnRetries: cfg.turnRetries,
-    input: carry.input,
-    setInput: (next) => {
-      carry.input = next;
-    },
-    produced: carry.produced,
+    turn,
+    transcript: carry.transcript,
+    userText: carry.input.userText,
     providerMessages,
     sendMessages,
     userImages: ctx.userImages,
     contextBudget: cfg.contextBudget,
     sendHardBudget,
     maxUnfoldedToolResults: cfg.maxUnfoldedToolResults,
-    stableSizeFold: cfg.stableSizeFold,
     foldStubMemo: cfg.foldStubMemo,
     providerTools,
     liveContext,
@@ -303,12 +335,13 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     toolCalls,
     toolScheduler,
     abortedAtSeal,
-    produced: carry.produced,
+    produced: carry.transcript.produced,
     sawToolCalls: carry.sawToolCalls,
     assistantText,
     reachedTurnBudget: carry.reachedTurnBudget,
   });
   if (stepExit) {
+    runAfterStep("end", stepExit.result);
     return { kind: "end", result: stepExit.result };
   }
 
@@ -316,7 +349,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
   // whether to compact or write a checkpoint. We do this in addition
   // to the per-prompt postlude so very long single-prompt runs (many
   // tool calls within one user message) can still react.
-  emitTokenEstimateIfNeeded(deps, carry.input, carry.produced, turn);
+  emitTokenEstimateIfNeeded(deps, carry.transcript.history, carry.transcript.produced, turn);
 
   const stepOutcome = await decideStepOutcome({
     deps,
@@ -332,7 +365,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     assistantText,
     resumedText: carry.resumedText,
     history: carry.input.history,
-    produced: carry.produced,
+    produced: carry.transcript.produced,
     sawToolCalls: carry.sawToolCalls,
     lockToolsThisTurn,
     reachedTurnBudget: carry.reachedTurnBudget,
@@ -342,17 +375,22 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     liveContext,
     wrapUpTrailingUser,
   });
-  if (stepOutcome.kind === "end") return { kind: "end", result: stepOutcome.result };
+  if (stepOutcome.kind === "end") {
+    runAfterStep("end", stepOutcome.result);
+    return { kind: "end", result: stepOutcome.result };
+  }
   if (stepOutcome.kind === "continue") {
     if (stepOutcome.resumedTextAppend) carry.resumedText += stepOutcome.resumedTextAppend;
     if (stepOutcome.pendingProviderResume !== undefined) carry.pendingProviderResume = stepOutcome.pendingProviderResume;
+    runAfterStep("continue", undefined);
     return { kind: "continue" };
   }
   const truncated = stepOutcome.truncated;
   carry.resumedText = "";
   carry.sawToolCalls = true;
 
-  const { abortedByPermission } = await executeTurnTools({
+  const execution = await executeTurnTools({
+    execLedger,
     deps,
     emit,
     emitAux,
@@ -367,9 +405,12 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     progress,
   });
 
+  const outcomeKind = execution.abortedByPermission || sealedFatalError ? "break" : "continue";
+  runAfterStep(outcomeKind, undefined, execution.progressFacts);
+
   // "Deny & stop" ends the prompt cleanly after this turn's results are
   // recorded — like a user Stop, but the session is not cleared.
-  if (abortedByPermission) return { kind: "break" };
+  if (execution.abortedByPermission) return { kind: "break" };
   // A non-retryable provider error sealed by retryGate: the started tools'
   // results are now recorded; surface the error and stop.
   if (sealedFatalError) {

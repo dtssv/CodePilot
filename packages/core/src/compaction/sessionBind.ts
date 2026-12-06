@@ -9,6 +9,7 @@ import {
   selectToolsForTurn,
 } from "../agent/agent-messages.js";
 import type { HookEngine } from "../hooks/hooks.js";
+import { linkIdForEvent } from "../telemetry/eventMeta.js";
 import type { ChatProvider } from "../providers/types.js";
 import {
   DEFAULT_AUTOCOMPACT_MAX_FAILURES,
@@ -43,6 +44,64 @@ type SystemPromptCache = {
   stableContext?: string;
   volatileSuffix?: string;
 } | null;
+
+/** Link ids of every event already in the append-only log. */
+function persistedLinkIdSet(persisted: Event[]): Set<string> {
+  const ids = new Set<string>();
+  for (const p of persisted) {
+    const id = linkIdForEvent(p);
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * The subset of a compaction result that is genuinely new and must be
+ * appended to the log: the synthesised `compaction` summary (new by
+ * construction) plus any `plan`/pins/tail events whose stable link id is not
+ * already persisted. Everything already on disk — the retained tail, folded
+ * copies (same link id as their original), carried-forward pins — is skipped,
+ * so the append-only log is never duplicated.
+ */
+export function newCompactionEvents(persisted: Event[], events: Event[]): Event[] {
+  const persistedLinkIds = persistedLinkIdSet(persisted);
+  const out: Event[] = [];
+  for (const e of events) {
+    // The fresh compaction summary heads the result and is always new; keep it
+    // even if its (keepFrom-less) link id coincidentally collides.
+    if (e.type === "compaction") {
+      out.push(e);
+      continue;
+    }
+    const id = linkIdForEvent(e);
+    if (id && persistedLinkIds.has(id)) continue;
+    if (persisted.includes(e)) continue;
+    out.push(e);
+  }
+  return out;
+}
+
+/**
+ * The compaction `keepFrom` boundary: the position in `persisted` of the
+ * first retained tail event — i.e. the first event in `events` (after the new
+ * prefix) that is already persisted. Matched by link id so a folded/stamped
+ * copy still resolves to its on-disk original. Returns `persisted.length`
+ * (empty tail) when no retained event is found.
+ */
+export function compactionKeepFrom(persisted: Event[], events: Event[]): number {
+  const persistedLinkIds = persistedLinkIdSet(persisted);
+  for (const e of events) {
+    if (e.type === "compaction") continue;
+    const byRef = persisted.indexOf(e);
+    if (byRef >= 0) return byRef;
+    const id = linkIdForEvent(e);
+    if (id && persistedLinkIds.has(id)) {
+      const idx = persisted.findIndex((p) => linkIdForEvent(p) === id);
+      if (idx >= 0) return idx;
+    }
+  }
+  return persisted.length;
+}
 
 export type CompactHost = {
   id: string;
@@ -479,6 +538,11 @@ export async function sessionMaybeCompact(
     focus: opts.focus,
     hook: (pre as { additionalInstructions?: string }).additionalInstructions,
   });
+  // Compaction below is async (a summariser round-trip). Events appended
+  // concurrently — background subagent completions, system notices — land at
+  // the tail of host.events while it runs. The commit must splice that tail
+  // onto the compacted view instead of discarding it with a wholesale swap.
+  const baseEventCount = host.events.length;
   let result: CompactionResult;
   try {
     result = await host.runCompaction(
@@ -558,14 +622,19 @@ export async function sessionMaybeCompact(
       newEvents[0] = withBoundary;
     }
   }
-  host.events = result.events;
  // Append ONLY the events compaction genuinely created (the summary, and a
  // rescued plan if compact synthesised one). Never re-append the retained
  // tail — those turns are already in the file and stay there for resume /
  // export / grep; `liveTranscript` rebuilds the model view from `keepFrom`.
+ // Disk commits before memory: a crash between the two reloads into the same
+ // compacted view, and a persist failure leaves memory untouched.
   for (const e of newEvents) {
     await host.persistEvent(e);
   }
+  // Events appended while the summariser ran are spliced back onto the tail;
+  // compaction only rewrote the prefix, so they remain valid continuations.
+  const concurrentTail = host.events.slice(baseEventCount);
+  host.events = concurrentTail.length > 0 ? [...result.events, ...concurrentTail] : result.events;
  // Notify listeners of the new compaction event.
   const compactionEvent = host.events.find((e) => e.type === "compaction");
   if (compactionEvent) host.notify(compactionEvent);
