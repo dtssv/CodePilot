@@ -8,12 +8,6 @@
     "config/load.ts :: ../trust/projectTrust.js",
     "config/selfUpdate.ts :: ../telemetry/eventMeta.js"
   ],
-  "config->providers": [
-    "config/load.ts :: ../providers/chatgptRefresh.js",
-    "config/providerCatalog.ts :: ../providers/awsSigV4.js",
-    "config/providerCatalog.ts :: ../providers/copilot.js",
-    "config/providerCatalog.ts :: ../providers/vertexAuth.js"
-  ],
   "permissions->(above)": [
     "permissions/permissionClassifier.ts :: ../tools/types.js",
     "permissions/permissionEngine.ts :: ../tools/types.js",

@@ -6,8 +6,8 @@ import type { CodepilotConfig, McpServerConfig, ProviderName } from "../types.js
 import { hasTrustRequiringResources, openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
 import { annotateHookProvenance, enforceManagedHooks, enforceManagedPermissions, type HookProvenanceValue, mergeOne } from "./internal.js";
 import { applyConfigPatch, resolveProfile, validateConfig } from "./merge.js";
-import { refreshChatGptIfExpiring } from "../providers/chatgptRefresh.js";
 import { getManagedConfigPath, getRepoConfigPath, getUserConfigPath, MANAGED_LOCK_KEYS } from "./paths.js";
+import { refreshProviderCredentials } from "./providerPorts.js";
 import type { GatewayConfig, LoggingConfig, ModelsConfig, ProvidersConfig, SkillsConfig, TelemetryConfig, UsageConfig } from "./schema.js";
 import { DEFAULT_MODEL_CONTEXT_WINDOW } from "./schema.js";
 import { decryptSecretFields, encryptSecretFields, isEncryptedSecret } from "./secretCrypto.js";
@@ -84,6 +84,7 @@ export const DEFAULT_CONFIG: ResolvedCodepilotConfig = {
   // normalizeNetworkPolicy, and "unset" is how an explicit user "full" (the
   // compatibility switch) is told apart from the default.
   sandbox: { mode: "workspace-write", fallback: "deny" },
+  hookSandbox: true,
   maxTokens: undefined,
   contextWindow: DEFAULT_MODEL_CONTEXT_WINDOW,
   mcpServers: undefined,
@@ -382,7 +383,7 @@ export async function loadConfigWithSources(
 
   // ChatGPT OAuth bundles carry short-lived access tokens; refresh expiring
   // ones here so every consumer of this config sees a usable key.
-  const refreshed = await refreshChatGptIfExpiring(validated);
+  const refreshed = await refreshProviderCredentials(validated);
   return { config: refreshed, sources, ...(readFiles ? { projectTrust } : {}) };
 }
 

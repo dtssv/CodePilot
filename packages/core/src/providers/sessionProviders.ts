@@ -1,14 +1,37 @@
 import type { CodepilotConfig } from "../types.js";
+import { registerCredentialRefresher, registerProviderCatalogAuth } from "../config/providerPorts.js";
 import { AnthropicProvider } from "./anthropic.js";
 import { createAwsSigV4Fetch } from "./awsSigV4.js";
 import { withProviderCapabilities } from "./capabilities.js";
-import { CopilotProvider } from "./copilot.js";
+import {
+  COPILOT_BASE_URL,
+  COPILOT_HEADERS,
+  CopilotProvider,
+  exchangeCopilotToken,
+} from "./copilot.js";
+import { refreshChatGptIfExpiring } from "./chatgptRefresh.js";
 import { withProviderErrorTaxonomy } from "./errorTaxonomy.js";
-import { assertVirtualModelConfig, isVirtualModelId, resolveWireModel } from "./virtualModels.js";
+import { assertVirtualModelConfig, isVirtualModelId, resolveWireModel } from "../config/virtualModels.js";
 import { FallbackProvider } from "./fallback.js";
 import { GeminiProvider } from "./gemini.js";
 import { OpenAIProvider } from "./openai.js";
 import type { ChatProvider } from "./types.js";
+import {
+  isVertexAnthropicBaseURL,
+  isVertexGeminiBaseURL,
+  resolveVertexAccessToken,
+} from "./vertexAuth.js";
+
+registerProviderCatalogAuth({
+  createBedrockSignedFetch: createAwsSigV4Fetch,
+  resolveVertexAccessToken,
+  isVertexAnthropicBaseURL,
+  isVertexGeminiBaseURL,
+  exchangeCopilotToken,
+  copilotBaseURL: COPILOT_BASE_URL,
+  copilotHeaders: COPILOT_HEADERS,
+});
+registerCredentialRefresher(refreshChatGptIfExpiring);
 
 function bedrockRegion(baseURL: string | undefined): string | undefined {
   const env = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION;

@@ -5,18 +5,8 @@ import { readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAwsSigV4Fetch } from "../providers/awsSigV4.js";
-import {
-  COPILOT_BASE_URL,
-  COPILOT_HEADERS,
-  exchangeCopilotToken,
-} from "../providers/copilot.js";
-import {
-  isVertexAnthropicBaseURL,
-  isVertexGeminiBaseURL,
-  resolveVertexAccessToken,
-} from "../providers/vertexAuth.js";
 import type { CodepilotConfig, ProviderName } from "../types.js";
+import { providerCatalogAuth } from "./providerPorts.js";
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -36,7 +26,7 @@ import {
 import { loadCatalogDocument } from "./remoteCatalog.js";
 // Static import required: Bun --compile drops nested dynamic import() modules.
 import { decryptSecretFields, encryptSecretFields } from "./secretCrypto.js";
-import { validateVirtualModel, VIRTUAL_MODEL_PREFIX, type VirtualModelDef } from "../providers/virtualModels.js";
+import { validateVirtualModel, VIRTUAL_MODEL_PREFIX, type VirtualModelDef } from "../config/virtualModels.js";
 
 export { findProviderIdForFlat, resolveConfiguredModelCapabilities };
 
@@ -842,7 +832,7 @@ async function listVertexPublisherModels(
   baseURL: string,
   apiKey?: string,
 ): Promise<RemoteModelInfo[]> {
-  const token = await resolveVertexAccessToken(apiKey);
+  const token = await providerCatalogAuth().resolveVertexAccessToken(apiKey);
   const url = `${baseURL}${baseURL.includes("?") ? "&" : "?"}pageSize=200`;
   const res = await fetch(url, {
     headers: { authorization: `Bearer ${token}`, accept: "application/json" },
@@ -893,7 +883,7 @@ async function listBedrockModels(
     }
   }
   if (!region) throw new Error("Bedrock: set baseURL or AWS_REGION to list models");
-  const signedFetch = createAwsSigV4Fetch({ region, service: "bedrock" });
+  const signedFetch = providerCatalogAuth().createBedrockSignedFetch({ region, service: "bedrock" });
   const res = await signedFetch(
     `https://bedrock.${region}.amazonaws.com/foundation-models?byOutputModality=TEXT`,
     { headers: { accept: "application/json" } },
@@ -931,20 +921,20 @@ export async function listRemoteModels(opts: {
   if (provider === "bedrock") {
     return listBedrockModels(opts.baseURL, apiKey);
   }
-  if (opts.baseURL && isVertexAnthropicBaseURL(opts.baseURL)) {
+  if (opts.baseURL && providerCatalogAuth().isVertexAnthropicBaseURL(opts.baseURL)) {
     return listVertexPublisherModels(opts.baseURL.replace(/\/+$/, ""), apiKey);
   }
-  if (provider === "gemini" && opts.baseURL && isVertexGeminiBaseURL(opts.baseURL)) {
+  if (provider === "gemini" && opts.baseURL && providerCatalogAuth().isVertexGeminiBaseURL(opts.baseURL)) {
     return listVertexPublisherModels(opts.baseURL.replace(/\/+$/, ""), apiKey);
   }
   if (provider === "copilot") {
     const githubToken = apiKey ?? process.env.GITHUB_TOKEN;
     if (!githubToken) throw new Error("GitHub token required to list Copilot models");
-    const { token } = await exchangeCopilotToken(githubToken);
-    const res = await fetch(`${COPILOT_BASE_URL}/models`, {
+    const { token } = await providerCatalogAuth().exchangeCopilotToken(githubToken);
+    const res = await fetch(`${providerCatalogAuth().copilotBaseURL}/models`, {
       headers: {
         ...extraHeaders,
-        ...COPILOT_HEADERS,
+        ...providerCatalogAuth().copilotHeaders,
         authorization: `Bearer ${token}`,
         accept: "application/json",
       },
