@@ -91,8 +91,8 @@ intellijPlatform {
         // 241 floor for the inline (Tab) completion API.
         ideaVersion {
             sinceBuild = "241"
-            // 262 = IntelliJ IDEA 2026.2 (YYMM build number).
-            untilBuild = "262.*"
+            // 262 = IntelliJ IDEA 2026.2, 263 = 2026.3 (YYMM build number).
+            untilBuild = "263.*"
         }
     }
 

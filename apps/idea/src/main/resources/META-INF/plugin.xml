@@ -20,7 +20,7 @@
     <!-- IntelliJ Platform 2024.1+ (build 241). Raised from 233 to 241 for the
          inline (Tab) completion API (com.intellij.codeInsight.inline.completion),
          which is only present and stable enough from 2024.1. -->
-    <idea-version since-build="241" until-build="262.*" />
+    <idea-version since-build="241" until-build="263.*" />
 
     <!-- Project-level dependency: only need an Application service and a Project service. -->
     <depends>com.intellij.modules.platform</depends>

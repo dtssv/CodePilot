@@ -19,6 +19,9 @@ on:
 
 permissions:
   contents: write
+  # Build/sign layering: the attest job mints build-provenance attestations.
+  id-token: write
+  attestations: write
 
 jobs:
   # ---------------------------------------------------------------------
@@ -317,6 +320,76 @@ jobs:
           PACKAGE_TARGETS: ${{ matrix.package_targets }}
         run: pnpm package:cli
 
+      # Every shipped binary must at least start on a machine with no Node
+      # and a minimal PATH — this is the only verification that packaging
+      # (embedded web assets, entrypoint shape, addon loading) produced a
+      # runnable artifact at all. Each runner smokes its native-arch binary;
+      # the cross-compiled second arch is verified below where it can run.
+      - name: Smoke native binary (minimal PATH)
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            darwin)      bin=dist/release/cli/codepilot-darwin-arm64 ;;
+            linux-x64)   bin=dist/release/cli/codepilot-linux-x64 ;;
+            linux-arm64) bin=dist/release/cli/codepilot-linux-arm64 ;;
+            win)         bin=dist/release/cli/codepilot-win-x64.exe ;;
+          esac
+          test -f "$bin" || { echo "missing expected artifact: $bin"; exit 1; }
+          chmod +x "$bin" 2>/dev/null || true
+          if [ "${{ matrix.target }}" = "win" ]; then
+            # Native Windows executables need SYSTEMROOT, not a unix-style PATH;
+            # stripping everything else still proves no node/runtime dependency.
+            out=$(env -i SYSTEMROOT="${SYSTEMROOT:-C:\Windows}" "$bin" --version 2>&1) || {
+              echo "native binary failed to start:"; echo "$out"; exit 1; }
+          else
+            out=$(env -i PATH=/usr/bin:/bin HOME="$HOME" "$bin" --version 2>&1) || {
+              echo "native binary failed to start:"; echo "$out"; exit 1; }
+          fi
+          echo "$out" | grep -qE '[0-9]+\.[0-9]+\.[0-9]+' || {
+            echo "no version-shaped output:"; echo "$out"; exit 1; }
+          echo "smoke ok: $out"
+
+      # macOS x64 is cross-compiled on the arm64 runner, so it embeds an
+      # arm64 better-sqlite3 addon that can never load in an x64 process —
+      # the design claim is that the session index degrades fail-soft and
+      # the binary still runs. That claim is only testable under Rosetta;
+      # install it (release-only cost) and smoke the binary. A crash here
+      # means the degradation path is broken and Intel users get a dead
+      # binary — exactly what this step exists to catch.
+      - name: Smoke cross-compiled darwin-x64 under Rosetta
+        if: matrix.target == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=dist/release/cli/codepilot-darwin-x64
+          test -f "$bin" || { echo "missing artifact: $bin"; exit 1; }
+          if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "installing Rosetta for the x64 smoke"
+            softwareupdate --install-rosetta --agree-to-license
+          fi
+          out=$(env -i PATH=/usr/bin:/bin HOME="$HOME" /usr/bin/arch -x86_64 "$bin" --version 2>&1) || {
+            echo "darwin-x64 binary crashed or failed under Rosetta —"
+            echo "the fail-soft claim for the mismatched sqlite addon does not hold:"
+            echo "$out"; exit 1; }
+          echo "$out" | grep -qE '[0-9]+\.[0-9]+\.[0-9]+' || {
+            echo "no version-shaped output:"; echo "$out"; exit 1; }
+          echo "rosetta smoke ok: $out"
+
+      # win-arm64 cannot execute on the x64 runner at all; verify the
+      # artifact's shape honestly rather than claiming coverage we lack.
+      - name: Inspect unrunnable cross-compiled artifacts
+        if: matrix.target == 'win'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=dist/release/cli/codepilot-win-arm64.exe
+          test -f "$bin" || { echo "missing artifact: $bin"; exit 1; }
+          size=$(stat -c %s "$bin" 2>/dev/null || stat -f %z "$bin")
+          [ "$size" -gt 10000000 ] || { echo "artifact suspiciously small: $size bytes"; exit 1; }
+          head -c 2 "$bin" | grep -q MZ || { echo "not a PE executable"; exit 1; }
+          echo "win-arm64 structural check ok ($size bytes) — execution untested on x64 host"
+
       - name: Collect binaries
         shell: bash
         run: |
@@ -377,13 +450,52 @@ jobs:
           done
 
   # ---------------------------------------------------------------------
+  # Sign layer: provenance attestation over the exact artifacts the release
+  # ships, minted independently of the build jobs so a compromised build job
+  # cannot attest artifacts it did not produce without the tampering being
+  # visible in the attestation log. Verification:
+  #   gh attestation verify <artifact> --repo dtssv/CodePilot
+  # ---------------------------------------------------------------------
+  attest:
+    name: Attest build provenance
+    needs: [binaries, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-*
+          path: ./attest-subjects
+          merge-multiple: true
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: ./attest-subjects
+          merge-multiple: true
+
+      - name: Attest binaries
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "./attest-subjects/codepilot-*"
+
+      - name: Attest desktop bundles
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ./attest-subjects/*.dmg
+            ./attest-subjects/*.exe
+            ./attest-subjects/*.AppImage
+
+  # ---------------------------------------------------------------------
   # Create the GitHub Release with the final installable artifacts.
   # npm packages are published to the npm registry by the publish-npm
   # job and are not duplicated as release assets.
   # ---------------------------------------------------------------------
   github-release:
     name: GitHub Release
-    needs: [build, desktop, binaries]
+    needs: [build, desktop, binaries, attest]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -405,6 +517,19 @@ jobs:
             -o -name "codepilot-win-*" \
           \) ! -name "*.tgz" -exec cp {} assets/ \;
           ls -la assets/
+
+      - name: Generate SHA-256 checksum manifest
+        shell: bash
+        run: |
+          cd assets
+          shopt -s nullglob
+          files=( *.vsix *.zip *.dmg *.exe *.AppImage install.sh install.ps1 install.cmd codepilot-darwin-* codepilot-linux-* codepilot-win-* )
+          : > SHA256SUMS.txt
+          for f in "${files[@]}"; do
+            [ -f "$f" ] || continue
+            shasum -a 256 "$f" >> SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
 
       - name: Extract version from tag
         id: version
@@ -432,6 +557,7 @@ jobs:
           draft: false
           prerelease: ${{ contains(steps.version.outputs.version, '-') }}
           files: |
+            assets/SHA256SUMS.txt
             assets/*.vsix
             assets/*.zip
             assets/*.dmg

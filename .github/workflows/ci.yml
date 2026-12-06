@@ -62,6 +62,60 @@ jobs:
         run: node scripts/check-gates.mjs
 
   # ---------------------------------------------------------------------
+  # Wire-contract gates: generated-schema drift, MCP conformance baseline,
+  # provider cassette replay. Each is an attributable step so a wire-contract
+  # regression names its gate in the check run instead of drowning in the
+  # full-suite log. All keyless by construction.
+  # ---------------------------------------------------------------------
+  wire-gates:
+    name: wire gates (schema diff / mcp conformance / provider cassette)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-node20-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node20-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # gen:schema reads the compiled wire schemas from protocol/dist.
+      - name: Build protocol
+        run: pnpm --filter @codepilot/protocol build
+
+      - name: "Gate: generated schema diff"
+        # Fails when a wire-type change lands without regenerating
+        # packages/protocol/schema/wire.schema.json.
+        run: pnpm --filter @codepilot/protocol check:schema
+
+      - name: "Gate: generated wire client is current"
+        run: pnpm --filter @codepilot/protocol check:client
+
+      - name: "Gate: MCP conformance baseline"
+        run: pnpm --filter @codepilot/core exec vitest run test/mcpConformance.test.ts
+
+      - name: "Gate: provider cassette replay"
+        run: pnpm --filter @codepilot/core exec vitest run test/cassette.test.ts test/suite/cassetteSession.test.ts
+
+  # ---------------------------------------------------------------------
   # Build + typecheck + test across the OS × Node matrix.
   # ---------------------------------------------------------------------
   build-and-test:
@@ -113,10 +167,32 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Install bwrap + slirp4netns (Linux enforced-egress test)
+        # The sandboxEnforcedProxy integration suite self-skips without these
+        # binaries — installing them makes the enforced-egress path execute in
+        # CI instead of existing only on paper. The probe line mirrors the
+        # test's own gate so the log shows whether namespaces are permitted
+        # (some kernels/apparmor profiles forbid unprivileged user namespaces,
+        # in which case the suite still skips — honestly, by design).
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap slirp4netns
+          if bwrap --unshare-user-try --unshare-net -- /bin/true 2>/dev/null; then
+            echo "bwrap user+net namespace probe: PASS — enforced-egress suite will execute"
+          else
+            echo "bwrap user+net namespace probe: DENIED by kernel/policy — suite self-skips"
+          fi
+
       - name: Test
         # --no-bail: finish every package so the log shows all failures, not just the first.
         # Capture exit code so diagnostics always run (if: failure() steps can be skipped).
         # Explicit bash: Windows runners default to pwsh, which rejects `set -o pipefail`.
+        # CODEPILOT_ASSERT_CONSISTENCY=1: invariant assertions (model-visible vs
+        # logged, no forged user messages, no attempt leaks) throw instead of
+        # warn — the whole suite runs as the invariant regression tripwire.
+        env:
+          CODEPILOT_ASSERT_CONSISTENCY: "1"
         shell: bash
         run: |
           set -o pipefail

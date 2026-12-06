@@ -1,0 +1,82 @@
+name: eval-nightly
+
+# Real-model eval matrix on a schedule plus manual dispatch — never on pull
+# requests. pi's evals are on-demand for the same reason: non-deterministic
+# model output and per-token cost make PR blocking noisy and expensive. The
+# matrix itself isolates single-arm failures (an errored arm is recorded and
+# the cohort continues) and exits nonzero only when cells come back blocked.
+
+on:
+  schedule:
+    # 02:17 UTC nightly — off the top-of-hour crowd.
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: "EVAL_REPETITIONS (matrix arms per variant)"
+        required: false
+        default: "3"
+      variants:
+        description: "EVAL_VARIANTS (comma-separated)"
+        required: false
+        default: "baseline"
+
+concurrency:
+  group: eval-nightly
+  cancel-in-progress: false
+
+jobs:
+  matrix:
+    name: live eval matrix
+    runs-on: ubuntu-latest
+    # Skip quietly when the key secret is not configured — an unconfigured
+    # fork or a missing secret must not turn into nightly failure noise.
+    if: ${{ vars.EVAL_ENABLED == '1' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-node20-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node20-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        run: pnpm build
+
+      - name: Run live eval matrix
+        env:
+          CODEPILOT_EVAL_MATRIX: "1"
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+          EVAL_REPETITIONS: ${{ inputs.repetitions || '3' }}
+          EVAL_VARIANTS: ${{ inputs.variants || 'baseline' }}
+        run: pnpm --filter @codepilot/evals eval:matrix
+
+      - name: Upload matrix reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-matrix-${{ github.run_id }}
+          path: packages/evals/.eval/
+          retention-days: 30

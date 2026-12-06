@@ -69,6 +69,19 @@ Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
   tool_result bodies mid-run by default (truncate/spill before first send);
   mid-history prune/fold is opt-in because it busts the cached prefix.
 
+## Supply chain
+
+Installs in this repo treat lifecycle scripts as hostile until reviewed:
+`scripts/lifecycle-whitelist.json` is the only set of dependencies allowed to
+run preinstall/install/postinstall. CI installs with `--ignore-scripts` and
+then runs `node scripts/rebuild-whitelisted.mjs`; the engineering gate fails
+when a non-whitelisted dependency carries install-time scripts. If you add or
+bump a dependency and the gate fires, review the script's behavior and either
+whitelist it with a reason or choose a different dependency. Releases are
+layered: build jobs produce artifacts, a separate attest job mints
+provenance (`gh attestation verify <artifact> --repo dtssv/CodePilot`), and
+the release ships `SHA256SUMS.txt` covering every asset.
+
 ## Commands
 
 ```bash
