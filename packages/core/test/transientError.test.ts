@@ -4,7 +4,7 @@ import {
   classifyFailover,
   shouldCascadeFailover,
   isTransientError,
-} from "../src/agent/transientError.js";
+} from "../src/providers/transientError.js";
 import { isTransientError as fromAgent } from "../src/agent/agent.js";
 import { isTransientJudgeFailure } from "../src/agent/stopVerify.js";
 

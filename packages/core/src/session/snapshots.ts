@@ -12,7 +12,7 @@ import { mkdir, readFile, writeFile, readdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve, relative } from "node:path";
 import { randomUUID } from "node:crypto";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 
 const MANIFEST_NAME = "manifest.json";
 /** Max retained per-file snapshots for a single session (oldest pruned first). */

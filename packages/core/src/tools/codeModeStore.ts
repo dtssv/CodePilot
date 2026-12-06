@@ -8,7 +8,7 @@
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 
 function sanitizeSessionId(id: string): string {
   return id.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 120) || "session";

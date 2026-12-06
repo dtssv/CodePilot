@@ -20,3 +20,13 @@ export interface ProviderFallbackConfig {
   apiKey?: string;
   model?: string;
 }
+
+/** Failure class for a single provider attempt: size rejections are recoverable
+ * by shrinking, transient ones by retrying, fatal ones end the turn. Defined in
+ * the types leaf because events and blocks reference it; the classifier
+ * implementation lives in providers. */
+export type ProviderFailureKind =
+  | "payload_too_large"
+  | "context_overflow"
+  | "transient"
+  | "fatal";

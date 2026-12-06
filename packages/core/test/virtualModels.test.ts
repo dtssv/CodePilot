@@ -9,7 +9,7 @@ import {
   resolveWireModel,
   validateVirtualModel,
   type VirtualModelDef,
-} from "../src/providers/virtualModels.js";
+} from "../src/config/virtualModels.js";
 
 const AUTO: VirtualModelDef = {
   name: "Auto",

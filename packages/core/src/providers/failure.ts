@@ -24,11 +24,8 @@ export function isTransientError(message: string): boolean {
   return TRANSIENT_PATTERNS.some((re) => re.test(message));
 }
 
-export type ProviderFailureKind =
-  | "payload_too_large"
-  | "context_overflow"
-  | "transient"
-  | "fatal";
+export type { ProviderFailureKind } from "../types/provider.js";
+import type { ProviderFailureKind } from "../types/provider.js";
 
 const PAYLOAD_PATTERNS: RegExp[] = [
   /payload too large|request entity too large|request too large|body too large/i,

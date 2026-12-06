@@ -9,7 +9,7 @@ import { realpathSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { homedir } from "node:os";
 import type { MemorySink, MemoryWriteOpts } from "../tools/memory_write.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import {
   resolveMemoryTopic,
   writeAdHocMemoryNote,

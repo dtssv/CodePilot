@@ -6,9 +6,11 @@ import { createHash } from "node:crypto";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { projectHash } from "../memory/autoMemory.js";
-
-export { projectHash };
+/** Stable hash for a project by absolute cwd — one identity covers memory,
+ * state, artifacts and scratch for the same working tree. */
+export function projectHash(cwd: string): string {
+  return createHash("sha1").update(resolve(cwd)).digest("hex").slice(0, 16);
+}
 
 /** Root for all per-project runtime state: `~/.codepilot/projects/<hash>/`. */
 export function projectStateRoot(cwd: string): string {

@@ -12,7 +12,7 @@ import type {CodepilotConfig,
 } from "../types.js";
 import {
   mergeDeliveryRoots,
-} from "../workspace/deliveryRoots.js";
+} from "../paths/deliveryRoots.js";
 import type { PersistentShell } from "./persistentShell.js";
 import {
   addWritableRoot,

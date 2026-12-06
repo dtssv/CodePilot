@@ -8,7 +8,7 @@ import { mkdir, open, readdir, readFile, stat, unlink, writeFile } from "node:fs
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import { modelShellEnv, type ShellEnvOptions } from "../sandbox/sandbox.js";
 import { spawnPtyCommand, type IPty } from "./ptyProcess.js";
 

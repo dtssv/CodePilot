@@ -27,6 +27,34 @@ export interface SandboxConfig {
         allowPorts?: number[];
         /** Log refused hosts to the bash output tail. Default true. */
         denyLog?: boolean;
+        /** Permit destinations resolving into loopback/private/link-local
+         * space. Default false: an allowlisted domain whose DNS points inward
+         * is refused at connect time, so the proxy cannot be used as a deputy
+         * against internal services. `localhost` and IP literals in `allow`
+         * are explicit local intent regardless. */
+        allowLocal?: boolean;
+        /** Credential injection rules for the egress proxy. Matching hosts
+         * get TLS-terminated relaying: the header is owned by the rule and
+         * filled from the named host-process env var, so sandboxed commands
+         * wield the credential's authority without ever seeing its value.
+         * Requires openssl on the host for the local CA; without it the
+         * rules are inert and traffic blind-tunnels as before. */
+        inject?: {
+          /** Host glob (same single-label `*` syntax as `allow`). */
+          host: string;
+          /** Env var in the host process holding the secret. Exactly one of
+           * `env`/`command`. */
+          env?: string;
+          /** Shell command run in the host process whose stdout is the secret
+           * (trimmed): `gh auth token`, `security find-generic-password -w …`,
+           * `op read …`. Answers are cached briefly per command. Exactly one of
+           * `env`/`command`. */
+          command?: string;
+          /** Header owned by this rule. Default "authorization". */
+          header?: string;
+          /** Value prefix, e.g. "Bearer ". */
+          prefix?: string;
+        }[];
       };
  /** Extra absolute paths that are writable in workspace-write mode. */
   writablePaths?: string[];
@@ -63,7 +91,27 @@ export interface SandboxConfig {
  * "read_file" | "mcp__github__*" (wildcard) | "bash(npm test *)" (glob) |
  * "bash(/^…/ )" (regex). Order: deny > ask > allow > mode default.
  */
+export interface PermissionApprovalCategories {
+  /** Sandbox escalation and writable-root expansion prompts. False rejects them without asking. */
+  sandbox?: boolean;
+  /** Prompts caused by explicit ask rules. False rejects them without asking. */
+  rules?: boolean;
+  /** Network-domain approval prompts. False rejects them without asking. */
+  network?: boolean;
+  /** Permission prompts from plugin-contributed tools. False rejects them without asking. */
+  plugin?: boolean;
+  /** Permission prompts from MCP-contributed tools. False rejects them without asking. */
+  mcp?: boolean;
+}
+
 export interface PermissionRules {
+  /** Category-level approval posture for unattended/remote hosts. Every
+   * category defaults to true; false only converts an ask into a denial and
+   * never weakens an existing allow/deny/rule decision. */
+  approval?: PermissionApprovalCategories;
+  /** Additional binaries classified as read-only alongside the built-in
+   * table (org tooling that only reads). Bare program names, not paths. */
+  readOnlyPrograms?: string[];
   allow?: string[];
   ask?: string[];
   deny?: string[];
@@ -161,6 +209,8 @@ export interface QuestionSpec {
  /** Optional short heading (e.g. "Confirm", "Scope"). */
   header?: string;
   question: string;
+ /** Optional risk detail rendered with warning emphasis by approval UIs. */
+  warning?: string;
  /** Optional choices; omitting them yields a free-text answer. */
   options?: Array<{ label: string; description?: string }>;
  /** Allow selecting more than one option (default false). */
@@ -174,3 +224,7 @@ export interface QuestionRequest {
 
 /** Answers keyed by question id: option label(s) or free text. */
 export type QuestionAnswers = Record<string, string | string[]>;
+
+/** Coarse side-effect tier every tool declares; the permission engine
+ * classifies invocations against it. */
+export type PermissionLevel = "read" | "write" | "execute" | "network";

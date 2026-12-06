@@ -2,7 +2,7 @@
  // vs modified in a dropped window. Survives as structured lists so a resuming
  // model does not have to re-discover them from prose Key-files bullets.
 
-import { pathsFromPatchHeaders } from "../tools/patchPaths.js";
+import { pathsFromPatchHeaders } from "../paths/patchPaths.js";
 import type { Event } from "../types.js";
 
 export interface FileLedger {

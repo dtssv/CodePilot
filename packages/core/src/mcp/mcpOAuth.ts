@@ -11,7 +11,7 @@ import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } f
 import { createServer, type Server } from "node:http";
 import { URL } from "node:url";
 import { dirname } from "node:path";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 
 // ---------------------------------------------------------------------------
 // Public types

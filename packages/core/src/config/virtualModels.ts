@@ -7,7 +7,7 @@
 // same physical model, which keeps tool follow-ups and retries of a turn on
 // one model without any sticky bookkeeping.
 
-import type { ReasoningEffortChoice } from "../config/reasoningEffort.js";
+import type { ReasoningEffortChoice } from "./reasoningEffort.js";
 import type { CodepilotConfig } from "../types.js";
 
 export const VIRTUAL_MODEL_PREFIX = "virtual/";

@@ -7,7 +7,7 @@ import { mkdir, writeFile, readFile, readdir, unlink, stat } from "node:fs/promi
 import { join, resolve, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { normalizePlanStepStatus, type PlanStep } from "../types.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 
 export interface PlanFile {
  /** Absolute path on disk. */

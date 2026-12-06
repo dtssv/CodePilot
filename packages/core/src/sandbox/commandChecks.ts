@@ -8,8 +8,8 @@ import { realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { SandboxConfig } from "../types.js";
-import { filterSpuriousWritablePaths } from "../workspace/deliveryRoots.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { filterSpuriousWritablePaths } from "../paths/deliveryRoots.js";
+import { projectStatePath } from "../paths/projectState.js";
 import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
 import { parseShell } from "./shellParse.js";
 import {

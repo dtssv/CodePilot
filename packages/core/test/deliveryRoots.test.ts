@@ -10,7 +10,7 @@ import {
   mergeDeliveryRoots,
   normalizeRoot,
   rootFromPathToken,
-} from "../src/workspace/deliveryRoots.js";
+} from "../src/paths/deliveryRoots.js";
 import { guardDeliveryWrite } from "../src/tools/_shared.js";
 import type { ToolContext } from "../src/tools/types.js";
 

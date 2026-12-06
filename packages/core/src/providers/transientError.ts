@@ -6,10 +6,10 @@ import {
   isTransientError,
   PROVIDER_STATUS_TOKEN,
   RETRYABLE_CLIENT_STATUS,
-} from "../providers/failure.js";
+} from "./failure.js";
 
 export { classifyProviderFailure, isTransientError };
-export type { ProviderFailureKind } from "../providers/failure.js";
+export type { ProviderFailureKind } from "./failure.js";
 
 /** Failure class for provider failover: distinguishes errors worth trying on
  * another provider (rate_limit, overloaded, server_5xx, transport) from those
