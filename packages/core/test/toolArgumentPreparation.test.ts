@@ -123,3 +123,41 @@ describe("prepareEditFileArguments", () => {
     expect(editFileTool.inputSchema.safeParse(prepared).success).toBe(false);
   });
 });
+
+describe("validation errors name the keys that were sent", () => {
+  async function runInvalid(input: unknown) {
+    const reg = new ToolRegistry();
+    reg.register({
+      name: "needs_command",
+      description: "run",
+      inputSchema: z.object({ command: z.string() }),
+      permission: "read",
+      async execute() {
+        return { content: "executed" };
+      },
+    });
+    return runOneTool(
+      { type: "tool_use", id: "t1", name: "needs_command", input },
+      { tools: reg, permissions: new PermissionEngine({ permissionMode: "ask" }) } as unknown as AgentDeps,
+      async () => {},
+    );
+  }
+
+  it("a mistyped key is visible next to the missing-required issue", async () => {
+    const result = await runInvalid({ comand: "ls" });
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("invalid arguments for tool needs_command");
+    expect(result.content).toContain("sent keys: comand");
+  });
+
+  it("several sent keys are joined and capped", async () => {
+    const result = await runInvalid({ a: 1, b: 2, c: 3 });
+    expect(result.content).toContain("sent keys: a, b, c");
+  });
+
+  it("non-object input carries no sent-keys line", async () => {
+    const result = await runInvalid("just a string");
+    expect(result.isError).toBe(true);
+    expect(result.content).not.toContain("sent keys:");
+  });
+});

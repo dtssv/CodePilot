@@ -39,6 +39,7 @@ describe("sessionRunUserBash", () => {
     const notified: Event[] = [];
     const host = {
       cwd: process.cwd(),
+      config: {},
       events: [] as Event[],
       isBusy: () => false,
       persistEvent: async (e: Event) => { persisted.push(e); },
@@ -61,6 +62,7 @@ describe("sessionRunUserBash", () => {
   it("marks excludeFromContext on the !! form", async () => {
     const host = {
       cwd: process.cwd(),
+      config: {},
       events: [] as Event[],
       isBusy: () => false,
       persistEvent: async () => {},
@@ -77,6 +79,7 @@ describe("sessionRunUserBash deferral", () => {
     const notified: Event[] = [];
     const host = {
       cwd: process.cwd(),
+      config: {},
       events: [] as Event[],
       isBusy: () => true,
       persistEvent: async (e: Event) => { persisted.push(e); },
@@ -129,6 +132,7 @@ describe("abortUserBash", () => {
   it("kills a running command and records it cancelled", async () => {
     const host = {
       cwd: process.cwd(),
+      config: {},
       events: [] as Event[],
       isBusy: () => false,
       persistEvent: async () => {},
@@ -154,6 +158,7 @@ describe("deferral self-flush", () => {
     const listeners: ((e: Event) => void)[] = [];
     const host = {
       cwd: process.cwd(),
+      config: {},
       events: [] as Event[],
       isBusy: () => true,
       persistEvent: async (e: Event) => { persisted.push(e); },

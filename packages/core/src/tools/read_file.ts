@@ -6,7 +6,7 @@ import { createReadStream } from "node:fs";
 import { open, stat, readFile, readdir } from "node:fs/promises";
 import { resolve, dirname, basename, join } from "node:path";
 import type { ToolDef } from "./types.js";
-import { guardPath } from "./_shared.js";
+import { guardPath, sliceWithinCap } from "./_shared.js";
 import { hashFileContent } from "../workspace/fsObservation.js";
 import { stripUtf8Bom } from "./utf8Bom.js";
 
@@ -290,7 +290,10 @@ export const readFileTool: ToolDef<typeof schema> = {
 export function formatLine(n: number, text: string): string {
   const body =
     text.length > MAX_LINE_CHARS
-      ? text.slice(0, MAX_LINE_CHARS) + `… [${text.length - MAX_LINE_CHARS} chars truncated]`
+      ? (() => {
+          const kept = sliceWithinCap(text, MAX_LINE_CHARS);
+          return kept + `… [${text.length - kept.length} chars truncated]`;
+        })()
       : text;
   // No padStart: padded line numbers inflate prompt-cache miss / token cost
   // without a readability win for the model.
@@ -432,7 +435,7 @@ async function readLineWindow(
     const appendToLineBuffer = (segment: string): void => {
       if (lineBuffer.length >= lineBufferCap) return;
       lineBuffer += segment;
-      if (lineBuffer.length > lineBufferCap) lineBuffer = lineBuffer.slice(0, lineBufferCap);
+      if (lineBuffer.length > lineBufferCap) lineBuffer = sliceWithinCap(lineBuffer, lineBufferCap);
     };
 
     const flushLine = (): void => {

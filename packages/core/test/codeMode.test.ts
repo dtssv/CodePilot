@@ -78,7 +78,9 @@ describe("code_mode", () => {
       ctx
     );
     expect(r.isError).toBeFalsy();
-    expect(r.content).toBe("oops");
+    // stderr is diagnostic noise, not script output — it is framed even
+    // when solo so the model never reads it as the script's result.
+    expect(r.content).toBe("<stderr>\noops\n</stderr>");
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -751,6 +753,70 @@ describe("code_mode tools.* deferred namespace", () => {
     );
     expect(r.isError).toBeFalsy();
     expect(r.content).toBe("fake:hi");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("tools.search budget skips oversized entries instead of stopping", () => {
+  it("a huge description does not hide smaller matches ranked after it", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-budget-"));
+    const registry = new ToolRegistry();
+    const reg = (name: string, description: string) =>
+      registry.register({
+        name,
+        description,
+        inputSchema: z.object({}),
+        permission: "read" as const,
+        async execute() {
+          return { content: "ok" };
+        },
+      });
+    reg("alpha_small", "first small tool");
+    reg("beta_huge", `huge ${"verbose-description ".repeat(250)}`);
+    reg("gamma_small", "later small tool");
+    const tool = makeCodeModeTool(() => registry);
+    const r = await tool.execute({ code: "return await tools.search();" }, makeCtx(dir));
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toContain("alpha_small");
+    expect(r.content).not.toContain("beta_huge: huge");
+    expect(r.content).toContain("gamma_small");
+    expect(r.content).toMatch(/and 1 more/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("codemode error attribution names the failing tool", () => {
+  it("a helper failure carries the tool name", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-attr-"));
+    const ctx = makeCtx(dir);
+    const r = await codeModeTool.execute(
+      { code: 'await readFile("definitely-missing.txt");' },
+      ctx,
+    );
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("read_file failed:");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a tools.call failure carries the deferred tool name", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-attr-"));
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "failing_deferred",
+      description: "always fails",
+      inputSchema: z.object({}),
+      permission: "read" as const,
+      async execute() {
+        return { content: "something broke", isError: true };
+      },
+    });
+    const tool = makeCodeModeTool(() => registry);
+    const r = await tool.execute(
+      { code: 'await tools.call("failing_deferred", {});' },
+      makeCtx(dir),
+    );
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("failing_deferred failed: something broke");
     rmSync(dir, { recursive: true, force: true });
   });
 });

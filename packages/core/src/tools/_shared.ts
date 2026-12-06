@@ -8,7 +8,7 @@ import { hashFileContent } from "../workspace/fsObservation.js";
 import {
   isUnderDeliveryRoots,
   normalizeRoot,
-} from "../workspace/deliveryRoots.js";
+} from "../paths/deliveryRoots.js";
 
 /**
  * VCS metadata directory names — never useful to search, even with
@@ -23,6 +23,14 @@ export const VCS_DIR_NAMES = [".git", ".svn", ".hg", ".bzr", ".jj", ".sl"] as co
  * pass these; critical when --no-ignore
  * is set so includeIgnored cannot sweep .git/objects.
  */
+/** No glob backend ever matches a leading "./": ripgrep/fd candidate paths
+ * never contain "/./", and the walker regex sees root-relative paths. Strip
+ * it (repeatable) so "./src/*.ts" means the same as "src/*.ts"; a leading
+ * "!" negation is preserved ahead of the strip. */
+export function stripLeadingDotSlash(pattern: string): string {
+  return pattern.replace(/^(!?)(?:\.\/)+/, "$1");
+}
+
 export function rgVcsExcludeArgs(): string[] {
   return VCS_DIR_NAMES.flatMap((name) => [
     `--glob=!**/${name}`,
@@ -390,4 +398,37 @@ export async function guardFreshWrite(
     }
   }
   return { content: res.message, isError: true };
+}
+
+/** Truncate at a UTF-16 unit budget without splitting a surrogate pair: a
+ * trailing high surrogate belongs to an astral character the cap cut in
+ * half, and a lone half renders as mojibake downstream. */
+export function sliceWithinCap(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text;
+  const cut = text.slice(0, maxUnits);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+/** Hard ceiling above which a tool result is always head+tail spilled at the
+ * runOneTool boundary, regardless of whether the tool spilled on its own. */
+export const TOOL_RESULT_BACKSTOP_CHARS = 32_000;
+
+/** Enforce the final output envelope on a finished tool result. This is the
+ * single boundary every tool result passes — including text appended or
+ * rewritten by PostToolUse hooks — so a new tool can never bypass the budget
+ * by forgetting to spill on its own. */
+export async function backstopToolOutput(
+  ctx: ToolContext,
+  content: string,
+  artifactRef: string | undefined,
+  label: string,
+): Promise<{ content: string; artifactRef: string | undefined }> {
+  if (content.length <= TOOL_RESULT_BACKSTOP_CHARS) return { content, artifactRef };
+  const spilled = await spillHeadTail(ctx, content, label, {
+    threshold: TOOL_RESULT_BACKSTOP_CHARS,
+    head: 6_000,
+    tail: 6_000,
+  });
+  return { content: spilled.content, artifactRef: spilled.artifactRef ?? artifactRef };
 }

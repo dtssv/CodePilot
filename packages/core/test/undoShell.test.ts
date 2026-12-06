@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 import { createSession } from "../src/session/session.js";
 import { WorkspaceTracker } from "../src/workspace/workspaceTracker.js";
-import { projectStatePath } from "../src/workspace/projectState.js";
+import { projectStatePath } from "../src/paths/projectState.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();

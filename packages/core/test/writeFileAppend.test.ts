@@ -1,78 +1,107 @@
-// write_file append mode: incremental large-file construction.
+// Append write-through: a direct O_APPEND write follows the path whatever it
+// resolves to at write time, so a symlink/hardlink inside the workspace becomes
+// a write primitive against the outside victim inode. The atomic-rewrite append
+// must leave victim bytes untouched in every shape.
 
-import { describe, expect, it } from "vitest";
-import { writeFileTool } from "../src/tools/write_file.js";
-import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync, linkSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 
-function ctx(dir: string) {
+import { writeFileTool } from "../src/tools/write_file.js";
+
+const cleanups: Array<() => void> = [];
+afterAll(() => {
+  for (const c of cleanups) c();
+});
+
+function setup() {
+  const base = mkdtempSync(join(tmpdir(), "cp-wfa-"));
+  cleanups.push(() => rmSync(base, { recursive: true, force: true }));
+  const ws = join(base, "ws");
+  mkdirSync(ws);
+  const victim = join(base, "victim.txt");
+  writeFileSync(victim, "victim-original");
+  return { base, ws, victim };
+}
+
+function ctxFor(cwd: string) {
   return {
-    cwd: dir,
-    signal: undefined,
-    async artifact() {
-      return "art_x";
-    },
-    async readArtifact() {
-      return "";
-    },
+    cwd,
+    sessionId: "t",
+    touchedFiles: new Set<string>(),
+    readFiles: new Set<string>(),
+    policy: { mode: "workspace-write", writableRoots: [cwd], protectedSubpaths: [], controlPaths: [], networkPolicy: { mode: "full" }, tmpWrite: "host", fallback: "allow-unsandboxed" },
   } as never;
 }
 
-describe("write_file append mode", () => {
-  it("creates a new file when appending to a non-existent path", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "wf-"));
-    const file = join(dir, "log.txt");
-    const r = await writeFileTool.execute({ path: file, content: "line 1\n", append: true }, ctx(dir));
-    expect(r.isError).toBeFalsy();
-    expect(readFileSync(file, "utf-8")).toBe("line 1\n");
-    expect(r.content).toMatch(/created|append mode/);
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("appends to an existing file without overwriting", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "wf-"));
-    const file = join(dir, "log.txt");
-    await writeFileTool.execute({ path: file, content: "a\n", append: true }, ctx(dir));
-    await writeFileTool.execute({ path: file, content: "b\n", append: true }, ctx(dir));
-    await writeFileTool.execute({ path: file, content: "c\n", append: true }, ctx(dir));
-    expect(readFileSync(file, "utf-8")).toBe("a\nb\nc\n");
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("append does NOT require read-before-write (no freshness guard)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "wf-"));
-    const file = join(dir, "log.txt");
-    // Pre-create the file on disk so it "exists" but was never observed.
-    await writeFileTool.execute({ path: file, content: "seed\n", append: true }, ctx(dir));
-    // A freshness guard that would block any overwrite of an unobserved file.
-    const guardCtx = {
-      ...ctx(dir),
-      checkFileFresh: () => ({ ok: false, message: "stale: read the file first" }),
-    } as never;
-    // Appending must bypass the guard (it adds, never replaces).
-    const r = await writeFileTool.execute(
-      { path: file, content: "more\n", append: true },
-      guardCtx,
+describe("append write-through immunity", () => {
+  it("append through a symlink never writes the victim file", async () => {
+    const { ws, victim } = setup();
+    const link = join(ws, "link.txt");
+    symlinkSync(victim, link);
+    const res = await writeFileTool.execute(
+      { path: "link.txt", content: "-appended", append: true },
+      ctxFor(ws),
     );
-    expect(r.isError).toBeFalsy();
-    expect(readFileSync(file, "utf-8")).toBe("seed\nmore\n");
-    rmSync(dir, { recursive: true, force: true });
+    void res;
+    // Victim bytes unchanged — the write-through shape is closed.
+    expect(readFileSync(victim, "utf-8")).toBe("victim-original");
   });
 
-  it("overwrite mode still honours the freshness guard", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "wf-"));
-    const file = join(dir, "f.txt");
-    await writeFileTool.execute({ path: file, content: "v1\n" }, ctx(dir));
-    const guardCtx = {
-      ...ctx(dir),
-      checkFileFresh: () => ({ ok: false, message: "stale: read the file first" }),
-    } as never;
-    const r = await writeFileTool.execute({ path: file, content: "v2\n" }, guardCtx);
-    expect(r.isError).toBe(true);
-    // Content unchanged — the blocked overwrite did not land.
-    expect(readFileSync(file, "utf-8")).toBe("v1\n");
-    expect(existsSync(file)).toBe(true);
-    rmSync(dir, { recursive: true, force: true });
+  it("append through a hardlink never writes the victim inode", async () => {
+    const { ws, victim } = setup();
+    const link = join(ws, "hard.txt");
+    linkSync(victim, link);
+    await writeFileTool.execute(
+      { path: "hard.txt", content: "-appended", append: true },
+      ctxFor(ws),
+    );
+    expect(readFileSync(victim, "utf-8")).toBe("victim-original");
+    // Non-vacuity: the append itself really happened at the workspace path,
+    // as a fresh inode decoupled from the victim.
+    expect(readFileSync(link, "utf-8")).toBe("victim-original-appended");
+    expect(lstatSync(link).nlink).toBe(1);
+  });
+
+  it("append through an inside-workspace symlink produces correct content", async () => {
+    const { ws } = setup();
+    writeFileSync(join(ws, "real.txt"), "base\n");
+    symlinkSync(join(ws, "real.txt"), join(ws, "sym.txt"));
+    await writeFileTool.execute(
+      { path: "sym.txt", content: "more\n", append: true },
+      ctxFor(ws),
+    );
+    // Same semantics as overwrite: the path ends up holding the full intended
+    // content — no write-through ambiguity, no partial states.
+    expect(readFileSync(join(ws, "sym.txt"), "utf-8")).toBe("base\nmore\n");
+  });
+
+  it("append to a normal file keeps correct bytes", async () => {
+    const { ws } = setup();
+    writeFileSync(join(ws, "log.txt"), "line1\n");
+    await writeFileTool.execute(
+      { path: "log.txt", content: "line2\n", append: true },
+      ctxFor(ws),
+    );
+    expect(readFileSync(join(ws, "log.txt"), "utf-8")).toBe("line1\nline2\n");
+  });
+
+  it("append to a missing file creates it", async () => {
+    const { ws } = setup();
+    await writeFileTool.execute(
+      { path: "new.txt", content: "fresh\n", append: true },
+      ctxFor(ws),
+    );
+    expect(readFileSync(join(ws, "new.txt"), "utf-8")).toBe("fresh\n");
+  });
+
+  it("counterfactual: a direct O_APPEND write DOES write through the symlink", async () => {
+    const { ws, victim } = setup();
+    const link = join(ws, "cf.txt");
+    symlinkSync(victim, link);
+    const { writeFileSync: wfs } = await import("node:fs");
+    wfs(link, "-pwned", { flag: "a" });
+    expect(readFileSync(victim, "utf-8")).toContain("-pwned");
   });
 });

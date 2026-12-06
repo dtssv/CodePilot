@@ -8,11 +8,26 @@
 // an external writer during the plan window cannot be silently overwritten.
 
 import { z } from "zod";
-import { readFile, mkdir, rm, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { readFile, mkdir, rename, rm, stat } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import type { ToolDef } from "./types.js";
 import { guardDeliveryWrite, guardPath } from "./_shared.js";
+
+/** True when `a` and `b` name the same on-disk file while their paths differ
+ * only by letter case: a case-only rename on a case-insensitive filesystem.
+ * Inode identity — not case-folded strings — decides, so genuinely distinct
+ * files on a case-sensitive filesystem still compare as different. */
+function isCaseOnlyRename(a: string, b: string): boolean {
+  if (a === b || a.toLowerCase() !== b.toLowerCase()) return false;
+  try {
+    const sa = statSync(a);
+    const sb = statSync(b);
+    return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {
+    return false;
+  }
+}
 import { atomicWriteFile } from "./atomicWrite.js";
 import { withWriteLocks } from "./writeLock.js";
 import { restoreUtf8Bom, stripUtf8Bom } from "./utf8Bom.js";
@@ -28,7 +43,7 @@ import {
   captureWriteBaseline,
   type WriteBaseline,
 } from "./writeBaseline.js";
-import { pathsFromPatchHeaders } from "./patchPaths.js";
+import { pathsFromPatchHeaders } from "../paths/patchPaths.js";
 
 const schema = z.object({
   patch: z
@@ -510,7 +525,9 @@ export const applyPatchTool: ToolDef<typeof schema> = {
         }
         if (op.moveTo) {
           const dest = resolve(ctx.cwd, op.moveTo);
-          if (existsSync(dest)) {
+          // A case-only rename passes the existence gate: source and
+          // destination are the same file, so nothing is being overwritten.
+          if (existsSync(dest) && !isCaseOnlyRename(resolve(ctx.cwd, op.path), dest)) {
             return {
               content:
                 `apply_patch: Move to ${op.moveTo} already exists. ` +
@@ -646,7 +663,7 @@ export const applyPatchTool: ToolDef<typeof schema> = {
     for (const w of writes) {
       if (!w.fromPath) continue;
       const dest = resolve(ctx.cwd, w.path);
-      if (existsSync(dest)) {
+      if (existsSync(dest) && !isCaseOnlyRename(resolve(ctx.cwd, w.fromPath), dest)) {
         return {
           content:
             `apply_patch failed (no files written): Move destination ${w.path} appeared on disk ` +
@@ -703,6 +720,13 @@ export const applyPatchTool: ToolDef<typeof schema> = {
         const p = resolve(ctx.cwd, w.path);
         await mkdir(dirname(p), { recursive: true });
         await atomicWriteFile(p, w.content, "utf-8");
+        // Replacing a file through a temp+rename keeps the existing directory
+        // entry's case; a case-only rename needs the explicit rename syscall
+        // for the new spelling to land. Never delete the source afterwards —
+        // it is the same file.
+        if (w.fromPath && isCaseOnlyRename(resolve(ctx.cwd, w.fromPath), p)) {
+          await rename(resolve(ctx.cwd, w.fromPath), p);
+        }
         try {
           const s = await stat(p);
           ctx.reobserveFile?.(
@@ -726,7 +750,10 @@ export const applyPatchTool: ToolDef<typeof schema> = {
       }
       for (const d of deletes) {
         const p = resolve(ctx.cwd, d.path);
-        if (existsSync(p)) await rm(p);
+        const caseOnlyMove = writes.some(
+          (w) => w.fromPath === d.path && isCaseOnlyRename(resolve(ctx.cwd, d.path), resolve(ctx.cwd, w.path)),
+        );
+        if (!caseOnlyMove && existsSync(p)) await rm(p);
         // Skip summarizing pure rename sources that already appear as "moved".
         if (writes.some((w) => w.fromPath === d.path)) continue;
         const stats = formatLineStats(0, d.removed);

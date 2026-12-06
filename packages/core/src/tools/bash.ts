@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { ToolDef } from "./types.js";
 import {
   wrapCommand,
@@ -155,9 +156,14 @@ export const bashTool: ToolDef<typeof schema> = {
     // sandboxed again.
     const escalated = input.escalate_sandbox === true;
     const policy = escalated ? { ...basePolicy, mode: "off" as const } : basePolicy;
-    const wrapped = wrapCommand(input.command, policy);
+    // Configured shell setup runs inside the same sandbox wrapper as the
+    // command itself; the display string stays the user's own command.
+    const prefix = ctx.config?.shellCommandPrefix;
+    const effectiveCommand = prefix?.trim() ? `${prefix}\n${input.command}` : input.command;
+    const wrapped = wrapCommand(effectiveCommand, policy);
 
-    const shellBin = input.shell?.trim() || wrapped.shell || defaultShell();
+    const shellBin =
+      input.shell?.trim() || wrapped.shell || ctx.config?.shellPath?.trim() || defaultShell();
     const shellArgs = wrapped.shellArgs ?? defaultShellArgs();
 
     if (input.run_in_background) {
@@ -452,9 +458,22 @@ interface RunResult {
   proc?: ChildProcess;
 }
 
+/** Byte caps must never manufacture mojibake: a cut that lands inside a
+ * multi-byte UTF-8 character moves to the character boundary — leading
+ * continuation bytes are orphans of bytes already dropped. */
+function alignUtf8CutStart(buf: Buffer): Buffer {
+  let start = 0;
+  while (start < buf.length && (buf[start]! & 0xc0) === 0x80) start++;
+  return start === 0 ? buf : buf.subarray(start);
+}
+
 /** Merge stdout/stderr chunks in arrival order; annotate stream switches. */
 function joinInterleaved(chunks: { stream: "out" | "err"; data: Buffer }[]): string {
   if (chunks.length === 0) return "";
+  // One decoder per stream: a multi-byte character split across chunk
+  // boundaries reassembles because each stream's bytes are logically
+  // contiguous even when stderr interleaves between them.
+  const decoders = { out: new StringDecoder("utf-8"), err: new StringDecoder("utf-8") };
   let out = "";
   let last: "out" | "err" | null = null;
   for (const c of chunks) {
@@ -465,9 +484,10 @@ function joinInterleaved(chunks: { stream: "out" | "err"; data: Buffer }[]): str
       out += out.length > 0 && !out.endsWith("\n") ? "\n" : "";
       out += "[stdout]\n";
     }
-    out += c.data.toString("utf-8");
+    out += decoders[c.stream].write(c.data);
     last = c.stream;
   }
+  out += decoders.out.end() + decoders.err.end();
   return out;
 }
 
@@ -485,12 +505,15 @@ function createByteTail(cap: number): { push(b: Buffer): void; toBuffer(): Buffe
       }
       if (size > cap && chunks.length === 1) {
         const only = chunks[0]!;
-        chunks[0] = only.subarray(only.length - cap);
+        chunks[0] = alignUtf8CutStart(only.subarray(only.length - cap));
         size = chunks[0]!.length;
       }
     },
     toBuffer() {
-      return chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, size);
+      // Whole-chunk drops and write boundaries alike can leave the head of
+      // the kept bytes inside a multi-byte character; align once at the end.
+      const joined = chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, size);
+      return alignUtf8CutStart(joined);
     },
   };
 }
@@ -540,7 +563,7 @@ function createInterleavedHeadTail(cap: number): {
           tail.shift();
           tailBytes -= first.data.length;
         } else {
-          first.data = first.data.subarray(excess);
+          first.data = alignUtf8CutStart(first.data.subarray(excess));
           tailBytes -= excess;
         }
       }
@@ -548,10 +571,13 @@ function createInterleavedHeadTail(cap: number): {
     text() {
       const omitted = totalBytes - headBytes - tailBytes;
       if (omitted <= 0) return joinInterleaved([...head, ...tail]);
-      const headText = joinInterleaved(head);
+      // The omission junctions are real discontinuities: a multi-byte
+      // character cut there decodes as a replacement char that belongs to
+      // the omitted span, not to the visible output.
+      const headText = joinInterleaved(head).replace(/\uFFFD+$/, "");
       const text = boundary(headText, `[... ${omitted} bytes omitted ...]`);
       if (tail.length === 0) return text;
-      const tailText = joinInterleaved(tail);
+      const tailText = joinInterleaved(tail).replace(/^\uFFFD+/, "");
       const streamLabel = tail[0]!.stream === "out" ? "[stdout]\n" : "";
       return boundary(text, streamLabel + tailText);
     },

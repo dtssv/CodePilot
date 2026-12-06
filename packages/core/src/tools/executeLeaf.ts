@@ -5,9 +5,9 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMode, PermissionDecision, PermissionRequest, PermissionResolution, ToolErrorInfo } from "../types.js";
 import { filterToolsByMode } from "./modes.js";
-import { PermissionEngine } from "../permissions/permissions.js";
+import { PermissionEngine, permissionDenialContent } from "../permissions/permissions.js";
 import type { HookEngine } from "../hooks/hooks.js";
-import { validateToolOutput, type ToolContext, type ToolDef, type ToolRegistry, type ToolResult } from "./types.js";
+import { invalidInputContent, validateToolOutput, type ToolContext, type ToolDef, type ToolRegistry, type ToolResult } from "./types.js";
 import { invocationForTool } from "./toolInvocation.js";
 
 export interface LeafExecuteDeps {
@@ -238,7 +238,7 @@ export async function executeLeafTool(
       );
     }
     return finish(
-      { content: `permission denied for tool ${name}`, isError: true },
+      { content: permissionDenialContent(name, permScope, permReason), isError: true },
       { code: "permission_denied", retryable: false, origin: "permission" },
     );
   }
@@ -259,13 +259,9 @@ export async function executeLeafTool(
 
   const safe = tool.inputSchema.safeParse(effectiveInput);
   if (!safe.success) {
-    const issues = safe.error.issues
-      .slice(0, 5)
-      .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
-      .join("\n");
     return finish(
       {
-        content: `invalid arguments for tool ${name}:\n${issues}`,
+        content: invalidInputContent(name, safe.error.issues, effectiveInput),
         isError: true,
       },
       { code: "validation_failed", retryable: true, origin: "runtime" },

@@ -6,7 +6,7 @@ import { goalTool } from "../src/tools/goal.js";
 import { taskTool } from "../src/tools/task.js";
 import { BackgroundSubagentRegistry } from "../src/tools/index.js";
 import type { ToolContext } from "../src/tools/types.js";
-import { DIRECT_WIRE_TOOLS } from "../src/tools/wirePolicy.js";
+import { isDirectWireTool } from "../src/tools/wirePolicy.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {
@@ -117,7 +117,7 @@ describe("task control actions", () => {
 
 describe("direct wire", () => {
   it("wires plan and goal", () => {
-    expect(DIRECT_WIRE_TOOLS.has("plan")).toBe(true);
-    expect(DIRECT_WIRE_TOOLS.has("goal")).toBe(true);
+    expect(isDirectWireTool(planTool as never)).toBe(true);
+    expect(isDirectWireTool(goalTool as never)).toBe(true);
   });
 });

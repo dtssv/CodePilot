@@ -19,6 +19,8 @@ import {
   rgDefaultDirExcludeArgs,
   rgRuntimeExcludeArgs,
   rgVcsExcludeArgs,
+  stripLeadingDotSlash,
+  sliceWithinCap,
 } from "./_shared.js";
 
 /** Walker recursion / file-size limits (visible in result footers when hit). */
@@ -147,7 +149,20 @@ export const grepTool: ToolDef<typeof schema> = {
     const offset = input.offset ?? 0;
     const mode: GrepOutputMode = input.output_mode ?? "content";
     const ctxLines = mode === "content" ? (input.context ?? 0) : 0;
-    const include = input.include ? compileInclude(input.include) : null;
+    const includeRaw = input.include ? stripLeadingDotSlash(input.include) : input.include;
+    // A malformed glob must surface as a parameter-naming error result, not an
+    // uncaught regex SyntaxError escaping the tool call.
+    let include: ((rel: string) => boolean) | null = null;
+    if (includeRaw) {
+      try {
+        include = compileInclude(includeRaw);
+      } catch (err) {
+        return {
+          content: `malformed include glob "${includeRaw}": ${err instanceof Error ? err.message : String(err)} — fix the include parameter`,
+          isError: true,
+        };
+      }
+    }
     const caseSensitive = input.caseSensitive !== false;
     const literal = input.literal === true;
     const includeIgnored = input.includeIgnored === true;
@@ -174,7 +189,7 @@ export const grepTool: ToolDef<typeof schema> = {
         cwd,
         target: rgTarget,
         pattern: input.pattern,
-        include: input.include,
+        include: includeRaw,
         ctxLines,
         cap: fetchCap,
         mode,
@@ -286,7 +301,7 @@ async function spillIfLarge(
     const artifactRef = await ctx.artifact(full, `grep:${pattern.slice(0, 60)}`);
     const headLen = Math.min(HEAD_CHARS, threshold);
     const omitted = full.length - headLen;
-    const head = full.slice(0, headLen);
+    const head = sliceWithinCap(full, headLen);
     return {
       content:
         `${n} matches (${full.length.toLocaleString()} chars; showing the first ${headLen.toLocaleString()}).\n` +

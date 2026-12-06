@@ -7,7 +7,8 @@ import type { ContentBlock, QuestionRequest, QuestionAnswers } from "../types.js
 import type { ResolvedSandbox } from "../sandbox/sandbox.js";
 import { invalidateProviderToolDef } from "./schemaCacheMemo.js";
 
-export type PermissionLevel = "read" | "write" | "execute" | "network";
+export type { PermissionLevel } from "../types/permissions.js";
+import type { PermissionLevel } from "../types/permissions.js";
 
 export interface ToolContext {
   cwd: string;
@@ -169,6 +170,32 @@ export function effectiveReplayPolicy(
 ): ToolReplayPolicy {
   if (!tool) return "never";
   return tool.replay ?? defaultReplayPolicy(tool.permission);
+}
+
+/** Model-facing validation-failure text. Beyond the issue list, the keys the
+ * call actually carried are named: a mistyped key (`comand` for `command`)
+ * is invisible in the issues alone — zod reports the missing required key
+ * but never the typo that holds the value, so without the sent-keys line the
+ * model re-issues the same misspelling. Keys only, never values, which can
+ * be large or sensitive. */
+export function invalidInputContent(
+  toolName: string,
+  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
+  input: unknown,
+): string {
+  const list = issues
+    .slice(0, 5)
+    .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
+    .join("\n");
+  let sentLine = "";
+  if (input !== null && typeof input === "object" && !Array.isArray(input)) {
+    const keys = Object.keys(input as Record<string, unknown>);
+    if (keys.length > 0) {
+      const shown = keys.slice(0, 8).join(", ");
+      sentLine = `\nsent keys: ${shown}${keys.length > 8 ? `, …+${keys.length - 8} more` : ""}`;
+    }
+  }
+  return `invalid arguments for tool ${toolName}:\n${list}${sentLine}\nFix the arguments and call the tool again.`;
 }
 
 /** Validate `result.structuredContent` against the tool's `outputSchema`.

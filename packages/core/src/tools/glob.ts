@@ -12,6 +12,7 @@ import {
   rgDefaultDirExcludeArgs,
   rgRuntimeExcludeArgs,
   rgVcsExcludeArgs,
+  stripLeadingDotSlash,
 } from "./_shared.js";
 import { resolveRgBinary } from "./grep.js";
 
@@ -72,15 +73,26 @@ export const globTool: ToolDef<typeof schema> = {
     const fileType = input.type?.trim() || undefined;
     // Fetch offset+max (+1) so truncation is only reported when more exist.
     const fetchCap = max + offset + 1;
+    const pattern = stripLeadingDotSlash(input.pattern);
+    // Validate ahead of either backend: a malformed pattern must come back as
+    // a parameter-naming error, never as an uncaught regex SyntaxError.
+    try {
+      compileGlob(pattern);
+    } catch (err) {
+      return {
+        content: `malformed glob pattern "${pattern}": ${err instanceof Error ? err.message : String(err)} — fix the pattern parameter`,
+        isError: true,
+      };
+    }
     const viaRg = await runRgFiles(
       base,
-      input.pattern,
+      pattern,
       fetchCap,
       includeIgnored,
       ctx.signal,
       fileType,
     );
-    const matches = viaRg ?? (await walkCollect(base, input.pattern, fetchCap, includeIgnored));
+    const matches = viaRg ?? (await walkCollect(base, pattern, fetchCap, includeIgnored));
     if (matches.length === 0) return { content: "(no matches)" };
     const paged = offset > 0 ? matches.slice(offset) : matches;
     const capped = paged.length > max;
@@ -218,13 +230,12 @@ function compileGlob(pattern: string): RegExp {
     } else if (c === "?") {
       re += "[^/]";
     } else if (c === "[") {
+      // An unterminated class is a malformed glob, not a literal bracket —
+      // throwing here lets the entry validation name the parameter.
       const end = pattern.indexOf("]", i);
-      if (end < 0) {
-        re += "\\[";
-      } else {
-        re += pattern.slice(i, end + 1);
-        i = end;
-      }
+      if (end < 0) throw new Error("unterminated character class");
+      re += pattern.slice(i, end + 1);
+      i = end;
     } else if ("\\^$.|+(){}".includes(c)) {
       re += "\\" + c;
     } else {

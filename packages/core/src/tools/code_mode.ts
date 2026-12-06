@@ -17,13 +17,14 @@ import { grepTool } from "./grep.js";
 import { globTool } from "./glob.js";
 import { lsTool } from "./ls.js";
 import { readArtifactTool } from "./read_artifact.js";
-import { isDeferredWireTool } from "./wirePolicy.js";
+import { isCodeModeCallableTool, isDeferredWireTool } from "./wirePolicy.js";
 import { filterToolsByMode } from "./modes.js";
 import { runInVm, runInSubprocess, type CodeModeApi, type RunOutcome } from "./codeModeRuntime.js";
 import { readCodeModeStore, applyCodeModeStoreWrites } from "./codeModeStore.js";
 import { buildSmallProvider } from "../providers/sessionProviders.js";
 import { createWorkerRegistry } from "./codeModeWorkers.js";
 import { apiRequestTool } from "./api_request.js";
+import { rankToolSearchDocuments } from "./toolSearch.js";
 
 /** Cap on `tools.search` output so huge MCP catalogs can't flood the turn. */
 const TOOLS_SEARCH_CHAR_BUDGET = 4000;
@@ -78,8 +79,8 @@ type HelperSpec = {
   leaf: ToolDef;
 };
 
-function helperResultOrThrow(r: ToolResult): string {
-  if (r.isError) throw new Error(r.content);
+function helperResultOrThrow(toolName: string, r: ToolResult): string {
+  if (r.isError) throw new Error(`${toolName} failed: ${r.content}`);
   return r.content;
 }
 
@@ -93,6 +94,7 @@ function helperResultOrThrow(r: ToolResult): string {
 async function runHelper(ctx: ToolContext, spec: HelperSpec): Promise<string> {
   if (ctx.callDeferredTool) {
     return helperResultOrThrow(
+      spec.tool,
       await ctx.callDeferredTool(spec.tool, spec.input),
     );
   }
@@ -101,32 +103,9 @@ async function runHelper(ctx: ToolContext, spec: HelperSpec): Promise<string> {
     throw new Error(`tool ${spec.tool} is not allowed in ${mode} mode`);
   }
   return helperResultOrThrow(
+    spec.tool,
     await spec.leaf.execute(spec.input as never, ctx),
   );
-}
-
-function rankDeferred(
-  tools: Array<{ name: string; description: string }>,
-  query?: string,
-): Array<{ name: string; description: string }> {
-  const q = query?.trim().toLowerCase();
-  if (!q) return tools;
-  const terms = q.split(/\s+/).filter(Boolean);
-  const score = (t: { name: string; description: string }): number => {
-    const name = t.name.toLowerCase();
-    const desc = t.description.toLowerCase();
-    let s = 0;
-    for (const term of terms) {
-      if (name.includes(term)) s += 3;
-      if (desc.includes(term)) s += 1;
-    }
-    return s;
-  };
-  return tools
-    .map((t) => ({ t, s: score(t) }))
-    .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s)
-    .map((x) => x.t);
 }
 
 /**
@@ -150,16 +129,18 @@ function buildDeferredToolsApi(
   getRegistry: () => ToolRegistry,
 ): NonNullable<CodeModeApi["tools"]> {
   const deferred = () => getRegistry().all().filter(isDeferredWireTool);
+  const callable = () => getRegistry().all().filter(isCodeModeCallableTool);
 
   return {
     async search(query?: string | { query?: string }) {
       const q = namedStringArg(query, "query", "tools.search(query?)");
       const tools = deferred();
       if (tools.length === 0) return "No deferred tools are available.";
-      const ranked = rankDeferred(
+      const ranked = rankToolSearchDocuments(
         tools.map((t) => ({
           name: t.name,
           description: t.description.replace(/^\[mcp:[^\]]+\]\s*/, ""),
+          ...(t.mcpMeta?.server ? { namespace: t.mcpMeta.server } : {}),
         })),
         q,
       );
@@ -171,7 +152,12 @@ function buildDeferredToolsApi(
       let shown = 0;
       for (const t of ranked) {
         const line = `- ${t.name}: ${t.description}`;
-        if (used + line.length > TOOLS_SEARCH_CHAR_BUDGET && shown > 0) break;
+        // Skip entries that no longer fit rather than stopping at the first
+        // oversized one: a huge MCP description must not hide every smaller
+        // match ranked after it. The first entry always renders so a match
+        // never returns an empty listing; skipped entries stay visible in the
+        // omitted count and remain retrievable through tools.describe.
+        if (used + line.length > TOOLS_SEARCH_CHAR_BUDGET && shown > 0) continue;
         out.push(line);
         used += line.length + 1;
         shown += 1;
@@ -226,10 +212,10 @@ function buildDeferredToolsApi(
           "tools.call(name, args) — args must be a plain object matching the tool's input schema.",
         );
       }
-      const tool = deferred().find((t) => t.name === n);
+      const tool = callable().find((t) => t.name === n);
       if (!tool) {
         throw new Error(
-          `Unknown deferred tool: ${n}. Use tools.search() / tools.describe() first.`,
+          `Unknown or unavailable code-mode tool: ${n}. Use tools.search() / tools.describe() first.`,
         );
       }
       let r: ToolResult;
@@ -243,7 +229,7 @@ function buildDeferredToolsApi(
         }
         r = await tool.execute((args ?? {}) as never, ctx);
       }
-      if (r.isError) throw new Error(r.content);
+      if (r.isError) throw new Error(`${n} failed: ${r.content}`);
       return r.content;
     },
   };
@@ -496,15 +482,28 @@ function assembleCodeModeResult(
   ctx: ToolContext,
 ): Promise<ToolResult> {
   const { result, stdoutLines, stderrLines, error } = outcome;
-  const parts: string[] = [];
-  if (stdoutLines.length > 0) parts.push(stdoutLines.join("\n"));
-  if (stderrLines.length > 0) {
-    parts.push((stdoutLines.length > 0 ? "\n" : "") + stderrLines.join("\n"));
-  }
+  // Channel framing: providers join adjacent text with a newline or nothing,
+  // so bare concatenation of several channels is ambiguity by construction —
+  // the model cannot tell where stdout ends and the return value begins.
+  // stderr is diagnostic noise rather than script output, so it is framed
+  // whenever present; stdout and the result are framed only when both are
+  // populated, keeping the common single-channel output bare.
   const resultStr = formatValue(result);
-  if (resultStr) {
+  const primaryCount = (stdoutLines.length > 0 ? 1 : 0) + (resultStr ? 1 : 0);
+  const parts: string[] = [];
+  const pushPart = (s: string) => {
     if (parts.length > 0) parts.push("\n");
-    parts.push(resultStr);
+    parts.push(s);
+  };
+  if (stdoutLines.length > 0) {
+    const body = stdoutLines.join("\n");
+    pushPart(primaryCount > 1 ? `<stdout>\n${body}\n</stdout>` : body);
+  }
+  if (stderrLines.length > 0) {
+    pushPart(`<stderr>\n${stderrLines.join("\n")}\n</stderr>`);
+  }
+  if (resultStr) {
+    pushPart(primaryCount > 1 ? `<result>\n${resultStr}\n</result>` : resultStr);
   }
   if (error) {
     if (parts.length > 0) parts.push("\n");

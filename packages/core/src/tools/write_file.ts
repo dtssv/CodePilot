@@ -1,7 +1,7 @@
 // write_file: write text content to a file. Auto-creates parent dirs.
 
 import { z } from "zod";
-import { mkdir, writeFile, stat, readFile } from "node:fs/promises";
+import { mkdir, stat, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { ToolDef } from "./types.js";
 import { guardDeliveryWrite, guardFreshWrite, guardPath } from "./_shared.js";
@@ -66,8 +66,13 @@ export const writeFileTool: ToolDef<typeof schema> = {
         toWrite = restoreUtf8Bom(body.text, priorBom || body.hadBom);
       }
       if (appending) {
-        // Append cannot use temp+rename without rewriting the whole file.
-        await writeFile(p, toWrite, { encoding: "utf-8", flag: "a" });
+        // Append reads through and rewrites atomically: a direct O_APPEND write
+        // follows whatever the path resolves to at write time, so a symlink
+        // swapped in after validation writes through to its target. Rename
+        // semantics close that — the result is always a fresh inode at the
+        // workspace path and no outside file is ever written.
+        const prior = existed ? await readFile(p, "utf-8").catch(() => "") : "";
+        await atomicWriteFile(p, prior + toWrite, "utf-8");
       } else {
         await atomicWriteFile(p, toWrite, "utf-8");
       }
