@@ -1,4 +1,4 @@
-import type { ProviderFailureKind } from "../providers/failure.js";
+import type { ProviderFailureKind } from "./provider.js";
 import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, PromptFile, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
 import type { HookEventName, HookExecutionOutcome, HookProvenance } from "./hooks.js";
 import type { AgentMode } from "./modes.js";
@@ -119,6 +119,27 @@ export interface SystemNoticeEvent {
   subagentSessionId?: string;
   subagentRunSeq?: number;
   subagentStatus?: "running" | "ok" | "failed" | "interrupted";
+}
+
+/** Durable disposition of one provider sampling attempt. Diagnostic control
+ * evidence only: the model-visible transcript is sealed separately, so this
+ * row carries classifications and counters but never the raw provider error. */
+export interface AttemptEvent {
+  type: "attempt";
+  turn: number;
+  attemptIndex: number;
+  outcome: "retry" | "sealed" | "aborted" | "error";
+  failureKind?: ProviderFailureKind;
+  finishReason?: string;
+  sealedToolCalls?: number;
+  shrinkStep?: "payload" | "overflow";
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  };
+  ts: number;
 }
 
 type EventBody =
@@ -409,6 +430,7 @@ type EventBody =
       modified: string[];
     }
   | { type: "error"; message: string; recoverable: boolean }
+  | AttemptEvent
  /** Live output chunk of a running user shell command. Ephemeral by design —
  * notify-only like `message_delta`: never persisted, never in the model-facing
  * transcript. `id` correlates with the durable `user_bash` event that replaces
@@ -450,6 +472,8 @@ type EventBody =
  /** Live progress marker — what the run is waiting on right now (the model,
  * or the named tools). Not persisted. */
   | { type: "activity"; phase: "model" | "tools"; since: number; tools?: string[] }
+ /** Attribution for one step-policy verdict. Host/debug-only; not persisted. */
+  | { type: "policy_verdict"; turn: number; policy: string; verdict: "notice" | "lockTools" | "wrapUp" }
  /** Per-turn budget snapshot for the client status line. Emitted each turn so
   * a UI can show progress/stall. `windDownAt`/`maxTurns` null when unlimited;
   * `warning` true at/after the "turns left" nudge. Not persisted; not sent to
@@ -571,6 +595,12 @@ type EventBody =
   * on load the latest `pin` for a message id wins (last-writer-wins).
   */
   | { type: "pin"; messageId: string; pinned: boolean }
+  /** Durable snapshot of the monotonic advertised-tool union, persisted when the
+   * union grows. Control event — never sent to the provider. On reload it reseeds
+   * the in-memory union so the wire surface cannot silently shrink across a
+   * restart (which would bust provider prompt caches invisibly), and replay /
+   * cache attribution read the same fact instead of reconstructing it. */
+  | { type: "tool_surface"; names: string[] }
   /** A turn-boundary snapshot pair pushed onto (or moved between) the undo/redo
    * stacks, so `/undo` survives a reload. `action` replays the stack mutation on
    * load: `"push"` appends an undo entry (and clears redo), `"undo"` moves the
@@ -601,6 +631,26 @@ type EventBody =
       unit: string;
       repeats: number;
       soFarLen: number;
+    }
+  /** Egress-proxy control evidence. `refusal`: a host outside the allowlist
+   * was refused (deduplicated per host per session). `tunnel`: a CONNECT to a
+   * credential-brokered host was TLS-terminated — the per-host audit that
+   * injection rules are actually exercising their authority. `secret_failure`:
+   * a configured secret source produced no value, meaning brokered traffic is
+   * going out WITHOUT the credential the operator configured; `attempts`/
+   * `failures` are the running resolver counters so failure rate is derivable
+   * from the log itself. Carries host/port/header/source/counters only —
+   * never secret values, never command strings, never request content.
+   * Control event; never sent to the model. */
+  | {
+      type: "net_proxy";
+      kind: "refusal" | "tunnel" | "secret_failure";
+      host: string;
+      port?: number;
+      header?: string;
+      source?: "env" | "command";
+      attempts?: number;
+      failures?: number;
     };
 
 export type Event = EventBody & EventMeta;

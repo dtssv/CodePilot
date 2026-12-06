@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { SandboxConfigSchema } from "./sandboxSchema.js";
+export { SandboxConfigSchema } from "./sandboxSchema.js";
+import { subagentConfigFields } from "./schemaSubagent.js";
 
 /** Names we allow as a model alias target — see `ModelsConfig`. */
 const ModelAliasTargetSchema = z.string().min(1);
@@ -131,8 +134,7 @@ export const GatewayConfigSchema = z
         rpm: z.number().int().positive().max(100_000).optional(),
         tpm: z.number().int().positive().max(100_000_000).optional(),
       })
-      .strict()
-      .optional(),
+      .strict().optional(),
   })
   .strict()
   .superRefine((val, ctx) => {
@@ -323,6 +325,7 @@ export const PermissionRulesSchema = z
      * `allow` to restore silent outside reads. Independent of
      * `workspaceBoundary` write policy. */
     workspaceBoundaryRead: z.enum(["allow", "ask"]).optional(),
+    readOnlyPrograms: z.array(z.string().min(1)).optional(), // org read-only binaries joining the built-in table; deny still wins
     /** Extra directories treated as in-boundary in addition to cwd; UI
      * "Allow this directory" grants persist here. */
     additionalWorkingDirectories: z.array(z.string().min(1)).optional(),
@@ -332,6 +335,16 @@ export const PermissionRulesSchema = z
      * the legacy auto-allow. Unset → `full` only when `sandbox.network` is
      * explicitly full, else `ask`. */
     network: z.enum(["ask", "full"]).optional(),
+    approval: z
+      .object({
+        sandbox: z.boolean().optional(),
+        rules: z.boolean().optional(),
+        network: z.boolean().optional(),
+        plugin: z.boolean().optional(),
+        mcp: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -398,38 +411,6 @@ export const HooksConfigSchema = z
   })
   .strict();
 
-/** OS-level sandbox policy (see sandbox.ts). */
-export const SandboxConfigSchema = z
-  .object({
-    mode: z.enum(["off", "workspace-write", "read-only"]).optional(),
-    // Unset → "proxy" with an empty allowlist ("full" on Landlock); see
-    // sandbox/policy.ts normalizeNetworkPolicy. Strings are mode shorthands.
-    network: z
-      .union([
-        z.boolean(),
-        z.enum(["off", "full", "proxy"]),
-        z
-          .object({
-            mode: z.enum(["off", "full", "proxy"]),
-            allow: z.array(z.string().min(1)).optional(),
-            allowPorts: z.array(z.number().int().positive()).optional(),
-            denyLog: z.boolean().optional(),
-          })
-          .strict(),
-      ])
-      .optional(),
-    writablePaths: z.array(z.string().min(1)).optional(),
-    tmpWrite: z.enum(["private", "host", "off"]).optional(),
-    strictReadModel: z.boolean().optional(),
-    fallback: z.enum(["deny", "allow-unsandboxed"]).optional(),
-    // Legacy switch equivalent to gitWrite:"protect" when true and
-    // gitWrite:"allow-git-cli" when false. See types.ts SandboxConfig.protectGit.
-    protectGit: z.boolean().optional(),
-    // How `.git` is treated at the OS sandbox layer; wins over `protectGit`:
-    // read-only carve-out / metadata-only / writable for git CLI / ask on write.
-    gitWrite: z.enum(["protect", "protect-metadata", "allow-git-cli", "ask"]).optional(),
-  })
-  .strict();
 
 /** web_fetch per-domain allowlist + cache TTL (see types.ts WebFetchConfig). */
 export const WebFetchConfigSchema = z
@@ -537,16 +518,17 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     // Paths listed (not body-inlined) after a summary compaction drops the
     // turns that read them (default 5; 0 disables the list).
     compactRestoreFiles: z.number().int().min(0).max(20).optional(),
-    // Snapshot the whole workspace (shadow git repo) around each turn so /undo
-    // also reverts files changed by bash/MCP (git workspaces only; default true).
+    // Snapshot the workspace (shadow git) around each turn so /undo also reverts bash/MCP edits (git only; default true).
     undoTracksShell: z.boolean().optional(),
     // Sandbox every stdio MCP server that doesn't set `sandbox: false`.
     mcpSandbox: z.boolean().optional(),
-    // Model-run shells inherit the full env; `excludeSecrets` withholds
-    // secret-looking names except `passthrough` entries (names or `*` globs).
+    // Model-run shells inherit env; `excludeSecrets` withholds secret-looking names except `passthrough` entries (names/globs).
     shellEnv: z
       .object({ excludeSecrets: z.boolean().optional(), passthrough: z.array(z.string().min(1)).optional() })
       .optional(),
+    // `shellPath`: default executable (per-call shell wins). `shellCommandPrefix`: setup newline-joined before every bash/`!` command.
+    shellPath: z.string().min(1).optional(),
+    shellCommandPrefix: z.string().optional(),
     // `auto` permission mode classifier tuning: denial caps past which it
     // falls back to an interactive prompt.
     permissionAuto: z
@@ -831,27 +813,14 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     // edit_file otherwise (only one is advertised); both = advertise both.
     editTool: z.enum(["auto", "apply_patch", "edit_file", "both"]).optional(),
     turnRetries: z.number().int().min(0).max(10).optional(),
-    // When true, command hooks run under the same OS sandbox as `bash`
-    // (Seatbelt / bwrap) instead of unsandboxed. Opt-in; default off.
+    // Command hooks run under the same OS sandbox as `bash` (Seatbelt /
+    // bwrap) unless explicitly set false for host-level access. Default true.
     hookSandbox: z.boolean().optional(),
     // Max consecutive Stop-hook continues before forcing end (default 8).
     stopHookBlockCap: z.number().int().min(0).max(100).optional(),
     // Max parallel-safe tool calls running concurrently in one turn (default 10).
     maxToolConcurrency: z.number().int().min(1).max(64).optional(),
-    // Sub-agent (`task` tool) scale knobs. Defaults live in tools/task.ts.
-    // subagentTimeoutMs: per-sub-agent wall-clock budget (ms); unset = none.
-    subagentTimeoutMs: z.number().int().positive().max(86_400_000).optional(),
-    // subagentMaxDepth: nesting depth (default 3). 1 disables grandchildren.
-    subagentMaxDepth: z.number().int().min(1).max(10).optional(),
-    // subagentMaxThreads: concurrent sub-agents (default 6) — the main brake.
-    subagentMaxThreads: z.number().int().min(1).max(64).optional(),
-    // subagentMaxTotal: cumulative spawn cap for the whole run (default 200).
-    subagentMaxTotal: z.number().int().min(1).max(100_000).optional(),
-    // subagentPermissions: whether a built-in sub-agent shares the parent's
-    // live PermissionEngine ("inherit", default) or gets a fresh independent
-    // one ("independent") so a mid-session parent grant doesn't widen it.
-    // Custom agents with their own permissionMode are always independent.
-    subagentPermissions: z.enum(["inherit", "independent"]).optional(),
+    ...subagentConfigFields,
     // Built-in Stop validity gate (default off). By default the result is
     // advisory (non-blocking); `forceContinue: true` opts into block→re-run
     // behaviour (bounded by stopHookBlockCap).

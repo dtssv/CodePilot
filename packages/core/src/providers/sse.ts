@@ -78,6 +78,15 @@ export async function* parseSse(
     else signal.addEventListener("abort", onAbort, { once: true });
   }
 
+  // Idle watchdog state shared across read windows: the deadline anchors to
+  // the last PROGRESS frame, not the last byte. A gateway that keeps the
+  // connection warm with pings while never starting the response is a true
+  // stall — the session looks alive yet never progresses — so SSE comments
+  // and `ping` events do not extend the deadline. Content and lifecycle
+  // frames do: token drip and thinking deltas reset it continuously.
+  let progressAt = Date.now();
+  const budgetMs = opts?.idleTimeoutMs;
+
   try {
     while (true) {
       if (signal?.aborted) {
@@ -90,16 +99,14 @@ export async function* parseSse(
       }
       let value: Uint8Array | undefined;
       let done = false;
-      // Idle watchdog: one timer per read window, reset by the next iteration
-      // when a chunk arrives. Fires only when the stream goes completely
-      // silent — in-progress generation (token drip) resets it continuously.
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      const stallRemaining = (): number => progressAt + (budgetMs ?? 0) - Date.now();
       const stallPromise =
-        opts?.idleTimeoutMs !== undefined
+        budgetMs !== undefined
           ? new Promise<never>((_, reject) => {
               stallTimer = setTimeout(() => {
-                reject(new StreamStallError(`stream stalled: no bytes for ${opts.idleTimeoutMs}ms`));
-              }, opts.idleTimeoutMs);
+                reject(new StreamStallError(`stream stalled: no progress frames for ${budgetMs}ms`));
+              }, Math.max(1, stallRemaining()));
             })
           : null;
       // Same unhandled-rejection guard as abortPromise: the losing promise of
@@ -145,8 +152,10 @@ export async function* parseSse(
         if (line.endsWith("\r")) line = line.slice(0, -1);
         buffer = buffer.slice(idx + 1);
         if (line === "") {
- // Dispatch the event.
+ // Dispatch the event. Keep-alive pings carry no response progress:
+ // they prove the TCP pipe is warm, nothing more.
           if (dataLines.length > 0) {
+            if (currentEvent !== "ping") progressAt = Date.now();
             yield { event: currentEvent, data: dataLines.join("\n") };
           }
           currentEvent = "message";

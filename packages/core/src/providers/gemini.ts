@@ -6,15 +6,21 @@
 import type { ReasoningWire } from "../config/modelReasoning.js";
 import type { ReasoningEffort } from "../config/reasoningEffort.js";
 import type { UsageInfo } from "../types.js";
+import { isTransientError } from "./failure.js";
 import { budgetForEffort } from "./reasoningWire.js";
 import {
   DEFAULT_FETCH_MAX_RETRIES,
   fetchWithRetry,
   parseRateLimitHeaders,
-  RateLimitAbortedError,
-  retryAfterMs,
 } from "./retry.js";
-import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamStallError } from "./sse.js";
+import {
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  parseSse,
+  StreamReadError,
+  StreamStallError,
+  StreamTruncatedError,
+} from "./sse.js";
+import { streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   ProviderMessage,
@@ -137,17 +143,15 @@ export class GeminiProvider implements ChatProvider {
       ? `${this.baseURL}/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
       : `${this.baseURL}/models/${encodeURIComponent(model)}:streamGenerateContent` +
         `?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
-    const headers: Record<string, string> = {
-      ...this.extraHeaders,
-      "content-type": "application/json",
-    };
-    if (this.vertex) {
-      headers.authorization = `Bearer ${await resolveVertexAccessToken(this.apiKey || undefined)}`;
-    }
-
-    let res: Response;
-    try {
-      res = await fetchWithRetry(
+    const doFetch = async (): Promise<Response> => {
+      const headers: Record<string, string> = {
+        ...this.extraHeaders,
+        "content-type": "application/json",
+      };
+      if (this.vertex) {
+        headers.authorization = `Bearer ${await resolveVertexAccessToken(this.apiKey || undefined)}`;
+      }
+      return fetchWithRetry(
         url,
         {
           method: "POST",
@@ -167,35 +171,43 @@ export class GeminiProvider implements ChatProvider {
             : undefined,
         },
       );
-    } catch (err) {
-      if (err instanceof RateLimitAbortedError) {
-        yield { kind: "error", message: err.message };
-        return;
-      }
-      throw err;
-    }
-    if (opts.onRateLimit) {
-      const rl = parseRateLimitHeaders(res);
-      if (rl) opts.onRateLimit(rl);
-    }
-    if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => "");
-      const serverRetryAfterMs = retryAfterMs(res) ?? undefined;
-      yield {
-        kind: "error",
-        message: `Gemini ${res.status}: ${text.slice(0, 500)}`,
-        ...(serverRetryAfterMs !== undefined ? { retryAfterMs: serverRetryAfterMs } : {}),
-      };
-      return;
-    }
+    };
+    yield* streamWithBodyRetry(
+      doFetch,
+      (res) => {
+        if (opts.onRateLimit) {
+          const rl = parseRateLimitHeaders(res);
+          if (rl) opts.onRateLimit(rl);
+        }
+        return this.consumeStream(res.body!, opts);
+      },
+      {
+        label: "Gemini",
+        isTransient: isTransientError,
+        signal: opts.signal,
+        onRetry: opts.onRetry
+          ? (attempt, delayMs, reason, maxAttempts) =>
+              opts.onRetry!({ attempt, maxAttempts, delayMs, reason })
+          : undefined,
+      },
+    );
+  }
 
+  /** One generateContent stream. Transport failures (read errors, or an EOF
+   * without any finishReason) are rethrown for streamWithBodyRetry to retry;
+   * provider-sent `error` frames still surface as error events. */
+  private async *consumeStream(
+    body: ReadableStream<Uint8Array>,
+    opts: StreamChatOptions,
+  ): AsyncIterable<StreamEvent> {
     const messageId = `gmni_${Math.random().toString(36).slice(2, 10)}`;
     const usage: UsageInfo = { input: 0, output: 0 };
     let finishReason = "stop";
+    let sawFinishReason = false;
     let toolIdx = 0;
 
     try {
-      for await (const frame of parseSse(res.body, opts.signal, { idleTimeoutMs: this.streamIdleTimeoutMs })) {
+      for await (const frame of parseSse(body, opts.signal, { idleTimeoutMs: this.streamIdleTimeoutMs })) {
         if (frame.data === "[DONE]") break;
         let payload: Record<string, unknown>;
         try {
@@ -233,7 +245,10 @@ export class GeminiProvider implements ChatProvider {
               }
             }
             const fr = cand.finishReason as string | undefined;
-            if (fr) finishReason = mapFinishReason(fr);
+            if (fr) {
+              finishReason = mapFinishReason(fr);
+              sawFinishReason = true;
+            }
           }
         }
         const um = payload.usageMetadata as
@@ -245,7 +260,18 @@ export class GeminiProvider implements ChatProvider {
           if (typeof um.cachedContentTokenCount === "number") usage.cacheRead = um.cachedContentTokenCount;
         }
       }
+      // A caller-initiated abort ends the loop without a terminal marker; that
+      // is a clean stop, not a truncation. Gemini's terminal chunk is the one
+      // carrying finishReason — a stream that ends without one died mid-body.
+      if (!opts.signal?.aborted && !sawFinishReason) {
+        throw new StreamTruncatedError(
+          "stream ended unexpectedly: no finishReason in any candidate",
+        );
+      }
     } catch (e) {
+      if (e instanceof StreamReadError || e instanceof StreamTruncatedError || e instanceof StreamStallError) {
+        throw e;
+      }
       yield { kind: "error", message: (e as Error).message };
       return;
     }

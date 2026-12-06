@@ -69,6 +69,7 @@ function makeDeps(cwd: string, provider: MockProvider, extra: Partial<AgentDeps>
   const tools = new ToolRegistry();
   tools.register({
     name: "read_file",
+    exposure: "direct" as const,
     description: "read",
     inputSchema: z.object({ path: z.string() }),
     permission: "read" as const,
@@ -79,6 +80,7 @@ function makeDeps(cwd: string, provider: MockProvider, extra: Partial<AgentDeps>
   });
   tools.register({
     name: "write_file",
+    exposure: "direct" as const,
     description: "write",
     inputSchema: z.object({ path: z.string(), content: z.string() }),
     permission: "write" as const,

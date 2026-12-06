@@ -194,6 +194,13 @@ export interface CodepilotConfig {
   * containing KEY/SECRET/TOKEN/PASSWORD/CREDENTIAL except `passthrough`
   * entries (exact names or `*` globs). */
   shellEnv?: { excludeSecrets?: boolean; passthrough?: string[] };
+ /** Default shell executable for the bash tool and `!`/`!!` commands; a
+  * per-call shell argument still wins over this. */
+  shellPath?: string;
+ /** Setup newline-joined before every bash tool command and every `!`/`!!`
+  * command — alias files, env exports. Runs per command: keep it fast and
+  * non-interactive. */
+  shellCommandPrefix?: string;
  /** Tuning for the `auto` permission mode's background classifier (see
   * {@link PermissionMode}). Only consulted when the mode is `auto`. */
   permissionAuto?: {
@@ -462,6 +469,9 @@ export interface CodepilotConfig {
  * 200). Bounds cumulative fan-out regardless of tree shape, so a deep/wide
  * tree can't fork-bomb the token budget. */
   subagentMaxTotal?: number;
+  /** Per-run cost ceiling (USD) for one sub-agent; the run aborts at the next
+   * agent-loop checkpoint once cumulative spend crosses it. Unset = unlimited. */
+  subagentMaxCostUSD?: number;
  /** Whether a built-in sub-agent (explore/worker) shares the parent's live
   * PermissionEngine or runs under a fresh one. "inherit" (default) carries the
   * parent engine in; "independent" gives each its own engine so a mid-session
@@ -514,7 +524,8 @@ export interface CodepilotConfig {
    */
   consistencyCheck?: "off" | "warn" | "throw";
  /** When true, command hooks run under the same OS sandbox as `bash`
-  * (Seatbelt / bwrap) instead of at full host trust. Opt-in; default off. */
+  * (Seatbelt / bwrap) instead of at full host trust. Default true; set false
+  * only for hooks that intentionally need host-level access. */
   hookSandbox?: boolean;
  /** Ordered backup providers for automatic failover (rate limit / outage). */
   fallbacks?: ProviderFallbackConfig[];

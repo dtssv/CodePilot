@@ -58,6 +58,9 @@ export interface SessionOptions {
  /** Host-supplied LSP diagnostics provider. When set, the `diagnostics`
  * tool reads from it; otherwise the tool reports unavailability. */
   diagnosticsProvider?: import("../tools/diagnostics.js").DiagnosticsProvider;
+ /** Strict tool-result playback for deterministic replay. Hosts normally derive
+  * it with `deriveToolResultReplayFixture`; permissions and hooks still run. */
+  toolResultReplay?: import("../agent/toolResultReplay.js").ToolResultReplay;
  /** Override the chat provider. When set, skips `buildProvider` entirely.
  * Used by the Agent SDK for replay mode and custom provider injection. */
   provider?: import("../providers/types.js").ChatProvider;
@@ -65,6 +68,9 @@ export interface SessionOptions {
  * loop. Overrides `config.runtime`. Undefined/"default"
  * keeps the standard `runAgent` loop. */
   runtime?: string;
+ /** Kernel-internal agent factory used when `runtime` is the built-in default.
+  * Not config-driven and not exposed to plugins. Undefined = default factory. */
+  agentFactory?: import("../agent/agent.js").AgentFactory;
  /** Whether `createSession` should discover plugins and register the agent
  * runtimes they declare. Default true. Set
  * false to keep the process registry untouched — plugin runtime modules
@@ -72,10 +78,7 @@ export interface SessionOptions {
   pluginRuntimes?: boolean;
  /** Content-trust gate for plugin hooks / MCP servers / runtimes. Default: the
   * `~/.codepilot/plugins/.trust.json` store. */
-  pluginTrust?: {
-    isTrusted(name: string, currentHash: string): boolean;
-    recorded?(name: string): string | null;
-  };
+  pluginTrust?: import("../plugins/types.js").PluginTrustGate;
  /** Extra skill directories (e.g. installed plugins' `skills/` dirs) to merge
   * into discovery during `init()`. Set by `createSession` from discovered
   * plugins; hosts rarely pass this directly. */

@@ -17,7 +17,7 @@ export const DEFAULT_STREAM_BODY_ATTEMPTS = 5;
 export interface StreamBodyRetryOptions {
   /** Provider label for HTTP-status error events (e.g. "OpenAI"). */
   label: string;
-  /** Transient classifier for thrown stream errors (agent/transientError). */
+  /** Transient classifier for thrown stream errors (providers/transientError). */
   isTransient: (message: string) => boolean;
   /** Abort signal: a caller-initiated abort stops without retrying. */
   signal?: AbortSignal;

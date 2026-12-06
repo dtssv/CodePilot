@@ -15,7 +15,8 @@ import {
   parseMcpPromptCommandName,
 } from "../src/mcp/mcp-names.js";
 import type { McpManager } from "../src/mcp/mcp.js";
-import { DIRECT_WIRE_TOOLS } from "../src/tools/wirePolicy.js";
+import { isDirectWireTool } from "../src/tools/wirePolicy.js";
+import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
 
 function fakeMgr(opts: {
   prompts?: Array<{
@@ -174,7 +175,7 @@ describe("mcp meta prompts/resources", () => {
   });
 
   it("keeps tool list/call working and mcp is on the direct wire", async () => {
-    expect(DIRECT_WIRE_TOOLS.has("mcp")).toBe(true);
+    expect(isDirectWireTool(makeMcpMetaTool({} as never))).toBe(true);
     const reg = new ToolRegistry();
     reg.register({
       name: "mcp__srv__echo",

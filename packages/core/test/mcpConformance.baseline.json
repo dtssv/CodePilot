@@ -1,0 +1,25 @@
+{
+  "description": "Pinned MCP client conformance surface. A drift here means the wire behavior changed intentionally — review the protocol implications, then regenerate this file with MCP_CONFORMANCE_UPDATE=1.",
+  "supportedProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
+  "latestProtocolVersion": "2025-06-18",
+  "statelessRevision": "2026-07-28",
+  "statelessMetaKey": "io.modelcontextprotocol/protocolVersion",
+  "clientInfo": { "name": "codepilot", "version": "2.0.0" },
+  "lifecycleMethods": [
+    "initialize",
+    "notifications/initialized",
+    "tools/list",
+    "prompts/list",
+    "resources/list"
+  ],
+  "initializeParamKeys": ["protocolVersion", "capabilities", "clientInfo"],
+  "versionNegotiation": {
+    "missing": "null-accepted",
+    "supported": "echo-accepted",
+    "newerDate": "clamped-to-latest",
+    "unknownOlder": "rejected",
+    "malformed": "rejected"
+  },
+  "pagination": { "maxPages": 50, "maxItems": 10000 },
+  "jsonRpcVersion": "2.0"
+}

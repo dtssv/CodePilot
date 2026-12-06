@@ -21,7 +21,7 @@ import {
   type ProjectMcpServer,
 } from "./mcpTrust.js";
 import { loadConfigWithSources } from "../config/config.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import type { McpServerRequestHandler } from "./mcp-types.js";
 import type { ToolRegistry } from "../tools/types.js";
 import { spillHeadTail } from "../tools/_shared.js";

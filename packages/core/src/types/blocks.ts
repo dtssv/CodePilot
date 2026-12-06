@@ -1,4 +1,4 @@
-import type { ProviderFailureKind } from "../providers/failure.js";
+import type { ProviderFailureKind } from "./provider.js";
 import type { CustomSearchTemplate, WebSearchProvider } from "./config.js";
 
 export interface TextBlock {

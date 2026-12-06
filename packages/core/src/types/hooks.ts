@@ -62,6 +62,11 @@ export interface HookEntryConfig {
    * returns non-empty invalid JSON blocks the tool instead of failing open.
    * Default false (existing behavior). */
   failClosed?: boolean;
+  /** Exact or glob names of environment variables this command hook may
+   * receive even when they look like credentials. Credential-shaped names
+   * (KEY/SECRET/TOKEN/PASSWORD/…) are stripped from the hook process by
+   * default; anything else passes through. */
+  envPassthrough?: string[];
   /** Runtime-injected origin metadata used in diagnostics. */
   provenance?: HookProvenance;
 }

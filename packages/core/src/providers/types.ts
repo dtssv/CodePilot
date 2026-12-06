@@ -104,6 +104,10 @@ export interface StreamChatOptions {
     /** Reject outputs that don't strictly match (OpenAI `strict`). Default true. */
     strict?: boolean;
   };
+ /** Host bookkeeping/model-assist call rather than the agent loop's next
+  * model step. Replay providers use this boundary to keep transcript-derived
+  * scripts aligned with loop-driving calls. */
+  auxiliary?: boolean;
  /** Called before each transport-level retry (429 / 5xx / network). */
   onRetry?: (info: { attempt: number; maxAttempts?: number; delayMs: number; reason: string }) => void;
  /** Called with a rate-limit snapshot when a provider response carried

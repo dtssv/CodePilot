@@ -254,6 +254,96 @@ describe("resolveGeminiThinkingBudget", () => {
   });
 });
 
+describe("GeminiProvider stream termination", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("surfaces an error when the stream ends without any finishReason", async () => {
+    vi.stubGlobal("fetch", async () =>
+      sseResponse([
+        chunk({ candidates: [{ content: { parts: [{ text: "partial answer" }] } }] }),
+      ]),
+    );
+    const p = new GeminiProvider({ apiKey: "k", maxRetries: 0 });
+    const events = await collect(
+      p.stream({ model: "gemini-2.5-flash", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    // The partial text was produced, so no silent retry — the agent's own
+    // partial-output recovery handles it. Critically there is NO clean done.
+    const errors = events.filter((e) => e.kind === "error");
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as { message: string }).message).toContain("no finishReason");
+    expect(events.find((e) => e.kind === "done")).toBeUndefined();
+  });
+
+  it("re-issues the request when the stream dies before producing anything", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls++;
+      if (calls === 1) {
+        // First attempt: stream ends immediately with no frames at all.
+        return sseResponse([]);
+      }
+      return sseResponse([
+        chunk({ candidates: [{ content: { parts: [{ text: "recovered" }] }, finishReason: "STOP" }] }),
+      ]);
+    });
+    const retries: string[] = [];
+    const p = new GeminiProvider({ apiKey: "k", maxRetries: 0 });
+    const events = await collect(
+      p.stream({
+        model: "gemini-2.5-flash",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        onRetry: ({ reason }) => { retries.push(reason); },
+      }),
+    );
+    expect(calls).toBe(2);
+    expect(retries).toHaveLength(1);
+    const text = events.filter((e) => e.kind === "text_delta").map((e) => (e as { text: string }).text).join("");
+    expect(text).toBe("recovered");
+    expect(events.find((e) => e.kind === "done")).toBeDefined();
+  });
+
+  it("does not retry once content was produced (no duplicate deltas)", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls++;
+      return sseResponse([
+        chunk({ candidates: [{ content: { parts: [{ text: "half" }] } }] }),
+      ]);
+    });
+    const p = new GeminiProvider({ apiKey: "k", maxRetries: 0 });
+    const events = await collect(
+      p.stream({ model: "gemini-2.5-flash", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    );
+    expect(calls).toBe(1);
+    const text = events.filter((e) => e.kind === "text_delta").map((e) => (e as { text: string }).text).join("");
+    expect(text).toBe("half");
+  });
+
+  it("a user abort is a clean stop, not a truncation", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          c.enqueue(enc.encode(chunk({ candidates: [{ content: { parts: [{ text: "x" }] } }] })));
+          controller.abort();
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    const p = new GeminiProvider({ apiKey: "k", maxRetries: 0 });
+    const events = await collect(
+      p.stream({
+        model: "gemini-2.5-flash",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        signal: controller.signal,
+      }),
+    );
+    expect(events.filter((e) => e.kind === "error")).toHaveLength(0);
+  });
+});
+
 describe("toGeminiContents mapping", () => {
   it("maps roles, tool_use and tool_result parts", () => {
     const messages: ProviderMessage[] = [
