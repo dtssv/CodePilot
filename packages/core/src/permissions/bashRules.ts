@@ -1,9 +1,9 @@
 import { homedir } from "node:os";
 import { sensitivePathHit } from "../sandbox/sandbox.js";
 import { parseShell } from "../sandbox/shellParse.js";
-import { pathsFromPatchHeaders } from "../tools/patchPaths.js";
+import { pathsFromPatchHeaders } from "../paths/patchPaths.js";
 import { isReadOnlySegment, type ParsedCommand } from "./commandSafety.js";
-import type { PermissionLevel } from "../tools/types.js";
+import type { PermissionLevel } from "../types/permissions.js";
 import { hostMatchesDomainPattern, urlHost } from "./networkDomains.js";
 
 // ---------------------------------------------------------------------------
@@ -159,10 +159,53 @@ export function firstSegmentMatch(rules: string[], command: string, parsed: Pars
   return null;
 }
 
+/** Shells that execute their standard input when invoked with no script
+ * operand — the canonical arbitrary-execution envelope (`… | sh`). */
+const STDIN_SHELLS = new Set(["sh", "bash", "dash", "zsh", "ksh", "ash"]);
+
+/** True when the command delegates execution to an indirect executor whose
+ * payload static analysis cannot see: a bare shell with no script operand
+ * (its program arrives through stdin, a pipe or a heredoc — pure data to the
+ * parser), or `eval` (re-parses its argument at runtime, so quoting games and
+ * variable indirection re-enter the execution path). Scoped allow rules
+ * already fail closed on these because segments never spell the payload;
+ * this detector exists so severity can treat them as a hard floor — the
+ * adjudicator only ever sees the envelope, never the program. */
+export function hasIndirectExecution(parsed: ParsedCommand): boolean {
+  for (const seg of parsed.segments) {
+    // Loose tokenization is sufficient: detection only needs the head word
+    // and whether any positional operand exists. Quotes are stripped after
+    // splitting — a quoted head still names the same executable.
+    const tokens = seg.split(/\s+/).filter(Boolean);
+    // Skip leading VAR=value assignments — they prefix the real command.
+    let head = 0;
+    while (head < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[head]!)) head += 1;
+    const headWord = (tokens[head] ?? "").replace(/["']/g, "");
+    if (headWord === "eval") return true;
+    if (STDIN_SHELLS.has(headWord)) {
+      // `-c` carries its program inline (statically visible); any positional
+      // operand names a script file. Everything else — bare, flag-only — is a
+      // stdin executor.
+      const args = tokens.slice(head + 1);
+      const hasDashC = args.includes("-c");
+      // Redirect tokens (`<<EOF`, `2>err`, `<in`) are not script operands —
+      // a heredoc or pipe is exactly the stdin channel being detected.
+      const hasPositional = args.some((t) => !t.startsWith("-") && t !== "--" && !/^(?:\d*[<>])/.test(t));
+      if (!hasDashC && !hasPositional) return true;
+    }
+  }
+  return false;
+}
+
 /** The allow rule that covers `command`, or null. A blanket `bash` grant
  * covers anything; scoped rules must cover each chained command (read-only
  * ones need no rule) and cannot vouch for substitutions or file writes. */
-export function bashAllowRule(rules: string[], command: string, parsed: ParsedCommand): string | null {
+export function bashAllowRule(
+  rules: string[],
+  command: string,
+  parsed: ParsedCommand,
+  extraReadOnly?: ReadonlySet<string>,
+): string | null {
   const blanket = rules.find((r) => matchToolName(r, "bash"));
   if (blanket) return blanket;
  // A wildcard-free rule spelling out the exact command line (chain and all).
@@ -171,7 +214,7 @@ export function bashAllowRule(rules: string[], command: string, parsed: ParsedCo
   if (parsed.opaque || parsed.segments.length === 0) return null;
   let first: string | null = null;
   for (const seg of parsed.segments) {
-    const hit = firstMatch(rules, "bash", seg, { command: seg }) ?? (isReadOnlySegment(seg) ? READ_ONLY_RULE : null);
+    const hit = firstMatch(rules, "bash", seg, { command: seg }) ?? (isReadOnlySegment(seg, extraReadOnly) ? READ_ONLY_RULE : null);
     if (!hit) return null;
     if (!first || first === READ_ONLY_RULE) first = hit;
   }

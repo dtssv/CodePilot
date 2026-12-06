@@ -22,6 +22,7 @@ import type {
   PermissionDecision,
   PermissionMode,
   PermissionRequest,
+  PermissionApprovalCategories,
   WebSearchConfig,
 } from "../types.js";
 import {
@@ -46,6 +47,7 @@ import {
   resolveNetworkApproval,
 } from "./networkDomains.js";
 import { evaluatePermissionPolicyDetailed, type PolicyDecisionDetailed, scanAskSeverity } from "./policyDecision.js";
+import { buildPermissionRequest } from "./permissionRequestBuilder.js";
 
 export interface PermissionCheckResult {
   decision: PermissionDecision;
@@ -83,6 +85,8 @@ export class PermissionEngine {
   * prompt can match here.
   */
   private sessionEscalationAllows: string[] = [];
+  /** Extra read-only programs from config — classified like the built-in table. */
+  private readonly extraReadOnlyPrograms: ReadonlySet<string>;
  /** Active sandbox policy + cwd. Used for in-root write auto-allow and for
  * detecting out-of-root writes that need a sandbox-expand prompt.
  * `osEnforced` is true only when an OS backend actually jails bash. */
@@ -121,6 +125,7 @@ export class PermissionEngine {
   private networkApproval: NetworkApproval;
   /** Search config, so a `web_search` target is the provider this session uses. */
   private webSearchConfig?: WebSearchConfig;
+  private readonly approvalCategories: Required<PermissionApprovalCategories>;
 
   constructor(
     config: Pick<
@@ -143,12 +148,20 @@ export class PermissionEngine {
       ask: [...(config.permissions?.ask ?? [])],
       deny: [...(config.permissions?.deny ?? [])],
     };
+    this.extraReadOnlyPrograms = new Set(config.permissions?.readOnlyPrograms);
     this.sessionRules = { allow: [], ask: [], deny: [] };
     this.autoMaxConsecutiveDenials = config.permissionAuto?.maxConsecutiveDenials ?? 3;
     this.autoMaxTotalDenials = config.permissionAuto?.maxTotalDenials ?? 10;
     this.workspaceBoundary = config.permissions?.workspaceBoundary ?? "ask";
     this.workspaceBoundaryRead = config.permissions?.workspaceBoundaryRead ?? "ask";
     this.additionalWorkingDirs = [...(config.permissions?.additionalWorkingDirectories ?? [])];
+    this.approvalCategories = {
+      sandbox: config.permissions?.approval?.sandbox !== false,
+      rules: config.permissions?.approval?.rules !== false,
+      network: config.permissions?.approval?.network !== false,
+      plugin: config.permissions?.approval?.plugin !== false,
+      mcp: config.permissions?.approval?.mcp !== false,
+    };
   }
 
   /**
@@ -214,8 +227,7 @@ export class PermissionEngine {
       this.sandbox = undefined;
       return;
     }
-    const osEnforced =
-      opts?.osEnforced ?? detectSandboxBackend() !== "none";
+    const osEnforced = opts?.osEnforced ?? detectSandboxBackend() !== "none";
     this.sandbox = { policy, cwd, osEnforced };
   }
 
@@ -277,6 +289,16 @@ export class PermissionEngine {
     return this.networkApproval;
   }
 
+  private unreadWriteProbe?: (path: string) => boolean;
+
+  /** Wire the session's read-before-write probe (exists-on-disk but never
+   * read, or evicted by compaction). Optional: hosts without file observation
+   * keep the legacy behavior. */
+  setUnreadWriteProbe(fn: ((path: string) => boolean) | undefined): void {
+    this.unreadWriteProbe = fn;
+    this.bumpPolicyVersion();
+  }
+
   /** Hosts a network-tier call will contact, resolved with this session's
    * search config. Undefined for MCP tools, tools without a declared target,
    * or an input the tool cannot parse. */
@@ -307,7 +329,9 @@ export class PermissionEngine {
 
  /** Snapshot of all active rules (config + session), for UI display. Always
   * shows the full set regardless of high-risk stripping — the display tells the
-  * user what is configured; {@link matchRules} is what preflight evaluates. */
+  * user what is configured. Preflight does not evaluate this merged view:
+  * config allows keep override strength while session allows are fallback
+  * grants (see {@link policyInput}). */
   rules(): RuleBuckets {
     return {
       allow: [...this.sessionRules.allow, ...this.configRules.allow],
@@ -316,17 +340,14 @@ export class PermissionEngine {
     };
   }
 
-  /** Rule set used for preflight MATCHING. deny/ask are always the full set.
-   * allow is stripped of persisted (config/project) rules — and optionally of
-   * session "always" rules too — when a high-risk model is active, so a saved
-   * blanket allow cannot vouch for the risky model's calls. */
-  private matchRules(): RuleBuckets {
-    if (!this.ignorePersistedAllows) return this.rules();
-    const allow = this.alsoDropSessionAllows ? [] : [...this.sessionRules.allow];
+  /** Session-granted rules without the config-file rules the child process
+   * reloads itself. Detached execution serializes this snapshot so a parent
+   * restart or process boundary does not widen or drop the user's grants. */
+  sessionRuleSnapshot(): RuleBuckets {
     return {
-      allow,
-      ask: [...this.sessionRules.ask, ...this.configRules.ask],
-      deny: [...this.sessionRules.deny, ...this.configRules.deny],
+      allow: [...this.sessionRules.allow],
+      ask: [...this.sessionRules.ask],
+      deny: [...this.sessionRules.deny],
     };
   }
 
@@ -477,7 +498,14 @@ export class PermissionEngine {
     const primary = extractPrimaryArg(tool.name, input);
     const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
     const allRules = this.rules();
-    const matchAllow = this.matchRules().allow;
+    // Override/fallback split: config rules keep override strength in the
+    // base layer; session "always" grants move to the fallback layer that
+    // only settles asks. High-risk stripping removes exactly the same rules
+    // as before — persisted allows drop from the base layer, session grants
+    // from the fallback layer when `alsoDropSessionAllows`.
+    const overrideAllow = this.ignorePersistedAllows ? [] : [...this.configRules.allow];
+    const fallbackAllow =
+      this.ignorePersistedAllows && this.alsoDropSessionAllows ? [] : [...this.sessionRules.allow];
     const cwd = this.sandbox?.cwd ?? process.cwd();
     const activeSandbox = this.sandbox && this.sandbox.policy.mode !== "off" ? this.sandbox : undefined;
 
@@ -489,9 +517,11 @@ export class PermissionEngine {
       rules: {
         deny: allRules.deny,
         ask: allRules.ask,
-        allow: matchAllow,
+        allow: overrideAllow,
       },
+      fallbackAllow,
       workingSetRoots: this.workingSetRoots(),
+      extraReadOnlyPrograms: this.extraReadOnlyPrograms,
       workspaceBoundary: this.workspaceBoundary,
       workspaceBoundaryRead: this.workspaceBoundaryRead,
       escalationGranted:
@@ -517,13 +547,36 @@ export class PermissionEngine {
         : false,
       networkTarget: this.networkTargetFor(tool, input) ?? null,
       networkApproval: this.networkApproval,
+      ...(this.unreadWriteProbe ? { unreadWriteTarget: this.unreadWriteProbe } : {}),
     };
   }
 
   /** Structured preflight: the verdict plus machine-readable provenance saying
    * WHICH input decided it (rule / floor / boundary / mode / sandbox …). */
   preflightDetailed(tool: ToolDef, input: unknown): PolicyDecisionDetailed {
-    return evaluatePermissionPolicyDetailed(this.policyInput(tool, input));
+    const detailed = evaluatePermissionPolicyDetailed(this.policyInput(tool, input));
+    if (detailed.decision !== "ask") return detailed;
+    const category = this.disabledApprovalCategory(detailed, tool);
+    if (!category) return detailed;
+    return {
+      ...detailed,
+      decision: "deny",
+      reason: `${detailed.reason} Denied because ${category} approval prompts are disabled.`,
+    };
+  }
+
+  private disabledApprovalCategory(
+    detailed: PolicyDecisionDetailed,
+    tool: ToolDef,
+  ): keyof PermissionApprovalCategories | null {
+    if ((detailed.provenance.kind === "escalation" || detailed.provenance.kind === "sandbox-expand") && !this.approvalCategories.sandbox) {
+      return "sandbox";
+    }
+    if (detailed.provenance.kind === "ask-rule" && !this.approvalCategories.rules) return "rules";
+    if (detailed.provenance.kind === "network" && !this.approvalCategories.network) return "network";
+    if (tool.source === "plugin" && !this.approvalCategories.plugin) return "plugin";
+    if (tool.source === "mcp" && !this.approvalCategories.mcp) return "mcp";
+    return null;
   }
 
  /** Fast check used by the agent loop. Delegates pure policy evaluation to
@@ -551,138 +604,18 @@ export class PermissionEngine {
 
   /** Build a permission request to send to the user / frontend. */
   buildRequest(requestId: string, tool: ToolDef, input: unknown): PermissionRequest {
-    const primary = extractPrimaryArg(tool.name, input);
-    const writePaths = extractWritePaths(tool.name, input);
-    let reason = describeReason(tool.permission, tool.name, input);
-    // Plugin origin attribution: plugin tool names are
-    // arbitrary — not self-namespacing like MCP — so say who is asking.
-    if (tool.pluginMeta?.pluginName) {
-      reason = `[plugin "${tool.pluginMeta.pluginName}"] ${reason}`;
-    }
-    if (tool.name === "suggest_mode") {
-      const mode = (input as { mode?: unknown } | null)?.mode;
-      const why = (input as { reason?: unknown } | null)?.reason;
-      const target = typeof mode === "string" ? mode : "?";
-      const detail = typeof why === "string" && why.trim() ? why.trim() : "";
-      reason =
-        `Switch collaboration mode to ${target}. ` +
-        `Allow once = this switch; Always allow = auto-accept future mode suggestions.` +
-        (detail ? ` ${detail}` : "");
-    } else if (tool.name === "plan" && (input as { action?: unknown } | null)?.action === "done") {
-      const summary = (input as { summary?: unknown } | null)?.summary;
-      reason =
-        `Approve plan and switch to agent mode` +
-        (typeof summary === "string" && summary.trim()
-          ? `:\n${summary.trim()}`
-          : ".");
-    } else if (tool.name === "memory_write") {
-      const scope =
-        (input as { scope?: unknown } | null)?.scope === "user" ? "user" : "project";
-      reason =
-        scope === "user"
-          ? "memory_write (scope=user, cross-repo): durable note will apply in other projects too."
-          : "memory_write (scope=project): durable note for this project only.";
-    }
-    let sandboxEscalation: true | undefined;
-    const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
-    const matchedAsk = bash
-      ? firstSegmentMatch(this.rules().ask, primary!, bash)
-      : firstMatch(this.rules().ask, tool.name, primary, input);
-    if (matchedAsk) {
-      reason += ` Matched ask rule "${matchedAsk}".`;
-    }
-    if (tool.name === "bash" && primary) {
-      const danger = checkDangerousCommand(primary);
-      if (danger.dangerous) reason += ` DANGEROUS: ${danger.why}.`;
-      const upload = checkNetworkUpload(primary);
-      if (upload.upload) {
-        reason += ` NETWORK UPLOAD: ${upload.why}; it may send local data off this machine.`;
-      }
-      if (isSandboxEscalation(input)) {
-        sandboxEscalation = true;
-        const why = (input as Record<string, unknown>).justification;
-        reason +=
-          ` SANDBOX ESCALATION: this command will run WITHOUT the OS sandbox` +
-          ` (full host access for this one command).` +
-          (typeof why === "string" && why.trim() ? ` Reason: ${why.trim()}` : "");
-      }
-    }
-    // Network-tier call gated by domain: name the host(s) and carry the
-    // session-accurate grant rule behind "this domain for the session" /
-    // "save to project" (the decisions stay allow / always / always-project).
-    let networkDomain: PermissionRequest["networkDomain"];
-    const netTarget = this.networkTargetFor(tool, input);
-    if (netTarget && netTarget.hosts.length > 0) {
-      const host = netTarget.hosts[0]!;
-      networkDomain = {
-        host,
-        hosts: [...netTarget.hosts],
-        kind: netTarget.kind,
-        rule: domainRuleFor(tool.name, host),
-      };
-      reason +=
-        netTarget.kind === "search"
-          ? ` NETWORK DOMAIN: the search query is sent to ${netTarget.hosts.join(", ")}.`
-          : ` NETWORK DOMAIN: ${host}.`;
-    }
-    // Flag a sensitive system/credential target so the approval card states the
-    // stakes — this is the ask forced by the sensitive-path floor in preflight.
-    {
-      const cwd = this.sandbox?.cwd ?? process.cwd();
-      const candidates =
-        bash && primary
-          ? extractBashWriteTargets(primary, bash)
-          : writePaths.length > 0
-            ? writePaths
-            : primary
-              ? [primary]
-              : [];
-      for (const p of candidates) {
-        const hit = sensitivePathHit(p, "write", cwd);
-        if (hit) {
-          reason += ` SENSITIVE PATH: writing under ${hit} (system/credential location).`;
-          break;
-        }
-        const gitHit = gitMetadataWriteHit(p, cwd);
-        if (gitHit) {
-          reason +=
-            ` GIT METADATA: writing under ${gitHit} can corrupt history or plant a hook; ` +
-            `use \`git\` subcommands instead.`;
-          break;
-        }
-      }
-      if (bash && gitConfigMutationHit(bash)) {
-        reason += ` GIT CONFIG: this changes repository configuration that can select hooks or helper commands.`;
-      }
-    }
-    if (tool.name === "apply_patch" && writePaths.length > 0) {
-      reason = `Apply patch to ${writePaths.length} file(s):\n${writePaths.map((p) => `  ${p}`).join("\n")}`;
-    }
-    let sandboxExpand: { path: string } | undefined;
-    const expandCandidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
-    for (const p of expandCandidates) {
-      sandboxExpand = this.sandboxExpandFor(tool, p);
-      if (sandboxExpand) break;
-    }
-    if (sandboxExpand) {
-      reason =
-        `Write path is outside the sandbox writable roots. ` +
-        `Allow once adds “${sandboxExpand.path}” for this session; ` +
-        `Always allow also saves it to sandbox.writablePaths. ` +
-        reason;
-    }
-    return {
+    return buildPermissionRequest(
+      {
+        rules: () => this.rules(),
+        networkTargetFor: (t, i) => this.networkTargetFor(t, i),
+        sandboxExpandFor: (t, primary) => this.sandboxExpandFor(t, primary),
+        sandbox: this.sandbox,
+      },
       requestId,
-      toolName: tool.name,
+      tool,
       input,
-      reason,
-      ...(sandboxExpand ? { sandboxExpand } : {}),
-      ...(sandboxEscalation ? { sandboxEscalation } : {}),
-      ...(networkDomain ? { networkDomain } : {}),
-      ...(tool.pluginMeta?.pluginName ? { pluginName: tool.pluginMeta.pluginName } : {}),
-    };
+    );
   }
-
   /**
    * Enrich a permission request so the UI can show actionable context.
    * Mutates `req` in place; safe no-op on failure.
@@ -840,9 +773,7 @@ async function enrichEditPreview(
   }
   const batch = applyEditsOnOriginal(original, edits);
   if (!batch.ok || batch.result === undefined) {
-    req.preview =
-      `Would fail on live disk (${batch.strategy}): ${batch.message}\n` +
-      `(path: ${rel})`;
+    req.preview = `Would fail on live disk (${batch.strategy}): ${batch.message}\n` + `(path: ${rel})`;
     return;
   }
   req.preview = previewTextDiff(rel, original, batch.result);

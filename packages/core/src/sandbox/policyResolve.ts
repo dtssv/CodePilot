@@ -8,8 +8,8 @@ import { realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { SandboxConfig } from "../types.js";
-import { filterSpuriousWritablePaths } from "../workspace/deliveryRoots.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { filterSpuriousWritablePaths } from "../paths/deliveryRoots.js";
+import { projectStatePath } from "../paths/projectState.js";
 import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
 import { isUnder, join2, normPath } from "./pathUtils.js";
 import { CODEPILOT_CONTROL_FILES, CODEPILOT_CREDENTIAL_FILES } from "./sensitivePaths.js";
@@ -106,7 +106,7 @@ export function formatSandboxPromptNote(opts: {
       );
     } else if (opts.proxyEnforcement === "unavailable") {
       lines.push(
-        "WARNING: the network proxy cannot be enforced on this backend; sandboxed bash commands will be refused rather than run with unrestricted egress.",
+        "WARNING: the network proxy cannot be enforced on this backend; sandboxed bash runs with ALL egress denied (or is refused on filesystem-only backends) rather than running with unrestricted egress.",
       );
     }
   }
@@ -234,6 +234,12 @@ export function codepilotControlPaths(cwd: string): string[] {
     ...[...CODEPILOT_CONTROL_FILES, ...CODEPILOT_CREDENTIAL_FILES].map((n) => join2(root, n)),
     projectStatePath(cwd, "mcp-trust.json"),
     projectStatePath(cwd, "hook_trust.json"),
+    // Detached-subagent control plane: the spec carries the frozen permission
+    // posture, the result file is the completion signal, the mailbox is the
+    // steer channel. A sandboxed write here (reachable when a writable root
+    // overlaps ~/.codepilot, e.g. running in the home directory) is result
+    // poisoning and steer injection into a non-interactive agent.
+    projectStatePath(cwd, "detached"),
     // The repo config can carry `permissions.allow` — a sandboxed write here
     // would be self-escalation on the next load. Same for the folder-trust
     // store, which decides which directories may run unattended.
@@ -449,5 +455,7 @@ function normalizeNetworkPolicy(
     allow: net.allow ?? [],
     allowPorts: net.allowPorts && net.allowPorts.length > 0 ? net.allowPorts : [80, 443],
     denyLog: net.denyLog ?? true,
+    allowLocal: net.allowLocal,
+    ...(net.inject && net.inject.length > 0 ? { inject: net.inject } : {}),
   };
 }

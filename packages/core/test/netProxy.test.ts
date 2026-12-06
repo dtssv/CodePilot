@@ -152,6 +152,24 @@ describe("startNetProxy (end-to-end over loopback)", () => {
     expect(proxy.refusals).toContain("blocked.example");
   });
 
+  it("emits refusal control events with host and port through onEvent", async () => {
+    const upstreamPort = await startUpstream();
+    const events: Array<{ kind: string; host: string; port?: number }> = [];
+    proxy = await startNetProxy(
+      { allow: ["127.0.0.1"], allowPorts: [upstreamPort] },
+      undefined,
+      { onEvent: (e) => events.push(e) },
+    );
+    const denied = await viaProxy(proxy.port, "blocked.example", upstreamPort, "/");
+    expect(denied.status).toBe(403);
+    expect(events).toEqual([{ kind: "refusal", host: "blocked.example", port: upstreamPort }]);
+
+    // Deduplicated per host: a second refusal of the same host does not
+    // re-emit — the audit trail records the first occurrence.
+    await viaProxy(proxy.port, "blocked.example", upstreamPort, "/");
+    expect(events).toHaveLength(1);
+  });
+
   it("refuses an allowed host on a non-allowed port", async () => {
     const upstreamPort = await startUpstream();
     proxy = await startNetProxy({ allow: ["127.0.0.1"], allowPorts: [1] });

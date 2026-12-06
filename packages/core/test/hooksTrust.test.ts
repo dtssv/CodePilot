@@ -16,7 +16,7 @@ describe("hook trust", () => {
     expect((await engine.runPreToolUse("bash", {})).action).toBe("allow");
     await engine.runPreToolUse("bash", {});
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/PreToolUse hook "exit 2" skipped: .*not trusted/);
+    expect(warnings[0]).toMatch(/PreToolUse hook "exit 2(?: \[runtime\])?" skipped: .*not trusted/);
   });
 
   it("runs the hook once its command is approved", async () => {
@@ -44,7 +44,7 @@ describe("hook trust", () => {
     // Skipped untrusted hook → fail-safe allow, no decision from the endpoint.
     expect((await engine.runPreToolUse("bash", {})).action).toBe("allow");
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/PreToolUse hook "http:\/\/127\.0\.0\.1:9\/hook" skipped: hook http not trusted/);
+    expect(warnings[0]).toMatch(/PreToolUse hook "http:\/\/127\.0\.0\.1:9\/hook(?: \[runtime\])?" skipped: hook http not trusted/);
   });
 
   it("gates http hooks by method+URL+headers and honours approveHookEntry", async () => {

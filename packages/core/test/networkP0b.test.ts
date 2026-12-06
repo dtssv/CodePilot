@@ -122,7 +122,7 @@ describe("PermissionEngine: network tier by domain", () => {
     e.addSessionRule(req.networkDomain!.rule, "allow");
     expect(e.preflight(fetchT, { url: "https://blog.example.org/other" })).toEqual({
       decision: "allow",
-      reason: 'matched allow rule "web_fetch(domain:blog.example.org)"',
+      reason: 'matched session always-allow "web_fetch(domain:blog.example.org)"',
     });
     expect(e.preflight(fetchT, { url: "https://cdn.example.org/x" })).toBe("ask");
   });
@@ -220,7 +220,7 @@ describe("PermissionEngine: network tier by domain", () => {
     expect(pinned.preflight(fetchT, { url: "https://x.example/" })).toBe("ask");
   });
 
-  it("MCP tools and the `mcp` meta-tool keep their pre-M2 rules", () => {
+  it("an MCP tool with undeclared side effects asks; the `mcp` meta-tool stays ungated", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const mcpTool: ToolDef = {
       name: "mcp__gh__list_issues",
@@ -233,7 +233,11 @@ describe("PermissionEngine: network tier by domain", () => {
         return { content: "ok" };
       },
     };
-    expect(e.preflight(mcpTool, {})).toEqual({ decision: "allow", reason: "network tool (no local side effects)" });
+    // Server trust approved the server, not each action: undeclared side
+    // effects are gated like write-tier actions in ask mode.
+    expect(e.preflight(mcpTool, {})).toBe("ask");
+    const relaxed = new PermissionEngine({ permissionMode: "auto-edit" });
+    expect(decisionOf(relaxed.preflight(mcpTool, {}))).toBe("allow");
     const meta: ToolDef = { ...mcpTool, name: "mcp", source: undefined, mcpMeta: undefined };
     expect(e.preflight(meta, { action: "list" })).toMatchObject({ decision: "allow" });
   });
@@ -336,7 +340,7 @@ describe("sandbox network default", () => {
       extraWritablePaths: [],
     });
     expect(note).toContain("network proxy cannot be enforced");
-    expect(note).toContain("commands will be refused");
+    expect(note).toContain("ALL egress denied");
   });
 
   it("config schema accepts the string shorthands and permissions.network", () => {

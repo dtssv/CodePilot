@@ -213,3 +213,52 @@ describe("deny & stop (abort) resolution", () => {
     expect(toolResult?.content).toMatch(/stopped the turn/i);
   });
 });
+
+describe("rule-scope denial reasons reach the model", () => {
+  it("a deny-rule refusal names the matched rule in the tool result", async () => {
+    const tools = new ToolRegistry();
+    tools.register({
+      name: "bash",
+      description: "run a shell command",
+      inputSchema: z.object({ command: z.string(), escalate_sandbox: z.boolean().optional() }),
+      permission: "execute" as const,
+      async execute(input: { command: string }) {
+        ran.push(input.command);
+        return { content: `ran: ${input.command}` };
+      },
+    });
+    const r = await runAgent(
+      { history: [], userText: "go" },
+      {
+        provider: new BashThenDone("rm -rf build"),
+        tools,
+        artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
+        permissions: new PermissionEngine({
+          permissionMode: "auto",
+          permissions: { deny: ["bash(rm *)"] },
+        }),
+        config: { model: "m", permissionMode: "auto" } as never,
+        cwd,
+      },
+    );
+    const toolResult = r.events.find(
+      (e): e is Extract<typeof e, { type: "tool_result" }> => e.type === "tool_result",
+    );
+    expect(toolResult?.isError).toBe(true);
+    expect(toolResult?.content).toContain("permission denied for tool bash");
+    expect(toolResult?.content).toContain('matched deny rule "bash(rm *)"');
+    expect(ran).toEqual([]);
+  });
+
+  it("a user-scope denial without feedback stays terse", async () => {
+    const onPermissionRequest = vi.fn(async () => "deny" as const);
+    const r = await runAgent(
+      { history: [], userText: "go" },
+      makeDeps(cwd, new BashThenDone("npm test"), "auto", { onPermissionRequest }),
+    );
+    const toolResult = r.events.find(
+      (e): e is Extract<typeof e, { type: "tool_result" }> => e.type === "tool_result",
+    );
+    expect(toolResult?.content).toBe("permission denied for tool bash");
+  });
+});

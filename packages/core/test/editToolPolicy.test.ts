@@ -12,9 +12,14 @@ import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
 
 // One edit primitive per model family: selection, advertisement, and overrides.
 
-function builtin(name: string, permission: ToolDef["permission"] = "write"): ToolDef {
+function builtin(
+  name: string,
+  permission: ToolDef["permission"] = "write",
+  exposure?: "direct",
+): ToolDef {
   return {
     name,
+    ...(exposure ? { exposure } : {}),
     description: `builtin ${name}`,
     inputSchema: z.object({}).passthrough(),
     permission,
@@ -91,8 +96,8 @@ describe("applyEditToolPolicy", () => {
 describe("wire table", () => {
   function registry(): ToolRegistry {
     const reg = new ToolRegistry();
-    for (const t of EDIT_SET) reg.register(t);
-    reg.register(builtin("bash", "execute"));
+    for (const t of EDIT_SET) reg.register({ ...t, exposure: "direct" as const });
+    reg.register(builtin("bash", "execute", "direct"));
     return reg;
   }
 

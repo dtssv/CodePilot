@@ -64,7 +64,11 @@ export class HookTrustStore {
   isTrusted(hook: HookEntry): boolean {
     const subject = trustSubject(hook);
     if (subject === null) return true; // handler type requires no trust
-    if (!this.hashes) return true; // trust not configured
+    if (!this.trustFile) return true; // trust inert — no file configured
+    // File configured but load() never ran: fail closed. Null conflating
+    // "inert" with "not yet loaded" is how a wiring gap (or a fire-before-load
+    // race) silently ran unapproved hooks.
+    if (!this.hashes) return false;
     return this.hashes.has(hashCommand(subject));
   }
 

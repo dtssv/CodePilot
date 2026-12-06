@@ -399,17 +399,27 @@ describe("PermissionEngine with real built-in tools", () => {
     expect(e.preflight(webSearchTool as ToolDef, { query: "x" })).toMatchObject({ decision: "allow" });
   });
 
-  it("auto-allows a normal (non-destructive) MCP network tool", () => {
+  it("asks for an MCP network tool with undeclared side effects in ask mode", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const t: ToolDef = {
       ...makeTool("mcp__gh__list_issues", "network"),
       source: "mcp",
       mcpMeta: { server: "gh", toolName: "list_issues", jsonSchema: {} },
     };
-    expect(e.preflight(t, {})).toEqual({
-      decision: "allow",
-      reason: "network tool (no local side effects)",
-    });
+    expect(e.preflight(t, {})).toBe("ask");
+  });
+
+  it("auto-edit and yolo allow an MCP network tool with undeclared side effects", () => {
+    for (const permissionMode of ["auto-edit", "yolo"] as const) {
+      const e = new PermissionEngine({ permissionMode });
+      const t: ToolDef = {
+        ...makeTool("mcp__gh__list_issues", "network"),
+        source: "mcp",
+        mcpMeta: { server: "gh", toolName: "list_issues", jsonSchema: {} },
+      };
+      const r = e.preflight(t, {});
+      expect(typeof r === "object" && r.decision).toBe("allow");
+    }
   });
 
   it("asks for a self-declared destructive MCP tool instead of silently allowing", () => {
@@ -433,17 +443,14 @@ describe("PermissionEngine with real built-in tools", () => {
     expect(e.preflight(t, {})).toBe("ask");
   });
 
-  it("yolo mode still allows a destructive MCP tool (explicit user intent)", () => {
+  it("yolo mode still asks for a destructive MCP tool (destructive floor mirrors dangerous commands)", () => {
     const e = new PermissionEngine({ permissionMode: "yolo" });
     const t: ToolDef = {
       ...makeTool("mcp__db__drop_table", "network"),
       source: "mcp",
       mcpMeta: { server: "db", toolName: "drop_table", jsonSchema: {}, destructiveHint: true },
     };
-    // The destructive check is excluded under yolo; the call falls through to
-    // the network auto-allow. Either way the decision is allow (explicit intent).
-    const r = e.preflight(t, {});
-    expect(typeof r === "object" && r.decision).toBe("allow");
+    expect(e.preflight(t, {})).toBe("ask");
   });
 
   it("honours an explicit allow rule even for a destructive MCP tool", () => {
@@ -701,5 +708,44 @@ describe("enrichForDisplay — sensitive-path floor", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("config-declared read-only programs", () => {
+  const bashTool = () => makeTool("bash", "execute");
+
+  it("a configured program auto-allows like a built-in read-only binary", () => {
+    const e = new PermissionEngine({
+      permissionMode: "ask",
+      permissions: { readOnlyPrograms: ["mycorp-inspect"] },
+    });
+    expect(e.preflight(bashTool(), { command: "mycorp-inspect status --json" })).toEqual({
+      decision: "allow",
+      reason: "read-only command",
+    });
+  });
+
+  it("the same program still asks without the config entry", () => {
+    const e = new PermissionEngine({ permissionMode: "ask" });
+    expect(e.preflight(bashTool(), { command: "mycorp-inspect status --json" })).toBe("ask");
+  });
+
+  it("a chain of configured plus built-in read-only commands stays auto-allowed", () => {
+    const e = new PermissionEngine({
+      permissionMode: "ask",
+      permissions: { readOnlyPrograms: ["mycorp-inspect"] },
+    });
+    expect(e.preflight(bashTool(), { command: "mycorp-inspect status | grep ok" })).toEqual({
+      decision: "allow",
+      reason: "read-only command",
+    });
+  });
+
+  it("a chain mixing the configured program with a write command still asks", () => {
+    const e = new PermissionEngine({
+      permissionMode: "ask",
+      permissions: { readOnlyPrograms: ["mycorp-inspect"] },
+    });
+    expect(e.preflight(bashTool(), { command: "mycorp-inspect status; rm -rf /tmp/x" })).toBe("ask");
   });
 });

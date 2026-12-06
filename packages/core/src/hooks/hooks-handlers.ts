@@ -7,6 +7,7 @@
 import { spawn } from "node:child_process";
 import type { HookEntry } from "./hooks.js";
 import { wrapCommand, type ResolvedSandbox } from "../sandbox/sandbox.js";
+import { modelShellEnv } from "../sandbox/wrap.js";
 
 export const HOOK_TIMEOUT_MS = 10_000;
 
@@ -42,6 +43,7 @@ export function runCommandHook(
   cwd: string,
   timeout: number = HOOK_TIMEOUT_MS,
   sandbox?: ResolvedSandbox,
+  envPassthrough?: string[],
 ): Promise<HookRawResult> {
   return new Promise((resolve) => {
     // Opt-in OS sandbox. A deny-fallback with no backend turns `command`
@@ -62,7 +64,11 @@ export function runCommandHook(
     try {
       child = spawn(shell, [...args, effectiveCommand], {
         cwd,
-        env: process.env,
+        // Hooks run user-authored shell with the session's full network reach;
+        // handing them API keys by default makes a hook the cheapest secret
+        // exfiltration path in the process. Same rule as the bash tool:
+        // credential-shaped names are stripped unless the entry opts back in.
+        env: modelShellEnv(process.env, { excludeSecrets: true, passthrough: envPassthrough }),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (err) {
@@ -327,7 +333,7 @@ export async function dispatchHook(
       timedOut: false,
     };
   }
-  return runCommandHook(command, payload, cwd, hook.timeout, sandbox);
+  return runCommandHook(command, payload, cwd, hook.timeout, sandbox, hook.envPassthrough);
 }
 
 // ---------------------------------------------------------------------------

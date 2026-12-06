@@ -14,6 +14,8 @@ import {
   slirp4netnsPath,
 } from "./backend.js";
 import { networkDenied, SENSITIVE_READ_PATHS } from "./policy.js";
+import { buildSeatbeltProfile, sshAgentForwardTarget } from "./seatbeltProfile.js";
+export { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "./seatbeltProfile.js";
 import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -44,236 +46,6 @@ export function shellQuote(s: string): string {
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
-/** Extract the port from a loopback proxy URL (http://127.0.0.1:PORT). */
-function proxyPort(url: string): number | null {
-  try {
-    const p = Number(new URL(url).port);
-    return Number.isInteger(p) && p > 0 ? p : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Build the Seatbelt profile. The default is deny-all with an explicit
- * system/toolchain allow list plus the workspace and writable roots; setting
- * `strictReadModel: false` keeps the legacy allow-default blacklist.
- */
-export function buildSeatbeltProfile(policy: ResolvedSandbox): string {
-  if (policy.strictReadModel) return buildStrictSeatbeltProfile(policy);
-  const lines: string[] = [];
-  lines.push("(version 1)");
-  lines.push("(allow default)");
-  // Network policy: "off" → deny all; "proxy" → deny all then re-allow only
-  //    the proxy's loopback port (deny all while no proxy is up); "full" →
-  //    unrestricted.
-  if (networkDenied(policy)) {
-    lines.push("(deny network*)");
-  } else if (policy.networkPolicy.mode === "proxy") {
-    const port = proxyPort(policy.proxyUrl!);
-    lines.push("(deny network*)");
-    if (port) lines.push(`(allow network-outbound (remote ip "localhost:${port}"))`);
-  }
- // Sensitive reads are denied even though default allows reads.
-  for (const p of SENSITIVE_READ_PATHS) {
-    lines.push(`(deny file-read* (subpath ${JSON.stringify(p)}))`);
-  }
-  lines.push("(deny file-write*)");
- // Seatbelt matches resolved paths, so a root behind a symlink (/tmp,
- // /var/folders on macOS) must be listed under its real path too.
-  const roots = new Set<string>();
-  for (const root of policy.writableRoots) {
-    roots.add(root);
-    try {
-      roots.add(realpathSync(root));
-    } catch {
-      // Not created yet — allow the parent so the OS can mkdir `root`.
-      const parent = dirname(root);
-      if (parent !== root) roots.add(parent);
-    }
-  }
-  for (const root of roots) {
-    lines.push(`(allow file-write* (subpath ${JSON.stringify(root)}))`);
-    lines.push(`(allow file-write* (literal ${JSON.stringify(root)}))`);
-  }
-  // Carve protected metadata (resolved `.git`) back out as read-only, AFTER the
-  // writable-root allow so the deny wins for those subpaths. Listed under both
-  // the given and realpath'd form (Seatbelt matches resolved paths).
-  for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
-    const forms = new Set<string>([p]);
-    try {
-      forms.add(realpathSync(p));
-    } catch {
-      /* may not resolve — the literal form still applies */
-    }
-    for (const form of forms) {
-      lines.push(`(deny file-write* (subpath ${JSON.stringify(form)}))`);
-    }
-  }
- // `>/dev/null`, `2>&1 | tee /dev/stderr` etc. are not real writes.
-  lines.push(
-    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") ' +
-      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))'
-  );
-  return lines.join("\n");
-}
-
-/** Experimental strict-read Seatbelt profile: `(deny default)` plus an explicit
- * allow list for system/toolchain roots and the workspace. Secrets under
- * SENSITIVE_READ_PATHS stay denied even when a parent root is allowed. */
-function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
-  const lines: string[] = [];
-  lines.push("(version 1)");
-  lines.push("(deny default)");
-  lines.push("(allow process-exec)");
-  lines.push("(allow process-fork)");
-  lines.push("(allow signal (target same-sandbox))");
-  lines.push("(allow process-info* (target same-sandbox))");
-  lines.push("(allow sysctl-read)");
-  lines.push("(allow mach-lookup)");
-
-  if (networkDenied(policy)) {
-    lines.push("(deny network*)");
-  } else if (policy.networkPolicy.mode === "proxy") {
-    lines.push("(deny network*)");
-    const port = proxyPort(policy.proxyUrl!);
-    if (port) lines.push(`(allow network-outbound (remote ip "localhost:${port}"))`);
-  } else {
-    lines.push("(allow network*)");
-  }
-
-  const home = homedir();
-  const readRoots = new Set<string>([
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/System",
-    "/Library",
-    "/private/etc",
-    "/etc",
-    "/private/var/db",
-    "/private/var/select",
-    "/var/select",
-    "/private/var/run",
-    "/var/run",
-    "/private/var/folders",
-    "/private/tmp",
-    "/private/var/tmp",
-    "/tmp",
-    "/var/tmp",
-    "/dev",
-    "/opt/homebrew",
-    "/usr/local",
-    "/Applications",
-    // Toolchain stores/caches that carry code, not credentials. Credential
-    // files are carved back out below even when they sit under an allowed root.
-    resolve(home, ".npm"),
-    resolve(home, ".cache"),
-    resolve(home, ".local", "share"),
-    resolve(home, ".config"),
-    resolve(home, ".nvm"),
-    resolve(home, ".pyenv"),
-    resolve(home, ".rbenv"),
-    resolve(home, ".sdkman"),
-    resolve(home, ".gradle"),
-    resolve(home, ".m2"),
-    resolve(home, ".ivy2"),
-    resolve(home, ".go"),
-    resolve(home, "go"),
-    resolve(home, ".bun"),
-    resolve(home, ".cargo"),
-    resolve(home, ".rustup"),
-    resolve(home, ".deno"),
-    resolve(home, "Library", "pnpm"),
-    resolve(home, "Library", "Java"),
-    resolve(home, "Library", "Caches"),
-  ]);
-  const writeRoots = new Set<string>();
-  for (const root of policy.writableRoots) {
-    readRoots.add(root);
-    writeRoots.add(root);
-    try {
-      const real = realpathSync(root);
-      readRoots.add(real);
-      writeRoots.add(real);
-    } catch {
-      // Not created yet — allow reads/writes through the parent so mkdir works.
-      const parent = dirname(root);
-      if (parent !== root) {
-        readRoots.add(parent);
-        writeRoots.add(parent);
-      }
-    }
-  }
-  for (const root of readRoots) {
-    lines.push(`(allow file-read* (subpath ${JSON.stringify(root)}))`);
-  }
-  // Seatbelt checks the root inode itself when resolving a path; without this
-  // even `/bin/echo` aborts under `(deny default)`. The symlink parents and
-  // git's (non-credential) config are needed for toolchain path resolution.
-  lines.push(
-    `(allow file-read* (literal "/") (literal "/private") (literal "/var") ` +
-      `(literal "/private/var") (literal "/etc") (literal "/Users") ` +
-      `(literal ${JSON.stringify(homedir())}) ` +
-      `(literal ${JSON.stringify(resolve(homedir(), ".gitconfig"))}))`,
-  );
-  // realpath() walks every parent component; allow metadata on the parents of
-  // the toolchain stores above without opening their contents.
-  for (const rel of [".cache", ".local", ".local/share", "Library", ".npm", ".config"]) {
-    lines.push(`(allow file-read* (literal ${JSON.stringify(resolve(home, rel))}))`);
-  }
-  // Login shells source these; they are ordinary user config, not credentials.
-  for (const rel of [
-    ".zshrc",
-    ".zprofile",
-    ".zshenv",
-    ".zlogin",
-    ".bashrc",
-    ".bash_profile",
-    ".profile",
-    ".gitconfig",
-  ]) {
-    lines.push(`(allow file-read* (literal ${JSON.stringify(resolve(home, rel))}))`);
-  }
-  // Loader mappings for system/toolchain dylibs and frameworks.
-  lines.push(
-    '(allow file-map-executable (subpath "/System") (subpath "/usr/lib") ' +
-      '(subpath "/Library") (subpath "/opt/homebrew") (subpath "/usr/local"))',
-  );
-  lines.push("(deny file-write*)");
-  for (const root of writeRoots) {
-    lines.push(`(allow file-write* (subpath ${JSON.stringify(root)}))`);
-    lines.push(`(allow file-write* (literal ${JSON.stringify(root)}))`);
-  }
-  // Deny reads of credentials/control files even when they sit under an
-  // allowed root (deny rules win regardless of order).
-  for (const p of [...SENSITIVE_READ_PATHS, ...(policy.controlPaths ?? [])]) {
-    for (const form of pathForms(p)) {
-      lines.push(`(deny file-read* (subpath ${JSON.stringify(form)}))`);
-    }
-  }
-  // Protected metadata / control files stay read-only.
-  for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
-    for (const form of pathForms(p)) {
-      lines.push(`(deny file-write* (subpath ${JSON.stringify(form)}))`);
-    }
-  }
-  lines.push(
-    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") ' +
-      '(literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))'
-  );
-  return lines.join("\n");
-}
-
-function pathForms(p: string): string[] {
-  const forms = new Set<string>([p]);
-  try {
-    forms.add(realpathSync(p));
-  } catch {
-    /* may not resolve — the literal form still applies */
-  }
-  return [...forms];
-}
 /** Prefix `export`s routing a sandboxed command's HTTP(S) traffic through the
  * loopback allowlist proxy when a "proxy" policy is active and
  * policy.proxyUrl is set; no-op otherwise. `hostOverride` rewrites the proxy
@@ -307,8 +79,24 @@ function withProxyEnv(
     `all_proxy=${q}`,
     `NO_PROXY=''`,
     `no_proxy=''`,
-  ].join(" ");
-  return `export ${exports}; ${command}`;
+  ];
+  // Brokered hosts are TLS-terminated by the proxy, so sandboxed TLS clients
+  // must trust the local CA. NODE_EXTRA_CA_CERTS is additive to node's own
+  // store and gets the bare CA; the replacing channels (openssl/curl/python/
+  // git) get the combined system+local bundle written at session start, or
+  // real certificates of non-brokered hosts would no longer verify.
+  if (policy.networkPolicy.inject && policy.networkPolicy.inject.length > 0) {
+    const certPath = shellQuote(`${policy.privateTmpDir}/proxy-ca-cert.pem`);
+    const bundlePath = shellQuote(`${policy.privateTmpDir}/proxy-ca-bundle.pem`);
+    exports.push(
+      `NODE_EXTRA_CA_CERTS=${certPath}`,
+      `SSL_CERT_FILE=${bundlePath}`,
+      `REQUESTS_CA_BUNDLE=${bundlePath}`,
+      `CURL_CA_BUNDLE=${bundlePath}`,
+      `GIT_SSL_CAINFO=${bundlePath}`,
+    );
+  }
+  return `export ${exports.join(" ")}; ${command}`;
 }
 
 /** The slirp gateway address: from inside the network namespace this host
@@ -330,13 +118,26 @@ function privateTmpExports(
   return `export TMPDIR=${q} TMP=${q} TEMP=${q}`;
 }
 
+// Resource blast-radius caps for sandboxed commands. The filesystem and
+// network dimensions are jailed by the backend; without these a fork bomb or
+// fd flood inside the sandbox consumes the host directly. RLIMIT_NPROC counts
+// user-wide (not per-tree), so the cap cannot be tight without breaking
+// legitimate builds next to a busy desktop — 2048 is generous headroom for
+// real work yet still cuts an exponential fork cascade to a fraction of the
+// system limit, keeping the host recoverable; the kill ladder then reaps the
+// process group. Failures to apply a limit are ignored so a restricted host
+// hard limit never blocks the command itself.
+const RESOURCE_LIMIT_PREAMBLE =
+  "ulimit -c 0 2>/dev/null; ulimit -u 2048 2>/dev/null; ulimit -n 4096 2>/dev/null; ";
+
 function withPrivateTmpEnv(
   command: string,
   policy: ResolvedSandbox,
   tmpDir: string = policy.privateTmpDir,
 ): string {
   const exports = privateTmpExports(policy, tmpDir);
-  return exports ? `${exports}; ${command}` : command;
+  const prefixed = `${RESOURCE_LIMIT_PREAMBLE}${command}`;
+  return exports ? `${exports}; ${prefixed}` : prefixed;
 }
 
 /** Create the private temp root needed by bind-based backends. wrapCommand is
@@ -605,19 +406,19 @@ export function wrapCommand(
     };
   }
  // bwrap: mount / read-only, re-bind writable roots rw, fresh /dev+/proc.
- // Fail closed: proxy mode without slirp4netns cannot enforce egress — refuse
- // rather than run with full host network.
-  if (proxyMode && !slirp) {
-    return {
-      command: `echo ${shellQuote(
-        `[sandbox] denied: network mode "proxy" requires slirp4netns to enforce ` +
-          `egress through the loopback proxy on Linux, but slirp4netns is not ` +
-          `installed. Install slirp4netns, or set the network mode to "off"/"full".`,
-      )} >&2; exit 126`,
-      sandboxed: false,
-      backend,
-    };
-  }
+ // Proxy mode without slirp4netns cannot enforce the allowlist — degrade to
+ // deny-all egress (--unshare-net) instead of either refusing every command
+ // or silently falling back to cooperative env vars. The allowlist is honestly
+ // unreachable in this state, so the wrapped command announces the degraded
+ // egress on stderr before running.
+  const degradedProxyDenyAll = proxyMode && !slirp;
+  const proxyDegradeNotice = degradedProxyDenyAll
+    ? `echo ${shellQuote(
+        `[sandbox] warning: slirp4netns is not installed, so the proxy allowlist cannot be ` +
+          `enforced on Linux; ALL network egress is denied for this command instead. Install ` +
+          `slirp4netns for allowlisted egress, or set the network mode to "full".`,
+      )} >&2; `
+    : "";
   const args: string[] = [
     "bwrap",
     // Namespace isolation: user+pid+ipc, no capabilities, new session.
@@ -672,8 +473,10 @@ export function wrapCommand(
       backend,
     };
   }
-  if (networkDenied(policy)) args.push("--unshare-net");
-  args.push("--", "/bin/sh", "-c", withPrivateTmpEnv(command, policy));
+  const agentSock = sshAgentForwardTarget(policy);
+  if (agentSock) args.push("--bind", agentSock, agentSock);
+  if (networkDenied(policy) || degradedProxyDenyAll) args.push("--unshare-net");
+  args.push("--", "/bin/sh", "-c", proxyDegradeNotice + withPrivateTmpEnv(command, policy));
   const bwrapCmd = args.map(shellQuote).join(" ");
   return { command: bwrapCmd, sandboxed: true, backend };
 }

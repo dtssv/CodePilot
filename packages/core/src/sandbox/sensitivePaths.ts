@@ -8,8 +8,8 @@ import { realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import type { SandboxConfig } from "../types.js";
-import { filterSpuriousWritablePaths } from "../workspace/deliveryRoots.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { filterSpuriousWritablePaths } from "../paths/deliveryRoots.js";
+import { projectStatePath } from "../paths/projectState.js";
 import { detectSandboxBackend, slirp4netnsPath } from "./backend.js";
 import { isUnder, join2, normPath } from "./pathUtils.js";
 import { parseShell } from "./shellParse.js";
@@ -62,9 +62,40 @@ export const SENSITIVE_READ_PATHS: string[] = [
   join2(homedir(), ".pypirc"),
   join2(homedir(), ".config", "gh"),
   join2(homedir(), ".docker", "config.json"),
+  // Cloud/infra CLI credential stores, same tier as `.aws`: tokens and SSO
+  // caches, and no legitimate use inside the jail (cloud CLIs deliberately
+  // cannot authenticate in a sandboxed command — escalation is the way).
+  join2(homedir(), ".azure"),
+  join2(homedir(), ".config", "gcloud"),
+  join2(homedir(), ".terraform.d"),
+  join2(homedir(), ".vault-token"),
+  join2(homedir(), ".config", "git", "credentials"),
+  join2(homedir(), ".config", "glab-cli"),
+  join2(homedir(), ".config", "sops"),
+  // Browser profile roots: cookie stores and saved-login databases are the
+  // canonical session-theft target, and nothing in an agent workflow
+  // legitimately reads them from inside the jail.
+  join2(homedir(), "Library", "Application Support", "Google", "Chrome"),
+  join2(homedir(), "Library", "Application Support", "Microsoft Edge"),
+  join2(homedir(), "Library", "Application Support", "BraveSoftware"),
+  join2(homedir(), "Library", "Application Support", "Firefox"),
+  join2(homedir(), "Library", "Application Support", "Arc"),
+  join2(homedir(), "Library", "Cookies"),
+  join2(homedir(), "Library", "Keychains"),
+  // Shell histories carry pasted secrets (tokens typed into prompts,
+  // credentials in one-off commands); non-interactive sandboxed shells
+  // never need them.
+  join2(homedir(), ".bash_history"),
+  join2(homedir(), ".zsh_history"),
+  join2(homedir(), ".config", "fish", "fish_history"),
   "/etc/shadow",
   "/etc/sudoers",
   ...CODEPILOT_CREDENTIAL_FILES.map((n) => join2(homedir(), ".codepilot", n)),
+  // The credential broker's local CA private key: lifting it out of the jail
+  // would let a sandboxed process mint trusted leaves for arbitrary hosts and
+  // impersonate them to any client that trusts the broker CA. The public cert
+  // is distributed separately and stays readable.
+  join2(homedir(), ".codepilot", "proxy-ca", "ca-key.pem"),
 ];
 
 /**
@@ -74,7 +105,17 @@ export const SENSITIVE_READ_PATHS: string[] = [
  * `~/.npmrc`. Uploading them with curl/wget is caught by
  * {@link checkNetworkUpload}; the network policy closes the rest.
  */
-export const SENSITIVE_READ_TOOL_PATHS: string[] = [join2(homedir(), ".npmrc")];
+export const SENSITIVE_READ_TOOL_PATHS: string[] = [
+  join2(homedir(), ".npmrc"),
+  // Build-tool credential files that sandboxed builds legitimately read for
+  // private registries (same shape as `.npmrc`): file tools stay blocked and
+  // a bash command naming them asks, but the jail itself must not deny them
+  // or `mvn`/`gradle`/`cargo` builds against private repos would break.
+  join2(homedir(), ".m2", "settings.xml"),
+  join2(homedir(), ".gradle", "gradle.properties"),
+  join2(homedir(), ".cargo", "credentials.toml"),
+  join2(homedir(), ".gem", "credentials"),
+];
 
 /** `.env`, `.env.local`, `.env.production`, … (in any directory). */
 const DOTENV_RE = /^\.env(?:\..+)?$/;

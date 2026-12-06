@@ -5,6 +5,7 @@
 
 import type { Event, HookEventName, HooksConfig, HookEntryConfig } from "../types.js";
 import { HookTrustStore, hashCommand, trustSubject } from "./hooks-trust.js";
+import { withRuntimeHookProvenance } from "./hookProvenance.js";
 import {
   dispatchHook,
   extractJson,
@@ -13,7 +14,6 @@ import {
   type HookResolvers,
   type HookRawResult,
 } from "./hooks-handlers.js";
-
 // Re-export the trust + handler helpers so existing `from "./hooks.js"`
 // imports keep resolving.
 export { hashCommand, trustSubject, HookTrustStore } from "./hooks-trust.js";
@@ -147,8 +147,8 @@ export class HookEngine {
  * user relies on doesn't go silently inactive. */
   onWarning?: (message: string) => void;
   private warnedUntrusted = new Set<string>();
- /** When set, command hooks run under this OS sandbox policy (opt-in via
-  * config.hookSandbox). Undefined = legacy unsandboxed behaviour. */
+ /** When set, command hooks run under this OS sandbox policy. Undefined means
+  * no sandbox policy was wired by the host. */
   private commandSandbox?: import("../sandbox/sandbox.js").ResolvedSandbox;
   /** Execution observer used by Session to persist a redaction-safe hook audit. */
   onExecution?: (
@@ -165,31 +165,31 @@ export class HookEngine {
   ) {
     this.failPolicy = config?.failPolicy;
     this.hooks = {
-      SessionStart: config?.SessionStart ?? [],
-      SessionEnd: config?.SessionEnd ?? [],
-      Setup: config?.Setup ?? [],
-      UserPromptSubmit: config?.UserPromptSubmit ?? [],
-      PreToolUse: config?.PreToolUse ?? [],
-      PostToolUse: config?.PostToolUse ?? [],
-      PostToolUseFailure: config?.PostToolUseFailure ?? [],
-      PermissionRequest: config?.PermissionRequest ?? [],
-      PermissionDenied: config?.PermissionDenied ?? [],
-      PostPermissionDecision: config?.PostPermissionDecision ?? [],
-      PreCompact: config?.PreCompact ?? [],
-      PostCompact: config?.PostCompact ?? [],
-      SubagentStart: config?.SubagentStart ?? [],
-      SubagentStop: config?.SubagentStop ?? [],
-      FileChanged: config?.FileChanged ?? [],
-      CwdChanged: config?.CwdChanged ?? [],
-      WorktreeCreate: config?.WorktreeCreate ?? [],
-      Notification: config?.Notification ?? [],
-      Stop: config?.Stop ?? [],
+      SessionStart: withRuntimeHookProvenance(config?.SessionStart),
+      SessionEnd: withRuntimeHookProvenance(config?.SessionEnd),
+      Setup: withRuntimeHookProvenance(config?.Setup),
+      UserPromptSubmit: withRuntimeHookProvenance(config?.UserPromptSubmit),
+      PreToolUse: withRuntimeHookProvenance(config?.PreToolUse),
+      PostToolUse: withRuntimeHookProvenance(config?.PostToolUse),
+      PostToolUseFailure: withRuntimeHookProvenance(config?.PostToolUseFailure),
+      PermissionRequest: withRuntimeHookProvenance(config?.PermissionRequest),
+      PermissionDenied: withRuntimeHookProvenance(config?.PermissionDenied),
+      PostPermissionDecision: withRuntimeHookProvenance(config?.PostPermissionDecision),
+      PreCompact: withRuntimeHookProvenance(config?.PreCompact),
+      PostCompact: withRuntimeHookProvenance(config?.PostCompact),
+      SubagentStart: withRuntimeHookProvenance(config?.SubagentStart),
+      SubagentStop: withRuntimeHookProvenance(config?.SubagentStop),
+      FileChanged: withRuntimeHookProvenance(config?.FileChanged),
+      CwdChanged: withRuntimeHookProvenance(config?.CwdChanged),
+      WorktreeCreate: withRuntimeHookProvenance(config?.WorktreeCreate),
+      Notification: withRuntimeHookProvenance(config?.Notification),
+      Stop: withRuntimeHookProvenance(config?.Stop),
     };
     this.trust = new HookTrustStore();
   }
 
-  /** Enable OS-sandboxing of command hooks (opt-in). Pass the session's
-   * resolved sandbox policy; undefined/`off` leaves hooks unsandboxed. */
+  /** Pass the session's resolved sandbox policy for command hooks;
+   * undefined/`off` leaves hooks unsandboxed. */
   setCommandSandbox(policy: import("../sandbox/sandbox.js").ResolvedSandbox | undefined): void {
     this.commandSandbox = policy && policy.mode !== "off" ? policy : undefined;
   }

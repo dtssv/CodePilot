@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hashCommand } from "../src/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { projectStatePath, projectStateRoot } from "../src/workspace/projectState.js";
+import { projectStatePath, projectStateRoot } from "../src/paths/projectState.js";
 import {
   readPersistedEvents,
   textTurn,
@@ -140,7 +140,12 @@ describe("hook rewrite audit", () => {
 
     const events = readPersistedEvents(session.id);
     expect(events.filter((e) => e.type === "hook_rewrite")).toEqual([]);
-    expect(events.some((e) => e.type === "hook_execution")).toBe(true);
+    const execution = events.find((e) => e.type === "hook_execution");
+    expect(execution).toBeDefined();
+    // This hook was injected directly through SessionOptions.config rather
+    // than discovered from a config file or plugin. The engine must still
+    // attribute it instead of emitting an unattributed audit row.
+    expect(execution).toMatchObject({ provenance: { kind: "runtime" } });
     rmSync(sessionPath(session.id), { force: true });
   }, 15000);
 });

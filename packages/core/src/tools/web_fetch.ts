@@ -14,10 +14,12 @@ import { gfm } from "@joplin/turndown-plugin-gfm";
 import * as dnsPromises from "node:dns/promises";
 import type { ToolDef } from "./types.js";
 import type { WebFetchConfig } from "../types.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import { ARTIFACT_THRESHOLD } from "./_shared.js";
 import { sanitizeUntrustedMcpText } from "../mcp/mcpResultSanitize.js";
 import { isBlockedDestinationIp, isLiteralIpHost } from "./privateIp.js";
+import { Agent } from "undici";
+import { makeValidatingLookup } from "../workspace/netLookup.js";
 import { resolveNetworkApproval, urlHost } from "../permissions/networkDomains.js";
 
 const schema = z.object({
@@ -315,10 +317,17 @@ function acceptHeader(format: FetchFormat): string {
   }
 }
 
-/**
- * Resolve hostname and refuse private/local destinations unless allowLocal.
- * Preflight only — fetch still uses the hostname (DNS-rebinding residual OK).
- */
+export { makeValidatingLookup } from "../workspace/netLookup.js";
+
+/** Dispatcher whose connect-time resolution is validated. One per fetch
+ * chain, closed in its finally — agents pool sockets and must not leak. */
+function validatingDispatcher(allowLocal: boolean): Agent {
+  return new Agent({ connect: { lookup: makeValidatingLookup(allowLocal) as never } });
+}
+
+/** Preflight gate for clear refusal messages. Enforcement does not depend on
+ * this check alone: the connect layer re-validates every resolution via
+ * makeValidatingLookup, so the rebinding window is closed at the socket. */
 export async function privateNetGate(url: string, cfg?: WebFetchConfig): Promise<string | null> {
   if (cfg?.allowLocal === true) return null;
   let host: string;
@@ -404,12 +413,14 @@ async function fetchWithRedirectGate(
     accept: acceptHeader(format),
     "accept-language": "en-US,en;q=0.9",
   };
+  const dispatcher = validatingDispatcher(cfg?.allowLocal === true);
+  try {
   for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
     const blocked = domainGate(url, cfg);
     if (blocked) return { error: blocked };
     const privateBlocked = await privateNetGate(url, cfg);
     if (privateBlocked) return { error: privateBlocked };
-    const res = await fetch(url, { signal, redirect: "manual", headers });
+    const res = await fetch(url, { signal, redirect: "manual", headers, dispatcher } as never);
     if (!REDIRECT_STATUSES.has(res.status)) {
       return { res, finalUrl: url };
     }
@@ -447,6 +458,9 @@ async function fetchWithRedirectGate(
     url = next.toString();
   }
   return { error: `too many redirects (more than ${MAX_REDIRECTS})` };
+  } finally {
+    void dispatcher.close().catch(() => {});
+  }
 }
 
 /** Shared renderer for cached + fresh results. `maxChars` bounds the inline

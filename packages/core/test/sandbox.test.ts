@@ -37,7 +37,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { projectStatePath } from "../src/workspace/projectState.js";
+import { projectStatePath } from "../src/paths/projectState.js";
 
 const cwd = "/repo/project";
 
@@ -862,7 +862,7 @@ describe("wrapCommand", () => {
     expect(w.command).toContain("10.0.2.2:54321");
   });
 
-  it("fails closed in proxy mode under bwrap when slirp4netns is absent", () => {
+  it("denies all egress in proxy mode under bwrap when slirp4netns is absent", () => {
     const p = {
       ...resolveSandbox({ network: { mode: "proxy", allow: ["*.npmjs.org"] } }, cwd),
       proxyUrl: "http://127.0.0.1:54321",
@@ -871,10 +871,28 @@ describe("wrapCommand", () => {
       backend: "bwrap",
       slirpPath: null,
     });
-    // No enforcement available → refuse rather than run with full network.
+    // No proxy enforcement available → honest degradation: the command still
+    // runs inside the filesystem jail, but a fresh network namespace denies
+    // ALL egress — never cooperative env vars over full host network.
+    expect(w.sandboxed).toBe(true);
+    expect(w.backend).toBe("bwrap");
+    expect(w.command).toContain("--unshare-net");
+    expect(w.command).not.toContain("exit 126");
+    expect(w.command).toContain("slirp4netns");
+    expect(w.command).toContain("ALL network egress is denied");
+  });
+
+  it("landlock still refuses proxy mode outright (no network namespace possible)", () => {
+    const p = {
+      ...resolveSandbox({ network: { mode: "proxy", allow: ["*.npmjs.org"] } }, cwd),
+      proxyUrl: "http://127.0.0.1:54321",
+    };
+    const w = wrapCommand("curl https://example.com", p, {
+      backend: "landlock",
+      landlockPath: "/usr/bin/codepilot-landlock",
+    });
     expect(w.sandboxed).toBe(false);
     expect(w.command).toContain("exit 126");
-    expect(w.command).toContain("slirp4netns");
   });
 
   it("leaves a non-proxy bwrap run as a plain wrap (no slirp orchestration)", () => {
@@ -1198,6 +1216,10 @@ describe("P0 sandbox hardening", () => {
     // folders may run unattended.
     expect(paths).toContain(join(cwd, ".codepilot", "config.json"));
     expect(paths).toContain(join(homedir(), ".codepilot", "trusted-folders.json"));
+    // The detached control plane is a security envelope (frozen permissions)
+    // plus a control channel (result/mailbox) — host-only even when a
+    // writable root overlaps the state tree.
+    expect(paths).toContain(projectStatePath(cwd, "detached"));
   });
 });
 

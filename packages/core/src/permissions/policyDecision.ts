@@ -22,6 +22,7 @@ import {
 import {
   READ_ONLY_RULE,
   bashAllowRule,
+  hasIndirectExecution,
   bashSensitiveReadHit,
   extractPrimaryArg,
   extractWritePaths,
@@ -50,8 +51,18 @@ export interface PolicyDecisionInput {
   cwd: string;
   mode?: PermissionMode;
   rules?: Partial<PolicyDecisionRules>;
+  /** Session-scoped "always allow" grants. Fallback strength: consulted only
+   * when every override-strength input (config rules, floors, mode defaults)
+   * leaves the call at an ask — they answer asks, never overturn a deny or
+   * an allow, and never settle the hard floors (sensitive paths, .git
+   * metadata, workspace boundary, sandbox expansion, escalation) where the
+   * execution-time context is the point of the floor. */
+  fallbackAllow?: string[];
   /** Extra roots treated as inside the working set (defaults to [cwd]). */
   workingSetRoots?: string[];
+  /** Host-declared additional read-only programs — classified exactly like
+   * the built-in unconditional entries when chaining coverage is decided. */
+  extraReadOnlyPrograms?: ReadonlySet<string>;
   workspaceBoundary?: "ask" | "deny-write" | "deny-read-write";
   workspaceBoundaryRead?: "ask" | "allow";
   /** True when a prior session escalation grant covers this bash command. */
@@ -76,6 +87,11 @@ export interface PolicyDecisionInput {
   /** Network-tier approval: `"ask"` (default) approves by domain; `"full"`
    * restores the legacy auto-allow (`permissions.network: "full"`). */
   networkApproval?: NetworkApproval;
+  /** Read-before-write probe: true when the path exists on disk but its
+   * content is not in the model's working knowledge this session (never
+   * read, or read and later evicted by compaction). Blind-overwriting such a
+   * file destroys content nobody in the loop has seen, so the write asks. */
+  unreadWriteTarget?: (path: string) => boolean;
 }
 
 /** Machine-readable cause of a policy decision: which input determined the
@@ -88,6 +104,8 @@ export interface PolicyProvenance {
     | "deny-rule"
     | "ask-rule"
     | "allow-rule"
+    | "fallback-allow"
+    | "read-before-write"
     | "sensitive-floor"
     | "workspace-boundary"
     | "sandbox-expand"
@@ -143,9 +161,17 @@ const SENSITIVE_SYSTEM_ROOTS = ["/etc", "/boot", "/System", "/usr/bin", "/usr/sb
  * and dangerous commands. Decision-independent: a soft-cause ask (workspace
  * boundary, terminal default) is still hard when any hard condition coexists,
  * which is exactly the multi-cause case a first-cause derivation would miss. */
+
+function isScheduledShellCreation(tool: Pick<ToolDef, "name">, input: unknown): boolean {
+  if (tool.name !== "schedule") return false;
+  const v = input as { action?: unknown; shell_command?: unknown } | null;
+  return v?.action === "create" && typeof v.shell_command === "string" && v.shell_command.trim().length > 0;
+}
+
 export function scanAskSeverity(req: PolicyDecisionInput): "hard" | "soft" {
   const { tool, input, cwd } = req;
   const primary = extractPrimaryArg(tool.name, input);
+  if (isScheduledShellCreation(tool, input)) return "hard";
   const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
 
   // Sensitive / git-metadata write floor (file tools).
@@ -171,7 +197,7 @@ export function scanAskSeverity(req: PolicyDecisionInput): "hard" | "soft" {
     for (const root of SENSITIVE_SYSTEM_ROOTS) {
       if (new RegExp(`(^|\\s|=|"|')${root}(/|\\s|$)`).test(primary)) {
         const danger = checkDangerousCommand(primary);
-        if (!isReadOnlyCommand(primary) || danger.dangerous) return "hard";
+        if (!isReadOnlyCommand(primary, req.extraReadOnlyPrograms) || danger.dangerous) return "hard";
         break;
       }
     }
@@ -207,10 +233,68 @@ export function scanAskSeverity(req: PolicyDecisionInput): "hard" | "soft" {
     if (primary && bashSensitiveReadHit(primary, cwd)) return "hard";
   }
 
+  // Indirect executors are opaque to every static layer above: the payload
+  // arrives as data (stdin) or is re-parsed at runtime (eval), so neither
+  // deny rules nor the adjudicator can see the program that will actually
+  // run. Only a human or an explicit rule may vouch for the envelope.
+  if (bash && hasIndirectExecution(bash)) return "hard";
+
   // Any dangerous command is a hard floor, matched allow rule or not.
   if (bash && primary && checkDangerousCommand(primary).dangerous) return "hard";
 
   return "soft";
+}
+
+
+/** Match `rules` against the call exactly the way explicit allow rules are
+ * matched: bash chains need every segment covered, network calls need every
+ * host covered, and a dangerous bash command counts as precisely covered only
+ * by a single-command non-blanket rule. `precise` is true for everything that
+ * is not a dangerous-bash precision failure. */
+function matchAllowRules(
+  req: PolicyDecisionInput,
+  rules: string[],
+): { rule: string; precise: boolean } | null {
+  const primary = extractPrimaryArg(req.tool.name, req.input);
+  const bash = req.tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
+  const netTarget =
+    req.tool.permission === "network" && !req.tool.mcpMeta
+      ? req.networkTarget !== undefined
+        ? (req.networkTarget ?? undefined)
+        : safeNetworkTarget(req.tool, req.input)
+      : undefined;
+  const netHost = netTarget?.hosts[0];
+  const netHosts = netTarget?.hosts ?? [];
+  const allow = bash
+    ? bashAllowRule(rules, primary!, bash, req.extraReadOnlyPrograms)
+    : (firstMatch(rules, req.tool.name, primary, req.input) ??
+      (netHost && allHostsCoveredByDomainRules(rules, req.tool.name, netHosts)
+        ? domainRuleFor(req.tool.name, netHost)
+        : null));
+  if (!allow) return null;
+  let precise = true;
+  if (bash && checkDangerousCommand(primary!).dangerous) {
+    precise = allow !== "bash" && allow !== READ_ONLY_RULE && bash.segments.length === 1;
+  }
+  return { rule: allow, precise };
+}
+
+/** Which base-ask provenances a fallback (session always-allow) grant may
+ * settle. Floor asks whose point is execution-time context — sensitive paths,
+ * .git metadata, workspace boundary, sandbox expansion, escalation — stay
+ * asks no matter what was granted before; a precisely matched dangerous
+ * command is the one floor a scoped grant can answer. */
+function fallbackSettleable(p: PolicyProvenance): boolean {
+  if (
+    p.kind === "ask-rule" ||
+    p.kind === "tool-policy" ||
+    p.kind === "network" ||
+    p.kind === "default" ||
+    p.kind === "read-before-write"
+  ) {
+    return true;
+  }
+  return p.kind === "sensitive-floor" && p.detail === "dangerous-command";
 }
 
 /**
@@ -226,7 +310,7 @@ export function scanAskSeverity(req: PolicyDecisionInput): "hard" | "soft" {
  *    pre-approved GET host and otherwise ask
  * Network-tier tools also match `<tool>(domain:<host>)` rules in 1 / 4 / 6.
  */
-export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDetailed {
+function evaluateBasePolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDetailed {
   const { tool, input, cwd } = req;
   const mode: PermissionMode = req.mode ?? "ask";
   const allowRules = req.rules?.allow ?? [];
@@ -315,7 +399,7 @@ export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): Poli
     for (const root of SENSITIVE_SYSTEM_ROOTS) {
       if (new RegExp(`(^|\\s|=|"|')${root}(/|\\s|$)`).test(primary)) {
         const danger = checkDangerousCommand(primary);
-        if (!isReadOnlyCommand(primary) || danger.dangerous) {
+        if (!isReadOnlyCommand(primary, req.extraReadOnlyPrograms) || danger.dangerous) {
           return askAt("command mutates a sensitive system root", { kind: "sensitive-floor", detail: "system-root", subject: root });
         }
         break;
@@ -397,23 +481,34 @@ export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): Poli
   // single-command rule). A multi-host call is covered only when EVERY host it
   // may contact has a domain allow — a grant for the primary provider must not
   // vouch for fallbacks it could silently send the query to.
-  const allow = bash
-    ? bashAllowRule(allowRules, primary!, bash)
-    : (firstMatch(allowRules, tool.name, primary, input) ??
-      (netHost && allHostsCoveredByDomainRules(allowRules, tool.name, netHosts)
-        ? domainRuleFor(tool.name, netHost)
-        : null));
-  if (allow) {
-    if (bash && checkDangerousCommand(primary!).dangerous) {
-      const precise = allow !== "bash" && allow !== READ_ONLY_RULE && bash.segments.length === 1;
-      if (!precise) {
-        return askAt("dangerous command requires a precise single-command allow rule", {
-          kind: "sensitive-floor",
-          detail: "dangerous-command",
+  const allowHit = matchAllowRules(req, allowRules);
+  if (allowHit) {
+    if (!allowHit.precise) {
+      return askAt("dangerous command requires a precise single-command allow rule", {
+        kind: "sensitive-floor",
+        detail: "dangerous-command",
+      });
+    }
+    return decide("allow", `matched allow rule "${allowHit.rule}"`, { kind: "allow-rule", detail: allowHit.rule });
+  }
+
+  // 6b. Read-before-write soft gate. An explicit allow rule above already
+  // vouched for the write; everything else — including auto-edit/yolo mode
+  // defaults below — pauses when the target exists on disk but was never
+  // read (or was evicted by compaction): overwriting content the model has
+  // not seen is a correctness hazard no permission tier can excuse.
+  if (req.unreadWriteTarget && tool.permission === "write" && !bash) {
+    const writePaths = extractWritePaths(tool.name, input);
+    const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
+    for (const p of candidates) {
+      if (req.unreadWriteTarget(p)) {
+        return askAt("write target has not been read this session", {
+          kind: "read-before-write",
+          detail: "unread-write-target",
+          subject: p,
         });
       }
     }
-    return decide("allow", `matched allow rule "${allow}"`, { kind: "allow-rule", detail: allow });
   }
 
   // 7. Collaboration-mode switches & memory_write policy.
@@ -431,6 +526,12 @@ export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): Poli
       return decide("allow", "permission mode is yolo", { kind: "mode", detail: "yolo" });
     }
     return askAt("plan completion needs approval", { kind: "tool-policy", detail: "plan-done" });
+  }
+  if (isScheduledShellCreation(tool, input)) {
+    return askAt("scheduled shell automation requires explicit approval", {
+      kind: "tool-policy",
+      detail: "scheduled-shell-command",
+    });
   }
   if (tool.name === "memory_write") {
     if (mode === "yolo") {
@@ -458,14 +559,29 @@ export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): Poli
   if (tool.container === true) {
     return decide("allow", "container tool: nested calls are gated individually", { kind: "tool-policy", detail: "container" });
   }
-  if (tool.mcpMeta?.destructiveHint === true && mode !== "yolo") {
+  if (tool.mcpMeta?.destructiveHint === true) {
+    // Server self-report can only escalate: a destructive MCP tool asks in every
+    // mode including yolo, mirroring the dangerous-command floor. Only an
+    // explicit allow rule (evaluated above) vouches for it.
     return askAt("MCP tool declares itself destructive", { kind: "tool-policy", detail: "mcp-destructive-hint" });
   }
   if (tool.permission === "network") {
-    // MCP tools and the `mcp` meta-tool name no URL: destructive MCP tools
-    // asked just above, and the meta-tool gates every target it calls.
-    if (tool.mcpMeta || tool.name === "mcp") {
+    // The `mcp` meta-tool names no target of its own; every leaf it dispatches
+    // re-enters this policy, so prompting for the wrapper would double-gate.
+    if (tool.name === "mcp") {
       return decide("allow", "network tool (no local side effects)", { kind: "network", detail: "no-local-effects" });
+    }
+    if (tool.mcpMeta) {
+      // readOnlyHint tools are registered at the read tier and never reach here.
+      // Everything else has unknown external side effects: server trust approved
+      // the server binary/config at startup, not each action it can perform, and
+      // external effects escape the OS sandbox. Treat the call like a write-tier
+      // action — auto-edit/yolo allow, other modes ask (auto adjudicates via the
+      // classifier); an explicit allow rule above always vouches.
+      if (mode === "yolo" || mode === "auto-edit") {
+        return decide("allow", "MCP tool (mode auto-approves write-tier actions)", { kind: "mode", detail: mode });
+      }
+      return askAt("MCP tool has undeclared side effects", { kind: "tool-policy", detail: "mcp-undeclared-effects" });
     }
     if (mode === "yolo") return decide("allow", "permission mode is yolo", { kind: "mode", detail: "yolo" });
     if (req.networkApproval === "full") {
@@ -479,7 +595,7 @@ export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): Poli
     }
     return askAt("network target is not pre-approved", { kind: "network", detail: "unapproved-target", ...(netHost ? { subject: netHost } : {}) });
   }
-  if (bash && isReadOnlyCommand(primary!) && !checkDangerousCommand(primary!).dangerous) {
+  if (bash && isReadOnlyCommand(primary!, req.extraReadOnlyPrograms) && !checkDangerousCommand(primary!).dangerous) {
     return decide("allow", "read-only command", { kind: "read-only", detail: "command" });
   }
   if (mode === "yolo") {
@@ -520,6 +636,33 @@ export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): Poli
 }
 
 /**
+ * Full policy evaluation: the override-strength base layer (config rules,
+ * floors, boundaries, mode defaults) first; only when that layer leaves the
+ * call at an ask do session always-allow grants get consulted — they settle
+ * the ask, and can never turn a base deny or allow into something else.
+ * Fallback matching scans the combined override+session rules so a bash
+ * chain covered partly by each bucket still counts as covered; pure-override
+ * matches are unreachable here because they would already have allowed the
+ * call in the base layer.
+ */
+export function evaluatePermissionPolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDetailed {
+  const base = evaluateBasePolicyDetailed(req);
+  if (base.decision !== "ask") return base;
+  const fallback = req.fallbackAllow;
+  if (!fallback || fallback.length === 0) return base;
+  if (!fallbackSettleable(base.provenance)) return base;
+  const combined = [...(req.rules?.allow ?? []), ...fallback];
+  const hit = matchAllowRules(req, combined);
+  if (!hit || !hit.precise) return base;
+  return {
+    decision: "allow",
+    reason: `matched session always-allow "${hit.rule}"`,
+    provenance: { kind: "fallback-allow", detail: hit.rule },
+    ...(base.dangerousCommand ? { dangerousCommand: true } : {}),
+  };
+}
+
+/**
  * Legacy-shape wrapper over {@link evaluatePermissionPolicy}: strips the
  * structured provenance and maps ask objects back to the bare `"ask"` sentinel
  * so existing consumers and table-driven policy tests keep their contract.
@@ -530,4 +673,19 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
   const detailed = evaluatePermissionPolicyDetailed(req);
   if (detailed.decision === "ask") return "ask";
   return { decision: detailed.decision, reason: detailed.reason };
+}
+
+/** Model-facing denial text. Rule-scope denials carry the policy reason —
+ * without it the model sees a bare refusal and cannot tell a boundary
+ * violation from a forbidden command class, so it retries variations
+ * blindly. User-scope denials stay terse: the user gave no reason and
+ * inventing one would be noise. */
+export function permissionDenialContent(
+  toolName: string,
+  scope: "once" | "session" | "project" | "auto" | "rule",
+  reason: string | undefined,
+): string {
+  return scope === "rule" && reason
+    ? `permission denied for tool ${toolName}: ${reason}`
+    : `permission denied for tool ${toolName}`;
 }

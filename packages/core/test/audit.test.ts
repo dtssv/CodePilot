@@ -311,6 +311,44 @@ describe("AuditLogger", () => {
     expect(raw).not.toContain("SECRET-TOKEN-123"); // non-primary keys are dropped
   });
 
+  it("records net_proxy control evidence with counters and without secrets", async () => {
+    const log = new AuditLogger("sess-net", { dir });
+    const events: Event[] = [
+      { type: "net_proxy", kind: "refusal", host: "evil.example", port: 443, ts: Date.now() },
+      { type: "net_proxy", kind: "tunnel", host: "api.github.com", port: 443, ts: Date.now() },
+      {
+        type: "net_proxy",
+        kind: "secret_failure",
+        host: "api.github.com",
+        header: "authorization",
+        source: "command",
+        attempts: 7,
+        failures: 3,
+        ts: Date.now(),
+      },
+    ];
+    for (const e of events) log.onEvent(e);
+    await flush();
+
+    const recs = readRecords().filter((r) => r.type === "net_proxy");
+    expect(recs).toHaveLength(3);
+    expect(recs[0]).toMatchObject({ netProxyKind: "refusal", host: "evil.example", port: 443 });
+    expect(recs[1]).toMatchObject({ netProxyKind: "tunnel", host: "api.github.com" });
+    expect(recs[2]).toMatchObject({
+      netProxyKind: "secret_failure",
+      host: "api.github.com",
+      header: "authorization",
+      secretSource: "command",
+      attempts: 7,
+      failures: 3,
+    });
+    // No field anywhere may carry a secret value — the event contract only
+    // has host/header/counter shaped data, so this is a shape assertion.
+    for (const r of recs) {
+      expect(JSON.stringify(r)).not.toMatch(/bearer|secret-value|token/i);
+    }
+  });
+
   it("records errors and compaction, ignores chat/status events", async () => {
     const log = new AuditLogger("sess-3", { dir });
     const events: Event[] = [

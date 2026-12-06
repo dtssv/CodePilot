@@ -20,6 +20,7 @@ export {
 export { persistRule, removePersistedRule, listPersistedRules } from "./persist.js";
 export {
   evaluatePermissionPolicy,
+  permissionDenialContent,
   evaluatePermissionPolicyDetailed,
   type PolicyDecisionDetailed,
   type PolicyDecisionInput,

@@ -215,24 +215,27 @@ function isReadOnlyGit(args: string[]): boolean {
   return false;
 }
 
-/** Whether one simple command only reads. */
-export function isReadOnlySegment(segment: string): boolean {
+/** Whether one simple command only reads. `extraPrograms` lets a host
+ * declare additional read-only binaries (its own tooling) without editing
+ * the built-in tables — classification treats them exactly like the
+ * built-in unconditional entries. */
+export function isReadOnlySegment(segment: string, extraPrograms?: ReadonlySet<string>): boolean {
   const argv = segmentArgv(segment);
   const prog = argv[0];
   // `FOO=bar cmd` can change what `cmd` does (PATH, LD_PRELOAD, …).
   if (!prog || /^[A-Za-z_][A-Za-z0-9_]*=/.test(prog)) return false;
   const args = argv.slice(1);
   if (prog === "git") return isReadOnlyGit(args);
-  if (READ_ONLY_PROGRAMS.has(prog)) return true;
+  if (READ_ONLY_PROGRAMS.has(prog) || extraPrograms?.has(prog) === true) return true;
   if (ARG_CHECKED_PROGRAMS.has(prog)) return isArgCheckedReadOnly(prog, args);
   return false;
 }
 
 /** Every simple command in `command` only reads, and nothing is hidden in a
  * substitution or written through a redirection. */
-export function isReadOnlyCommand(command: string): boolean {
+export function isReadOnlyCommand(command: string, extraPrograms?: ReadonlySet<string>): boolean {
   const { segments, opaque } = parseCommand(command);
-  return !opaque && segments.length > 0 && segments.every(isReadOnlySegment);
+  return !opaque && segments.length > 0 && segments.every((seg) => isReadOnlySegment(seg, extraPrograms));
 }
 
 /** How a file-copying/-linking program names the files it writes. */

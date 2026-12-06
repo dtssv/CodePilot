@@ -3,6 +3,7 @@
 // Driven by the session event stream so it captures every call; inputs/outputs
 // are redacted through the secret floor.
 
+import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,7 +17,7 @@ export interface AuditRecord {
  /** ISO-8601 timestamp. */
   ts: string;
   sessionId: string;
-  type: "tool_call" | "tool_result" | "tool_invocation" | "hook_execution" | "hook_rewrite" | "request" | "system_notice" | "content_replacement" | "error" | "compaction";
+  type: "tool_call" | "tool_result" | "tool_invocation" | "hook_execution" | "hook_rewrite" | "request" | "system_notice" | "content_replacement" | "error" | "compaction" | "net_proxy";
  /** Tool name for tool_call / tool_result records. */
   tool?: string;
  /** Short, redaction-safe summary of the primary argument. */
@@ -58,6 +59,11 @@ export interface AuditRecord {
   /** Nested invocation correlation fields for tool lifecycle records. */
   invocationId?: string;
   parentToolCallId?: string;
+  /** Per-file monotonic sequence and rolling tamper-evidence hash, assigned at
+   * append time. Absent on records written before chaining existed — those
+   * form an unverifiable legacy prefix that verification reports but tolerates. */
+  seq?: number;
+  chain?: string;
   /** Sub-agent correlation for a relayed tool row; ids only, never objective/input. */
   subagentSessionId?: string;
   subagentParentSessionId?: string;
@@ -76,6 +82,15 @@ export interface AuditRecord {
   exitCode?: number | null;
   subjectHash?: string;
   provenance?: HookProvenance;
+  /** Egress-proxy control evidence for `net_proxy` records. Host/counters
+   * only — never secret values, command strings, or request content. */
+  netProxyKind?: "refusal" | "tunnel" | "secret_failure";
+  host?: string;
+  port?: number;
+  header?: string;
+  secretSource?: "env" | "command";
+  attempts?: number;
+  failures?: number;
 }
 
 /** Where the audit log lives. */
@@ -315,6 +330,19 @@ export class AuditLogger {
           bytes: e.bytes,
           ...(e.tool ? { tool: e.tool } : {}),
         };
+      case "net_proxy":
+        return {
+          ts,
+          sessionId: this.sessionId,
+          type: "net_proxy",
+          netProxyKind: e.kind,
+          host: e.host,
+          ...(e.port !== undefined ? { port: e.port } : {}),
+          ...(e.header !== undefined ? { header: e.header } : {}),
+          ...(e.source !== undefined ? { secretSource: e.source } : {}),
+          ...(e.attempts !== undefined ? { attempts: e.attempts } : {}),
+          ...(e.failures !== undefined ? { failures: e.failures } : {}),
+        };
       case "error":
         return { ts, sessionId: this.sessionId, type: "error", message: this.redact(e.message.slice(0, 500)) };
       case "compaction":
@@ -327,7 +355,7 @@ export class AuditLogger {
   private async write(rec: AuditRecord): Promise<void> {
     try {
       await mkdir(dirname(this.file), { recursive: true });
-      await appendFile(this.file, `${JSON.stringify(rec)}\n`, "utf-8");
+      await chainedAppend(this.file, rec);
     } catch (err) {
       if (!this.warned) {
         this.warned = true;
@@ -335,6 +363,159 @@ export class AuditLogger {
       }
     }
   }
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+
+/** Rolling chain state for one audit file. `seq`/`chain` describe the last
+ * intact chained line observed (or appended); `loaded` becomes true once the
+ * file tail has been recovered, so a process never re-reads it per record. */
+interface FileChainState {
+  loaded: boolean;
+  seq: number;
+  chain: string;
+  queue: Promise<void>;
+}
+
+const fileChains = new Map<string, FileChainState>();
+
+function chainStateFor(file: string): FileChainState {
+  let s = fileChains.get(file);
+  if (!s) {
+    s = { loaded: false, seq: 0, chain: "genesis", queue: Promise.resolve() };
+    fileChains.set(file, s);
+  }
+  return s;
+}
+
+function hashRecord(chain: string, rec: AuditRecord): string {
+  return createHash("sha256").update(`${chain}\n${stableStringify(rec)}`).digest("hex");
+}
+
+/** Recover the chain position from the last intact chained line. Torn or
+ * legacy (chainless) lines do not advance the position: a crash-torn tail must
+ * not poison the chain, and a legacy prefix is simply unverifiable history. */
+async function recoverChain(file: string, s: FileChainState): Promise<void> {
+  try {
+    const text = await readFile(file, "utf-8");
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const rec = JSON.parse(line) as AuditRecord;
+        if (typeof rec.seq === "number" && typeof rec.chain === "string") {
+          s.seq = rec.seq;
+          s.chain = rec.chain;
+        }
+      } catch {
+        /* torn line — chain position stays before it */
+      }
+    }
+  } catch {
+    /* missing file starts at genesis */
+  }
+  s.loaded = true;
+}
+
+/** Append one record with seq/chain assigned under a per-file queue, so
+ * concurrent AuditLogger instances in this process cannot interleave the
+ * sequence. Cross-process writers can still fork the chain; verification
+ * reports the break as an anomaly, which is the conservative direction for a
+ * tamper-evidence trail. */
+function chainedAppend(file: string, rec: AuditRecord): Promise<void> {
+  const s = chainStateFor(file);
+  const task = s.queue.then(async () => {
+    if (!s.loaded) await recoverChain(file, s);
+    rec.seq = s.seq + 1;
+    rec.chain = hashRecord(s.chain, rec);
+    await appendFile(file, `${JSON.stringify(rec)}\n`, "utf-8");
+    s.seq = rec.seq;
+    s.chain = rec.chain;
+  });
+  s.queue = task.catch(() => undefined);
+  return task;
+}
+
+/** Per-file chain verification verdict. */
+export interface AuditChainReport {
+  file: string;
+  lines: number;
+  /** Lines carrying chain fields whose hashes verified in order. */
+  verified: number;
+  /** Chainless lines written before chaining existed (verifiable-in-principle: no). */
+  legacy: number;
+  /** Unparseable lines — possible crash tears, possible tampering; always reported. */
+  torn: number;
+  ok: boolean;
+  /** 1-based line number of the first chain violation, when any. */
+  firstBreak?: { line: number; reason: string };
+}
+
+/**
+ * Recompute every chain in the audit directory and report violations. Legacy
+ * and torn lines are tolerated but counted; a chained line whose hash does not
+ * match its position — edited, reordered, or inserted — is a break. `ok` is
+ * true when no chained line violates the chain (legacy/torn lines do not fail
+ * verification on their own).
+ */
+export async function verifyAuditChain(opts: { dir?: string } = {}): Promise<AuditChainReport[]> {
+  const dir = opts.dir ?? auditDir();
+  if (!existsSync(dir)) return [];
+  let files: string[];
+  try {
+    files = (await readdir(dir)).filter((f) => f.endsWith(".jsonl")).sort();
+  } catch {
+    return [];
+  }
+  const reports: AuditChainReport[] = [];
+  for (const f of files) {
+    const report: AuditChainReport = { file: f, lines: 0, verified: 0, legacy: 0, torn: 0, ok: true };
+    let text: string;
+    try {
+      text = await readFile(join(dir, f), "utf-8");
+    } catch {
+      continue;
+    }
+    let expectSeq = 0;
+    let chain = "genesis";
+    const linesArr = text.split("\n");
+    for (let i = 0; i < linesArr.length; i++) {
+      const line = linesArr[i]!;
+      if (!line.trim()) continue;
+      report.lines++;
+      let rec: AuditRecord;
+      try {
+        rec = JSON.parse(line) as AuditRecord;
+      } catch {
+        report.torn++;
+        continue;
+      }
+      if (typeof rec.seq !== "number" || typeof rec.chain !== "string") {
+        report.legacy++;
+        continue;
+      }
+      const expect = hashRecord(chain, { ...rec, chain: undefined } as AuditRecord);
+      if (rec.seq !== expectSeq + 1) {
+        if (!report.firstBreak) report.firstBreak = { line: i + 1, reason: `seq ${rec.seq} follows ${expectSeq}` };
+        report.ok = false;
+      } else if (rec.chain !== expect) {
+        if (!report.firstBreak) report.firstBreak = { line: i + 1, reason: "hash mismatch — record edited, reordered, or inserted" };
+        report.ok = false;
+      } else {
+        report.verified++;
+      }
+      expectSeq = rec.seq;
+      chain = rec.chain;
+    }
+    reports.push(report);
+  }
+  return reports;
 }
 
 /**

@@ -130,7 +130,7 @@ export class AuditRuntime implements AgentRuntime {
             `${this.maxRepairAttempts} repair attempt(s)`,
           recoverable: true,
         };
-        merged.events.push(event);
+        merged.events = [...merged.events, event];
         await deps.onEvent?.(event);
       }
       return merged;

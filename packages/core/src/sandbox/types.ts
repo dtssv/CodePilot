@@ -18,6 +18,15 @@ export interface ResolvedSandbox {
     allow: string[];
     allowPorts: number[];
     denyLog: boolean;
+    allowLocal?: boolean;
+    /** Credential injection rules for the egress proxy (brokered hosts). */
+    inject?: {
+      host: string;
+      env?: string;
+      command?: string;
+      header?: string;
+      prefix?: string;
+    }[];
     /** True when `sandbox.network` was not configured and this is the built-in
      * default: "proxy" with an empty allowlist, or "full" on the Landlock
      * backend (which cannot restrict egress at all). */

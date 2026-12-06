@@ -17,6 +17,12 @@ import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { machineryGitArgs } from "./gitMachinery.js";
+
+/** Host-side machinery git: repo hooks never apply to runtime-internal
+ * snapshot/worktree operations (and must not execute at host privilege). */
+const execFileGit = (args: string[], opts: { cwd?: string; timeout?: number; maxBuffer?: number; input?: string }) =>
+  execFileP("git", machineryGitArgs(args), opts) as unknown as Promise<{ stdout: string; stderr: string }>;
 
 const execFileP = promisify(execFile);
 
@@ -67,9 +73,7 @@ export type WorktreeRemoveResult =
  * repo / git unavailable. */
 export async function resolveRepoRoot(cwd: string): Promise<string | null> {
   try {
-    const { stdout } = await execFileP(
-      "git",
-      ["rev-parse", "--show-toplevel"],
+    const { stdout } = await execFileGit(["rev-parse", "--show-toplevel"],
       { cwd, timeout: GIT_TIMEOUT_MS }
     );
     const root = stdout.trim();
@@ -97,9 +101,7 @@ export async function createWorktree(
   const baseRef = opts.baseRef ?? "HEAD";
   let baseSha: string;
   try {
-    const { stdout } = await execFileP(
-      "git",
-      ["rev-parse", `${baseRef}^{commit}`],
+    const { stdout } = await execFileGit(["rev-parse", `${baseRef}^{commit}`],
       { cwd: repoRoot, timeout: GIT_TIMEOUT_MS }
     );
     baseSha = stdout.trim();
@@ -128,9 +130,7 @@ export async function createWorktree(
   try {
  // `git worktree add -b <new-branch> <path> <base-ref>` creates the
  // branch and checks it out in the new worktree in one shot.
-    await execFileP(
-      "git",
-      ["worktree", "add", "-b", branch, worktreePath, baseSha],
+    await execFileGit(["worktree", "add", "-b", branch, worktreePath, baseSha],
       { cwd: repoRoot, timeout: GIT_TIMEOUT_MS }
     );
   } catch (err) {
@@ -177,9 +177,7 @@ export async function attachWorktree(prior: {
   // 1. Reuse the existing checkout if it is still a live worktree on the branch.
   if (existsSync(prior.path)) {
     try {
-      const { stdout } = await execFileP(
-        "git",
-        ["rev-parse", "--abbrev-ref", "HEAD"],
+      const { stdout } = await execFileGit(["rev-parse", "--abbrev-ref", "HEAD"],
         { cwd: prior.path, timeout: GIT_TIMEOUT_MS }
       );
       if (stdout.trim() === prior.branch) {
@@ -194,9 +192,7 @@ export async function attachWorktree(prior: {
     }
   }
   // 2. Re-create a worktree checked out on the existing branch.
-  const branchExists = await execFileP(
-    "git",
-    ["rev-parse", "--verify", "--quiet", `refs/heads/${prior.branch}`],
+  const branchExists = await execFileGit(["rev-parse", "--verify", "--quiet", `refs/heads/${prior.branch}`],
     { cwd: repoRoot, timeout: GIT_TIMEOUT_MS }
   )
     .then(() => true)
@@ -209,9 +205,7 @@ export async function attachWorktree(prior: {
   try {
     // `git worktree add <path> <branch>` checks out the EXISTING branch (no -b),
     // so the sub-agent's prior commits come back.
-    await execFileP(
-      "git",
-      ["worktree", "add", worktreePath, prior.branch],
+    await execFileGit(["worktree", "add", worktreePath, prior.branch],
       { cwd: repoRoot, timeout: GIT_TIMEOUT_MS }
     );
   } catch (err) {
@@ -236,9 +230,7 @@ export async function removeWorktree(
 ): Promise<WorktreeRemoveResult> {
  // `git worktree remove --force <path>` removes the working tree.
   try {
-    await execFileP(
-      "git",
-      ["worktree", "remove", "--force", handle.path],
+    await execFileGit(["worktree", "remove", "--force", handle.path],
       { cwd: handle.repoRoot, timeout: GIT_TIMEOUT_MS }
     );
   } catch (err) {
@@ -253,9 +245,7 @@ export async function removeWorktree(
   }
   if (!opts.keepBranch) {
     try {
-      await execFileP(
-        "git",
-        ["branch", "-D", handle.branch],
+      await execFileGit(["branch", "-D", handle.branch],
         { cwd: handle.repoRoot, timeout: GIT_TIMEOUT_MS }
       );
     } catch {
@@ -264,9 +254,7 @@ export async function removeWorktree(
   }
  // Prune the worktree metadata so `git worktree list` stays clean.
   try {
-    await execFileP(
-      "git",
-      ["worktree", "prune"],
+    await execFileGit(["worktree", "prune"],
       { cwd: handle.repoRoot, timeout: GIT_TIMEOUT_MS }
     );
   } catch {
@@ -302,9 +290,7 @@ async function resolveWorktreeBaseSha(handle: WorktreeHandle): Promise<string | 
   if (handle.baseSha) return handle.baseSha;
   if (handle.baseRef === "HEAD") return undefined;
   try {
-    const { stdout } = await execFileP(
-      "git",
-      ["rev-parse", `${handle.baseRef}^{commit}`],
+    const { stdout } = await execFileGit(["rev-parse", `${handle.baseRef}^{commit}`],
       { cwd: handle.repoRoot, timeout: GIT_TIMEOUT_MS }
     );
     return stdout.trim() || undefined;
@@ -328,9 +314,7 @@ export async function snapshotWorktreeChanges(
     const diffFromBase = async (): Promise<string | undefined> => {
       if (!baseSha) return undefined;
       try {
-        const { stdout } = await execFileP(
-          "git",
-          ["diff", "--stat", baseSha, "HEAD"],
+        const { stdout } = await execFileGit(["diff", "--stat", baseSha, "HEAD"],
           { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
         );
         return stdout.trim();
@@ -340,9 +324,7 @@ export async function snapshotWorktreeChanges(
     };
     const headSha = async (): Promise<string | undefined> => {
       try {
-        const { stdout } = await execFileP(
-          "git",
-          ["rev-parse", "HEAD"],
+        const { stdout } = await execFileGit(["rev-parse", "HEAD"],
           { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
         );
         return stdout.trim() || undefined;
@@ -350,9 +332,7 @@ export async function snapshotWorktreeChanges(
         return undefined;
       }
     };
-    const { stdout: status } = await execFileP(
-      "git",
-      ["status", "--porcelain", "--untracked-files=all"],
+    const { stdout: status } = await execFileGit(["status", "--porcelain", "--untracked-files=all"],
       { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
     );
 
@@ -370,14 +350,10 @@ export async function snapshotWorktreeChanges(
       };
     }
 
-    await execFileP(
-      "git",
-      ["add", "-A"],
+    await execFileGit(["add", "-A"],
       { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
     );
-    await execFileP(
-      "git",
-      [...SNAPSHOT_AUTHOR, "commit", "-q", "--no-verify", "-m", message],
+    await execFileGit([...SNAPSHOT_AUTHOR, "commit", "-q", "--no-verify", "-m", message],
       { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
     );
     const commitSha = await headSha();
@@ -404,9 +380,7 @@ export async function snapshotWorktreeChanges(
  * the sub-agent did. Returns an empty string if the tree is clean. */
 export async function worktreeDiffStat(handle: WorktreeHandle): Promise<string> {
   try {
-    const { stdout } = await execFileP(
-      "git",
-      ["diff", "--stat", "HEAD"],
+    const { stdout } = await execFileGit(["diff", "--stat", "HEAD"],
       { cwd: handle.path, timeout: GIT_TIMEOUT_MS }
     );
     return stdout.trim();
@@ -431,9 +405,7 @@ export async function isGitAvailable(cwd: string): Promise<boolean> {
 export async function gitTouchedFiles(cwd: string): Promise<Set<string>> {
   const out = new Set<string>();
   try {
-    const { stdout } = await execFileP(
-      "git",
-      ["status", "--porcelain", "--untracked-files=all"],
+    const { stdout } = await execFileGit(["status", "--porcelain", "--untracked-files=all"],
       { cwd, timeout: GIT_TIMEOUT_MS }
     );
     for (const line of stdout.split("\n")) {

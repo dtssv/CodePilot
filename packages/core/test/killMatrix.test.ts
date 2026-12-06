@@ -26,7 +26,7 @@ import {
   transcriptViolations,
   unansweredAfterReconcile,
 } from "./helpers/transcriptInvariants.js";
-import { projectStatePath } from "../src/workspace/projectState.js";
+import { projectStatePath } from "../src/paths/projectState.js";
 import { createServer, type Server } from "node:http";
 
 const CHILD = join(__dirname, "helpers", "crashChild.mjs");
@@ -263,7 +263,7 @@ describe("kill matrix — real-process crash recovery", () => {
     await new Promise<void>((done) => blackhole.listen(0, "127.0.0.1", () => done()));
     const { port } = blackhole.address() as { port: number };
     try {
-      const { id, cwd } = await crash("mid-background-subagent", { blackholePort: port, killAfterMs: 3000 });
+      const { id, cwd } = await crash("mid-background-subagent", { blackholePort: port, killAfterMs: 5000 });
       // The dispatch lifecycle row is durable write-ahead: running, with the
       // member session correlation.
       const raw = persisted(id);
@@ -292,6 +292,95 @@ describe("kill matrix — real-process crash recovery", () => {
     } finally {
       blackhole.close();
     }
+  }, 40_000);
+
+  it("before-tool-started: durable call without the write-ahead marker seals interrupted, never outcome-unknown", async () => {
+    const { id, cwd } = await crash("before-tool-started", { killAfterMs: 1200 });
+    const raw = persisted(id);
+    expect(raw.some((e) => e.type === "tool_call" && e.id === "call_chaos")).toBe(true);
+    expect(raw.some((e) => e.type === "tool_started" && e.toolCallId === "call_chaos")).toBe(false);
+    expect(raw.some((e) => e.type === "tool_result" && e.toolCallId === "call_chaos")).toBe(false);
+    expect(existsSync(join(cwd, "chaos-counter.txt"))).toBe(false);
+
+    await reopen(id, cwd);
+    const recovered = persisted(id);
+    const seal = recovered.find((e) => e.type === "tool_result" && e.toolCallId === "call_chaos");
+    expect(seal).toBeTruthy();
+    expect(seal && seal.type === "tool_result" ? seal.error : undefined).toEqual({
+      code: "interrupted",
+      retryable: true,
+      origin: "runtime",
+    });
+    expect(seal && seal.type === "tool_result" ? seal.error?.code : undefined).not.toBe("outcome_unknown");
+    expect(existsSync(join(cwd, "chaos-counter.txt"))).toBe(false);
+  }, 40_000);
+
+  it("after-tool-started: marker without a completed body seals outcome_unknown and does not invent a side effect", async () => {
+    const { id, cwd } = await crash("after-tool-started");
+    const raw = persisted(id);
+    expect(raw.some((e) => e.type === "tool_started" && e.toolCallId === "call_chaos")).toBe(true);
+    expect(raw.some((e) => e.type === "tool_result" && e.toolCallId === "call_chaos")).toBe(false);
+    // The controlled body died before its mutation; recovery still must not
+    // call that a success or a safe never-started call — the marker means the
+    // body may have run.
+    expect(existsSync(join(cwd, "chaos-counter.txt"))).toBe(false);
+
+    await reopen(id, cwd);
+    const recovered = persisted(id);
+    const seal = recovered.find((e) => e.type === "tool_result" && e.toolCallId === "call_chaos");
+    expect(seal && seal.type === "tool_result" ? seal.error?.code : undefined).toBe("outcome_unknown");
+    expect(seal && seal.type === "tool_result" ? seal.isError : undefined).toBe(true);
+    expect(unansweredToolUseIds(recovered)).toEqual([]);
+  }, 40_000);
+
+  it("after-tool-body-before-result: the mutation lands once and the missing result remains outcome_unknown", async () => {
+    const { id, cwd } = await crash("after-tool-body-before-result");
+    expect(readFileSync(join(cwd, "chaos-counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
+    const raw = persisted(id);
+    expect(raw.some((e) => e.type === "tool_started" && e.toolCallId === "call_chaos")).toBe(true);
+    expect(raw.some((e) => e.type === "tool_result" && e.toolCallId === "call_chaos")).toBe(false);
+
+    const continuation = new ScriptedChatProvider([textTurn("verify before retry")]);
+    const s = await reopen(id, cwd, continuation);
+    const recovered = persisted(id);
+    const seal = recovered.find((e) => e.type === "tool_result" && e.toolCallId === "call_chaos");
+    expect(seal && seal.type === "tool_result" ? seal.error?.code : undefined).toBe("outcome_unknown");
+    expect(seal && seal.type === "tool_result" ? seal.isError : undefined).toBe(true);
+
+    await s.prompt("continue");
+    expect(readFileSync(join(cwd, "chaos-counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
+    expect(JSON.stringify(continuation.calls[0]?.messages ?? [])).toContain("UNKNOWN");
+  }, 40_000);
+
+  it("nested-code-mode-body: crash inside a nested invocation seals both outer and nested outcomes without replay", async () => {
+    const { id, cwd } = await crash("nested-code-mode-body");
+    expect(readFileSync(join(cwd, "chaos-counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
+    const raw = persisted(id);
+    expect(raw.some((e) => e.type === "tool_started" && e.toolCallId === "call_code")).toBe(true);
+    expect(raw.some((e) => e.type === "tool_result" && e.toolCallId === "call_code")).toBe(false);
+    const nestedStarted = raw.filter((e) =>
+      e.type === "tool_invocation" && e.parentToolCallId === "call_code" && e.name === "chaos_write" && e.phase === "started",
+    );
+    expect(nestedStarted).toHaveLength(1);
+    expect(raw.some((e) =>
+      e.type === "tool_invocation" && e.parentToolCallId === "call_code" && e.name === "chaos_write" && e.phase === "finished",
+    )).toBe(false);
+
+    const s = await reopen(id, cwd);
+    const recovered = persisted(id);
+    const outer = recovered.find((e) => e.type === "tool_result" && e.toolCallId === "call_code");
+    expect(outer && outer.type === "tool_result" ? outer.error?.code : undefined).toBe("outcome_unknown");
+    const nestedFinished = recovered.filter((e) =>
+      e.type === "tool_invocation" && e.parentToolCallId === "call_code" && e.name === "chaos_write" && e.phase === "finished",
+    );
+    expect(nestedFinished).toHaveLength(1);
+    expect(nestedFinished[0]).toMatchObject({
+      ok: false,
+      error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
+    });
+    const ledger = s.getToolInvocationLedger();
+    expect(ledger.find((row) => row.parentToolCallId === "call_code" && row.name === "chaos_write")?.outcome).toBe("unknown_outcome");
+    expect(readFileSync(join(cwd, "chaos-counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
   }, 40_000);
 
   it("cross-process lease: the dead writer's lock never blocks reload", async () => {

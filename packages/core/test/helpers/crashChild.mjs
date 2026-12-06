@@ -9,7 +9,12 @@
 // is the expected end state for every scenario; exiting 0 or 3 = harness failure.
 
 import { Session } from "../../dist/index.js";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
+if (process.argv.includes("mid-background-subagent") || process.argv[2]?.includes("mid-background-subagent")) {
+  process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || "x";
+}
 const cfg = JSON.parse(process.argv[2]);
 const { sessionId, cwd, scenario } = cfg;
 const selfPid = process.pid;
@@ -125,6 +130,29 @@ class CrashScriptedProvider {
       yield { kind: "done", finishReason: "stop" };
       return;
     }
+    if (scenario === "before-tool-started" || scenario === "after-tool-started" || scenario === "after-tool-body-before-result" || scenario === "nested-code-mode-body") {
+      if (n === 1) {
+        const toolName = scenario === "nested-code-mode-body" ? "code_mode" : "chaos_write";
+        const input = scenario === "nested-code-mode-body"
+          ? { code: 'await tools.call("chaos_write", { mode: "body" });' }
+          : { mode: scenario === "after-tool-started" ? "started" : "body" };
+        yield {
+          kind: "tool_call",
+          messageId: mid,
+          toolCall: {
+            type: "tool_use",
+            id: scenario === "nested-code-mode-body" ? "call_code" : "call_chaos",
+            name: toolName,
+            input,
+          },
+        };
+        yield { kind: "done", finishReason: "tool_use" };
+        return;
+      }
+      yield { kind: "text_delta", messageId: mid, text: "unreachable" };
+      yield { kind: "done", finishReason: "stop" };
+      return;
+    }
     // Unknown scenario: fail loudly rather than silently pass.
     console.error(`unknown scenario ${scenario}`);
     process.exit(3);
@@ -138,7 +166,7 @@ const session = new Session(sessionId, {
     model: "mock",
     apiKey: "x",
     baseURL: cfg.blackholePort ? `http://127.0.0.1:${cfg.blackholePort}/v1` : "http://127.0.0.1:9/v1",
-    permissionMode: "yolo",
+    permissionMode: scenario === "before-tool-started" ? "ask" : "yolo",
     sandbox: { mode: "off" },
     autoMemoryEnabled: false,
     stopVerify: "off",
@@ -147,9 +175,39 @@ const session = new Session(sessionId, {
   model: "mock",
   provider: new CrashScriptedProvider(),
   pluginRuntimes: false,
+  // before-tool-started parks inside the permission gate, after the durable
+  // tool_call but before the write-ahead tool_started marker. The never-resolving
+  // handler makes that state deterministic; the timed SIGKILL is the crash.
+  onPermissionRequest: scenario === "before-tool-started" ? () => new Promise(() => {}) : undefined,
 });
 
 await session.init();
+
+// Controlled chaos tool. Registered directly into the live registry by the
+// harness (plain JS can reach the TS-private field) so crash timing is exact:
+// the tool body itself decides whether the process dies before or after its
+// externally visible side effect. `chaos_write` is write-tier and non-idempotent
+// by construction (each completed body appends one line).
+if (scenario === "before-tool-started" || scenario === "after-tool-started" || scenario === "after-tool-body-before-result" || scenario === "nested-code-mode-body") {
+  session.toolRegistry.register({
+    name: "chaos_write",
+    description: "crash-matrix controlled mutating tool",
+    inputSchema: {
+      safeParse(input) {
+        return { success: true, data: input && typeof input === "object" ? input : {} };
+      },
+    },
+    permission: "write",
+    deferredWire: true,
+    async execute(input) {
+      const mode = input && typeof input === "object" ? input.mode : "body";
+      if (mode !== "started") {
+        writeFileSync(join(cwd, "chaos-counter.txt"), "ran\n", { flag: "a" });
+      }
+      await die();
+    },
+  });
+}
 console.log("READY");
 
 // Safety net: if the tripwire never fires, fail loudly instead of hanging.
