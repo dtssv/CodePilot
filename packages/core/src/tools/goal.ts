@@ -122,6 +122,7 @@ export function executeGoalStatus(input: {
 
 export const goalTool: GoalTool = {
   name: "goal",
+  exposure: "direct",
   description:
     "`action: \"start\"` with `objective` (optional maxRounds/reason) begins a host-driven " +
     "multi-round plan+verify loop (default maxRounds: 50). " +

@@ -52,6 +52,7 @@ const schema = z.object({
 
 export const globTool: ToolDef<typeof schema> = {
   name: "glob",
+  exposure: "direct",
   description:
     "Find files by glob (e.g. `src/**/*.ts`). Prefer over shell `find`. " +
     "Uses ripgrep when available (respects .gitignore, sorted by modified); " +

@@ -175,6 +175,7 @@ export function makeMcpMetaTool(
 
   return {
     name: "mcp",
+  exposure: "direct",
     description:
       "On-demand MCP tools, prompts, and resources (not listed individually). " +
       "Tools: `list` (+ optional `query`), `describe`+`name`, `call`+`name`+`args`, or `batch`+`calls`. " +

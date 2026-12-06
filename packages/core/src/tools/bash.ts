@@ -115,6 +115,7 @@ const PREVIEW_THROTTLE_MS = 100;
 
 export const bashTool: ToolDef<typeof schema> = {
   name: "bash",
+  exposure: "direct",
   description:
     "Run a shell command for builds, tests, git, installs, and process control. " +
     "For reading and searching files prefer read_file, grep and glob over shell " +

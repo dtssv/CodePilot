@@ -464,8 +464,13 @@ export const taskTool: ToolDef<typeof schema> & {
   * the session; also read by the `subagent_list`/`wait`/`interrupt` control
   * tools. Absent → background dispatch is unavailable (falls back to await). */
   backgroundRegistry?: BackgroundSubagentRegistry;
+  /** Present when detached (child-process) background execution is enabled:
+   * everything the spec serializer needs that the task tool does not itself
+   * hold. Wired by the session composition root. */
+  detachedContext?: import("./taskDetached.js").DetachedContext;
 } = {
   name: "task",
+  exposure: "direct",
   description:
     "Dispatch a sub-agent; only its final conclusion returns. " +
     "**When:** broad multi-hop search, parallel independent workstreams, or the user asked for a subagent/`task`. " +

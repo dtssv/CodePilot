@@ -936,7 +936,7 @@ export function applyEditsOnOriginal(
 }
 
 export const editFileTool: ToolDef<typeof schema> = {
-  name: "edit_file",
+  name: "edit_file", exposure: "direct",
   description:
     "Search/replace on one file (prefer over write_file). Single: search/replace; " +
     "multi: edits:[{search,replace}] applied atomically in order against the **original** file " +

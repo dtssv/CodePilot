@@ -57,6 +57,7 @@ const schema = z.object({
 
 export const writeStdinTool: ToolDef<typeof schema> = {
   name: "write_stdin",
+  exposure: "direct",
   description:
     "Write to a background `bash` job's PTY/stdin (`job_id`). Appends a newline " +
     "unless `raw: true`. Interactive flow: `bash(run_in_background: true)` then this. " +

@@ -29,6 +29,7 @@ const schema = z.object({
 
 export const readArtifactTool: ToolDef<typeof schema> = {
   name: "read_artifact",
+  exposure: "direct",
   description:
     "Read spilled tool output by `art_<hash>` ref; window with `startLine`/`maxLines`. " +
     "Prefer this over re-running the producer when a folded stub still carries the ref. " +

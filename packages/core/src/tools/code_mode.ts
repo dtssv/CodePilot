@@ -540,6 +540,7 @@ export function makeCodeModeTool(
 ): ToolDef<typeof schema> {
   return {
     name: "code_mode",
+    exposure: "direct",
     description: CODE_MODE_DESCRIPTION,
     inputSchema: schema,
     permission: "execute",

@@ -38,6 +38,7 @@ const schema = z.object({
 
 export const bashOutputTool: ToolDef<typeof schema> = {
   name: "bash_output",
+  exposure: "direct",
   description:
     "Status + output for a background `bash` job (`job_id`). Default polls are " +
     "incremental: each call returns only bytes since the previous poll and " +

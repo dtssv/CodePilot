@@ -228,6 +228,15 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
    * `never`. Sealing and Continue use this to decide whether re-issue is OK.
    */
   replay?: ToolReplayPolicy;
+  /**
+   * Wire exposure self-declaration. `"direct"` rides the provider `tools[]`
+   * array when deferred wire is active; absent / `"deferred"` stays reachable
+   * only through code_mode discovery (`tools.search` / `tools.call`). The wire
+   * policy evaluates this field — plugins are always deferred regardless of
+   * what they declare (trust invariant), MCP tools carry the exposure their
+   * server/tool config resolved to.
+   */
+  exposure?: "direct" | "deferred" | "directModelOnly" | "deferredModelOnly" | "codeModeOnly" | "hidden";
   /** Origin of the tool. Builtins omit this (treated as builtin for cache sort). */
   source?: "builtin" | "mcp" | "plugin";
   /**
@@ -250,9 +259,6 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
     toolName: string;
     jsonSchema: unknown;
     destructiveHint?: boolean;
-   /** Server/tool exposure configured `direct`: the wire policy declares the
-    * tool on the provider tools array instead of deferring it. */
-    directWire?: boolean;
   };
   /** For `source: "plugin"`: trusted host-derived plugin identity. */
   pluginMeta?: {

@@ -142,6 +142,7 @@ export type PlanTool = ToolDef<typeof schema> & PlanToolWiring;
 
 export const planTool: PlanTool = {
   name: "plan",
+  exposure: "direct",
   description:
     "Update or submit the structured plan. " +
     "Example update: `{ \"action\": \"update\", \"steps\": [{ \"title\": \"…\", \"status\": \"in_progress\" }] }`. " +

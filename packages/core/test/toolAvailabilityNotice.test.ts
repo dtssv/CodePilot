@@ -32,6 +32,7 @@ class MockProvider implements ChatProvider {
 function writeTool() {
   return {
     name: "write_file",
+    exposure: "direct" as const,
     description: "write a file",
     inputSchema: z.object({ path: z.string() }),
     permission: "write" as const,
@@ -44,6 +45,7 @@ function writeTool() {
 function readTool() {
   return {
     name: "read_file",
+    exposure: "direct" as const,
     description: "read a file",
     inputSchema: z.object({ path: z.string() }),
     permission: "read" as const,

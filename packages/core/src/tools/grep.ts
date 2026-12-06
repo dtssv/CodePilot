@@ -129,6 +129,7 @@ export type GrepOutputMode = "content" | "files_with_matches" | "count";
 
 export const grepTool: ToolDef<typeof schema> = {
   name: "grep",
+  exposure: "direct",
   description:
     "Search file contents with ripgrep (`file:line: snippet` by default). Prefer over " +
     "shell `grep`/`rg` and over reading whole files. `output_mode`: content | files_with_matches | count. " +

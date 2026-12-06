@@ -25,6 +25,11 @@ export const lsTool: ToolDef<typeof schema> = {
   name: "ls",
   description:
     "List one directory level (`d name/`, `- file`, `@` symlink). Use `glob` for recursive trees.",
+  // Direct alongside the rest of the read-discovery family: the schema is
+  // three optional fields, and the subagent prompt instructs firing ls in the
+  // same turn as glob/grep/read_file — impossible when the tool must first be
+  // discovered through tools.search.
+  exposure: "direct",
   inputSchema: schema,
   permission: "read",
   async execute(input, ctx) {

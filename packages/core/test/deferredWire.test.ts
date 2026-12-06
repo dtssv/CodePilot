@@ -7,13 +7,35 @@ import {
 } from "../src/agent/agent-messages.js";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
 import {
-  DIRECT_WIRE_TOOLS,
+  isCodeModeCallableTool,
+  isDeferredWireTool,
   isDirectWireTool,
   resolveDeferredWire,
+  toolExposure,
 } from "../src/tools/wirePolicy.js";
 import { clearProviderToolDefMemo } from "../src/tools/schemaCache.js";
 import { ToolRegistry, type ToolDef, type ToolContext } from "../src/tools/types.js";
 import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { readFileTool } from "../src/tools/read_file.js";
+import { writeFileTool } from "../src/tools/write_file.js";
+import { editFileTool } from "../src/tools/edit_file.js";
+import { applyPatchTool } from "../src/tools/apply_patch.js";
+import { readArtifactTool } from "../src/tools/read_artifact.js";
+import { bashTool } from "../src/tools/bash.js";
+import { bashOutputTool } from "../src/tools/bash_output.js";
+import { bashKillTool } from "../src/tools/bash_kill.js";
+import { writeStdinTool } from "../src/tools/write_stdin.js";
+import { grepTool } from "../src/tools/grep.js";
+import { globTool } from "../src/tools/glob.js";
+import { taskTool } from "../src/tools/task.js";
+import { askUserQuestionTool } from "../src/tools/ask_user.js";
+import { planTool } from "../src/tools/plan.js";
+import { goalTool } from "../src/tools/goal.js";
+import { makeCodeModeTool as makeCm } from "../src/tools/code_mode.js";
+import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
+import { webFetchTool } from "../src/tools/web_fetch.js";
+import { lsTool } from "../src/tools/ls.js";
+import { diagnosticsTool } from "../src/tools/diagnostics.js";
 import { realpathSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,9 +44,14 @@ function realTmpdir(): string {
   return realpathSync(tmpdir());
 }
 
-function builtin(name: string, permission: ToolDef["permission"] = "read"): ToolDef {
+function builtin(
+  name: string,
+  permission: ToolDef["permission"] = "read",
+  exposure?: ToolDef["exposure"],
+): ToolDef {
   return {
     name,
+    ...(exposure ? { exposure } : {}),
     description: `builtin ${name}`,
     inputSchema: z.object({}).passthrough(),
     permission,
@@ -34,9 +61,10 @@ function builtin(name: string, permission: ToolDef["permission"] = "read"): Tool
   };
 }
 
-function mcpTool(name: string): ToolDef {
+function mcpTool(name: string, exposure?: "direct"): ToolDef {
   return {
     name,
+    ...(exposure ? { exposure } : {}),
     description: `[mcp:srv] ${name}`,
     inputSchema: z.object({ q: z.string().optional() }),
     permission: "network",
@@ -68,11 +96,91 @@ function makeCtx(cwd: string, extra?: Partial<ToolContext>): ToolContext {
     },
     agentMode: "agent",
     ...extra,
-  };
+  } as ToolContext;
 }
 
 beforeEach(() => {
   clearProviderToolDefMemo();
+});
+
+describe("exposure self-declaration", () => {
+  it("the direct builtins pin exactly the intended wire set", () => {
+    const direct = [
+      readFileTool,
+      writeFileTool,
+      editFileTool,
+      applyPatchTool,
+      readArtifactTool,
+      bashTool,
+      bashOutputTool,
+      bashKillTool,
+      writeStdinTool,
+      grepTool,
+      globTool,
+      taskTool,
+      askUserQuestionTool,
+      planTool,
+      goalTool,
+    ];
+    for (const t of direct) {
+      expect(t.exposure, `${t.name} declares direct`).toBe("direct");
+      expect(isDirectWireTool(t as ToolDef)).toBe(true);
+    }
+    const names = direct.map((t) => t.name).sort();
+    expect(names).toEqual(
+      [
+        "apply_patch",
+        "ask_user_question",
+        "bash",
+        "bash_kill",
+        "bash_output",
+        "edit_file",
+        "glob",
+        "goal",
+        "grep",
+        "plan",
+        "read_artifact",
+        "read_file",
+        "task",
+        "write_file",
+        "write_stdin",
+      ].sort(),
+    );
+  });
+
+  it("code_mode and the mcp meta-tool declare direct exposure", () => {
+    const cm = makeCm();
+    expect(cm.exposure).toBe("direct");
+    const meta = makeMcpMetaTool({});
+    expect(meta.exposure).toBe("direct");
+  });
+
+  it("deferred builtins declare nothing and stay off the wire", () => {
+    for (const t of [webFetchTool, diagnosticsTool]) {
+      expect(t.exposure ?? "deferred").toBe("deferred");
+      expect(isDirectWireTool(t as ToolDef)).toBe(false);
+    }
+  });
+
+  it("exposure dimensions separate direct, search, code-mode dispatch, and hidden", () => {
+    expect(isDirectWireTool(builtin("d", "read", "direct"))).toBe(true);
+    expect(isDirectWireTool(builtin("dm", "read", "directModelOnly"))).toBe(true);
+    expect(isDeferredWireTool(builtin("s", "read", "deferredModelOnly"))).toBe(true);
+    expect(isCodeModeCallableTool(builtin("c", "read", "codeModeOnly"))).toBe(true);
+    expect(isDeferredWireTool(builtin("c", "read", "codeModeOnly"))).toBe(false);
+    expect(isCodeModeCallableTool(builtin("h", "read", "hidden"))).toBe(false);
+    expect(isDirectWireTool(builtin("h", "read", "hidden"))).toBe(false);
+  });
+
+  it("evaluator: absent → deferred; plugin floor overrides declaration; mcp honored", () => {
+    expect(toolExposure(builtin("x"))).toBe("deferred");
+    expect(toolExposure(builtin("x", "read", "direct"))).toBe("direct");
+    const plugin = { ...builtin("p", "read", "direct"), source: "plugin" as const };
+    expect(toolExposure(plugin)).toBe("deferred");
+    expect(isDirectWireTool(plugin)).toBe(false);
+    expect(isDirectWireTool(mcpTool("mcp__srv__doc", "direct"))).toBe(true);
+    expect(isDirectWireTool(mcpTool("mcp__srv__doc"))).toBe(false);
+  });
 });
 
 describe("deferredWire policy", () => {
@@ -83,11 +191,13 @@ describe("deferredWire policy", () => {
     expect(resolveDeferredWire({ codeMode: { enabled: false } })).toBe(false);
   });
 
-  it("with deferredWire, wire is allowlist-only; MCP never sticky", () => {
+  it("with deferredWire, wire is self-declared only; MCP never sticky", () => {
     const reg = new ToolRegistry();
-    for (const n of ["bash", "read_file", "web_fetch", "skill", "code_mode"]) {
-      reg.register(builtin(n, n === "bash" ? "execute" : "read"));
-    }
+    reg.register(builtin("bash", "execute", "direct"));
+    reg.register(builtin("read_file", "read", "direct"));
+    reg.register(builtin("code_mode", "execute", "direct"));
+    reg.register(builtin("web_fetch"));
+    reg.register(builtin("skill"));
     reg.register(mcpTool("mcp__srv__doc"));
 
     const names = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
@@ -97,7 +207,6 @@ describe("deferredWire policy", () => {
     expect(names).not.toContain("web_fetch");
     expect(names).not.toContain("skill");
     expect(names).not.toContain("mcp__srv__doc");
-    for (const n of names) expect(DIRECT_WIRE_TOOLS.has(n)).toBe(true);
 
     const advertised = new Set(["mcp__srv__doc", "web_fetch", "bash"]);
     const after = listAdvertisedToolNames(reg, "agent", {
@@ -109,9 +218,38 @@ describe("deferredWire policy", () => {
     expect(after).not.toContain("web_fetch");
   });
 
+  it("restricted modes keep deferred read tools on the wire because code_mode is denied", () => {
+    const reg = new ToolRegistry();
+    reg.register(builtin("ls"));
+    reg.register(builtin("web_fetch", "network"));
+    reg.register(builtin("code_mode", "execute", "direct"));
+
+    for (const mode of ["chat", "plan"] as const) {
+      const names = listAdvertisedToolNames(reg, mode, { deferredWire: true });
+      expect(names).toContain("ls");
+      expect(names).toContain("web_fetch");
+      expect(names).not.toContain("code_mode");
+    }
+
+    const agentNames = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
+    expect(agentNames).not.toContain("ls");
+    expect(agentNames).not.toContain("web_fetch");
+    expect(agentNames).toContain("code_mode");
+  });
+
+  it("direct-exposure MCP tools ride the wire under deferredWire", () => {
+    const reg = new ToolRegistry();
+    reg.register(builtin("bash", "execute", "direct"));
+    reg.register(mcpTool("mcp__srv__doc", "direct"));
+    reg.register(mcpTool("mcp__srv__other"));
+    const names = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
+    expect(names).toContain("mcp__srv__doc");
+    expect(names).not.toContain("mcp__srv__other");
+  });
+
   it("deferredWire false keeps full agent table including MCP when not lazy", () => {
     const reg = new ToolRegistry();
-    reg.register(builtin("bash", "execute"));
+    reg.register(builtin("bash", "execute", "direct"));
     reg.register(builtin("web_fetch", "network"));
     reg.register(mcpTool("mcp__srv__doc"));
     const names = listAdvertisedToolNames(reg, "agent", {
@@ -122,20 +260,14 @@ describe("deferredWire policy", () => {
     expect(names).toContain("mcp__srv__doc");
   });
 
-  it("isDirectWireTool rejects mcp/plugin even if name collides", () => {
-    expect(isDirectWireTool("bash")).toBe(true);
-    expect(
-      isDirectWireTool({
-        name: "bash",
-        description: "x",
-        inputSchema: z.object({}),
-        permission: "execute",
-        source: "mcp",
-        async execute() {
-          return { content: "no" };
-        },
-      }),
-    ).toBe(false);
+  it("a name colliding with a direct builtin does not lift mcp/plugin onto the wire", () => {
+    const reg = new ToolRegistry();
+    reg.register({
+      ...mcpTool("bash"),
+      name: "bash",
+    });
+    const names = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
+    expect(names).not.toContain("bash");
   });
 });
 
@@ -168,7 +300,6 @@ describe("code_mode deferred tools.*", () => {
   it("tools.call refuses mode-forbidden deferred tools", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "dw-"));
     const reg = new ToolRegistry();
-    // memory_write is deferred + chat-denied (side-effect).
     reg.register(builtin("memory_write", "write"));
     const cm = makeCodeModeTool(() => reg);
     const ctx = makeCtx(dir, { agentMode: "chat" });
@@ -209,32 +340,14 @@ describe("code_mode deferred tools.*", () => {
 
   it("buildProviderToolDefs under deferredWire omits deferred builtins", () => {
     const reg = new ToolRegistry();
-    for (const n of ["bash", "read_file", "code_mode", "web_search", "diagnostics"]) {
-      reg.register(builtin(n));
-    }
+    reg.register(builtin("bash", "execute", "direct"));
+    reg.register(builtin("read_file", "read", "direct"));
+    reg.register(builtin("code_mode", "execute", "direct"));
+    reg.register(builtin("web_search"));
+    reg.register(builtin("diagnostics"));
     const defs = buildProviderToolDefs(reg, "agent", { deferredWire: true });
     const names = defs.map((d) => d.name);
     expect(names.sort()).toEqual(["bash", "code_mode", "read_file"].sort());
     rememberAdvertisedToolNames(new Set(), names);
-  });
-});
-
-describe("MCP exposure directWire", () => {
-  it("mcp tools stay deferred without the marker", () => {
-    const tool = {
-      name: "mcp__srv__tool",
-      source: "mcp",
-      mcpMeta: { server: "srv", toolName: "tool", jsonSchema: {} },
-    } as never;
-    expect(isDirectWireTool(tool)).toBe(false);
-  });
-
-  it("directWire-marked mcp tools ride the wire", () => {
-    const tool = {
-      name: "mcp__srv__tool",
-      source: "mcp",
-      mcpMeta: { server: "srv", toolName: "tool", jsonSchema: {}, directWire: true },
-    } as never;
-    expect(isDirectWireTool(tool)).toBe(true);
   });
 });

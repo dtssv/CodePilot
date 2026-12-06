@@ -19,6 +19,7 @@ const TERMINAL_TAIL_LINES = 40;
 
 export const bashKillTool: ToolDef<typeof schema> = {
   name: "bash_kill",
+  exposure: "direct",
   description:
     "SIGTERM a background `bash` job by `job_id`. Kill unused background jobs before finishing.",
   inputSchema: schema,

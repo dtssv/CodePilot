@@ -430,12 +430,12 @@ function registerMcpTool(
       inputSchema: jsonSchemaToZod(sanitizeMcpSchemaDescriptions(t.inputSchema)),
       permission: readOnly ? "read" : "network",
       source: "mcp",
+      ...(mcpReachability(exposure) === "direct" ? { exposure: "direct" as const } : {}),
       mcpMeta: {
         server: t.server,
         toolName: t.name,
         jsonSchema: t.inputSchema,
         ...(destructive ? { destructiveHint: true } : {}),
-        ...(mcpReachability(exposure) === "direct" ? { directWire: true } : {}),
       },
       execute: async (input, ctx) => {
         const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;

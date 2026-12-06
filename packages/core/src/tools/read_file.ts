@@ -55,6 +55,7 @@ export const FILE_UNCHANGED_STUB =
 
 export const readFileTool: ToolDef<typeof schema> = {
   name: "read_file",
+  exposure: "direct",
   description:
     "Read a text file (`N→line` numbering). Prefer this over shell `cat`/`head`/`tail` for " +
     "source: it numbers lines, windows large files, and records the file so later edits can " +

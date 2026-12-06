@@ -71,7 +71,6 @@ export { goalTool, DEFAULT_MODEL_GOAL_ROUNDS } from "./goal.js";
 export type { GoalTool, StartGoalHandle } from "./goal.js";
 export { codeModeTool, makeCodeModeTool } from "./code_mode.js";
 export {
-  DIRECT_WIRE_TOOLS,
   isDirectWireTool,
   isDeferredWireTool,
   resolveDeferredWire,

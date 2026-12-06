@@ -22,6 +22,7 @@ const schema = z.object({
 
 export const writeFileTool: ToolDef<typeof schema> = {
   name: "write_file",
+  exposure: "direct",
   description:
     "Create/overwrite one text file (`path` + `content`). Overwriting an existing file " +
     "requires a prior `read_file` in this session (blocks blind clobber). New files and " +

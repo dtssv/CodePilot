@@ -33,6 +33,7 @@ const askSchema = z.object({
 
 export const askUserQuestionTool: ToolDef<typeof askSchema> = {
   name: "ask_user_question",
+  exposure: "direct",
   description:
     "Ask 1–4 structured questions (preference / authorization / acceptance). " +
     "When to ask vs explore: system Tool-Use Policy. Headless: pick a default and note it.",

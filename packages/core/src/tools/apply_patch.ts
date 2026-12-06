@@ -441,6 +441,7 @@ function countLines(text: string): number {
 
 export const applyPatchTool: ToolDef<typeof schema> = {
   name: "apply_patch",
+  exposure: "direct",
   description:
     "Multi-file patch: hunks are computed against current file contents first " +
     "(no writes if any hunk fails); commit then writes files sequentially " +
