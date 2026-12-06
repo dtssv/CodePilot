@@ -16,6 +16,8 @@
 import { loadConfig } from "../config/load.js";
 import { discoverPlugins, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
 import { PluginTrustStore } from "../plugins/plugins-trust.js";
+import { loadPluginRuntimes } from "../plugins/runtime.js";
+import { rebindPluginRuntime } from "../plugins/runtimeRebind.js";
 import { wireSessionHooks } from "./session-assembly.js";
 import { wireHookResolvers } from "./session-runtime.js";
 import type { HookEngine } from "../hooks/hooks.js";
@@ -47,6 +49,20 @@ export interface ReloadHost {
    * lifecycle init path writes). */
   mcp: McpManager | null;
   mcpReady: Promise<McpManager | null>;
+  /** Plugin runtime rebind surface. Optional so partial hosts (tests,
+   * embedding callers) skip the rebind; a real Session carries all of them. */
+  runtimeName?: string | undefined;
+  runtime?: import("../agent/runtime.js").AgentRuntime | undefined;
+  pluginRuntimeOwners?: Record<string, string>;
+  toolRegistry?: import("../tools/types.js").ToolRegistry;
+  pluginContextTransform?: unknown;
+  eventSink?: import("./sessionSink.js").BoundedSinkQueue | undefined;
+  /** Construction-time plugin trust gate; reload falls back to the
+   * file-backed store only when the session never carried one. */
+  pluginTrust?: {
+    isTrusted(name: string, currentHash: string): boolean;
+    recorded?(name: string): string | null;
+  };
 }
 
 export interface ReloadReport {
@@ -55,6 +71,9 @@ export interface ReloadReport {
   mcpStarted: string[];
   mcpStopped: string[];
   mcpRestarted: string[];
+  /** One-liner when the plugin runtime rebound, degraded, or was kept
+   * in-memory through a failed reload; empty when nothing happened. */
+  runtimeNote: string;
 }
 
 /** Deterministic stringify with sorted keys — cold-path semantic comparison
@@ -119,9 +138,14 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
   // Fault-isolated per construction semantics: a broken plugin must never
   // abort the reload, and the session keeps its previous plugin state then.
   let fresh = fileConfig;
+  let runtimeNote = "";
   try {
-    const trust = new PluginTrustStore();
-    await trust.load().catch(() => {});
+    let trust = host.pluginTrust;
+    if (!trust) {
+      const store = new PluginTrustStore();
+      await store.load().catch(() => {});
+      trust = store;
+    }
     const plugins = await discoverPlugins(host.cwd);
     const strictPermissions = fileConfig.pluginStrictPermissions === true;
     const warn = (m: string): void => {
@@ -143,6 +167,26 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     // spread treats them as no extra dirs either way.
     host.pluginSkillDirs = paths.skills;
     host.pluginAgentDirs = paths.agents;
+
+    // Runtime modules re-import through the same trust/capability gates as
+    // session construction; edited bytes produce a fresh module (the import
+    // URL keys on content), so the re-registered factory builds the NEW
+    // runtime. The session's cached instance then rebinds: a clean reload
+    // invalidates it so the next prompt re-resolves and rewires tools,
+    // transform and sink; a failed or untrusted edit keeps the in-memory
+    // instance running (it was consented when loaded); a removed plugin
+    // degrades the session to the default loop.
+    const loaded = await loadPluginRuntimes(plugins, undefined, trust, strictPermissions);
+    if (host.toolRegistry) {
+      runtimeNote = rebindPluginRuntime(
+        host as Parameters<typeof rebindPluginRuntime>[0],
+        {
+          present: new Set(plugins.keys()),
+          errors: loaded.errors,
+          configuredRuntime: fileConfig.runtime,
+        },
+      ).note;
+    }
   } catch (err) {
     process.stderr.write(
       `[reload] plugin pipeline failed — keeping previous plugin state: ${(err as Error).message}\n`,
@@ -215,5 +259,6 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     mcpStarted,
     mcpStopped,
     mcpRestarted,
+    runtimeNote,
   };
 }

@@ -121,6 +121,7 @@ export async function callTitleModel(
     messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
     systemPrompt: sys,
     maxTokens: 64,
+    auxiliary: true,
   })) {
     if (ev.kind === "text_delta") collected.push(ev.text);
     if (ev.kind === "error") return null;

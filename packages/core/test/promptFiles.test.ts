@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatUploadNote, materializeUploads, MAX_UPLOAD_BYTES } from "../src/workspace/promptFiles.js";
-import { projectHash } from "../src/workspace/projectState.js";
+import { projectHash } from "../src/paths/projectState.js";
 
 describe("materializeUploads", () => {
   it("writes files under ~/.codepilot/projects/<hash>/uploads and avoids name clashes", async () => {

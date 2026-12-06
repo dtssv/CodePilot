@@ -14,7 +14,7 @@ import type { Event } from "../types.js";
 /** Strip ANSI escape sequences — terminal colors mean nothing in static HTML
  * Scope decision: strip rather than colour-convert, documented. */
 function stripAnsi(s: string): string {
-  // eslint-disable-next-line no-control-regex
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI stripping is the purpose of this regex
   return s.replace(/\x1b\[[0-9;]*[A-Za-z]|\x1b\][^\x07]*\x07/g, "");
 }
 
@@ -76,7 +76,9 @@ function renderMarkdownLite(escaped: string): string {
   // be re-matched by a later restoration pass.
   return out
     .join("\n")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL sentinel framing is the mechanism being matched
     .replace(/\x00B(\d+)\x00/g, (_m, i: string) => blocks[Number(i)] ?? _m)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL sentinel framing is the mechanism being matched
     .replace(/\x00I(\d+)\x00/g, (_m, i: string) => inline[Number(i)] ?? _m);
 }
 

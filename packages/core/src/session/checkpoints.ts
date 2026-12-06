@@ -14,7 +14,7 @@ import {
   estimateEventTokens,
 } from "../compaction/compaction.js";
 import type { ChatProvider } from "../providers/types.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 
 /** Canonical section order — keep aligned with the markdown layout. */
 export const CHECKPOINT_SECTIONS = [
@@ -630,6 +630,7 @@ Preserve verbatim any path / command / error message. No preamble.`;
     messages: [{ role: "user", content: [{ type: "text", text: input }] }],
     systemPrompt: sys,
     maxTokens,
+    auxiliary: true,
   })) {
     if (ev.kind === "text_delta") collected.push(ev.text);
     if (ev.kind === "error") throw new Error(ev.message);

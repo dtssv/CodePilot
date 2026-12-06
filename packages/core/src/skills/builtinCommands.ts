@@ -47,6 +47,7 @@ export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
   { name: "invocations", description: "Show tool invocation diagnostics", scope: "shared", kind: "local" },
   { name: "tasks", description: "Open background sub-agent tasks", scope: "shared", kind: "local" },
   { name: "export", description: "Export session transcript or invocation ledger", argumentHint: "[md|jsonl|invocations] [path]", scope: "shared", kind: "local" },
+  { name: "share", description: "Share the session as a secret gist (needs the gh CLI, logged in)", scope: "shared", kind: "local" },
   { name: "init", description: "Scaffold AGENTS.md for this project", argumentHint: "[--force]", scope: "shared", kind: "local" },
   { name: "gc-artifacts", description: "Reclaim unreferenced spilled artifacts for this project", scope: "shared", kind: "local" },
   { name: "theme", description: "Pick a colour palette", argumentHint: "[default|nord|solarized|high-contrast]", scope: "shared", kind: "local" },

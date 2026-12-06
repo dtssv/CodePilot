@@ -40,6 +40,12 @@ describe("resource detection", () => {
     writeFileSync(join(clean, ".mcp.json"), "{}");
     expect(hasTrustRequiringResources(clean)).toBe(true);
   });
+  it("project slash commands count as trust-requiring", () => {
+    const d = tmp();
+    mkdirSync(join(d, ".codepilot", "commands"), { recursive: true });
+    expect(hasTrustRequiringResources(d)).toBe(true);
+  });
+
   it("memory files count as trust-requiring (system-prompt injection)", () => {
     const d = tmp();
     writeFileSync(join(d, "AGENTS.md"), "# instructions");

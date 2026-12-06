@@ -16,7 +16,7 @@ import { execFile } from "node:child_process";
 import { copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { projectStatePath } from "./projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 
 const GIT_TIMEOUT_MS = 20_000;
 const GITLINK_MODE = "160000";

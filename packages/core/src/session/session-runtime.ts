@@ -128,6 +128,9 @@ export function deliverBackgroundCompletion(
   host: RuntimeHost,
   meta: BackgroundSubagentMeta,
 ): void {
+  // Team members register quiet: the merged team entry delivers the
+  // parent-facing completion — per-member notices would be noise.
+  if (meta.quiet) return;
   const obj =
     meta.objective.length > 100 ? `${meta.objective.slice(0, 97)}…` : meta.objective;
   const summary = meta.summary ? `\n\n${meta.summary}` : "";
@@ -210,6 +213,7 @@ export function wireHookResolvers(
         model,
         messages: [{ role: "user", content: [{ type: "text", text: body }] }],
         maxTokens: 1024,
+        auxiliary: true,
       })) {
         if (ev.kind === "text_delta") out += ev.text;
         if (ev.kind === "error") throw new Error(ev.message);

@@ -8,9 +8,10 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile, access, mkdtemp, rm, cp, readdir, lstat } from "node:fs/promises";
+import { mkdir, readFile, writeFile, access, mkdtemp, rm, cp, readdir, realpath, lstat } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { archiveKind, extractArchive } from "./skillArchive.js";
 import { promisify } from "node:util";
 import { listConnectors, type ConnectorRecipe } from "../config/connectors.js";
 import {
@@ -525,45 +526,6 @@ export const SKILL_CREATOR_STARTER_PROMPT =
   "请用 skill 工具加载 skill-creator 技能，按它的流程帮我创建（或改进）一个 CodePilot 技能。" +
   "先确认用途、触发场景与存放位置（默认 ~/.codepilot/skills/），再写入 SKILL.md。";
 
-function archiveKind(filename: string): "zip" | "7z" | "tar" | "tgz" | null {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "tgz";
-  if (lower.endsWith(".tar")) return "tar";
-  if (lower.endsWith(".zip")) return "zip";
-  if (lower.endsWith(".7z")) return "7z";
-  return null;
-}
-
-async function extractArchive(archivePath: string, dest: string, kind: string): Promise<void> {
-  if (kind === "zip") {
-    await execFileAsync("unzip", ["-o", "-q", archivePath, "-d", dest], { timeout: 120_000 });
-    return;
-  }
-  if (kind === "tgz") {
-    await execFileAsync("tar", ["-xzf", archivePath, "-C", dest], { timeout: 120_000 });
-    return;
-  }
-  if (kind === "tar") {
-    await execFileAsync("tar", ["-xf", archivePath, "-C", dest], { timeout: 120_000 });
-    return;
-  }
-  if (kind === "7z") {
-    for (const bin of ["7z", "7zz", "bsdtar"] as const) {
-      try {
-        if (bin === "bsdtar") {
-          await execFileAsync(bin, ["-xf", archivePath, "-C", dest], { timeout: 120_000 });
-        } else {
-          await execFileAsync(bin, ["x", `-o${dest}`, "-y", archivePath], { timeout: 120_000 });
-        }
-        return;
-      } catch {
-        /* try next */
-      }
-    }
-    throw new Error("无法解压 .7z：请安装 7z / 7zz，或改用 .zip");
-  }
-  throw new Error(`不支持的压缩格式：${kind}`);
-}
 
 async function walkSkillMd(dir: string, out: string[], depth = 0): Promise<void> {
   if (depth > 6) return;

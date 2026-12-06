@@ -69,10 +69,11 @@ export type SteerHost = {
  * prompt's transcript.
  */
 export function steer(
-  host: Pick<SteerHost, "steeringQueue" | "persistInbox">,
+  host: Pick<SteerHost, "steeringQueue" | "persistInbox" | "steerController">,
   text: string,
   images?: ImageAttachment[],
   savedFiles?: SavedUpload[],
+  opts?: { interrupt?: boolean },
 ): "steered" | "rejected" {
   if (text.trim().length === 0 && (images?.length ?? 0) === 0 && (savedFiles?.length ?? 0) === 0) return "rejected";
   host.steeringQueue.push({
@@ -84,8 +85,13 @@ export function steer(
     delivery: "steer",
   });
   host.persistInbox();
-  // Do not abort the in-flight provider stream: waiting for the current step
-  // keeps tool batches intact and avoids "interrupted before this tool started".
+  // Default lane discipline: do not abort the in-flight provider stream —
+  // waiting for the current step keeps tool batches intact and avoids
+  // "interrupted before this tool started". An explicit interrupt cuts the
+  // stream instead; the step-outcome steer path keeps partial text, finishes
+  // started tools and stubs the rest, so the correction is answered inside
+  // the same run rather than after it.
+  if (opts?.interrupt) host.steerController?.abort();
   return "steered";
 }
 
@@ -93,9 +99,10 @@ export function steer(
  * hooks and attachment preparation succeed. The item id is preserved so the
  * transcript write can consume the same inbox identity. */
 export function convertClaimedFollowUpToSteer(
-  host: Pick<SteerHost, "claimedFollowUps" | "steeringQueue" | "persistInbox">,
+  host: Pick<SteerHost, "claimedFollowUps" | "steeringQueue" | "persistInbox" | "steerController">,
   itemId: string,
   prepared: { text: string; images?: ImageAttachment[]; savedFiles?: SavedUpload[] },
+  opts?: { interrupt?: boolean },
 ): boolean {
   const idx = host.claimedFollowUps.findIndex((x) => x.id === itemId);
   if (idx < 0) return false;
@@ -123,6 +130,12 @@ export function convertClaimedFollowUpToSteer(
   }
   host.steeringQueue.splice(insertAt, 0, item);
   host.persistInbox();
+  // Interrupt mode cuts the in-flight provider stream so the steer is answered
+  // now rather than after the current step. Started tools still finish and
+  // write real results; unstarted calls are stubbed by the step-outcome steer
+  // path, and the queue drain turns the message into the next user turn
+  // inside the same run.
+  if (opts?.interrupt) host.steerController?.abort();
   return true;
 }
 

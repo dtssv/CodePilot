@@ -13,6 +13,10 @@ import { assertValidSessionId } from "./sessionPaths.js";
 export interface SessionLockOwner {
   /** Owning process id, checked for liveness on acquire. */
   pid: number;
+  /** Unique id of this acquisition. A release only unlinks the file while the
+   * recorded leaseId still matches, so a stale holder can never delete the
+   * lock a reclaimer (or a later in-process acquisition) since wrote. */
+  leaseId?: string;
   /** When the lease was taken (epoch ms). */
   acquiredAt: number;
   /** Host surface that took the lease (daemon / cli / tui …), advisory. */
@@ -79,6 +83,7 @@ export function readSessionLock(id: string): SessionLockOwner | null {
     return {
       pid: parsed.pid,
       acquiredAt: typeof parsed.acquiredAt === "number" ? parsed.acquiredAt : 0,
+      ...(typeof parsed.leaseId === "string" ? { leaseId: parsed.leaseId } : {}),
       ...(parsed.host ? { host: parsed.host } : {}),
       ...(parsed.url ? { url: parsed.url } : {}),
       ...(parsed.token ? { token: parsed.token } : {}),
@@ -101,6 +106,38 @@ function writeOwner(fd: number, owner: SessionLockOwner): void {
   writeSync(fd, JSON.stringify(owner));
 }
 
+/** In-process ownership table. The lock file arbitrates across processes;
+ * this table arbitrates across holders inside this process. The file is only
+ * unlinked when the last in-process holder releases, so an early dispose of
+ * one Session can never drop the lease another live Session still relies on. */
+const inProcessHolders = new Map<string, { leaseId: string; refcount: number }>();
+
+function newLeaseId(): string {
+  return `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function releaseInProcess(id: string, path: string, leaseId: string, released: { done: boolean }): void {
+  if (released.done) return;
+  released.done = true;
+  const entry = inProcessHolders.get(id);
+  if (entry && entry.leaseId === leaseId) {
+    entry.refcount -= 1;
+    if (entry.refcount > 0) return;
+    inProcessHolders.delete(id);
+  } else if (entry) {
+    return;
+  }
+  const current = readSessionLock(id);
+  if (!current) return;
+  if (current.pid !== process.pid) return;
+  if (current.leaseId && current.leaseId !== leaseId) return;
+  try {
+    unlinkSync(path);
+  } catch {
+    /* already gone */
+  }
+}
+
 /**
  * Acquire the single-writer lease via `<id>.lock` (O_EXCL). A live owner →
  * SessionLockedError (identity included for redirect); a dead/corrupt owner is
@@ -112,8 +149,25 @@ export function acquireSessionLock(
 ): SessionLease {
   const path = sessionLockPath(id);
   mkdirSync(SESSIONS_DIR, { recursive: true });
+
+  const shared = inProcessHolders.get(id);
+  if (shared) {
+    shared.refcount += 1;
+    const released = { done: false };
+    return {
+      sessionId: id,
+      path,
+      owner: readSessionLock(id) ?? { pid: process.pid, acquiredAt: 0, leaseId: shared.leaseId },
+      release(): void {
+        releaseInProcess(id, path, shared.leaseId, released);
+      },
+    };
+  }
+
+  const leaseId = newLeaseId();
   const owner: SessionLockOwner = {
     pid: identity.pid ?? process.pid,
+    leaseId,
     acquiredAt: Date.now(),
     ...(identity.host ? { host: identity.host } : {}),
     ...(identity.url ? { url: identity.url } : {}),
@@ -130,22 +184,27 @@ export function acquireSessionLock(
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       // Lock exists. Three cases:
       //  - owned by a live OTHER process → refuse (cross-process single-writer);
-      //  - owned by THIS process → reentrant: same-process concurrency is the
-      //    live-session registry's job, so grant a lease sharing the lock;
+      //  - owned by THIS process → reentrant share. The registry normally
+      //    intercepts this before the file is even read; reaching it here means
+      //    the file was written by a holder this registry does not know (a
+      //    legacy or foreign-code acquisition), so join it leniently rather
+      //    than wedge the session.
       //  - owner dead / corrupt → stale, reclaim and retry the exclusive create.
       const existing = liveSessionLockOwner(id);
       if (existing && existing.pid !== owner.pid) {
         throw new SessionLockedError(id, existing);
       }
       if (existing && existing.pid === owner.pid) {
+        const sharedLeaseId = existing.leaseId ?? leaseId;
+        inProcessHolders.set(id, { leaseId: sharedLeaseId, refcount: 1 });
+        const released = { done: false };
         return {
           sessionId: id,
           path,
           owner: existing,
-          // Reentrant handle: do NOT remove a lock this same-pid caller shares
-          // with another in-process holder. The last live holder's dispose (or
-          // process exit) leaves the file for reclaim.
-          release(): void {},
+          release(): void {
+            releaseInProcess(id, path, sharedLeaseId, released);
+          },
         };
       }
       try {
@@ -160,20 +219,14 @@ export function acquireSessionLock(
     } finally {
       closeSync(fd);
     }
+    inProcessHolders.set(id, { leaseId, refcount: 1 });
+    const released = { done: false };
     return {
       sessionId: id,
       path,
       owner,
       release(): void {
-        // Only remove the lock if we still own it — a reclaimer may have taken
-        // over if this process was wrongly presumed dead.
-        const current = readSessionLock(id);
-        if (current && current.pid !== owner.pid) return;
-        try {
-          unlinkSync(path);
-        } catch {
-          /* already gone */
-        }
+        releaseInProcess(id, path, leaseId, released);
       },
     };
   }

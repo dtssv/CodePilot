@@ -9,7 +9,7 @@ import { clearSessionInbox, inboxSidecarPath } from "../src/session/session-inbo
 import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
 import type { Event } from "../src/types.js";
 import { uploadsDir } from "../src/workspace/promptFiles.js";
-import { projectStateRoot } from "../src/workspace/projectState.js";
+import { projectStateRoot } from "../src/paths/projectState.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",

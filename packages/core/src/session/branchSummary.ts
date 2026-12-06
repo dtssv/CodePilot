@@ -214,6 +214,7 @@ export async function generateBranchSummary(
     systemPrompt: SUMMARIZATION_SYSTEM,
     maxTokens: opts.maxTokens ?? 2048,
     signal: opts.signal,
+    auxiliary: true,
   })) {
     if (ev.kind === "text_delta") collected.push(ev.text);
     if (ev.kind === "error") throw new Error(ev.message);

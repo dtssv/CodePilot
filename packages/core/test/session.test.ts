@@ -276,7 +276,7 @@ describe("Session", () => {
 
   it("rehydrates offloaded image refs from the artifact store on resume", async () => {
     const { ArtifactStore } = await import("../src/tools/artifacts.js");
-    const { projectStatePath } = await import("../src/workspace/projectState.js");
+    const { projectStatePath } = await import("../src/paths/projectState.js");
     const id = "img-rehydrate";
     // Seed a large base64 as a content-addressed artifact (as persistEvent would).
     const base64 = "QUJD".repeat(4000); // ~16 KB, over the 8 KB offload threshold
@@ -312,7 +312,7 @@ describe("Session", () => {
 
   it("preserves displayOnly through image offload/rehydrate", async () => {
     const { ArtifactStore } = await import("../src/tools/artifacts.js");
-    const { projectStatePath } = await import("../src/workspace/projectState.js");
+    const { projectStatePath } = await import("../src/paths/projectState.js");
     const id = "img-display-only";
     const base64 = "QUJD".repeat(4000);
     const store = new ArtifactStore(projectStatePath(workDir, "artifacts"));

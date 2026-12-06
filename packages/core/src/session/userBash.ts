@@ -13,10 +13,11 @@
 // sees is driven entirely by the ephemeral stream.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import type { Event } from "../types.js";
+import type { CodepilotConfig, Event } from "../types.js";
 
 export interface UserBashSessionHost {
   cwd: string;
+  config: CodepilotConfig;
   events: Event[];
   persistEvent(e: Event): Promise<void>;
   notify(e: Event): void;
@@ -67,10 +68,16 @@ function runningFor(host: UserBashSessionHost): Map<string, RunningExecution> {
 export async function execUserBash(
   command: string,
   cwd: string,
-  opts?: { onChunk?: (delta: string) => void; register?: (child: ChildProcess) => void },
+  opts?: {
+    onChunk?: (delta: string) => void;
+    register?: (child: ChildProcess) => void;
+    shell?: string;
+    commandPrefix?: string;
+  },
 ): Promise<UserBashResult> {
-  const shell = defaultShell();
-  const args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command];
+  const shell = opts?.shell?.trim() || defaultShell();
+  const effectiveCommand = opts?.commandPrefix?.trim() ? `${opts.commandPrefix}\n${command}` : command;
+  const args = process.platform === "win32" ? ["/d", "/s", "/c", effectiveCommand] : ["-c", effectiveCommand];
   return await new Promise((resolve) => {
     let buf = Buffer.alloc(0);
     let truncated = false;
@@ -128,6 +135,8 @@ export async function sessionRunUserBash(
       host.notify({ type: "user_bash_output", id, command, delta } as Event);
     },
     register: (child) => running.set(id, { child }),
+    shell: host.config.shellPath,
+    commandPrefix: host.config.shellCommandPrefix,
   });
   running.delete(id);
   const ev: Event = {

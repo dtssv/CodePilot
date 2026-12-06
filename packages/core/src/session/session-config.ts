@@ -1,7 +1,7 @@
 // Model / provider / mode / endpoint configuration surface. Extracted from Session (move-only split).
 
 import type { AgentMode, CodepilotConfig, Event } from "../types.js";
-import { assertVirtualModelConfig } from "../providers/virtualModels.js";
+import { assertVirtualModelConfig } from "../config/virtualModels.js";
 import type { OutputStyle } from "../systemPrompt/index.js";
 import type { PermissionEngine } from "../permissions/permissions.js";
 import { ToolRegistry } from "../tools/types.js";

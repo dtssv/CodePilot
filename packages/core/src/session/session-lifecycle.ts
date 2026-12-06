@@ -35,7 +35,7 @@ import type {
 import type { ResolvedSandbox } from "../sandbox/sandbox.js";
 import type { PersistentShell } from "../sandbox/persistentShell.js";
 import type { LspManager } from "../workspace/lsp.js";
-import { ensureProjectState, projectStatePath } from "../workspace/projectState.js";
+import { ensureProjectState, projectStatePath } from "../paths/projectState.js";
 import { getTracer } from "../telemetry/telemetry.js";
 import { readGitBranch } from "../telemetry/eventMeta.js";
 import { HookEngine } from "../hooks/hooks.js";
@@ -60,6 +60,7 @@ import { countResume } from "./session-claims.js";
 import { flattenToolInvocationEvents } from "./invocationLedger.js";
 import { staleRunningBackgroundSubagentJobs } from "../subagent/backgroundJobs.js";
 import { visibleHistory } from "../compaction/compaction.js";
+import { sessionStartNetProxyIfConfigured } from "../workspace/sessionNetProxy.js";
 
 export type LifecycleHost = PersistHost & {
   disposed: boolean;
@@ -94,6 +95,7 @@ export type LifecycleHost = PersistHost & {
   eventSink: BoundedSinkQueue | undefined;
   lspManager: LspManager | null;
   netProxy: import("../workspace/netProxy.js").RunningNetProxy | null;
+  mitmCa: import("../workspace/mitmCa.js").MitmCa | null;
   persistentShell: PersistentShell | null;
   artifacts: ArtifactStore;
   sandbox: ResolvedSandbox;
@@ -427,29 +429,6 @@ async function sessionReconcileBackgroundSubagents(host: LifecycleHost): Promise
   }
 }
 
-async function sessionStartNetProxyIfConfigured(host: LifecycleHost): Promise<void> {
-  const pol = host.sandbox.networkPolicy;
-  if (pol.mode !== "proxy") return;
-  try {
-    const { startNetProxy } = await import("../workspace/netProxy.js");
-    host.netProxy = await startNetProxy({
-      allow: pol.allow,
-      allowPorts: pol.allowPorts,
-      denyLog: pol.denyLog,
-    });
-    const { detectSandboxBackend, proxyNetworkEnforcement } = await import("../sandbox/sandbox.js");
-    host.sandbox = {
-      ...host.sandbox,
-      proxyUrl: `http://127.0.0.1:${host.netProxy.port}`,
-      proxyEnforcement: proxyNetworkEnforcement(detectSandboxBackend()),
-    };
-  } catch (err) {
-    process.stderr.write(
-      `[session] network proxy failed to start: ${(err as Error).message}\n`,
-    );
-  }
-}
-
 function sessionEnsureAuditLogger(host: LifecycleHost): void {
   if (!host.config.audit || host.auditLogger) return;
   const dir = typeof host.config.audit === "object" ? host.config.audit.dir : undefined;
@@ -461,14 +440,36 @@ function sessionEnsureAuditLogger(host: LifecycleHost): void {
 export async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
   await ensureProjectState(host.cwd, { sessionId: host.id });
   await host.artifacts.init();
-  await sessionStartNetProxyIfConfigured(host);
+  await sessionStartNetProxyIfConfigured(host, (e) => {
+    if (host.disposed) return;
+    const ev: Event = {
+      type: "net_proxy",
+      kind: e.kind,
+      host: e.host,
+      ...(e.port !== undefined ? { port: e.port } : {}),
+      ...(e.header !== undefined ? { header: e.header } : {}),
+      ...(e.source !== undefined ? { source: e.source } : {}),
+      ...(e.attempts !== undefined ? { attempts: e.attempts } : {}),
+      ...(e.failures !== undefined ? { failures: e.failures } : {}),
+      ts: Date.now(),
+    };
+    host.events.push(ev);
+    void sessionPersistEventImpl(host, ev).catch(() => undefined);
+    host.notify(ev);
+  });
   sessionRegisterBuiltins(host);
   await host.loadFromDisk();
   await sessionLoadInbox(host);
   sessionEnsureAuditLogger(host);
   await sessionReconcileStaleStatus(host);
   await sessionReconcileBackgroundSubagents(host);
-  await persistSessionCwd(host.id, host.cwd).catch(() => undefined);
+  // Fresh drafts skip the sidecar: with lazy materialization the file does
+  // not exist yet, and a never-prompted session must leave no on-disk trace.
+  // The sidecar is written when the first substantive event materializes the
+  // session (see sessionPersistEvent).
+  if ((host.persisted?.length ?? 0) > 0) {
+    await persistSessionCwd(host.id, host.cwd).catch(() => undefined);
+  }
   host.gitBranchCache = readGitBranch(host.cwd);
   host.mcpReady = sessionStartMcp(host)
     .then(async (mcp) => {

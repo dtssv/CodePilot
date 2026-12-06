@@ -5,7 +5,7 @@ import { resolve as pathResolve } from "node:path";
 import { liveTranscript, visibleHistory } from "../compaction/compaction.js";
 import type { CodepilotConfig, Event } from "../types.js";
 import { WorkspaceTracker, type TreeChange } from "../workspace/workspaceTracker.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import {
   createSnapshot,
   listSnapshots,
@@ -207,7 +207,14 @@ export async function rewindConversation(
   host: HistoryHost,
   toMessageId?: string,
   opts: { files?: boolean } = {},
-): Promise<{ messageId: string; text: string; turns: number; restored: string[]; deleted: string[] }> {
+): Promise<{
+  messageId: string;
+  text: string;
+  turns: number;
+  restored: string[];
+  deleted: string[];
+  images?: import("../types/blocks.js").ImageAttachment[];
+}> {
   if (host.isBusy()) throw new Error("Cannot rewind while a turn is running.");
   const targets = rewindTargets(host);
   const pos = toMessageId ? targets.findIndex((t) => t.messageId === toMessageId) : targets.length - 1;
@@ -232,6 +239,14 @@ export async function rewindConversation(
     }
   }
 
+  // The rewound prompt's own attachments travel back with it: a client
+  // restoring the prompt into its composer needs the images too, not just
+  // the text — otherwise taking a message back silently drops them.
+  const sourceEvent = host.persisted.find(
+    (e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.id === target.messageId,
+  );
+  const images = sourceEvent?.images;
+
   const marker: Event = { type: "rewind", toMessageId: target.messageId };
   await host.persistEvent(marker);
   host.events = liveTranscript(host.persisted);
@@ -245,6 +260,7 @@ export async function rewindConversation(
     turns: targets.length - pos,
     restored: [...restored].filter((p) => !deleted.has(p)).sort(),
     deleted: [...deleted].sort(),
+    ...(images && images.length > 0 ? { images } : {}),
   };
 }
 

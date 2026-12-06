@@ -140,6 +140,7 @@ async function selectPaths(
       messages: [{ role: "user", content: [{ type: "text", text: userText }] }],
       maxTokens: 256,
       signal: opts.signal,
+      auxiliary: true,
     });
     for await (const ev of stream) {
       if (ev.kind === "text_delta") collected.push(ev.text);

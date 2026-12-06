@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hashCommand } from "../src/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { projectStatePath, projectStateRoot } from "../src/workspace/projectState.js";
+import { projectStatePath, projectStateRoot } from "../src/paths/projectState.js";
 import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("session hook execution audit", () => {

@@ -5,7 +5,7 @@
 import { mkdir, writeFile, access } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { PromptFile, SavedUpload } from "../types.js";
-import { ensureProjectState, projectStatePath } from "./projectState.js";
+import { ensureProjectState, projectStatePath } from "../paths/projectState.js";
 
 export type { PromptFile, SavedUpload };
 

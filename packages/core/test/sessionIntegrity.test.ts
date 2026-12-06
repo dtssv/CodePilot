@@ -20,7 +20,7 @@ import {
   collectSessionArtifactRefs,
 } from "../src/workspace/artifactGc.js";
 import { ArtifactStore } from "../src/tools/artifacts.js";
-import { projectStatePath } from "../src/workspace/projectState.js";
+import { projectStatePath } from "../src/paths/projectState.js";
 import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
 import type { Event } from "../src/types.js";
 

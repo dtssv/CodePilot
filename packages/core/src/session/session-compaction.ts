@@ -204,6 +204,7 @@ export async function runCompaction(
   return compact(host.events, {
     contextWindow: trigger,
     keepRecentTokens: compactionKeepRecentTokens(host),
+    shrinkRung: host.compactFailStreak,
     force,
     summariser: host.providerOverride ?? buildSmallProvider(host.config),
     summaryModel: host.config.smallModel ?? host.model,

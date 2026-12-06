@@ -6,7 +6,7 @@
 
 import { readFile, readdir } from "node:fs/promises";
 import { ArtifactStore } from "../tools/artifacts.js";
-import { projectStatePath, projectHash } from "./projectState.js";
+import { projectStatePath, projectHash } from "../paths/projectState.js";
 import { SESSIONS_DIR, sessionPath, loadCwdFromDisk } from "../session/session-utils.js";
 import type { Event } from "../types.js";
 

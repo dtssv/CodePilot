@@ -207,6 +207,7 @@ async function callModel(
     systemPrompt,
     messages: [{ role: "user", content: [{ type: "text", text: userText }] }],
     maxTokens,
+    auxiliary: true,
   });
   for await (const ev of stream) {
     if (ev.kind === "text_delta") collected.push(ev.text);

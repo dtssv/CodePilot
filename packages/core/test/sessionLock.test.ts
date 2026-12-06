@@ -5,7 +5,7 @@
 // owner's stale lock is reclaimed; release frees the id.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, rmSync, readFileSync, unlinkSync } from "node:fs";
 import {
   acquireSessionLock,
   readSessionLock,
@@ -253,5 +253,41 @@ describe("Session — write-lease integration", () => {
     const writer = makeSession(id);
     await writer.init();
     expect(existsSync(sessionLockPath(id))).toBe(true);
+  });
+});
+
+describe("in-process refcounted ownership", () => {
+  it("keeps the lock file until the last same-process holder releases", async () => {
+    const id = `lockref-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const a = acquireSessionLock(id);
+    const b = acquireSessionLock(id);
+    expect(existsSync(a.path)).toBe(true);
+    a.release();
+    // First holder gone, but B still relies on the lease — file must survive.
+    expect(existsSync(a.path)).toBe(true);
+    b.release();
+    expect(existsSync(a.path)).toBe(false);
+  });
+
+  it("release is idempotent and a double-release cannot drop a later holder's lock", async () => {
+    const id = `lockref-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const a = acquireSessionLock(id);
+    const b = acquireSessionLock(id);
+    b.release();
+    b.release();
+    expect(existsSync(a.path)).toBe(true);
+    a.release();
+    expect(existsSync(a.path)).toBe(false);
+  });
+
+  it("a stale release never deletes a lock rewritten with a new leaseId", async () => {
+    const id = `lockref-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const a = acquireSessionLock(id);
+    // Simulate a reclaimer rewriting the file under a different lease.
+    writeFileSync(a.path, JSON.stringify({ pid: process.pid, leaseId: "other-lease", acquiredAt: Date.now() }));
+    // Forcefully expire the in-process entry by releasing all holders.
+    a.release();
+    expect(existsSync(a.path)).toBe(true);
+    unlinkSync(a.path);
   });
 });

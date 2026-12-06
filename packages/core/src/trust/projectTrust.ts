@@ -28,6 +28,7 @@ export const TRUST_REQUIRING_RESOURCES = [
   ".codepilot/hooks",
   ".codepilot/skills",
   ".codepilot/agents",
+  ".codepilot/commands",
   ".codepilot/plugins",
   ".codepilot/prompts",
   "CODEPILOT.md",

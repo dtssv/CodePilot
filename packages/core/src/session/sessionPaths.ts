@@ -1,7 +1,14 @@
 import { join } from "node:path";
 import { homedir } from "node:os";
 
-export const SESSIONS_DIR = join(homedir(), ".codepilot", "sessions");
+/** Home override honoured across the codebase (projectTrust, publishables):
+ * tests and embedded hosts redirect every per-user artifact with one variable
+ * instead of depending on OS-level HOME resolution order. */
+function codepilotHome(): string {
+  return process.env.CODEPILOT_HOME?.trim() || homedir();
+}
+
+export const SESSIONS_DIR = join(codepilotHome(), ".codepilot", "sessions");
 
 /** Session ids become file names under SESSIONS_DIR — keep them free of path
  * separators and traversal. Matches generateSessionId (`<iso>_<8hex>`). */
@@ -16,7 +23,7 @@ export function assertValidSessionId(id: string): void {
 
 /** Resolved at call time — useful for tests that change HOME. */
 export function getSessionsDir(): string {
-  return join(homedir(), ".codepilot", "sessions");
+  return join(codepilotHome(), ".codepilot", "sessions");
 }
 
 export function sessionPath(id: string): string {

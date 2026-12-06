@@ -2,7 +2,8 @@
 
 import { existsSync } from "node:fs";
 import { resolve as pathResolve } from "node:path";
-import { type AgentRuntime, type PluginToolDef, runtimeRegistry } from "../agent/runtime.js";
+import type { AgentFactory } from "../agent/agent.js";
+import { type AgentRuntime, type PluginContextTransform, type PluginEventSink, type PluginToolDef, runtimeRegistry } from "../agent/runtime.js";
 import { HookEngine } from "../hooks/hooks.js";
 import {
   createPromptPermissionClassifier,
@@ -15,8 +16,9 @@ import type { ResolvedSandbox } from "../sandbox/types.js";
 import { ArtifactStore } from "../tools/artifacts.js";
 import { ToolRegistry } from "../tools/types.js";
 import type { CodepilotConfig, Event } from "../types.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import { applyHighRiskModelGate } from "./session-config.js";
+import { registerPluginTool as registerPluginToolImpl } from "../plugins/sessionBind.js";
 import { buildSmallProvider } from "./session-utils.js";
 
 export interface UndoEntry {
@@ -41,42 +43,60 @@ export interface AssemblyHost {
   events: Event[];
   autoAcceptModeSuggestions: boolean;
   _sandboxUnavailable: boolean;
+  fileObservations: import("../workspace/fsObservation.js").FileObservationStore;
+  compactedDroppedPaths: Set<string>;
   unlockPendingPermissions(): void;
   persistEvent(ev: Event): Promise<void>;
   notify(ev: Event): void;
   persisted: Event[];
   runtime: AgentRuntime | undefined;
   runtimeName: string | undefined;
+  agentFactory: AgentFactory;
   permissionClassifier: PermissionClassifier | undefined;
   undoStack: UndoEntry[];
   redoStack: UndoEntry[];
   pluginRuntimeOwners?: Record<string, string>;
-  registerPluginTool(def: PluginToolDef): void;
   setPluginContextTransform(transform: never): void;
   registerPluginEventSink(sink: never): void;
+}
+
+/** Build the tool registrar for ONE runtime resolution. The owning plugin is
+ * captured when the factory is resolved, not re-read when the tool registration
+ * later executes: a plugin may stash its toolkit and register from asynchronous
+ * runtime code, and identity must still mean the factory that received that
+ * toolkit — never whichever runtime happens to be active then. */
+function pluginToolRegistrar(host: AssemblyHost, pluginName: string | undefined): (def: PluginToolDef) => void {
+  return (def) => {
+    registerPluginToolImpl(
+      host as unknown as Parameters<typeof registerPluginToolImpl>[0],
+      def,
+      pluginName ? { pluginName } : {},
+    );
+  };
+}
+
+function runtimeResolveSurface(host: AssemblyHost, runtimeName: string | undefined) {
+  const owner = host.pluginRuntimeOwners?.[runtimeName ?? "default"];
+  return {
+    cwd: host.cwd,
+    agentFactory: host.agentFactory,
+    registerTool: pluginToolRegistrar(host, owner),
+    setContextTransform: (transform: PluginContextTransform) => host.setPluginContextTransform(transform as never),
+    registerEventSink: (sink: PluginEventSink) => host.registerPluginEventSink(sink as never),
+  };
 }
 
 export function getRuntime(host: AssemblyHost): AgentRuntime {
   if (host.runtime) return host.runtime;
   try {
-    host.runtime = runtimeRegistry.resolve(host.runtimeName, {
-      cwd: host.cwd,
-      registerTool: (def) => host.registerPluginTool(def),
-      setContextTransform: (transform) => host.setPluginContextTransform(transform as never),
-      registerEventSink: (sink) => host.registerPluginEventSink(sink as never),
-    });
+    host.runtime = runtimeRegistry.resolve(host.runtimeName, runtimeResolveSurface(host, host.runtimeName));
   } catch (err) {
     // resolve() already falls back for create() failures; an unknown name
     // still throws — pin the session to the default loop so later prompts
     // do not keep failing on the same bad runtimeName.
     if (host.runtimeName && host.runtimeName !== "default") {
       host.runtimeName = undefined;
-      host.runtime = runtimeRegistry.resolve(undefined, {
-        cwd: host.cwd,
-        registerTool: (def) => host.registerPluginTool(def),
-        setContextTransform: (transform) => host.setPluginContextTransform(transform as never),
-        registerEventSink: (sink) => host.registerPluginEventSink(sink as never),
-      });
+      host.runtime = runtimeRegistry.resolve(undefined, runtimeResolveSurface(host, undefined));
     } else {
       throw err;
     }
@@ -100,6 +120,7 @@ export function getPermissionClassifier(host: AssemblyHost): PermissionClassifie
         messages: [{ role: "user", content: [{ type: "text", text: body }] }],
         maxTokens: 512,
         signal,
+        auxiliary: true,
       })) {
         if (ev.kind === "text_delta") out += ev.text;
         if (ev.kind === "error") throw new Error(ev.message);
@@ -189,6 +210,12 @@ export function wireSessionPermissions(host: AssemblyHost): void {
   // can prompt to expand writablePaths. Bash auto-allow needs OS enforcement
   // (osEnforced flag in PermissionEngine).
   host.permissions.setSandbox(host.sandbox, host.cwd);
+  host.permissions.setUnreadWriteProbe((p) => {
+    const abs = pathResolve(host.cwd, p);
+    if (!existsSync(abs)) return false;
+    if (host.compactedDroppedPaths.has(abs)) return true;
+    return !host.fileObservations.has(abs);
+  });
   // Seed the engine's view of the in-boundary working set: delivery roots and
   // any configured extra working directories (the boundary policy itself is
   // read from config in the engine constructor).

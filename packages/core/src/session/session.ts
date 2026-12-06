@@ -11,10 +11,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, truncate, writeFile } from "node:fs/promises";
 import { join, resolve as pathResolve, resolve } from "node:path";
-import { type AgentDeps } from "../agent/agent.js";
+import { defaultAgentFactory, type AgentDeps, type AgentFactory } from "../agent/agent.js";
 import { buildProviderMessages, buildProviderToolDefs, decideLazyMcp, INTERRUPTED_RESULT, listAdvertisedToolNames, NOT_STARTED_RESULT } from "../agent/agent-messages.js";
 import { DedupCache } from "../agent/doomLoop.js";
-import { type AgentRuntime, type PluginToolDef, runtimeRegistry } from "../agent/runtime.js";
+import { type AgentRuntime, runtimeRegistry } from "../agent/runtime.js";
 import {
   buildStopTranscriptHint,
   effectiveStopVerifyMode,
@@ -23,6 +23,7 @@ import {
   STOP_VERIFY_ADVICE_PREFIX,
 } from "../agent/stopVerify.js";
 import { analyzeCacheWaste, type CacheTurn, type CacheWasteReport } from "../compaction/cacheStats.js";
+import { analyzeBudgetUsage } from "../compaction/budgetStats.js";
 import { cacheTtlMs, decideCacheWarm } from "../compaction/cacheWarmer.js";
 import { type CacheFriendlySummaryPrefix, type CompactionOptions, type CompactionResult, compact,
   DEFAULT_COMPACTION_FRACTION,defaultKeepRecentTokens,
@@ -45,6 +46,9 @@ import {
   sessionCompact,
   sessionMaybeCompact as sessionMaybeCompactImpl,
   sessionMaybePruneToolResults as sessionMaybePruneToolResultsImpl,
+
+  compactionKeepFrom as compactionKeepFromImpl,
+  newCompactionEvents as newCompactionEventsImpl,
 } from "../compaction/sessionBind.js";
 import { estimateCostUSD, estimateTokens, lookupContextWindow } from "../compaction/tokens.js";
 import {
@@ -90,7 +94,6 @@ import { emitUntrustedNotice, projectTrustState, setProjectTrustImpl, type Trust
 import {
   type PluginHost,
   registerPluginEventSink as registerPluginEventSinkImpl,
-  registerPluginTool as registerPluginToolImpl,
   setPluginContextTransform as setPluginContextTransformImpl,
 } from "../plugins/sessionBind.js";
 import { PersistentShell } from "../sandbox/persistentShell.js";
@@ -160,12 +163,12 @@ import {
   extractDeliveryRootsFromText,
   mergeDeliveryRoots,
   normalizeRoot,
-} from "../workspace/deliveryRoots.js";
+} from "../paths/deliveryRoots.js";
 import { FileObservationStore } from "../workspace/fsObservation.js";
 import { resolveImageMentions } from "../workspace/imageMentions.js";
 import { LspManager } from "../workspace/lsp.js";
 import { createPostWrite, type PostWrite } from "../workspace/postWrite.js";
-import { ensureProjectState, projectStatePath, scratchDir } from "../workspace/projectState.js";
+import { ensureProjectState, projectStatePath, scratchDir } from "../paths/projectState.js";
 import { materializeUploads } from "../workspace/promptFiles.js";
 import { WorkspaceTracker } from "../workspace/workspaceTracker.js";
 import {
@@ -376,6 +379,7 @@ export class Session {
   private readonly redactPatterns: readonly import("../permissions/redact.js").RedactionPattern[];
  /** Provider override (from Agent SDK / replay mode). When set, skips buildProvider. */
   private readonly providerOverride?: import("../providers/types.js").ChatProvider;
+  private readonly toolResultReplay?: import("../agent/toolResultReplay.js").ToolResultReplay;
  /** Files the agent has written/edited this session, for snapshot rewind. */
   private touchedFiles: Set<string> = new Set();
   /** Pre-images (absolute path → bytes, null = did not exist) of every file a
@@ -482,6 +486,7 @@ export class Session {
    * shrink the tools prefix mid-session; execute-time mode deny still applies.
    */
   private advertisedToolNames: Set<string> = new Set();
+  private readonly persistedToolSurface: Set<string> = new Set();
  /** Current Collaboration mode (default "agent"). */
   private mode: AgentMode = "agent";
   /** When true, suggest_mode switches are applied without re-asking the user
@@ -637,6 +642,8 @@ export class Session {
   private turnOverrideRuleCount = 0;
  /** Resolved agent runtime name (default loop when undefined). */
   private runtimeName: string | undefined;
+  private readonly agentFactory: AgentFactory;
+  private pluginTrust: import("../plugins/types.js").PluginTrustGate | undefined;
   private readonly pluginRuntimeOwners: Record<string, string> | undefined;
  /** Plugin-installed context transform (via the runtime toolkit). Applied to
   * a copy of the provider view before each request, validated + fail-soft.
@@ -693,9 +700,14 @@ export class Session {
     });
     this.redactPatterns = compileRedactionPatterns(opts.config.redact?.patterns);
     this.providerOverride = opts.provider;
+    this.toolResultReplay = opts.toolResultReplay;
     this.runtimeName = opts.runtime ?? opts.config?.runtime;
+    this.agentFactory = opts.agentFactory ?? defaultAgentFactory;
     this.pluginRuntimeOwners = opts.pluginRuntimeOwners;
     this.pluginSkillDirs = opts.pluginSkillDirs ?? [];
+    // Construction and reload evaluate plugins against one consent source —
+    // an embedder-supplied gate must not revert to the file store mid-session.
+    this.pluginTrust = opts.pluginTrust;
     this.pluginAgentDirs = opts.pluginAgentDirs ?? [];
     this.readOnly = opts.readOnly === true;
     this.lockIdentity = opts.lockIdentity;
@@ -711,6 +723,30 @@ export class Session {
   /** Load from disk and configure registries. */
   async init(): Promise<void> {
     await sessionInitImpl(this as unknown as LifecycleHost);
+    // Detached subagent adoption: reconcile children this session parented
+    // before a daemon restart — reattach the live, deliver the finished,
+    // record the crashed. Fire-and-forget: construction must not block on
+    // process probing.
+    {
+      const { adoptDetachedSubagents } = await import("../subagent/detachedAdopt.js");
+      const { projectStatePath } = await import("../paths/projectState.js");
+      void adoptDetachedSubagents({
+        stateDir: projectStatePath(this.cwd),
+        parentSessionId: this.id,
+        registry: this.backgroundSubagents,
+        deliver: ({ sessionId, summary, ok }) => {
+          this.deliverBackgroundCompletion({
+            sessionId,
+            objective: "(detached — adopted after restart)",
+            startedAt: Date.now(),
+            status: ok ? "ok" : "failed",
+            runSeq: 0,
+            finishedAt: Date.now(),
+            summary,
+          });
+        },
+      }).catch(() => undefined);
+    }
     // Opt-in auto-Continue after crash recovery (default off). Respects the
     // restart-limit crash-loop guard; manual resumeInterrupted() still works.
     if (
@@ -1026,7 +1062,15 @@ export class Session {
     if (this.disposed) return;
     const ev: Event = { type: "status", status: "idle" };
     this.events.push(ev);
-    void this.persistEvent(ev).catch(() => undefined);
+    // System notices are delivery evidence for durable flows (background
+    // completions, mailbox steers); a persistence failure must be visible
+    // rather than silently voiding that guarantee.
+    void this.persistEvent(ev).catch((err) => {
+      if (!this._noticePersistWarned) {
+        this._noticePersistWarned = true;
+        process.stderr.write(`[session] system_notice persist failed (further errors suppressed): ${(err as Error).message}\n`);
+      }
+    });
     this.notify(ev);
   }
 
@@ -1061,23 +1105,14 @@ export class Session {
     registerPluginEventSinkImpl(this as unknown as PluginHost, sink);
   }
 
-  private registerPluginTool(def: PluginToolDef): void {
-    const runtimeName = this.runtimeName ?? "default";
-    const pluginName = this.pluginRuntimeOwners?.[runtimeName];
-    registerPluginToolImpl(
-      this as unknown as PluginHost,
-      def,
-      pluginName ? { pluginName } : {},
-    );
-  }
 
  /** The configured runtime name (for `/runtime`-style introspection). */
   getRuntimeName(): string {
     return this.runtimeName ?? "default";
   }
 
-  steer(text: string): "steered" | "rejected" {
-    return steerMessage(this as unknown as SteerHost, text);
+  steer(text: string, opts?: { interrupt?: boolean }): "steered" | "rejected" {
+    return steerMessage(this as unknown as SteerHost, text, undefined, undefined, opts);
   }
 
   private inboxSeq = 0;
@@ -1157,6 +1192,8 @@ export class Session {
   private steerSystem(text: string): void {
     steerSystemImpl(this as unknown as SteerHost, text);
   }
+
+  private _noticePersistWarned = false;
 
   private emitSystemNotice(input: Omit<SystemNoticeEvent, "type">): void {
     if (this.disposed || this.readOnly) return;
@@ -1310,6 +1347,13 @@ export class Session {
       this.cacheTurns,
       cacheTtlMs(this.model, this.config.promptCache?.ttl) ?? undefined,
     );
+  }
+
+ /** Output-budget attribution: which tools spilled how much to artifacts.
+  * Pure projection over the persisted offload records, so the report covers
+  * the whole session history — including offloads from before a resume. */
+  getBudgetReport(): import("../compaction/budgetStats.js").BudgetReport {
+    return analyzeBudgetUsage(this.persisted);
   }
 
  /** The MCP manager (null when no servers are configured). For `/mcp`. */
@@ -1554,62 +1598,12 @@ export class Session {
     return sessionReloadFromDiskImpl(this as unknown as PersistHost);
   }
 
-  /** Link ids of every event already in the append-only log. */
-  private persistedLinkIdSet(): Set<string> {
-    const ids = new Set<string>();
-    for (const p of this.persisted) {
-      const id = linkIdForEvent(p);
-      if (id) ids.add(id);
-    }
-    return ids;
-  }
-
-  /**
-   * The subset of a compaction result that is genuinely new and must be
-   * appended to the log: the synthesised `compaction` summary (new by
-   * construction) plus any `plan`/pins/tail events whose stable link id is not
-   * already persisted. Everything already on disk — the retained tail, folded
-   * copies (same link id as their original), carried-forward pins — is skipped,
-   * so the append-only log is never duplicated.
-   */
   private newCompactionEvents(events: Event[]): Event[] {
-    const persistedLinkIds = this.persistedLinkIdSet();
-    const out: Event[] = [];
-    for (const e of events) {
-      // The fresh compaction summary heads the result and is always new; keep it
-      // even if its (keepFrom-less) link id coincidentally collides.
-      if (e.type === "compaction") {
-        out.push(e);
-        continue;
-      }
-      const id = linkIdForEvent(e);
-      if (id && persistedLinkIds.has(id)) continue;
-      if (this.persisted.includes(e)) continue;
-      out.push(e);
-    }
-    return out;
+    return newCompactionEventsImpl(this.persisted, events);
   }
 
-  /**
-   * The compaction `keepFrom` boundary: the position in `this.persisted` of the
-   * first retained tail event — i.e. the first event in `events` (after the new
-   * prefix) that is already persisted. Matched by link id so a folded/stamped
-   * copy still resolves to its on-disk original. Returns `this.persisted.length`
-   * (empty tail) when no retained event is found.
-   */
   private compactionKeepFrom(events: Event[]): number {
-    const persistedLinkIds = this.persistedLinkIdSet();
-    for (const e of events) {
-      if (e.type === "compaction") continue;
-      const byRef = this.persisted.indexOf(e);
-      if (byRef >= 0) return byRef;
-      const id = linkIdForEvent(e);
-      if (id && persistedLinkIds.has(id)) {
-        const idx = this.persisted.findIndex((p) => linkIdForEvent(p) === id);
-        if (idx >= 0) return idx;
-      }
-    }
-    return this.persisted.length;
+    return compactionKeepFromImpl(this.persisted, events);
   }
 
   private async persistEvent(e: Event): Promise<void> {

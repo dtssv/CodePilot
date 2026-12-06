@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join, basename, dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
+import { openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -39,6 +40,11 @@ export interface SlashCommand {
 export type SlashCommandSource = "project" | "user" | "builtin" | "plugin" | "mcp";
 
 export interface DiscoverSlashCommandsOptions {
+ /** Trust override for project-local commands. Their bodies become user-turn
+ * instructions and `allowed-tools` pre-approves tools, so project commands
+ * load only for trusted projects. User/plugin commands are gated by their
+ * owning trust surfaces, not this one. */
+  trusted?: boolean;
  /** Override the project-local commands directory
  * (defaults to `<cwd>/.codepilot/commands`). */
   projectDir?: string;
@@ -276,9 +282,12 @@ export async function discoverSlashCommands(
     collected.push(c);
   };
 
-  const project = await scanDirForCommands(projectDir, "project", reserved);
-  for (const c of project.commands) add(c);
-  warnings.push(...project.warnings);
+  const projectTrusted = opts.trusted ?? (await resolveProjectTrust({ cwd, store: openTrustStore() }));
+  if (projectTrusted) {
+    const project = await scanDirForCommands(projectDir, "project", reserved);
+    for (const c of project.commands) add(c);
+    warnings.push(...project.warnings);
+  }
   const user = await scanDirForCommands(userDir, "user", reserved);
   for (const c of user.commands) add(c);
   warnings.push(...user.warnings);
@@ -313,6 +322,26 @@ export async function discoverSlashCommands(
     return a.name.localeCompare(b.name);
   });
   return { commands: collected, warnings };
+}
+
+
+export interface SlashCommandToolGrant {
+  name: string;
+  path: string;
+  allowedTools: string[];
+}
+
+/** Read project commands' declared turn-scoped tool grants without loading
+ * them into the command surface. The trust approval UI uses this to show the
+ * exact privilege a grant would enable. */
+export async function projectCommandToolGrants(
+  cwd: string,
+  projectDir = join(cwd, ".codepilot", "commands"),
+): Promise<SlashCommandToolGrant[]> {
+  const { commands } = await scanDirForCommands(projectDir, "project", new Set());
+  return commands
+    .filter((c) => c.allowedTools !== undefined && c.allowedTools.length > 0)
+    .map((c) => ({ name: c.name, path: c.path, allowedTools: c.allowedTools! }));
 }
 
 // ---------------------------------------------------------------------------

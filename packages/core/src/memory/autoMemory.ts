@@ -11,6 +11,9 @@ import { mkdir, readFile, writeFile, access, readdir, unlink, rm, stat } from "n
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
+import { projectHash } from "../paths/projectState.js";
+
+export { projectHash };
 
 export type AutoMemoryCategory = "user" | "feedback" | "project" | "reference";
 
@@ -90,14 +93,7 @@ export function withMemoryWriteLock<T>(key: string, fn: () => Promise<T>): Promi
   return next;
 }
 
-/**
- * Compute a stable hash for a project (by absolute cwd path). This keeps
- * each project's auto memory in its own subdirectory, so notes from one
- * repo don't leak into another.
- */
-export function projectHash(cwd: string): string {
-  return createHash("sha1").update(resolve(cwd)).digest("hex").slice(0, 16);
-}
+
 
 /** The per-project progressive-memory directory. */
 export function autoMemoryDir(cwd: string, rootDir?: string): string {

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve as pathResolve } from "node:path";
 import { type AgentDeps } from "../agent/agent.js";
+import { downsamplePromptImages } from "./promptImages.js";
 import { type PermissionClassifier } from "../permissions/permissionClassifier.js";
 import { type AgentRuntime } from "../agent/runtime.js";
 import type {
@@ -35,12 +36,10 @@ import { visibleHistory } from "../compaction/compaction.js";
 import { firstTitleWorthyUserText, isWeakTitleSource } from "./sessionTitle.js";
 import { startPromptSpan, endPromptSpan, type PromptSpan } from "./session-telemetry.js";
 import { resolveSessionMcpReferences } from "../mcp/sessionBind.js";
-import {
-  extractDeliveryRootsFromText,
-} from "../workspace/deliveryRoots.js";
+import { extractDeliveryRootsFromText } from "../paths/deliveryRoots.js";
 import { resolveImageMentions } from "../workspace/imageMentions.js";
 import { materializeUploads, validateUploads } from "../workspace/promptFiles.js";
-import { projectStatePath, scratchDir } from "../workspace/projectState.js";
+import { projectStatePath, scratchDir } from "../paths/projectState.js";
 import {
   buildStopTranscriptHint,
   effectiveStopVerifyMode,
@@ -48,11 +47,7 @@ import {
   runBuiltinStopVerify,
   STOP_VERIFY_ADVICE_PREFIX,
 } from "../agent/stopVerify.js";
-import {
-  createSnapshot,
-  createSnapshotFromContents,
-  readFileOrNull,
-} from "./snapshots.js";
+import { createSnapshot, createSnapshotFromContents, readFileOrNull } from "./snapshots.js";
 import {
   type HistoryHost,
   type UndoEntry,
@@ -113,6 +108,8 @@ export type PromptHost = {
   mcpReady: Promise<McpManager | null>;
   deliveryRoots: string[];
   toolRegistry: ToolRegistry;
+  toolResultReplay?: import("../agent/toolResultReplay.js").ToolResultReplay;
+  persistedToolSurface: Set<string>;
   advertisedToolNames: Set<string>;
   artifacts: ArtifactStore;
   permissions: PermissionEngine;
@@ -314,7 +311,7 @@ function lastUserPromptText(host: PromptHost): string | null {
   return null;
 }
 
-export type PromptDelivery = "auto" | "queue" | "steer";
+export type PromptDelivery = "auto" | "queue" | "steer" | "interrupt";
 export type PromptAdmission = "started" | "queued" | "steered" | "rejected";
 
 type PromptOptions = {
@@ -391,7 +388,7 @@ async function prepareInputForAdmission(
         ? `Please look at the attached file (${savedFiles[0]!.name}).`
         : "Please look at the attached files.";
     }
-    const combinedImages = [...(images ?? []), ...mentioned.images];
+    const combinedImages = await downsamplePromptImages([...(images ?? []), ...mentioned.images]);
     if (!effectivePrompt.trim() && combinedImages.length === 0 && savedFiles.length === 0) {
       return { kind: "rejected" };
     }
@@ -416,15 +413,14 @@ export async function sessionPrompt(host: PromptHost,
   const isFreshInput = opts?.resume !== true && !opts?.inboxItemId;
   const delivery = opts?.delivery ?? "auto";
   // Lane selection is part of admission, not of the transport or UI. An
-  // explicit queue never bypasses earlier parked input; an explicit steer may
-  // start immediately while idle because steer lanes have priority over
-  // next-turn input in the runner. Auto is the interactive default: while a
-  // turn is busy, input means steer; automation that wants a next turn must
-  // say queue explicitly.
+  // explicit queue never bypasses earlier parked input; an explicit steer may start
+  // immediately while idle because steer lanes have priority over next-turn input in the
+  // runner. Auto is the interactive default: while a turn is busy, input means steer;
+  // automation that wants a next turn must say queue explicitly.
   const startsDirectly = isFreshInput
     && delivery !== "queue"
     && !host.isBusy()
-    && (delivery === "steer" || host.followUpQueue.length === 0);
+    && (delivery === "steer" || delivery === "interrupt" || host.followUpQueue.length === 0);
   if (!startsDirectly) {
     return sessionPromptInner(host, text, images, files, opts);
   }
@@ -487,7 +483,7 @@ async function sessionPromptInner(host: PromptHost,
   const cancellationInProgress = isFreshInput && host.isBusy() && host.cancelController?.signal.aborted === true;
   const cancellationCleanupInProgress = isFreshInput
     && (cancellationInProgress || (host.lastTurnAborted && host.drainingFollowUps));
-  if (isFreshInput && (delivery === "steer" || delivery === "auto") && host.isBusy() && !cancellationInProgress) {
+  if (isFreshInput && (delivery === "steer" || delivery === "auto" || delivery === "interrupt") && host.isBusy() && !cancellationInProgress) {
     if (files?.length && validateUploads(files) !== null) {
       const existingClaim = host.claimedFollowUps.find((x) => x.id === opts?.existingInboxClaimId);
       if (existingClaim) settleClaimedFollowUp(host, existingClaim, { treatAsConsumed: true });
@@ -548,7 +544,7 @@ async function sessionPromptInner(host: PromptHost,
         opts?.onAccepted?.(result);
         return result;
       }
-      const ok = convertClaimedFollowUpToSteer(host, claim.id, prepared);
+      const ok = convertClaimedFollowUpToSteer(host, claim.id, prepared, { interrupt: delivery === "interrupt" && host.isBusy() });
       if (ok && !host.isBusy()) {
         // Pre-admission race: the turn ended while hooks/uploads were running.
         // Liveness is re-checked after preparation precisely so this race is
@@ -915,6 +911,8 @@ async function sessionPromptInner(host: PromptHost,
       diagnosticsProvider: host.diagnosticsProviderChain(),
       postWrite: host.postWrite,
       redactPatterns: host.redactPatterns,
+      toolResultReplay: host.toolResultReplay,
+      persistedToolSurface: host.persistedToolSurface,
       // Installed during runtime resolution above (a plugin runtime may set
       // it); undefined → agent.ts treats the transform as a no-op.
       contextTransform: host.pluginContextTransform,
@@ -1030,7 +1028,7 @@ async function sessionPromptInner(host: PromptHost,
           }
           host.pendingWritePaths.delete(e.toolCallId);
         }
-        if (e.type === "retry" || e.type === "activity" || e.type === "edit_delta" || e.type === "bash_output") {
+        if (e.type === "retry" || e.type === "activity" || e.type === "policy_verdict" || e.type === "edit_delta" || e.type === "bash_output") {
  // Transient UI notice — never part of the transcript. `edit_delta`
  // is live edit progress; the tool_result holds the final outcome.
           host.notify(e);

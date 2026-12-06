@@ -41,7 +41,7 @@ export function emitUntrustedNotice(host: TrustHost): void {
     id: NOTICE_ID,
     kind: "project_trust",
     text:
-      `Project not trusted: .codepilot config, .mcp.json, project skills/plugins and ` +
+      `Project not trusted: .codepilot config, .mcp.json, project skills/plugins/commands and ` +
       `workspace instructions (AGENTS.md/CODEPILOT.md) are NOT loaded for this session. ` +
       `Run /trust to trust this project and reload.`,
   });

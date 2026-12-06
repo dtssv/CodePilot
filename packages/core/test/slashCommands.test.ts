@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   parseSlashCommandMd,
   discoverSlashCommands,
+  projectCommandToolGrants,
   findSlashCommand,
   commandHelpLine,
   renderCommandPrompt,
@@ -540,5 +541,35 @@ describe("path helpers", () => {
   it("resolveCommandsDir resolves relative dirs against cwd", () => {
     expect(resolveCommandsDir("/proj", "./cmds")).toBe(join("/proj", "cmds"));
     expect(resolveCommandsDir("/proj", "/abs/cmds")).toBe("/abs/cmds");
+  });
+});
+
+
+describe("project command trust gate", () => {
+  it("untrusted projects skip project commands while user commands still load", async () => {
+    const userDir = join(tmp, "user-cmds");
+    writeCommand(commandsDirFor(projectDir), "projectcmd", "project body");
+    writeCommand(userDir, "usercmd", "user body");
+    const untrusted = await discoverSlashCommands(projectDir, {
+      userDir,
+      includeBuiltins: false,
+      trusted: false,
+    });
+    expect(untrusted.commands.map((c) => c.name)).toEqual(["usercmd"]);
+    const trusted = await discoverSlashCommands(projectDir, {
+      userDir,
+      includeBuiltins: false,
+      trusted: true,
+    });
+    expect(trusted.commands.map((c) => c.name)).toEqual(["projectcmd", "usercmd"]);
+  });
+
+  it("projectCommandToolGrants exposes exact allowed-tools grants for approval review", async () => {
+    writeCommand(commandsDirFor(projectDir), "deploy", "deploy body", "allowed-tools: [bash, read_file]");
+    writeCommand(commandsDirFor(projectDir), "plain", "plain body");
+    const grants = await projectCommandToolGrants(projectDir);
+    expect(grants).toEqual([
+      expect.objectContaining({ name: "deploy", allowedTools: ["bash", "read_file"] }),
+    ]);
   });
 });

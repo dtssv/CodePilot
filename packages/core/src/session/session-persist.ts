@@ -5,6 +5,7 @@ import {
   decideLazyMcp,
   listAdvertisedToolNames,
   rememberAdvertisedToolNames,
+  seedAdvertisedToolNames,
 } from "../agent/agent-messages.js";
 import {
   applyToolResultPruneOverlays,
@@ -42,7 +43,7 @@ import type {
   ImageAttachment,
   InterruptedRunInfo,
 } from "../types.js";
-import { projectStatePath, scratchDir } from "../workspace/projectState.js";
+import { projectStatePath, scratchDir } from "../paths/projectState.js";
 import {
   interruptedClaimResumeNote,
   summarizeInterruptedToolCheckpoint,
@@ -58,6 +59,7 @@ import {
   SESSION_FORMAT_VERSION,
 } from "./session-migrate.js";
 import { buildBranchPath, buildBranchTree } from "./session-tree-path.js";
+import { offloadEventImages, recordContentReplacements, rehydrateEventImages } from "./session-persist-images.js";
 import {
   deriveTitleFromText,
   firstTitleWorthyUserText,
@@ -68,7 +70,7 @@ import {
   titleSidecarPath,
 } from "./session-utils.js";
 import { readColdSessionText, thawSession } from "./sessionCompression.js";
-import { leafSidecarPath } from "./sessionPaths.js";
+import { cwdSidecarPath, leafSidecarPath, normalizeCwd } from "./sessionPaths.js";
 
 export { parseSessionForkOrigin, parseSessionFormatHeader } from "./session-format.js";
 
@@ -87,7 +89,6 @@ type SystemPromptCache = {
 } | null;
 
 /** Threshold above which an inline image is offloaded to an artifact. */
-const IMAGE_OFFLOAD_BYTES = 8 * 1024;
 
 export type PersistHost = {
   id: string;
@@ -113,12 +114,28 @@ export type PersistHost = {
   gitBranchCache: string | undefined;
   /** Serializes JSONL appends for this session (see sessionPersistEvent). */
   _persistQueue?: Promise<void>;
+  /** Serializes write-queue INSERTION in stamp order. Image offload stays
+   * concurrent with the predecessor's disk write, but a slow offload can no
+   * longer let a later event jump the chain ahead of an earlier one. */
+  _insertionGate?: Promise<void>;
+  /** Lines held off disk while the session is still an unprompted draft.
+   * Startup noise (model/system_notice) must not materialize a file for a
+   * session the user never typed into; the lines flush — in order — when the
+   * first non-noise event materializes the session. */
+  _deferredLines?: string[];
+  /** True once any event has been queued for disk in this process. Drives the
+   * one-time format-header check; with deferred lines the first disk write is
+   * no longer reliably `persisted.length === 1`. */
+  _flushClaimed?: boolean;
+  /** True once a non-noise event has materialized this session on disk. */
+  _materialized?: boolean;
   turnCounter: number;
   title: string | null;
   tornTailRepairs: number;
   toolRegistry: ToolRegistry;
   /** Session-monotonic wire tool names (prompt-cache stability). */
   advertisedToolNames: Set<string>;
+  persistedToolSurface: Set<string>;
   artifacts: ArtifactStore;
   sandbox: ResolvedSandbox;
   permissions: PermissionEngine;
@@ -197,111 +214,6 @@ async function repairTornTail(host: PersistHost, path: string, text: string): Pr
   const keep = lastNl >= 0 ? lastNl + 1 : 0;
   await truncate(path, keep);
   host.tornTailRepairs += 1;
-}
-
-/** Return a disk-serialisable copy of `e` with large `images[].base64`
- * replaced by `{ mediaType, ref }`, plus the list of offloads performed (ref
- * + original byte size) so the caller can record content_replacement audit
- * events. Small images stay inline. Non-image events pass through unchanged
- * (by reference — no copy cost) with an empty offload list. */
-async function offloadEventImages(
-  host: PersistHost,
-  e: Event,
-): Promise<{ event: Event; offloads: Array<{ ref: string; bytes: number }> }> {
-  const imgs = (e as { images?: ImageAttachment[] }).images;
-  if (!Array.isArray(imgs) || imgs.length === 0) return { event: e, offloads: [] };
-  let changed = false;
-  const offloads: Array<{ ref: string; bytes: number }> = [];
-  const mapped = await Promise.all(
-    imgs.map(async (img) => {
-      if (!img.base64 || img.base64.length < IMAGE_OFFLOAD_BYTES) return img;
-      try {
-        const bytes = Buffer.byteLength(img.base64, "utf-8");
-        const ref = await host.artifacts.write(img.base64, `image/${img.mediaType}`);
-        changed = true;
-        offloads.push({ ref, bytes });
-        return {
-          mediaType: img.mediaType,
-          ref,
-          ...(img.displayOnly ? { displayOnly: true } : {}),
-        } as unknown as ImageAttachment;
-      } catch {
-        return img; // best-effort: keep inline if the store write fails
-      }
-    }),
-  );
-  if (!changed) return { event: e, offloads: [] };
-  return { event: { ...e, images: mapped } as Event, offloads };
-}
-
-/** Rehydrate any offloaded `{ mediaType, ref }` images back to base64 after
- * loading from disk, so the in-memory transcript is complete. Best-effort:
- * a missing artifact leaves a placeholder note rather than crashing resume. */
-async function rehydrateEventImages(host: PersistHost, e: Event): Promise<Event> {
-  const imgs = (e as { images?: Array<{ mediaType: string; base64?: string; ref?: string; displayOnly?: boolean }> }).images;
-  if (!Array.isArray(imgs) || imgs.length === 0) return e;
-  let changed = false;
-  const mapped = await Promise.all(
-    imgs.map(async (img) => {
-      if (img.base64 || !img.ref) return img;
-      const keep = img.displayOnly ? { displayOnly: true } : {};
-      try {
-        const base64 = await host.artifacts.read(img.ref);
-        changed = true;
-        return { mediaType: img.mediaType, base64, ...keep };
-      } catch {
-        changed = true;
-        return { mediaType: img.mediaType, base64: "", ...keep }; // artifact gone
-      }
-    }),
-  );
-  if (!changed) return e;
-  return { ...e, images: mapped } as Event;
-}
-
-/** Append a `content_replacement` audit record for each payload moved to the
- * artifact store while persisting `e`: the images just offloaded (passed in),
- * plus a tool_result that already carries an `artifactRef` from an upstream
- * spill. Best-effort — a failed audit never blocks the canonical write. */
-async function recordContentReplacements(
-  host: PersistHost,
-  e: Event,
-  imageOffloads: Array<{ ref: string; bytes: number }>,
-): Promise<void> {
-  const records: Array<Extract<Event, { type: "content_replacement" }>> = [];
-  for (const off of imageOffloads) {
-    records.push({
-      type: "content_replacement",
-      ownerId: (e as { id?: string }).id ?? host.id,
-      target: "image",
-      artifactRef: off.ref,
-      bytes: off.bytes,
-    });
-  }
-  if (e.type === "tool_result" && e.artifactRef) {
-    // The full payload's authoritative size is the stored artifact's size;
-    // the inline content is only the head+tail stub.
-    const bytes =
-      (await host.artifacts.size(e.artifactRef)) ??
-      Buffer.byteLength(e.content, "utf-8");
-    records.push({
-      type: "content_replacement",
-      ownerId: e.toolCallId,
-      target: "tool_result",
-      artifactRef: e.artifactRef,
-      bytes,
-      tool: e.name,
-    });
-  }
-  for (const rec of records) {
-    host.events.push(rec);
-    // persistEvent again — but the content_replacement short-circuits the
-    // recursion guard above, so this just appends the audit line.
-    await sessionPersistEvent(host, rec).catch(() => undefined);
-    // Notify subscribers so a live UI can render it quietly. Non-model, not a
-    // transcript row — clients surface it as an advisory (like micro-fold).
-    host.notify(rec);
-  }
 }
 
 export { SESSION_FORMAT_VERSION };
@@ -430,6 +342,16 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     host.treeLeafNodeId = selectedLeaf;
     host.nodeSeq = migrated.length;
     host.persisted = buildBranchPath(migrated, selectedLeaf);
+    host.advertisedToolNames.clear();
+    seedAdvertisedToolNames(host.advertisedToolNames, host.persisted);
+    host.persistedToolSurface.clear();
+    for (let i = host.persisted.length - 1; i >= 0; i--) {
+      const e = host.persisted[i]!;
+      if (e.type === "tool_surface" && Array.isArray(e.names)) {
+        for (const n of e.names) host.persistedToolSurface.add(n);
+        break;
+      }
+    }
     // A full-history fork inherits the parent's raw log, including turns the
     // parent had already compacted away. Keep them materialized until this
     // child compacts on its own; afterwards the normal live view applies.
@@ -578,14 +500,48 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
   host.treeLeafNodeId = nodeId;
   host.persisted.push(stamped);
   const path = sessionPath(host.id);
-  const needHeaderCheck = host.persisted.length === 1;
+  const gateIn = host._insertionGate ?? Promise.resolve();
+  let releaseGate!: () => void;
+  host._insertionGate = new Promise<void>((res) => {
+    releaseGate = res;
+  });
   // Offload large inline image base64 to the content-addressed artifact store
   // before writing the JSONL line. Identical images dedup by hash, and a
   // 5 MB screenshot no longer bloats the session log (or gets re-read on every
   // resume). The in-memory `stamped`/`this.persisted` copies keep their base64;
   // only the on-disk line is slimmed. Rehydrated in `loadFromDisk`.
-  const { event: forDisk, offloads } = await offloadEventImages(host, stamped);
+  let forDisk: Event;
+  let offloads: Array<{ ref: string; bytes: number }>;
+  try {
+    ({ event: forDisk, offloads } = await offloadEventImages(host, stamped));
+    await gateIn;
+  } catch (err) {
+    releaseGate();
+    throw err;
+  }
   const line = JSON.stringify(forDisk);
+  // Startup noise must not materialize a file for a session the user never
+  // typed into: a created-then-abandoned session would otherwise leave a
+  // format+model zombie behind. The lines are held in memory and flush — in
+  // order — when the first substantive event materializes the session, so a
+  // prompted session's file is byte-identical to eager persistence.
+  const isStartupNoise = e.type === "model" || e.type === "system_notice";
+  if (!host._materialized && isStartupNoise) {
+    (host._deferredLines ??= []).push(line);
+    host.allPersisted?.push(stamped);
+    releaseGate();
+    return;
+  }
+  let flushedLines: string[] = [];
+  let materializeNow = false;
+  if (!host._materialized) {
+    host._materialized = true;
+    materializeNow = true;
+    flushedLines = host._deferredLines ?? [];
+    host._deferredLines = undefined;
+  }
+  const needHeaderCheck = !host._flushClaimed;
+  host._flushClaimed = true;
   // Serialize the append per session: fire-and-forget persistEvent calls run
   // concurrently, and without a queue they could land out of push order,
   // leaving the on-disk parentId chain inconsistent with line order. fsync
@@ -610,14 +566,23 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
         // `open("a", mode)` only applies the mode at creation time.
         await fh.chmod(0o600).catch(() => undefined);
       }
-      await fh.appendFile(prefix + line + "\n", "utf-8");
+      const body = flushedLines.length > 0 ? flushedLines.map((l) => l + "\n").join("") : "";
+      await fh.appendFile(prefix + body + line + "\n", "utf-8");
       await fh.sync();
     } finally {
       await fh.close();
     }
     if (prefix) await syncDirectoryEntry(SESSIONS_DIR);
+    // The workspace sidecar materializes with the session file so an
+    // unprompted draft leaves no on-disk trace of any kind.
+    if (materializeNow) {
+      await writeFile(cwdSidecarPath(host.id), normalizeCwd(host.cwd), "utf-8").catch(() => undefined);
+    }
   });
   host._persistQueue = write.catch(() => undefined);
+  // Insertion into the chain is synchronous from here back to the gate wait,
+  // so queue order matches stamp order even when offloads interleave.
+  releaseGate();
   try {
     await write;
     host.allPersisted?.push(stamped);
@@ -634,7 +599,12 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
   // Additive mirror: hand the exact JSONL line to an optional external sink
   // AFTER the canonical append resolves. Enqueue is synchronous, bounded, and
   // fail-soft — it never blocks or fails this write (JSONL is the source of
-  // truth). No-op when no plugin/host registered a sink.
+  // truth). No-op when no plugin/host registered a sink. Lines held back by
+  // draft deferral enqueue here in file order, alongside the write that
+  // flushed them.
+  if (flushedLines.length > 0) {
+    for (const l of flushedLines) host.eventSink?.enqueue(host.id, l);
+  }
   host.eventSink?.enqueue(host.id, line);
   // Record every large-payload offload as a durable content_replacement so a
   // fork can replicate it and artifact GC / audit can walk referenced refs
@@ -644,7 +614,7 @@ export async function sessionPersistEvent(host: PersistHost, e: Event): Promise<
   // are rendered quietly. Skipped while persisting a content_replacement
   // itself, so there is no recursion.
   if (stamped.type !== "content_replacement") {
-    await recordContentReplacements(host, stamped, offloads);
+    await recordContentReplacements(host, stamped, offloads, (rec) => sessionPersistEvent(host, rec));
   }
 }
 
