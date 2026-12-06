@@ -8,150 +8,15 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Event, UsageInfo } from "../types.js";
 import type { ToolDef } from "./types.js";
-import { isTransientError } from "../agent/transientError.js";
+import { isTransientError } from "../providers/transientError.js";
 import { BackgroundSubagentRegistry } from "./subagentJobs.js";
+import { taskInputSchema } from "./taskSchema.js";
 import { spillHeadTail } from "./_shared.js";
 
 /** Named sub-agent types. "explore" and "plan" are read-only; "worker" may
  * edit files. "plan" additionally structures its output as a plan. */
 export const AGENT_TYPES = ["explore", "plan", "worker"] as const;
 export type AgentType = (typeof AGENT_TYPES)[number];
-
-/** Shared agent_type field — keep one copy (not 3× in nested specs). */
-const agentTypeField = z
-  .string()
-  .optional()
-  .describe(
-    "explore (default: read_file/grep/glob/ls/web_*, no bash) | plan (same, read-only) | " +
-      "worker (bash+writes) | custom. Need shell/mutate → worker.",
-  );
-
-const toolsNarrowField = z
-  .array(z.string())
-  .optional()
-  .describe(
-    "Narrow the agent_type pool only. Out-of-pool names are ignored (not an error); " +
-      "explore/plan never gain bash via this list.",
-  );
-
-const taskSpec = z.object({
-  objective: z.string().describe("Self-contained objective."),
-  agent_type: agentTypeField,
-  tools: toolsNarrowField,
-  model: z.string().optional().describe("Model override."),
-  maxSteps: z
-    .number()
-    .int()
-    .positive()
-    .max(1000)
-    .optional()
-    .describe("Turn cap (default 40 when omitted)."),
-  output_schema: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe("JSON Schema for a machine-readable final answer."),
-  isolation: z.enum(["none", "worktree"]).optional().describe("none (default) | worktree."),
-});
-
-/** One member of a team. */
-const teamMemberSpec = z.object({
-  role: z.enum(["leader", "worker", "specialist"]).describe("leader | worker | specialist."),
-  objective: z.string().optional().describe("Member objective; leader may assign if omitted."),
-  name: z.string().optional().describe("Display name."),
-  agent_type: agentTypeField,
-  tools: toolsNarrowField,
-  model: z.string().optional().describe("Model override."),
-  maxSteps: z.number().int().positive().max(1000).optional(),
-});
-
-const schema = z
-  .object({
-    action: z
-      .enum(["list", "wait", "interrupt"])
-      .optional()
-      .describe(
-        "Background-subagent control (no spawn): list | wait | interrupt. " +
-          "Requires `session_id` for wait/interrupt. Omit to dispatch a sub-agent.",
-      ),
-    session_id: z
-      .string()
-      .optional()
-      .describe("Background sub-agent id for action=wait|interrupt."),
-    objective: z.string().optional().describe("Single-task or team goal."),
-    tasks: z.array(taskSpec).optional().describe("Parallel independent objectives (fan-out)."),
-    agent_type: agentTypeField,
-    tools: toolsNarrowField,
-    model: z.string().optional().describe("Model override (single-task)."),
-    maxSteps: z
-      .number()
-      .int()
-      .positive()
-      .max(1000)
-      .optional()
-      .describe("Turn cap (default 40 when omitted)."),
-    output_schema: z
-      .record(z.string(), z.unknown())
-      .optional()
-      .describe("JSON Schema for the final answer (single-task)."),
-    isolation: z.enum(["none", "worktree"]).optional().describe("none (default) | worktree (git only — not tools)."),
-    run: z
-      .enum(["await", "background"])
-      .optional()
-      .describe("await (default) | background (then list/wait/interrupt via action)."),
-    context: z
-      .enum(["fresh", "fork"])
-      .optional()
-      .describe("fresh (default) | fork parent history. Not with continue_session_id."),
-    fork_max_tokens: z.number().int().positive().optional().describe("Token cap on forked history."),
-    omit_memory: z
-      .boolean()
-      .optional()
-      .describe("omit_memory: true — drop project/user memory (audit / clean-room / ignore prior notes)."),
-    continue_session_id: z.string().optional().describe("Resume a prior sub-agent session_id (single-task)."),
-    csv: z.string().optional().describe("CSV batch (header + rows); exclusive with objective/tasks."),
-    csv_template: z.string().optional().describe('Row→objective template, e.g. "Review {path}".'),
-    team: z.array(teamMemberSpec).optional().describe("Role-based team on one objective (vs independent tasks)."),
-    merge_strategy: z
-      .enum(["leader_summary", "voting", "concat"])
-      .optional()
-      .describe("How team conclusions merge."),
-    shared_worktree: z.boolean().optional().describe("Legacy team isolation flag: true = one shared worktree, false = edit the parent checkout. Prefer `isolation`; when neither is set the default is per-member worktrees."),
-    team_isolation: z
-      .enum(["per-member", "shared", "none"])
-      .optional()
-      .describe("Team filesystem isolation. per-member (default): each member edits a private git worktree, writes can never overwrite each other, and file changes merge into one deliverable with structured conflicts. shared: one shared worktree (members see each other mid-run but concurrent writes overwrite). none: edit the parent checkout directly (riskiest)."),
-    team_board: z.boolean().optional().describe("Seed task_board from leader assignments."),
-  })
-  .superRefine((v, ctx) => {
-    if (v.action === "wait" || v.action === "interrupt") {
-      if (!v.session_id) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `action=${v.action} requires session_id`,
-          path: ["session_id"],
-        });
-      }
-      return;
-    }
-    if (v.action === "list") return;
-    const modes = [
-      Boolean(v.objective) && !(v.team && v.team.length > 0),
-      Boolean(v.tasks && v.tasks.length > 0),
-      Boolean(v.csv),
-      Boolean(v.team && v.team.length > 0),
-    ];
-    if (modes.filter(Boolean).length !== 1) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          "provide exactly one of `objective` (single task), `tasks` (fan-out), `csv` (batch), or `team` " +
-          "(team mode, with `objective` as the shared goal) — or use action=list|wait|interrupt",
-      });
-    }
-  })
-  .refine((v) => !(v.context === "fork" && v.continue_session_id), {
-    message: '`context: "fork"` and `continue_session_id` are mutually exclusive.',
-  });
 
 export interface SubagentRunSpec {
   objective: string;
@@ -212,6 +77,10 @@ export interface SubagentRunSpec {
   * loop so a background job can be interrupted via `subagent_interrupt`. When
   * aborted, the run stops at the next loop checkpoint and returns a blocker. */
   signal?: AbortSignal;
+  /** In-flight message lane: the agent loop drains user items into the
+   * transcript at turn boundaries and cuts the in-flight stream at safe
+   * points while items are pending. */
+  mailbox?: import("./subagentJobs.js").SubagentMailbox;
 }
 
 /** Sub-agent filesystem isolation modes. */
@@ -438,7 +307,7 @@ export class Semaphore {
   }
 }
 
-export const taskTool: ToolDef<typeof schema> & {
+export const taskTool: ToolDef<typeof taskInputSchema> & {
   runner?: SubagentRunner;
  /** Max sub-agent nesting depth (default 3). Set by the session. */
   maxDepth?: number;
@@ -478,11 +347,11 @@ export const taskTool: ToolDef<typeof schema> & {
     "**Briefing:** write the objective as if they have zero chat context — paths/lines, what you already ruled out, and the acceptance bar. " +
     "Never \"based on your findings, fix…\" (you synthesise; they search or execute). " +
     "Modes: `objective` (one), `tasks` (parallel), `csv`+`csv_template`, or `objective`+`team`. " +
-    "Background control: `action: list|wait|interrupt` (+ `session_id` for wait/interrupt). " +
+    "Background control: `action: list|wait|interrupt|steer` (+ `session_id`; steer also takes `text`). " +
     "agent_type: explore | plan | worker — `tools` narrows only (cannot grant parent-only tools). " +
     "Knobs: isolation=worktree (git only), context=fresh|fork (`fork_max_tokens`), " +
     "omit_memory: true, run=background, continue_session_id. Pool: `subagentMaxThreads` (default 6).",
-  inputSchema: schema,
+  inputSchema: taskInputSchema,
  // Dispatching is not itself an action: each tool a sub-agent calls goes
  // through the parent's permission engine and prompts (see subagent.ts).
   permission: "read",
@@ -492,11 +361,12 @@ export const taskTool: ToolDef<typeof schema> & {
   // all of it — recovery must inspect the durable sub-agent transcript first.
   replay: "never",
   async execute(input, ctx) {
-    if (input.action === "list" || input.action === "wait" || input.action === "interrupt") {
+    if (input.action === "list" || input.action === "wait" || input.action === "interrupt" || input.action === "steer") {
       const {
         executeSubagentList,
         executeSubagentWait,
         executeSubagentInterrupt,
+        executeSubagentSteer,
       } = await import("./subagentControl.js");
       const reg = this.backgroundRegistry;
       if (!reg) {
@@ -507,6 +377,7 @@ export const taskTool: ToolDef<typeof schema> & {
       }
       if (input.action === "list") return executeSubagentList(reg);
       if (input.action === "wait") return executeSubagentWait(reg, input.session_id!);
+      if (input.action === "steer") return executeSubagentSteer(reg, input.session_id!, input.text!);
       return executeSubagentInterrupt(reg, input.session_id!);
     }
 
@@ -589,6 +460,7 @@ export const taskTool: ToolDef<typeof schema> & {
       // Abort wire for `subagent_interrupt`. Independent of the parent turn's
       // signal: a background job outlives the turn that dispatched it.
       const controller = new AbortController();
+      const mailbox: import("./subagentJobs.js").SubagentMailbox = { items: [] };
       const progress = (extra: {
         state?: "running" | "ok" | "failed" | "interrupted";
         event?: Event;
@@ -627,7 +499,26 @@ export const taskTool: ToolDef<typeof schema> & {
         omitMemory: input.omit_memory,
         ownerId,
         signal: controller.signal,
+        mailbox,
       };
+      if (this.detachedContext?.enabled) {
+        const { dispatchDetachedSubagent } = await import("./taskDetached.js");
+        const result = await dispatchDetachedSubagent({
+          dc: this.detachedContext,
+          ctx,
+          input,
+          ownerId,
+          runSeq,
+          currentDepth,
+          controller,
+          mailbox,
+          progress,
+          sem,
+          timeoutMs: this.subagentTimeoutMs,
+          registry,
+        });
+        if (result) return result;
+      }
       // Detached run: hold a permit for its real lifetime (not the parent turn),
       // release the spawn slot + permit on settle, and relay progress events.
       const done = sem
@@ -657,7 +548,7 @@ export const taskTool: ToolDef<typeof schema> & {
           progress({ state: controller.signal.aborted ? "interrupted" : "failed" });
           return { conclusion: msg, steps: 0, ok: false as const };
         });
-      registry.register({ sessionId: ownerId, objective: input.objective, runSeq, controller, done });
+      registry.register({ sessionId: ownerId, objective: input.objective, runSeq, controller, done, mailbox });
       return {
         content:
           `Background sub-agent started.\n\n` +
@@ -687,6 +578,110 @@ export const taskTool: ToolDef<typeof schema> & {
         };
       }
       const { runTeam, renderTeamResult } = await import("../subagent/teams.js");
+      // Backgrounded team: the whole orchestration detaches under its own
+      // abort wire. Members register individually as they launch (quiet — the
+      // merged team entry delivers the parent-facing completion), so list /
+      // wait / steer / interrupt work uniformly per member while the team id
+      // tracks the merged result.
+      if (input.run === "background") {
+        const registry = this.backgroundRegistry;
+        if (!registry) {
+          this._spawned = (this._spawned ?? 0) - granted;
+          return {
+            content:
+              "Background dispatch is not available in this context; run the team " +
+              'normally (omit `run: "background"`).',
+            isError: true,
+          };
+        }
+        const teamController = new AbortController();
+        const teamId = `team_${randomUUID()}`;
+        const teamRunSeq = (this._runSeq = (this._runSeq ?? 0) + 1);
+        if (this.detachedContext?.enabled) {
+          const { dispatchDetachedTeam } = await import("./taskDetached.js");
+          const detached = await dispatchDetachedTeam({
+            dc: this.detachedContext,
+            ctx,
+            input: {
+              objective: input.objective,
+              team: input.team,
+              merge_strategy: input.merge_strategy,
+              shared_worktree: input.shared_worktree,
+              team_isolation: input.team_isolation,
+              team_board: input.team_board,
+            },
+            teamId,
+            runSeq: teamRunSeq,
+            currentDepth,
+            controller: teamController,
+            sem,
+            timeoutMs: this.subagentTimeoutMs,
+            registry,
+          });
+          if (detached) return detached;
+        }
+        // Members acquire their own permits inside runTeam; the orchestration
+        // itself is a cheap await and must NOT hold one — a team-sized roster
+        // plus a held permit could deadlock the pool. The spawn-cap reservation
+        // is cumulative accounting and is not returned on settle.
+        const done = (async (): Promise<SubagentRunResult> => {
+          const result = await runTeam(
+            {
+              objective: input.objective,
+              members: input.team!,
+              merge_strategy: input.merge_strategy,
+              shared_worktree: input.shared_worktree,
+              isolation: input.team_isolation,
+              team_board: input.team_board,
+            },
+            {
+              runner: this.runner!,
+              cwd: ctx.cwd,
+              emitEvent: ctx.emitEvent,
+              parentToolCallId: ctx.toolCallId,
+              semaphore: sem,
+              depth: currentDepth + 1,
+              signal: teamController.signal,
+              subagentTimeoutMs: this.subagentTimeoutMs,
+              projectStateDir: ctx.projectStateDir,
+              onMemberLaunch: (launch) => {
+                registry.register({
+                  sessionId: launch.ownerId,
+                  objective: launch.objective,
+                  runSeq: (this._runSeq = (this._runSeq ?? 0) + 1),
+                  controller: launch.controller,
+                  done: launch.done,
+                  mailbox: launch.mailbox,
+                  quiet: true,
+                });
+              },
+            },
+          );
+          return {
+            conclusion: renderTeamResult(result),
+            steps: result.members.reduce((n, m) => n + m.steps, 0),
+            ok: result.members.some((m) => m.ok),
+          };
+        })();
+        const tracked = done.then(
+          (r) => r,
+          (err) => ({ conclusion: err instanceof Error ? err.message : String(err), steps: 0, ok: false }),
+        );
+        registry.register({
+          sessionId: teamId,
+          objective: input.objective!,
+          runSeq: teamRunSeq,
+          controller: teamController,
+          done: tracked,
+        });
+        return {
+          content:
+            `team dispatched in background: ${teamId}
+` +
+            `members register individually as they launch — use action=list to discover their session_ids, ` +
+            `action=steer with a member session_id to correct course mid-run, action=wait on ${teamId} for the merged result.`,
+        };
+      }
       try {
         const result = await runTeam(
           {

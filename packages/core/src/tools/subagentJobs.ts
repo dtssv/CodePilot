@@ -5,6 +5,14 @@
 
 import type { SubagentRunResult } from "./task.js";
 
+/** In-flight message lane for a running background sub-agent. Items pushed
+ * here are drained by the child agent loop at the next turn boundary (and the
+ * stream loop cuts the in-flight request at a safe boundary via peekSteering),
+ * entering the child transcript as a durable user message. */
+export interface SubagentMailbox {
+  items: Array<{ source: "user" | "system"; text: string }>;
+}
+
 export interface BackgroundSubagentMeta {
   /** The sub-agent's stable id (`sub_…`), the handle for wait / interrupt. */
   sessionId: string;
@@ -17,6 +25,9 @@ export interface BackgroundSubagentMeta {
   /** Short conclusion/summary once finished (for the completion notice). */
   summary?: string;
   steps?: number;
+  /** Team-member entries are quiet: their completion is implementation detail
+   * of the team job — the merged team entry carries the parent-facing notice. */
+  quiet?: boolean;
 }
 
 interface Entry {
@@ -24,6 +35,7 @@ interface Entry {
   controller: AbortController;
   /** Resolves when the run settles (for `subagent_wait`). */
   done: Promise<SubagentRunResult>;
+  mailbox?: SubagentMailbox;
 }
 
 export type BackgroundCompletionListener = (meta: BackgroundSubagentMeta) => void;
@@ -41,6 +53,8 @@ export class BackgroundSubagentRegistry {
     runSeq: number;
     controller: AbortController;
     done: Promise<SubagentRunResult>;
+    mailbox?: SubagentMailbox;
+    quiet?: boolean;
   }): void {
     const meta: BackgroundSubagentMeta = {
       sessionId: args.sessionId,
@@ -48,8 +62,9 @@ export class BackgroundSubagentRegistry {
       startedAt: Date.now(),
       status: "running",
       runSeq: args.runSeq,
+      ...(args.quiet ? { quiet: true } : {}),
     };
-    const entry: Entry = { meta, controller: args.controller, done: args.done };
+    const entry: Entry = { meta, controller: args.controller, done: args.done, mailbox: args.mailbox };
     this.entries.set(args.sessionId, entry);
     args.done
       .then((r) => this.settle(args.sessionId, r))
@@ -106,6 +121,18 @@ export class BackgroundSubagentRegistry {
     if (!e) return undefined;
     await e.done.catch(() => undefined);
     return { ...e.meta };
+  }
+
+  /** Queue a user message into a running background sub-agent's mailbox.
+   * Returns false for an unknown or already-finished id — a finished sub-agent
+   * can still be continued with `continue_session_id` instead. Delivery is
+   * durable once consumed: the drain emits the message into the child's own
+   * persisted transcript. */
+  steer(sessionId: string, text: string): boolean {
+    const e = this.entries.get(sessionId);
+    if (!e || e.meta.status !== "running" || !e.mailbox) return false;
+    e.mailbox.items.push({ source: "user", text });
+    return true;
   }
 
   /** Abort a running background sub-agent. Marks it interrupted and signals its

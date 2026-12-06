@@ -4,10 +4,11 @@
 // an added scope-bounding block (focused worker, returns a structured conclusion).
 
 import { randomUUID } from "node:crypto";
-import { runAgent, type AgentDeps, isTransientError } from "../agent/agent.js";
+import { defaultAgentFactory, type AgentDeps, type AgentFactory, isTransientError } from "../agent/agent.js";
 import { INTERRUPTED_RESULT, INTERRUPTED_SAFE_RESULT } from "../agent/agent-messages.js";
 import { STREAM_INTERRUPTED_CALL } from "../agent/agent-resume.js";
-import { trimEventsToBudget } from "../compaction/compaction.js";
+import { buildForkPrefix } from "./forkSeed.js";
+import { sumUsageFromEvents } from "./usage.js";
 import { estimateCostUSD } from "../compaction/tokens.js";
 import type { CodepilotConfig, Event, UsageInfo } from "../types.js";
 import { effectiveReplayPolicy, ToolRegistry, type ToolReplayPolicy } from "../tools/types.js";
@@ -20,7 +21,7 @@ import { type MemoryContents, readMemory, readProjectInstructions, summariseMemo
 import { resolveSandbox, cloneSandbox, addWritableRoot } from "../sandbox/sandbox.js";
 import type { SubagentRunner } from "../tools/task.js";
 import { createWorktree, removeWorktree, snapshotWorktreeChanges, attachWorktree, type WorktreeSnapshotResult } from "../workspace/worktree.js";
-import { projectStatePath } from "../workspace/projectState.js";
+import { projectStatePath } from "../paths/projectState.js";
 import type { HookEngine } from "../hooks/hooks.js";
 import { SubagentStore } from "./subagentStore.js";
 import {
@@ -30,8 +31,6 @@ import {
   STRUCTURED_OUTPUT_FOOTER,
 } from "./outcome.js";
 import {
-  DEFAULT_FORK_MAX_TOKENS,
-  FORK_CONTEXT_MARKER,
   SUBAGENT_OBJECTIVE_FOOTER,
   SUBAGENT_PLAN_FOOTER,
 } from "./prompts.js";
@@ -154,32 +153,6 @@ export function resolveWorktreeRoots(args: {
   return { sandbox, deliveryRoots };
 }
 
-/** Sum usage events from a sub-agent transcript (adopted attempt only).
- * Falls back to pricing-table estimation when provider usage events omit `costUSD`. */
-function sumUsageFromEvents(events: Event[], model?: string): UsageInfo {
-  let usage: UsageInfo = { input: 0, output: 0 };
-  for (const e of events) {
-    if (e.type !== "usage") continue;
-    usage = {
-      input: usage.input + e.usage.input,
-      output: usage.output + e.usage.output,
-      cacheRead: sumOptional(usage.cacheRead, e.usage.cacheRead),
-      cacheWrite: sumOptional(usage.cacheWrite, e.usage.cacheWrite),
-      costUSD: sumOptional(usage.costUSD, e.usage.costUSD),
-    };
-  }
-  if (usage.costUSD === undefined && model && (usage.input > 0 || usage.output > 0)) {
-    const estimated = estimateCostUSD(model, usage);
-    if (estimated !== undefined) usage = { ...usage, costUSD: estimated };
-  }
-  return usage;
-}
-
-function sumOptional(a?: number, b?: number): number | undefined {
-  if (a === undefined && b === undefined) return undefined;
-  return (a ?? 0) + (b ?? 0);
-}
-
 export interface SubagentFactoryOptions {
   cwd: string;
   config: CodepilotConfig;
@@ -224,13 +197,15 @@ export interface SubagentFactoryOptions {
   resolveCustomAgent?: (name: string) => Promise<import("../skills/customAgents.js").CustomAgent | undefined>;
   /** Post-write formatting + diagnostics, shared with the parent session. */
   postWrite?: AgentDeps["postWrite"];
+  /** Kernel-internal loop factory; undefined keeps the byte-identical default. */
+  agentFactory?: AgentFactory;
 }
 
 export function createSubagentRunner(
   factoryOpts: SubagentFactoryOptions
 ): SubagentRunner {
   return {
-    async run({ objective, cwd, agentType, tools, model, maxSteps, onEvent, onLiveEvent, depth, outputSchema, isolation, resumeSessionId, continueText, ownerId, sharedWorktreePath, context, forkMaxTokens, omitMemory, signal }) {
+    async run({ objective, cwd, agentType, tools, model, maxSteps, onEvent, onLiveEvent, depth, outputSchema, isolation, resumeSessionId, continueText, ownerId, sharedWorktreePath, context, forkMaxTokens, omitMemory, signal, mailbox }) {
       const live = factoryOpts.getEndpoint?.();
       const opts: SubagentFactoryOptions = live
         ? { ...factoryOpts, config: live.config, model: live.model }
@@ -251,6 +226,7 @@ export function createSubagentRunner(
  // (so their frontmatter `tools` allowlist can narrow it); unknown
  // custom names fall back to "explore". "plan" maps to the read-only surface.
       const effectiveType: "explore" | "worker" = custom ? "worker" : (agentType === "worker" ? "worker" : "explore");
+      const agent = (opts.agentFactory ?? defaultAgentFactory)();
       const effectiveModel =
         pickServedModel(opts, model) ??
         pickServedModel(opts, custom?.model) ??
@@ -401,15 +377,6 @@ export function createSubagentRunner(
       }
 
       try {
-      // Reuse the shared provider builder so sub-agents get the same fallback
-      // chain as the main session. Override model/smallModel to the sub-agent's
-      // chosen model; a fallback entry that sets its own model still wins (it is
-      // spread last in buildProvider), and one that doesn't inherits this model.
-      const provider = buildProvider({
-        ...opts.config,
-        model: effectiveModel ?? opts.config.model,
-        smallModel: effectiveModel ?? opts.config.smallModel ?? opts.config.model,
-      });
       let toolRegistry = opts.buildToolRegistry(effectiveType);
  // Custom agent tool allowlist / denylist.
       if (custom?.tools && custom.tools.length > 0) {
@@ -552,25 +519,18 @@ export function createSubagentRunner(
         /* a UI listener must not break the run */
       }
 
-      // Fork seed: when `context: "fork"` (and not resuming), inherit a trimmed
-      // copy of the parent's model-visible history as a prefix (with a marker so
-      // the sub-agent treats it as inherited context). Context-only — not
-      // persisted into the sub-agent's transcript.
-      let forkPrefix: Event[] = [];
-      if (context === "fork" && !resuming) {
-        const parentEvents = opts.getParentEvents?.() ?? [];
-        if (parentEvents.length > 0) {
-          const budget = forkMaxTokens ?? DEFAULT_FORK_MAX_TOKENS;
-          const trimmed = trimEventsToBudget(parentEvents, budget, { keepRecentMessages: 6 });
-          const marker: Event = {
-            type: "message",
-            id: `msg_${randomUUID()}`,
-            role: "user",
-            content: [{ type: "text", text: FORK_CONTEXT_MARKER }],
-          };
-          forkPrefix = [marker, ...trimmed.events];
-        }
-      }
+      const forkPrefix = context === "fork" && !resuming
+        ? buildForkPrefix(opts.getParentEvents, forkMaxTokens)
+        : [];
+
+      // Provider construction stays behind input admission: a missing or
+      // rewritten endpoint must fail the run after the accepted objective is
+      // already recoverable, never erase that acceptance evidence.
+      const provider = buildProvider({
+        ...opts.config,
+        model: effectiveModel ?? opts.config.model,
+        smallModel: effectiveModel ?? opts.config.smallModel ?? opts.config.model,
+      });
 
  // Sub-agent retry: the whole sub-agent run is retried in place for
  // transient failures only (rate limit, dropped socket, gateway 5xx),
@@ -578,6 +538,31 @@ export function createSubagentRunner(
  // genuine blocker) are returned on the first attempt — retrying them
  // would just burn tokens.
       const maxSubAttempts = Math.max(1, opts.config.turnRetries ?? 2);
+      // Cost ceiling for the whole run (retries included): the loop aborts at
+      // the next checkpoint once cumulative spend crosses the budget. Uses
+      // provider-reported costUSD when present, per-event pricing estimation
+      // otherwise; unpriced models make enforcement a no-op rather than a guess.
+      const costBudget =
+        typeof opts.config.subagentMaxCostUSD === "number" && opts.config.subagentMaxCostUSD > 0
+          ? opts.config.subagentMaxCostUSD
+          : undefined;
+      const runAbort = new AbortController();
+      const forwardExternalAbort = (): void => runAbort.abort();
+      if (signal) {
+        if (signal.aborted) runAbort.abort();
+        else signal.addEventListener("abort", forwardExternalAbort, { once: true });
+      }
+      const costSpent = { usd: 0, input: 0, output: 0 };
+      let budgetExceeded = false;
+      const trackUsageCost = (u: { input: number; output: number; cacheRead?: number; cacheWrite?: number; costUSD?: number }): void => {
+        costSpent.input += u.input;
+        costSpent.output += u.output;
+        costSpent.usd += u.costUSD ?? estimateCostUSD(effectiveModel ?? opts.config.smallModel ?? opts.model, u) ?? 0;
+        if (costBudget !== undefined && costSpent.usd >= costBudget && !budgetExceeded) {
+          budgetExceeded = true;
+          runAbort.abort();
+        }
+      };
       let events: Event[] = [];
       const degenerationEnabled = opts.config.degeneration?.enabled !== false;
       let outcome = assessSubagentOutcome(events, { degenerationEnabled });
@@ -587,6 +572,13 @@ export function createSubagentRunner(
         tools: restricted,
         artifacts,
         permissions,
+        // A user's PreToolUse blocking rules are security policy, not session
+        // decoration: they must bind inside sub-agents exactly as in the main
+        // session. Omitting them here silently exempted every delegated tool
+        // call from configured enforcement.
+        hooks: opts.hooks,
+        drainSteering: mailbox ? () => mailbox.items.splice(0) : undefined,
+        peekSteering: mailbox ? () => mailbox.items.length > 0 : undefined,
         config: { ...opts.config, model: effectiveModel ?? opts.config.smallModel },
         cwd: effectiveCwd,
         sessionId: subagentOwnerId,
@@ -600,9 +592,10 @@ export function createSubagentRunner(
         isSubagent: true,
         // Wind-down / stall locks pick Findings vs Plan section headers from this.
         subagentProfile,
-        // External abort wire (e.g. `subagent_interrupt` on a background run).
-        // The agent loop honours this signal at every checkpoint.
-        signal,
+        // Abort wire for the run: external interruption and the cost ceiling
+        // share one signal, honoured at every agent-loop checkpoint.
+        signal: runAbort.signal,
+        ...(costBudget !== undefined ? { onUsage: trackUsageCost } : {}),
         // When a structured result is requested on an OpenAI-dialect provider,
         // additionally constrain output with native json_schema. The prompt+parse
         // path still runs, so this is a strict upgrade (native where available,
@@ -674,7 +667,7 @@ export function createSubagentRunner(
  // Prepend the initial event as history and set userAlreadyEmitted so
  // runAgent does not append a second copy of the same user text (bare
  // objective). When continuing, seed prior transcript the same way.
-          const run = await runAgent(
+          const run = await agent.run(
             {
               history: attempt === 0 ? baseHistory : [...baseHistory, ...carried],
               userText: initialText,
@@ -696,7 +689,7 @@ export function createSubagentRunner(
         // external abort is terminal even though "aborted" also matches the
         // provider-transient heuristic: retrying after cancellation risks
         // repeating side effects and delays worktree/audit cleanup.
-        if (outcome.ok || lastAttempt || signal?.aborted || !isTransientError(failureText)) break;
+        if (outcome.ok || lastAttempt || runAbort.signal.aborted || !isTransientError(failureText)) break;
         const sealedAttempt = sealUnansweredToolCallsDetailed(events, replayPolicyFor);
         carried = sealedAttempt.events;
         if (store && sealedAttempt.added.length > 0) {
@@ -712,13 +705,13 @@ export function createSubagentRunner(
           const onAbort = (): void => {
             retryCancelled = true;
             clearTimeout(timer);
-            signal?.removeEventListener("abort", onAbort);
+            runAbort.signal.removeEventListener("abort", onAbort);
             resolve();
           };
-          if (signal?.aborted) onAbort();
-          else signal?.addEventListener("abort", onAbort, { once: true });
+          if (runAbort.signal.aborted) onAbort();
+          else runAbort.signal.addEventListener("abort", onAbort, { once: true });
         });
-        if (retryCancelled || signal?.aborted) break;
+        if (retryCancelled || runAbort.signal.aborted) break;
       }
 
  // Replay the adopted attempt's events to the external listener so the
@@ -777,7 +770,7 @@ export function createSubagentRunner(
           `</subagent_stop_continue>`;
 
         try {
-          await runAgent(
+          await agent.run(
             { history: events.slice(), userText: continueText },
             makeDeps(effectiveMaxSteps ?? 0),
           );
@@ -837,6 +830,13 @@ export function createSubagentRunner(
       }
       // Annotate after schema / worktree / SubagentStop so the parent always
       // sees the budget signal on the final handoff text.
+      if (budgetExceeded && costBudget !== undefined) {
+        finalText +=
+          `\n\n[cost budget exceeded: spent $${costSpent.usd.toFixed(4)} of the $${costBudget} subagentMaxCostUSD ceiling — ` +
+          `the run stopped at an agent-loop checkpoint. Parent: dispatch a narrower objective or raise the budget; ` +
+          `resuming with continue_session_id resumes under the same ceiling.]`;
+        outcome = { ...outcome, ok: false };
+      }
       if (
         reachedTurnBudget &&
         typeof effectiveMaxSteps === "number" &&

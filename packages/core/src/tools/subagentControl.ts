@@ -43,6 +43,42 @@ export async function executeSubagentWait(
   };
 }
 
+export function executeSubagentSteer(
+  registry: BackgroundSubagentRegistry,
+  sessionId: string,
+  text: string,
+): ToolResult {
+  const ok = registry.steer(sessionId, text);
+  if (!ok) {
+    const meta = registry.get(sessionId);
+    if (!meta) {
+      return {
+        content: `No background sub-agent with session_id ${sessionId}.`,
+        isError: true,
+      };
+    }
+    if (meta.status === "running") {
+      return {
+        content:
+          `${sessionId} is running but has no steerable transcript — it is a team orchestration entry, not an agent. ` +
+          `Steer a member instead: action=list shows member session_ids as they launch.`,
+        isError: true,
+      };
+    }
+    return {
+      content:
+        `sub-agent ${sessionId} is already ${meta.status} — the message was not delivered. ` +
+        `Use action=wait to read its conclusion, then continue it with continue_session_id if needed.`,
+      isError: true,
+    };
+  }
+  return {
+    content:
+      `steered background sub-agent ${sessionId}: the message enters its transcript at the next turn boundary ` +
+      `(in-flight provider requests are cut at safe points, so delivery is usually faster).`,
+  };
+}
+
 export function executeSubagentInterrupt(
   registry: BackgroundSubagentRegistry,
   sessionId: string,

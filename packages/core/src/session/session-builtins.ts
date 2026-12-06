@@ -6,6 +6,7 @@ import { FileMemorySink } from "../memory/memory.js";
 import type { RedactionPattern } from "../permissions/redact.js";
 import type { PermissionEngine } from "../permissions/permissions.js";
 import { createSubagentRunner } from "../subagent/subagent.js";
+import { snapshotDetachedEndpoint } from "../subagent/detachedSpec.js";
 import { writePlanFile } from "../subagent/plans.js";
 import type { CustomAgent } from "../skills/customAgents.js";
 import { createSkillTool, type SkillToolHandle } from "../tools/skill.js";
@@ -70,7 +71,7 @@ import type {
 } from "../types.js";
 import { LspManager } from "../workspace/lsp.js";
 import type { PostWrite } from "../workspace/postWrite.js";
-import { projectStatePath, scratchDir } from "../workspace/projectState.js";
+import { projectStatePath, scratchDir } from "../paths/projectState.js";
 
 export type BuiltinHost = {
   toolRegistry: ToolRegistry;
@@ -204,7 +205,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(plan);
   // When deferredWire is on (default with code_mode), plugin discovery goes
   // through code_mode.tools.* — skip competing plugin meta-tools. The `mcp`
-  // meta stays registered (and is on DIRECT_WIRE_TOOLS) so prompts/resources
+  // meta stays registered (and self-declares direct exposure) so prompts/resources
   // remain reachable without per-item FC tools.
   const deferredWire =
     host.config.codeMode?.enabled !== false &&
@@ -281,6 +282,22 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   });
  // Per-sub-agent wall-clock budget (optional). Enforced by the task tool's
  // shared semaphore so a stuck worker can't starve a parallel fan-out.
+  task.detachedContext = {
+    enabled: true,
+    stateDir: projectStatePath(host.cwd),
+    endpoint: snapshotDetachedEndpoint(host.config),
+    permissionMode: (host.config.permissionMode as "ask" | "auto" | "yolo" | undefined) ?? "ask",
+    permissionRules: [],
+    permissionRuleBuckets: host.permissions.sessionRuleSnapshot(),
+    sandboxSnapshot: host.sandbox as unknown as Record<string, unknown>,
+    deliveryRoots: () => host.deliveryRoots,
+    artifactStoreDir: host.artifacts?.rootDir,
+    scratchDir: scratchDir(host.cwd, host.id),
+    projectStateDir: projectStatePath(host.cwd),
+    forkEvents: () => host.getEvents() as unknown[],
+    timeoutMs: host.config.subagentTimeoutMs,
+    maxCostUSD: host.config.subagentMaxCostUSD,
+  };
   task.subagentTimeoutMs = host.config.subagentTimeoutMs;
  // Scale knobs for large fan-out (config-overridable, conservative defaults):
  // nesting depth, concurrent threads, and a total-spawn cap that bounds the

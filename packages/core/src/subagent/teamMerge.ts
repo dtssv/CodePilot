@@ -20,6 +20,12 @@ import {
 } from "../workspace/worktree.js";
 
 const execFileP = promisify(execFile);
+
+/** Host-side machinery git: repo hooks never apply to merge-integration
+ * operations (and must not execute at host privilege). */
+function machineryGit(args: string[]): string[] {
+  return ["-c", "core.hooksPath=/dev/null", ...args];
+}
 const GIT_TIMEOUT_MS = 15_000;
 
 /** One member's finished, snapshotted worktree. */
@@ -77,7 +83,7 @@ async function git(
   cwd: string,
 ): Promise<{ stdout: string; code: number }> {
   try {
-    const { stdout } = await execFileP("git", args, { cwd, timeout: GIT_TIMEOUT_MS });
+    const { stdout } = await execFileP("git", machineryGit(args), { cwd, timeout: GIT_TIMEOUT_MS });
     return { stdout, code: 0 };
   } catch (err) {
     const e = err as { code?: number; stdout?: string };
@@ -117,7 +123,7 @@ async function memberChangeSet(
 /** Content of `path` at `sha`, or null when the file does not exist there. */
 async function fileContentAt(cwd: string, sha: string, path: string): Promise<Buffer | null> {
   try {
-    const { stdout } = await execFileP("git", ["show", `${sha}:${path}`], {
+    const { stdout } = await execFileP("git", machineryGit(["show", `${sha}:${path}`]), {
       cwd,
       timeout: GIT_TIMEOUT_MS,
       encoding: "buffer",
