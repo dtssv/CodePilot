@@ -52,6 +52,13 @@ export class ReplayProvider implements ChatProvider {
   }
 
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
+    if (opts.auxiliary) {
+      yield {
+        kind: "error",
+        message: "keyless replay does not model auxiliary host model calls",
+      };
+      return;
+    }
     const messageId = `replay_${this.cursor}`;
     const turn = this.turns[this.cursor];
     this.cursor++;
