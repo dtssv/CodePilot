@@ -1,7 +1,8 @@
 // Mid-run steering and follow-up queue. Extracted from Session (move-only split).
 
 import { randomUUID } from "node:crypto";
-import type { ClaimedFollowUpItem, Event, FollowUpItem, ImageAttachment, PromptFile, SavedUpload } from "../types.js";
+import type { ImageAttachment, PromptFile, SavedUpload } from "@codepilot/contracts/blocks.js";
+import type { ClaimedFollowUpItem, Event, FollowUpItem } from "@codepilot/contracts/events.js";
 
 /** A queued mid-run steering message. See `steeringQueue`. */
 export interface SteeringItem {
@@ -36,24 +37,10 @@ export type SteerHost = {
   lastTurnAborted: boolean;
   /** Fresh input arrived while cancellation cleanup was still in progress. */
   wakeAfterCancel: boolean;
-  isBusy(): boolean;
-  isCancelling(): boolean;
   /** Per-session monotonic admission sequence counter (inbox write order). */
   nextAdmissionSeq(): number;
-  prompt(
-    text: string,
-    images?: ImageAttachment[],
-    files?: PromptFile[],
-    opts?: {
-      inboxItemId?: string;
-      delivery?: "auto" | "queue" | "steer";
-      existingInboxClaimId?: string;
-      markInputConsumed?: () => void;
-      markPreparationFailed?: () => void;
-      prepared?: boolean;
-      preparedFiles?: SavedUpload[];
-    },
-  ): Promise<unknown>;
+  turns: Pick<import("./sessionDomains.js").SessionTurnsDomain, "isBusy" | "prompt">;
+  lifecycle: Pick<import("./sessionDomains.js").SessionLifecycleDomain, "isCancelling">;
   hasUserEventForInboxItem(id: string): boolean;
   notify(e: Event): void;
   /** Persist pending steers/follow-ups synchronously before the mutator returns. */
@@ -271,7 +258,7 @@ export async function sendFollowUpNow(
   const idx = host.followUpQueue.findIndex((x) => x.id === id);
   if (idx < 0) return false;
   if (host.followUpQueue[idx]?.preparing === true) return "queued";
-  if (host.isBusy() && host.isCancelling()) return "queued";
+  if (host.turns.isBusy() && host.lifecycle.isCancelling()) return "queued";
   const [item] = host.followUpQueue.splice(idx, 1);
   if (!item) return false;
   try {
@@ -284,7 +271,7 @@ export async function sendFollowUpNow(
   }
   emitFollowUp(host, "removed");
 
-  if (host.isBusy()) {
+  if (host.turns.isBusy()) {
     if (item.prepared === true) {
       return convertClaimedFollowUpToSteer(host, item.id, {
         text: item.preparedText ?? item.text,
@@ -293,7 +280,7 @@ export async function sendFollowUpNow(
       }) ? "steered" : "rejected";
     }
     try {
-      return (await host.prompt(item.text, item.images, item.files, {
+      return (await host.turns.prompt(item.text, item.images, item.files, {
         delivery: "steer",
         existingInboxClaimId: item.id,
         ...(item.savedFiles !== undefined ? { preparedFiles: item.savedFiles } : {}),
@@ -431,7 +418,7 @@ async function runClaimedFollowUp(host: SteerHost, item: FollowUpItem): Promise<
   let consumedByRejection = false;
   const prepared = item.prepared === true;
   try {
-    await host.prompt(
+    await host.turns.prompt(
       prepared ? (item.preparedText ?? item.text) : item.text,
       prepared ? (item.preparedImages ?? item.images) : item.images,
       item.files,
@@ -449,11 +436,11 @@ async function runClaimedFollowUp(host: SteerHost, item: FollowUpItem): Promise<
     );
     const consumed = settleClaimedFollowUp(host, item, { treatAsConsumed: consumedByRejection });
     if (host.lastTurnAborted) drainAfterCancelIfWoken(host, () => void drainFollowUps(host));
-    else if (consumed && !host.isBusy()) convertUnconsumedSteeringToFollowUps(host);
+    else if (consumed && !host.turns.isBusy()) convertUnconsumedSteeringToFollowUps(host);
     return consumed;
   } catch (err) {
     const consumed = settleClaimedFollowUp(host, item, { treatAsConsumed: consumedByRejection });
-    if (consumed && !host.isBusy() && !host.lastTurnAborted) convertUnconsumedSteeringToFollowUps(host);
+    if (consumed && !host.turns.isBusy() && !host.lastTurnAborted) convertUnconsumedSteeringToFollowUps(host);
     throw err;
   }
 }
@@ -463,11 +450,11 @@ async function runClaimedFollowUp(host: SteerHost, item: FollowUpItem): Promise<
  * after remove/clear when appropriate. Never overlaps a busy run.
  */
 export async function drainFollowUps(host: SteerHost): Promise<void> {
-  if (host.disposed || host.drainingFollowUps || host.isBusy()) return;
+  if (host.disposed || host.drainingFollowUps || host.turns.isBusy()) return;
   if (host.followUpQueue.length === 0) return;
   host.drainingFollowUps = true;
   try {
-    while (!host.disposed && !host.isBusy() && host.followUpQueue.length > 0) {
+    while (!host.disposed && !host.turns.isBusy() && host.followUpQueue.length > 0) {
       const next = host.followUpQueue[0]!;
       if (next.preparing === true) break;
       host.followUpQueue.shift();
@@ -490,7 +477,7 @@ export async function drainFollowUps(host: SteerHost): Promise<void> {
     }
   } finally {
     host.drainingFollowUps = false;
-    if (!host.disposed && !host.isBusy()) {
+    if (!host.disposed && !host.turns.isBusy()) {
       drainAfterCancelIfWoken(host, () => void drainFollowUps(host));
     }
   }

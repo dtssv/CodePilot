@@ -1,14 +1,14 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { z } from "zod";
-import { listAdvertisedToolNames } from "../src/agent/agent-messages.js";
+import { listAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
 import {
   applyEditToolPolicy,
   applyModelToolPolicy,
   resolveEditTool,
   usesPatchEditing,
-} from "../src/tools/modes.js";
-import { clearProviderToolDefMemo } from "../src/tools/schemaCache.js";
-import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
+} from "@codepilot/toolkernel/modes.js";
+import { clearProviderToolDefMemo } from "@codepilot/toolkernel/schemaCache.js";
+import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
 
 // One edit primitive per model family: selection, advertisement, and overrides.
 

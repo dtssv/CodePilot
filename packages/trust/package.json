@@ -1,0 +1,53 @@
+{
+  "name": "@codepilot/trust",
+  "version": "1.0.0",
+  "description": "Project trust decisions, permission resolution, and sensitive-value redaction.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./hashTrustStore.js": {
+      "source": "./src/hashTrustStore.ts",
+      "types": "./dist/hashTrustStore.d.ts",
+      "import": "./dist/hashTrustStore.js"
+    },
+    "./package.json": "./package.json",
+    "./permissionResolution.js": {
+      "source": "./src/permissionResolution.ts",
+      "types": "./dist/permissionResolution.d.ts",
+      "import": "./dist/permissionResolution.js"
+    },
+    "./projectTrust.js": {
+      "source": "./src/projectTrust.ts",
+      "types": "./dist/projectTrust.d.ts",
+      "import": "./dist/projectTrust.js"
+    },
+    "./redact.js": {
+      "source": "./src/redact.ts",
+      "types": "./dist/redact.d.ts",
+      "import": "./dist/redact.js"
+    },
+    "./sessionBind.js": {
+      "source": "./src/sessionBind.ts",
+      "types": "./dist/sessionBind.d.ts",
+      "import": "./dist/sessionBind.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

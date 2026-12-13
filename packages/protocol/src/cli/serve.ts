@@ -221,6 +221,7 @@ export async function cmdServeWeb(
   } catch {
     /* optional */
   }
+  const { BUILD_TIME, BUILD_SHA } = await import("../buildInfo.js");
   const serveInfo = {
     url: handle.url,
     token: handle.token ?? "",
@@ -229,6 +230,10 @@ export async function cmdServeWeb(
     port: handle.port,
     startedAt: new Date().toISOString(),
     version,
+    // Always advertise — even 0 (dev build) — so clients can distinguish a
+    // dev daemon (never auto-replaced) from a legacy one (no field at all).
+    buildTime: BUILD_TIME,
+    buildSha: BUILD_SHA,
   };
   await writeServeInfo(serveInfo);
   // Re-assert the discovery file while the daemon lives. A racing reader that
@@ -293,6 +298,38 @@ export async function cmdServeWeb(
     }
   })();
 
+  // Recurring artifact housekeeping: boot sweep now, then re-sweep on the
+  // configured cadence. Sequential self-scheduling (never overlapping), and
+  // every failure only delays the next run.
+  void (async () => {
+    const { loadConfig, sweepArtifactStores, artifactSweepIntervalMs } = await import(
+      "@codepilot/core"
+    );
+    const run = async () => {
+      try {
+        const cfg = await loadConfig(process.cwd()).catch(() => undefined);
+        const r = await sweepArtifactStores({ config: cfg });
+        if (r.removed > 0 || r.truncated || r.errors > 0) {
+          process.stderr.write(
+            `[serve] artifact sweep: removed ${r.removed} orphan artifact(s), ` +
+              `reclaimed ${r.bytesReclaimed} bytes across ${r.projectsScanned} project(s)` +
+              `${r.truncated ? " (truncated, continues next sweep)" : ""}` +
+              `${r.errors ? `, ${r.errors} project error(s)` : ""}\n`,
+          );
+        }
+        return cfg;
+      } catch {
+        return undefined;
+      }
+    };
+    const loop = async (): Promise<void> => {
+      const cfg = await run();
+      const timer = setTimeout(() => void loop(), artifactSweepIntervalMs(cfg));
+      if (typeof timer.unref === "function") timer.unref();
+    };
+    void loop();
+  })();
+
   // Idle / scheduled tasks: run when no live session is busy.
   const { startSchedulerWatcher, createSession, runScheduledShellCommand } = await import("@codepilot/core");
   const { anyLiveSessionBusy, deliverScheduledFollowup } = await import("../server.js");
@@ -314,7 +351,7 @@ export async function cmdServeWeb(
         return deliverScheduledFollowup(task.delivery.sessionId, task.prompt, async (id) => {
           try {
             const session = await createSession({ cwd: task.cwd, sessionId: id });
-            return { session, dispose: () => session.dispose() };
+            return { session, dispose: () => session.lifecycle.dispose() };
           } catch {
             return null;
           }
@@ -334,12 +371,12 @@ export async function cmdServeWeb(
         });
         try {
           if (task.model) {
-            await session.setModel(task.model, task.providerId).catch(() => undefined);
+            await session.models.setModel(task.model, task.providerId).catch(() => undefined);
           }
-          await session.prompt(task.prompt);
+          await session.turns.prompt(task.prompt);
           // Wait until the turn finishes (idle again) or timeout.
           const deadline = Date.now() + 30 * 60 * 1000;
-          while (session.isBusy() && Date.now() < deadline) {
+          while (session.turns.isBusy() && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 500));
           }
           // The final assistant text is the run's report — a later inspection
@@ -347,7 +384,7 @@ export async function cmdServeWeb(
           // automation concluded without replaying the whole transcript.
           let output: string | undefined;
           try {
-            const events = session.getEvents() as Array<{
+            const events = session.history.getEvents() as Array<{
               type: string;
               role?: string;
               content?: Array<{ type: string; text?: string }>;
@@ -371,7 +408,7 @@ export async function cmdServeWeb(
           }
           return { ok: true, ...(output ? { output } : {}) };
         } finally {
-          await session.dispose().catch(() => {});
+          await session.lifecycle.dispose().catch(() => {});
         }
       } catch (err) {
         return {

@@ -386,4 +386,24 @@ describe("resolveModelTarget", () => {
   it("falls back to bare model name", () => {
     expect(resolveModelTarget(cfg, "gpt-4o")).toEqual({ model: "gpt-4o" });
   });
+
+  it("resolves the flat config.model with alias and provider attribution", async () => {
+    const { resolveDefaultModel } = await import("../src/config/providerCatalog.js");
+    const flat = resolveDefaultModel({ model: "gpt-5", provider: "openai" } as never);
+    expect(flat?.model).toBe("gpt-5");
+    const aliased = resolveDefaultModel({
+      model: "fast",
+      provider: "openai",
+      models: { aliases: { fast: "gpt-5-mini" } },
+    } as never);
+    expect(aliased?.model).toBe("gpt-5-mini");
+  });
+
+  it("parseModalities accepts array and object wire shapes", () => {
+    expect(parseModalities(["text", "image"])).toEqual(["text", "image"]);
+    expect(parseModalities({ input_text: true, input_image: true, input_audio: true })).toEqual(
+      expect.arrayContaining(["text", "image", "audio"]),
+    );
+    expect(parseModalities(42)).toBeUndefined();
+  });
 });

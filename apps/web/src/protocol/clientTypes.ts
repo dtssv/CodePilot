@@ -25,6 +25,7 @@ export interface SandboxStatusInfo {
   backend: string;
   enforcement: "full" | "partial" | "unavailable";
   missing: string[];
+  readModel?: "strict" | "open" | "legacy";
   network?: {
     mode: "off" | "full" | "proxy";
     enforcement?: "enforced" | "best-effort" | "unavailable";
@@ -48,6 +49,10 @@ export interface PendingPermission {
   /** Domain-gated network call: "Always" grants `rule` (this host) for the
    * session, "Always (project)" also saves it to the project config. */
   networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
+  /** Server-computed "always" grant shape: exactly the rules the grant
+   * records, or absent when no always-grant can settle this ask (hard floor,
+   * invisible-payload execution) — the buttons must not render then. */
+  alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
 }
 
 /** Context-window usage report (mirrors core Session.contextReport). */

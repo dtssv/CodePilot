@@ -16,14 +16,14 @@ import {
   runAgent,
   windowEventsForProgressLedger,
   type AgentDeps,
-} from "../src/agent/agent.js";
-import { buildProviderMessages, compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
-import { compact } from "../src/compaction/compaction.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { buildOpenAIMessages } from "../src/providers/openai.js";
-import type { ChatProvider, ProviderMessage, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { ToolRegistry } from "../src/tools/types.js";
+} from "@codepilot/agentloop/agent.js";
+import { buildProviderMessages, compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { compact } from "@codepilot/context/compaction.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { buildOpenAIMessages } from "@codepilot/providers/openai.js";
+import type { ChatProvider, ProviderMessage, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 
 class ScriptedProvider implements ChatProvider {
@@ -102,10 +102,13 @@ describe("provider transcript", () => {
     ]);
     const { deps: d, dir } = deps(provider);
     await runAgent({ history: [], userText: "go" }, d);
+    // Trailing system:text = runtime_context (progress ledger) — appended
+    // after the transcript tail, never persisted into the conversation.
     expect(shape(provider.calls[1]!.messages)).toEqual([
       "user:text",
       "assistant:text,use(t1),use(t2)",
       "user:result(t1),result(t2)",
+      "system:text",
     ]);
     const results = provider.calls[1]!.messages[2]!.content;
     expect(results.map((b) => (b.type === "tool_result" ? b.content : ""))).toEqual(["echo:a", "echo:b"]);
@@ -142,6 +145,33 @@ describe("provider transcript", () => {
     expect(stopped!.action).toBe("stopped");
     expect(stopped!.repeats).toBeGreaterThanOrEqual(6);
     expect(stopped!.soFarLen).toBeGreaterThan(0);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("honors custom degeneration tuning knobs when the guard fires", async () => {
+    let emitted = 0;
+    const provider = new ScriptedProvider([
+      async function* () {
+        for (let i = 0; i < 2000; i++) {
+          emitted++;
+          yield { kind: "text_delta", messageId: "m", text: "I call read_file. I execute read_file. " } as StreamEvent;
+        }
+        yield { kind: "done", finishReason: "stop" } as StreamEvent;
+      },
+    ]);
+    const { deps: d, events, dir } = deps(provider, {
+      config: {
+        provider: "anthropic",
+        degeneration: { enabled: true, checkEveryChars: 500, windowChars: 4_000, maxPeriod: 120, minRepeats: 4, threshold: 0.6 },
+      },
+    });
+    await runAgent({ history: [], userText: "go" }, d);
+    const stopped = events.find((e) => e.type === "degeneration") as
+      | Extract<Event, { type: "degeneration" }>
+      | undefined;
+    expect(stopped).toBeTruthy();
+    expect(stopped!.action).toBe("stopped");
+    expect(emitted).toBeLessThan(2000);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -565,7 +595,7 @@ describe("live context", () => {
 
 describe("doom-loop read cache", () => {
   it("re-reads a file for real after it was edited", async () => {
-    const { DoomLoopDetector } = await import("../src/agent/doomLoop.js");
+    const { DoomLoopDetector } = await import("@codepilot/agentkernel/doomLoop.js");
     const d = new DoomLoopDetector();
     d.check("read_file", { path: "a.ts" });
     d.recordResult("read_file", { path: "a.ts" }, { content: "old" });
@@ -578,7 +608,7 @@ describe("doom-loop read cache", () => {
 
 describe("pseudo tool-call in reply text", () => {
   it("flags markup tool calls and ignores ordinary prose", async () => {
-    const { looksLikePseudoToolCall } = await import("../src/agent/agent.js");
+    const { looksLikePseudoToolCall } = await import("@codepilot/agentloop/agent.js");
     // Invocation markup the model sometimes prints instead of calling a tool.
     expect(looksLikePseudoToolCall("<tool_call>read_file<arg_key>path</arg_key></tool_call>")).toBe(true);
     expect(looksLikePseudoToolCall('<function_calls><invoke name="bash"></invoke></function_calls>')).toBe(true);
@@ -678,8 +708,8 @@ describe("tool scheduler discard and truncated batch rejection", () => {
     });
     d.tools.register({
       name: "slow_write",
-      description: "exclusive write that observes abort",
-      permission: "write",
+      description: "read-permission tool that observes abort (writes never start pre-seal)",
+      permission: "read",
       inputSchema: z.object({ x: z.string() }),
       async execute(input, ctx) {
         executed.push(input.x);
@@ -768,4 +798,164 @@ describe("tool scheduler discard and truncated batch rejection", () => {
     expect(c2?.type === "tool_result" && /output-token limit/i.test(c2.content)).toBe(true);
     rmSync(dir, { recursive: true, force: true });
   });
+});
+
+describe("write batch atomicity: writes never start before the assistant batch is sealed", () => {
+  function writeHarness(script: Array<StreamEvent[] | (() => AsyncIterable<StreamEvent>)>) {
+    const provider = new ScriptedProvider(script);
+    const { deps: d, events, dir } = deps(provider, {
+      config: { provider: "anthropic", turnRetries: 2 },
+    });
+    const executed: string[] = [];
+    d.tools.register({
+      name: "write_probe",
+      description: "write-permission probe",
+      permission: "write",
+      inputSchema: z.object({ x: z.string() }),
+      async execute(input: { x: string }) {
+        executed.push(input.x);
+        return { content: `wrote:${input.x}` };
+      },
+    });
+    return { d, events, dir, executed, provider };
+  }
+  const writeCall = (id: string, x: string): StreamEvent => ({
+    kind: "tool_call",
+    toolCall: { type: "tool_use", id, name: "write_probe", input: { x } } as never,
+  });
+
+  it("complete write args at batch head: execution starts only after the seal", async () => {
+    const { d, events, dir, executed } = writeHarness([
+      [
+        writeCall("t1", "A"), // complete args, first in batch — must still wait for the seal
+        { kind: "done", finishReason: "tool_use" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    try {
+      await runAgent({ history: [], userText: "go" }, d);
+      expect(executed).toEqual(["A"]);
+      // Ordering proof: the assistant message carrying t1's tool_use is sealed
+      // BEFORE the write's tool_started fires — never the other way round.
+      const sealIdx = events.findIndex(
+        (e) => e.type === "message" && e.role === "assistant" &&
+          e.content.some((b) => b.type === "tool_use" && (b as { id?: string }).id === "t1"),
+      );
+      const startIdx = events.findIndex((e) => e.type === "tool_started" && e.toolCallId === "t1");
+      expect(sealIdx).toBeGreaterThanOrEqual(0);
+      expect(startIdx).toBeGreaterThanOrEqual(0);
+      expect(sealIdx).toBeLessThan(startIdx);
+      // … and the post-seal drain still records the real result.
+      const tr = events.find((e) => e.type === "tool_result" && e.toolCallId === "t1");
+      expect(tr?.type === "tool_result" && tr.content).toBe("wrote:A");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("contrast: a read in the same position still early-starts before the seal", async () => {
+    const provider = new ScriptedProvider([
+      async function* () {
+        yield {
+          kind: "tool_call",
+          toolCall: { type: "tool_use", id: "r1", name: "echo", input: { x: "R" } } as never,
+        };
+        await new Promise((r) => setTimeout(r, 80)); // read settles mid-stream
+        yield { kind: "done", finishReason: "tool_use" };
+      },
+    ]);
+    const { deps: d, events, dir } = deps(provider);
+    try {
+      await runAgent({ history: [], userText: "go" }, d);
+      const sealIdx = events.findIndex(
+        (e) => e.type === "message" && e.role === "assistant" &&
+          e.content.some((b) => b.type === "tool_use" && (b as { id?: string }).id === "r1"),
+      );
+      const startIdx = events.findIndex((e) => e.type === "tool_started" && e.toolCallId === "r1");
+      expect(startIdx).toBeGreaterThanOrEqual(0);
+      expect(sealIdx).toBeGreaterThanOrEqual(0);
+      expect(startIdx).toBeLessThan(sealIdx); // reads keep the mid-stream head start
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("write-only batch, transient failure: zero side effects, the batch regenerates wholesale", async () => {
+    const { d, events, dir, executed, provider } = writeHarness([
+      [
+        writeCall("t1", "A"),
+        { kind: "error", message: "fetch failed: ECONNRESET" } as StreamEvent,
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    try {
+      await runAgent({ history: [], userText: "go" }, d);
+      // Batch integrity in its strongest form: nothing had started, so the
+      // failed batch never commits — the write executes zero times and its
+      // tool_use never seals into an assistant message.
+      expect(executed).toEqual([]);
+      const sealedUse = events.some(
+        (e) => e.type === "message" && e.role === "assistant" &&
+          e.content.some((b) => b.type === "tool_use"),
+      );
+      expect(sealedUse).toBe(false);
+      expect(provider.calls.length).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("mixed batch, transient failure: started read keeps its result, pending write is stubbed with zero side effects", async () => {
+    const provider = new ScriptedProvider([
+      async function* () {
+        yield {
+          kind: "tool_call",
+          toolCall: { type: "tool_use", id: "r1", name: "echo", input: { x: "R" } } as never,
+        };
+        await new Promise((r) => setTimeout(r, 80)); // read settles mid-stream
+        yield {
+          kind: "tool_call",
+          toolCall: { type: "tool_use", id: "w1", name: "write_probe", input: { x: "A" } } as never,
+        };
+        yield { kind: "error", message: "fetch failed: ECONNRESET" } as StreamEvent;
+      },
+      [
+        { kind: "text_delta", messageId: "m2", text: "done" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ]);
+    const { deps: d, events, dir } = deps(provider, {
+      config: { provider: "anthropic", turnRetries: 2 },
+    });
+    const executed: string[] = [];
+    d.tools.register({
+      name: "write_probe",
+      description: "write-permission probe",
+      permission: "write",
+      inputSchema: z.object({ x: z.string() }),
+      async execute(input: { x: string }) {
+        executed.push(input.x);
+        return { content: `wrote:${input.x}` };
+      },
+    });
+    try {
+      await runAgent({ history: [], userText: "go" }, d);
+      // The started read forced the seal; its real result survives.
+      const rr = events.find((e) => e.type === "tool_result" && e.toolCallId === "r1");
+      expect(rr?.type === "tool_result" && rr.content).toContain("echo:R");
+      // The write never started pre-seal — zero side effects, not-started stub.
+      expect(executed).toEqual([]);
+      const wr = events.find((e) => e.type === "tool_result" && e.toolCallId === "w1");
+      expect(wr?.type === "tool_result" && wr.isError).toBe(true);
+      expect(wr?.type === "tool_result" && wr.content).toMatch(/before this tool started/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

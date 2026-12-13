@@ -12,7 +12,8 @@ import * as vscode from "vscode";
 
 import { nls } from "./nls.js";
 
-export const USER_CONFIG_PATH = (): string => join(homedir(), ".codepilot", "config.json");
+export const USER_CONFIG_PATH = (): string =>
+  process.env.CODEPILOT_CONFIG_PATH ?? join(homedir(), ".codepilot", "config.json");
 
 /** Keys we mirror both ways (VS Code ↔ ~/.codepilot/config.json). */
 const SYNC_KEYS = ["model", "provider", "permissionMode", "agentMode"] as const;

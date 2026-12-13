@@ -1,0 +1,49 @@
+{
+  "name": "@codepilot/agentkernel",
+  "version": "1.0.0",
+  "description": "Agent kernel primitives shared between the loop and sub-agent runtimes.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./doomLoop.js": {
+      "source": "./src/doomLoop.ts",
+      "types": "./dist/doomLoop.d.ts",
+      "import": "./dist/doomLoop.js"
+    },
+    "./runtimeContract.js": {
+      "source": "./src/runtimeContract.ts",
+      "types": "./dist/runtimeContract.d.ts",
+      "import": "./dist/runtimeContract.js"
+    },
+    "./toolResultReplay.js": {
+      "source": "./src/toolResultReplay.ts",
+      "types": "./dist/toolResultReplay.d.ts",
+      "import": "./dist/toolResultReplay.js"
+    },
+    "./types.js": {
+      "source": "./src/types.ts",
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/workspace": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

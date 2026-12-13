@@ -10,9 +10,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import { SENSITIVE_READ_PATHS, SENSITIVE_READ_TOOL_PATHS } from "../src/sandbox/sensitivePaths.js";
-import { buildSeatbeltProfile, wrapCommand } from "../src/sandbox/wrap.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { SENSITIVE_READ_PATHS, SENSITIVE_READ_TOOL_PATHS } from "@codepilot/sandbox/sensitivePaths.js";
+import { buildSeatbeltProfile, wrapCommand } from "@codepilot/sandbox/wrap.js";
 
 const haveSandboxExec = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
 

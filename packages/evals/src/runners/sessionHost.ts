@@ -165,8 +165,8 @@ export function createLiveSessionHostRunner(opts: LiveSessionRunnerOptions = {})
     return {
       async runPrompt(prompt: string) {
         const started = Date.now();
-        await session.prompt(prompt);
-        const events = session.getEvents();
+        await session.turns.prompt(prompt);
+        const events = session.history.getEvents();
         const transcript = mapSessionEvents(events);
         return {
           transcript,
@@ -174,7 +174,7 @@ export function createLiveSessionHostRunner(opts: LiveSessionRunnerOptions = {})
         };
       },
       async dispose() {
-        await session.dispose();
+        await session.lifecycle.dispose();
       },
     };
   });

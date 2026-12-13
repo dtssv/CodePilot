@@ -263,7 +263,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
               <div className="sticky top-0 flex items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-3 py-1 text-[10px] text-[var(--color-ink-dim)]">
                 <FileIcon className="h-3 w-3 shrink-0" />
                 <span className="truncate font-mono">{gitDiff.path}</span>
-                <span className="rounded bg-[var(--color-surface-hover)] px-1 text-[9px]">{gitDiff.staged ? "staged" : "unstaged"}</span>
+                <span className="rounded bg-[var(--color-surface-hover)] px-1 text-[9px]">{gitDiff.staged ? t("staged") : t("unstaged")}</span>
                 <div className="ml-auto flex shrink-0 gap-2">
                   <button type="button" aria-pressed={gitDiff.staged} onClick={() => {
                     const staged = !gitDiff.staged;
@@ -273,10 +273,10 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
                   <button type="button" aria-label={t("Close Git diff")} onClick={() => diffController.close()} className="text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"><XIcon className="h-3 w-3" /></button>
                 </div>
               </div>
-              {gitDiff.loading ? <p role="status" className="px-3 py-2 text-[10px] text-[var(--color-ink-faint)]">Loading diff…</p> :
+              {gitDiff.loading ? <p role="status" className="px-3 py-2 text-[10px] text-[var(--color-ink-faint)]">{t("Loading diff…")}</p> :
                 gitDiff.error ? <p role="alert" className="px-3 py-2 text-[10px] text-[var(--color-remove)]">{gitDiff.error}</p> : <>
-                  {gitDiff.truncated && <p role="status" className="px-3 py-1 text-[10px] text-[var(--color-ink-faint)]">Diff truncated by server.</p>}
-                  <pre className="whitespace-pre-wrap px-3 py-2 font-mono text-[11px] leading-4 text-[var(--color-ink-dim)]">{gitDiff.diff || `No ${gitDiff.staged ? "staged" : "unstaged"} diff (untracked files have no Git patch).`}</pre>
+                  {gitDiff.truncated && <p role="status" className="px-3 py-1 text-[10px] text-[var(--color-ink-faint)]">{t("Diff truncated by server.")}</p>}
+                  <pre className="whitespace-pre-wrap px-3 py-2 font-mono text-[11px] leading-4 text-[var(--color-ink-dim)]">{gitDiff.diff || t("No $1 diff (untracked files have no Git patch).").replace("$1", gitDiff.staged ? t("staged") : t("unstaged"))}</pre>
                 </>}
             </section>
           )}
@@ -286,10 +286,10 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
               <div className="flex shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-1.5 font-mono text-[10px]">
                 <FileIcon className="h-3 w-3 shrink-0 text-[var(--color-ink-faint)]" />
                 <span className="truncate text-[var(--color-ink)]">{selected.path}</span>
-                {selected.truncated && <span className="shrink-0 text-[var(--color-warn)]">(truncated — read-only)</span>}
-                {dirty && <span className="shrink-0 rounded bg-[var(--color-accent-dim)] px-1 text-[var(--color-accent)]">modified</span>}
+                {selected.truncated && <span className="shrink-0 text-[var(--color-warn)]">{t("(truncated — read-only)")}</span>}
+                {dirty && <span className="shrink-0 rounded bg-[var(--color-accent-dim)] px-1 text-[var(--color-accent)]">{t("modified")}</span>}
                 <div className="ml-auto flex shrink-0 items-center gap-2">
-                  {externalChanged && <span className="text-[var(--color-remove)]">changed externally</span>}
+                  {externalChanged && <span className="text-[var(--color-remove)]">{t("changed externally")}</span>}
                   <button type="button" disabled={saving} onClick={() => void openFile(selected.path)}
                     className="text-[var(--color-ink-dim)] hover:text-[var(--color-ink)] disabled:opacity-40">{t("Reload")}</button>
                   {dirty && <>

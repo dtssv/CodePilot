@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 const tempHome = mkdtempSync(join(tmpdir(), "codepilot-proto-home-"));
 process.env.HOME = tempHome;
+process.env.CODEPILOT_HOME = tempHome;
 process.env.USERPROFILE = tempHome;
 process.env.ANTHROPIC_API_KEY = "";
 process.env.OPENAI_API_KEY = "";

@@ -133,12 +133,13 @@
     "schemaVersion": 1
   },
   {
-    "type": "tool_started",
-    "toolCallId": "<id8>",
-    "name": "write_file",
-    "invocation": {
-      "source": "builtin"
-    },
+    "type": "request",
+    "startedAt": "<ts>",
+    "finishedAt": "<ts>",
+    "durationMs": "<ts>",
+    "model": "mock",
+    "ok": true,
+    "inputFingerprint": "7dc8a3d5d3429478",
     "ts": "<ts>",
     "parentId": "<id10>",
     "nodeId": "<id12>",
@@ -148,39 +149,8 @@
     "schemaVersion": 1
   },
   {
-    "type": "request",
-    "startedAt": "<ts>",
-    "finishedAt": "<ts>",
-    "durationMs": "<ts>",
-    "model": "mock",
-    "ok": true,
-    "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id14>",
-    "treeParent": "n_test_golden_multi-tool-batch_8",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "tool_invocation",
-    "invocationId": "<id8>",
-    "name": "write_file",
-    "phase": "started",
-    "invocation": {
-      "source": "builtin"
-    },
-    "ts": "<ts>",
-    "parentId": "<id15>",
-    "nodeId": "<id16>",
-    "treeParent": "n_test_golden_multi-tool-batch_9",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
     "type": "message",
-    "id": "<id17>",
+    "id": "<id13>",
     "role": "assistant",
     "content": [
       {
@@ -204,9 +174,9 @@
     ],
     "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id15>",
-    "nodeId": "<id18>",
-    "treeParent": "n_test_golden_multi-tool-batch_10",
+    "parentId": "<id14>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_multi-tool-batch_8",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -220,13 +190,67 @@
       "model": "mock",
       "fingerprint": "1:<id0>",
       "startedAt": "<ts>",
-      "lastSeq": 11,
+      "lastSeq": 9,
       "phase": "tools"
     },
     "ts": "<ts>",
-    "parentId": "<id17>",
+    "parentId": "<id13>",
+    "nodeId": "<id16>",
+    "treeParent": "n_test_golden_multi-tool-batch_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "permission_decision",
+    "invocationId": "<id8>",
+    "toolCallId": "<id8>",
+    "tool": "write_file",
+    "decision": "allow",
+    "source": "policy",
+    "scope": "policy",
+    "reason": "permission mode is yolo",
+    "cause": {
+      "kind": "mode",
+      "detail": "yolo"
+    },
+    "policyVersion": 4,
+    "inputHash": "sha256:171892c9dfca8134",
+    "ts": "<ts>",
+    "parentId": "<id13>",
+    "nodeId": "<id17>",
+    "treeParent": "n_test_golden_multi-tool-batch_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id8>",
+    "name": "write_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id18>",
     "nodeId": "<id19>",
     "treeParent": "n_test_golden_multi-tool-batch_11",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id8>",
+    "name": "write_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id20>",
+    "nodeId": "<id21>",
+    "treeParent": "n_test_golden_multi-tool-batch_12",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -242,9 +266,32 @@
     "ok": true,
     "durationMs": "<ts>",
     "ts": "<ts>",
-    "parentId": "<id17>",
-    "nodeId": "<id20>",
-    "treeParent": "n_test_golden_multi-tool-batch_12",
+    "parentId": "<id20>",
+    "nodeId": "<id22>",
+    "treeParent": "n_test_golden_multi-tool-batch_13",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "permission_decision",
+    "invocationId": "<id10>",
+    "toolCallId": "<id10>",
+    "tool": "write_file",
+    "decision": "allow",
+    "source": "policy",
+    "scope": "policy",
+    "reason": "permission mode is yolo",
+    "cause": {
+      "kind": "mode",
+      "detail": "yolo"
+    },
+    "policyVersion": 4,
+    "inputHash": "sha256:6be0de4654670d74",
+    "ts": "<ts>",
+    "parentId": "<id20>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_multi-tool-batch_14",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -257,9 +304,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id17>",
-    "nodeId": "<id21>",
-    "treeParent": "n_test_golden_multi-tool-batch_13",
+    "parentId": "<id24>",
+    "nodeId": "<id25>",
+    "treeParent": "n_test_golden_multi-tool-batch_15",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -273,9 +320,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id22>",
-    "nodeId": "<id23>",
-    "treeParent": "n_test_golden_multi-tool-batch_14",
+    "parentId": "<id26>",
+    "nodeId": "<id27>",
+    "treeParent": "n_test_golden_multi-tool-batch_16",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -291,9 +338,9 @@
     "ok": true,
     "durationMs": "<ts>",
     "ts": "<ts>",
-    "parentId": "<id22>",
-    "nodeId": "<id24>",
-    "treeParent": "n_test_golden_multi-tool-batch_15",
+    "parentId": "<id26>",
+    "nodeId": "<id28>",
+    "treeParent": "n_test_golden_multi-tool-batch_17",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -308,9 +355,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id22>",
-    "nodeId": "<id25>",
-    "treeParent": "n_test_golden_multi-tool-batch_16",
+    "parentId": "<id26>",
+    "nodeId": "<id29>",
+    "treeParent": "n_test_golden_multi-tool-batch_18",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -325,9 +372,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id26>",
-    "nodeId": "<id27>",
-    "treeParent": "n_test_golden_multi-tool-batch_17",
+    "parentId": "<id30>",
+    "nodeId": "<id31>",
+    "treeParent": "n_test_golden_multi-tool-batch_19",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -339,9 +386,9 @@
     "maxTurns": null,
     "stalledTurns": 0,
     "ts": "<ts>",
-    "parentId": "<id28>",
-    "nodeId": "<id29>",
-    "treeParent": "n_test_golden_multi-tool-batch_18",
+    "parentId": "<id32>",
+    "nodeId": "<id33>",
+    "treeParent": "n_test_golden_multi-tool-batch_20",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -350,9 +397,9 @@
     "type": "status",
     "status": "running",
     "ts": "<ts>",
-    "parentId": "<id28>",
-    "nodeId": "<id30>",
-    "treeParent": "n_test_golden_multi-tool-batch_19",
+    "parentId": "<id32>",
+    "nodeId": "<id34>",
+    "treeParent": "n_test_golden_multi-tool-batch_21",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -365,36 +412,7 @@
     "ttftMs": "<ts>",
     "model": "mock",
     "ok": true,
-    "ts": "<ts>",
-    "parentId": "<id28>",
-    "nodeId": "<id31>",
-    "treeParent": "n_test_golden_multi-tool-batch_20",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "message",
-    "id": "<id32>",
-    "role": "assistant",
-    "content": [
-      {
-        "type": "text",
-        "text": "Both files written."
-      }
-    ],
-    "model": "mock",
-    "ts": "<ts>",
-    "parentId": "<id33>",
-    "nodeId": "<id34>",
-    "treeParent": "n_test_golden_multi-tool-batch_21",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "status",
-    "status": "idle",
+    "inputFingerprint": "26a8829d71ffecfa",
     "ts": "<ts>",
     "parentId": "<id32>",
     "nodeId": "<id35>",
@@ -404,15 +422,45 @@
     "schemaVersion": 1
   },
   {
-    "type": "undo_boundary",
-    "action": "push",
-    "baselineId": "<id36>",
-    "afterId": "<id37>",
-    "label": "turn 1",
+    "type": "message",
+    "id": "<id36>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Both files written."
+      }
+    ],
+    "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id32>",
+    "parentId": "<id37>",
     "nodeId": "<id38>",
     "treeParent": "n_test_golden_multi-tool-batch_23",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id36>",
+    "nodeId": "<id39>",
+    "treeParent": "n_test_golden_multi-tool-batch_24",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "undo_boundary",
+    "action": "push",
+    "baselineId": "<id40>",
+    "afterId": "<id41>",
+    "label": "turn 1",
+    "ts": "<ts>",
+    "parentId": "<id36>",
+    "nodeId": "<id42>",
+    "treeParent": "n_test_golden_multi-tool-batch_25",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1

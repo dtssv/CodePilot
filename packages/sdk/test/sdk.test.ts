@@ -233,7 +233,7 @@ describe("Agent.prompt()", () => {
     const controls = agent.session as unknown as { cancelController: AbortController | null };
     controls.cancelController = new AbortController();
     await expect(agent.prompt("second")).rejects.toThrow(/busy/);
-    expect(agent.session.listFollowUps()).toEqual([]);
+    expect(agent.session.followups.listFollowUps()).toEqual([]);
     controls.cancelController = null;
     await agent.dispose();
   });
@@ -320,7 +320,7 @@ describe("Agent.stream()", () => {
   it("rejects a queued admission race instead of yielding a fake done", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
     const agent = await Agent.create(baseOpts());
-    const mutable = agent.session as unknown as {
+    const mutable = agent.session.turns as unknown as {
       prompt: (...args: Array<unknown>) => Promise<unknown>;
     };
     mutable.prompt = () => Promise.resolve("queued");
@@ -335,7 +335,7 @@ describe("Agent.stream()", () => {
   it("propagates prompt rejection instead of yielding a fake done", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
     const agent = await Agent.create(baseOpts());
-    const mutable = agent.session as unknown as {
+    const mutable = agent.session.turns as unknown as {
       prompt: (...args: Array<unknown>) => Promise<unknown>;
     };
     mutable.prompt = () => Promise.reject(new Error("prompt exploded"));
@@ -357,7 +357,7 @@ describe("Agent.stream()", () => {
         // never reached
       }
     }).rejects.toThrow(/busy/);
-    expect(agent.session.listFollowUps()).toEqual([]);
+    expect(agent.session.followups.listFollowUps()).toEqual([]);
     controls.cancelController = null;
     await agent.dispose();
   });
@@ -452,7 +452,7 @@ describe("first-class headless options", () => {
       baseOpts({ maxTurns: 7, permissionMode: "yolo" }),
     );
     // The shortcuts are reflected on the resolved session config.
-    const cfg = agent.session.getConfig() as { maxTurns?: number; permissionMode?: string };
+    const cfg = agent.session.meta.getConfig() as { maxTurns?: number; permissionMode?: string };
     expect(cfg.maxTurns).toBe(7);
     expect(cfg.permissionMode).toBe("yolo");
     await agent.dispose();
@@ -463,7 +463,7 @@ describe("first-class headless options", () => {
     const agent = await Agent.create(
       baseOpts({ config: { sandbox: { mode: "off" }, maxTurns: 1 }, maxTurns: 42 }),
     );
-    const cfg = agent.session.getConfig() as { maxTurns?: number };
+    const cfg = agent.session.meta.getConfig() as { maxTurns?: number };
     expect(cfg.maxTurns).toBe(42);
     await agent.dispose();
   });
@@ -471,7 +471,7 @@ describe("first-class headless options", () => {
   it("allowedTools restricts the session's tool registry", async () => {
     writeFileSync(transcriptPath, transcript([{ text: "ok" }]));
     const agent = await Agent.create(baseOpts({ allowedTools: ["read_file"] }));
-    const names = agent.session.getToolNames();
+    const names = agent.session.introspection.getToolNames();
     expect(names).toContain("read_file");
     expect(names).not.toContain("write_file");
     await agent.dispose();
@@ -544,5 +544,49 @@ describe("replay mode edge cases", () => {
     const result = await agent.prompt("hi");
     expect(result.text).toContain("valid");
     await agent.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Behavior depth: error propagation, dispose, sequential prompts, run()
+// ---------------------------------------------------------------------------
+
+describe("behavior depth", () => {
+  it("a missing replay transcript rejects at prompt time, never hangs (lazy-load contract)", async () => {
+    // The transcript is read lazily by the provider — creation succeeds and
+    // the configuration error surfaces on first use. What must NEVER happen
+    // is a silent hang or a resolved-but-empty success.
+    const missing = join(workDir, "does-not-exist.jsonl");
+    const agent = await Agent.create(baseOpts({ replay: missing }));
+    const result = await agent.prompt("hello");
+    // Honest failure contract: the session terminates gracefully but MUST
+    // report the error — never a clean-looking success, never fake output.
+    expect(result.hadErrors).toBe(true);
+    expect(result.text).not.toContain("exhausted");
+    await agent.dispose();
+  });
+
+  it("dispose is idempotent and after it the agent cannot prompt", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "hi" }]));
+    const agent = await Agent.create(baseOpts());
+    await agent.dispose();
+    await expect(agent.dispose()).resolves.toBeUndefined();
+  });
+
+  it("sequential prompts on one agent share session state (second call works)", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "first" }, { text: "second" }]));
+    const agent = await Agent.create(baseOpts());
+    const r1 = await agent.prompt("one");
+    expect(r1.text.length).toBeGreaterThan(0);
+    const r2 = await agent.prompt("two");
+    expect(r2.text.length).toBeGreaterThan(0);
+    await agent.dispose();
+  });
+
+  it("run() convenience wrapper returns an AgentResult with the same shape", async () => {
+    writeFileSync(transcriptPath, transcript([{ text: "via run" }]));
+    const result: AgentResult = await run(baseOpts({ prompt: "hello" } as never));
+    expect(typeof result.text).toBe("string");
+    expect(result.text.length).toBeGreaterThan(0);
   });
 });

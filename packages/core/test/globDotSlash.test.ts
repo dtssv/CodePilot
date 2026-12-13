@@ -1,6 +1,6 @@
 // Leading "./" in glob and grep-include patterns: no backend's candidate
 // paths ever contain "/./", so unstripped the pattern silently matches
-// nothing (pi #12020 shipped the same fix). Normalized once at tool entry
+// nothing. Normalized once at tool entry
 // so the rg pass-through and the JS walker stay consistent.
 
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { globTool } from "../src/tools/glob.js";
-import { grepTool } from "../src/tools/grep.js";
-import { stripLeadingDotSlash } from "../src/tools/_shared.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { globTool } from "@codepilot/tools/glob.js";
+import { grepTool } from "@codepilot/tools/grep.js";
+import { stripLeadingDotSlash } from "@codepilot/tools/_shared.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function fixture(): { cwd: string; ctx: ToolContext } {
   const cwd = mkdtempSync(join(tmpdir(), "dotslash-"));

@@ -10,9 +10,9 @@ import {
   mergeDeliveryRoots,
   normalizeRoot,
   rootFromPathToken,
-} from "../src/paths/deliveryRoots.js";
-import { guardDeliveryWrite } from "../src/tools/_shared.js";
-import type { ToolContext } from "../src/tools/types.js";
+} from "@codepilot/paths/deliveryRoots.js";
+import { guardDeliveryWrite } from "@codepilot/tools/_shared.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("deliveryRoots extraction", () => {
   const cwd = "/Users/me/workspace/app";

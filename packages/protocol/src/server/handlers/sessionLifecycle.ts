@@ -1,0 +1,343 @@
+/**
+ * Session lifecycle handlers: new/resume/reload/list/history/ledger and pin/archive
+ * rename/delete. Split from handlers/session.ts.
+ */
+
+import { SessionLockedError, buildToolInvocationLedger, createSession, deleteSession as coreDeleteSession, exportSession, listSessions as coreListSessions, liveSessionLockOwner, normalizeCwd, renameSession as coreRenameSession, setSessionArchived as coreSetSessionArchived, setSessionPinned as coreSetSessionPinned, type Event, type RichSessionSummary, type Session } from "@codepilot/core";
+import { ErrorCode, RpcError } from "../../rpc.js";
+import { assertCwdInGrantScope, assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "../context.js";
+import { liveSessions, recordPendingGoal, registerSession, replayPrompts, requestPermissionFromClient, requestQuestionFromClient } from "../liveSessions.js";
+import { loadConfigSafe } from "../loadConfigSafe.js";
+import { makeMcpOpenAuthUrl } from "../mcpOpenAuth.js";
+import { DEFAULT_RESUME_HISTORY_LIMIT, type EventParams, type SessionHistoryParams, type SessionHistoryResult, type SessionInvocationLedgerParams, type SessionInvocationLedgerResult, type SessionListResult, type SessionNewParams, type SessionResumeParams, type SessionResumeResult } from "../wireTypes.js";
+import { assertSessionInGrantScope, liveSessionOrThrow, makeDiagnosticsProvider, mergeAgentMode, mergePermissionMode, sliceHistoryBefore, sliceHistoryTail } from "./sessionHandlerShared.js";
+
+/** Mid-session reload of file-backed resources — skills, custom agents and
+ * MCP servers reconcile against the freshly read config. Refused while busy. */
+export async function handleSessionReload(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<unknown> {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  return session.lifecycle.reload();
+}
+
+export async function handleSessionNew(
+  ctx: ServerContext,
+  params: SessionNewParams,
+): Promise<{ sessionId: string }> {
+  assertInitialized(ctx);
+  const cwd = params?.cwd ?? ctx.defaultCwd;
+  // A remote grant may only create a session in an authorized workspace.
+  assertCwdInGrantScope(ctx, params?.cwd);
+  const config = await loadConfigSafe(cwd);
+  const effectiveConfig = mergeAgentMode(
+    mergePermissionMode(config, ctx.defaultPermissionMode),
+    params?.agentMode,
+  );
+  const session = await createSession({
+    cwd,
+    config: effectiveConfig,
+    // Only pin when the client passes a model: a `config.model` fallback here
+    // bypasses createSession's sticky resolution, so "New session" would snap
+    // back to the configured default instead of the model just used.
+    ...(params?.model ? { model: params.model } : {}),
+    systemPromptExtra: params?.systemPromptExtra,
+    agentMode: params?.agentMode ?? effectiveConfig.agentMode,
+    ...(ctx.lockIdentity ? { lockIdentity: ctx.lockIdentity } : {}),
+    onPermissionRequest: (req) => requestPermissionFromClient(ctx, session, req),
+    onAskUser: (req) => requestQuestionFromClient(ctx, session, req),
+    onGoalRequest: (req) => recordPendingGoal(ctx, session.id, req),
+    onMcpOpenAuthUrl: makeMcpOpenAuthUrl(ctx),
+    diagnosticsProvider: makeDiagnosticsProvider(ctx, () => session),
+  });
+  return registerSession(ctx, session);
+}
+
+async function enrichLockedOwner(
+  owner: SessionLockedError["owner"],
+): Promise<SessionLockedError["owner"]> {
+  if (owner.url) return owner;
+  try {
+    const { readLiveServeInfo } = await import("../../serve-info.js");
+    const live = await readLiveServeInfo();
+    if (live && live.pid === owner.pid) {
+      return {
+        ...owner,
+        url: live.url,
+        ...(live.token ? { token: live.token } : {}),
+      };
+    }
+  } catch {
+    /* best-effort */
+  }
+  return owner;
+}
+
+function resumeHistoryPayload(
+  session: Session,
+  params: SessionResumeParams,
+  extra: { readOnly?: boolean } = {},
+): SessionResumeResult {
+  const full = session.history.getHistory();
+  const limit =
+    params.historyLimit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.historyLimit;
+  const sliced = sliceHistoryTail(full, limit);
+  return {
+    sessionId: session.id,
+    events: sliced.events,
+    ...(sliced.historyTruncated
+      ? { historyTruncated: true, historyBefore: sliced.historyBefore }
+      : {}),
+    ...(extra.readOnly ? { readOnly: true } : {}),
+  };
+}
+
+export async function handleSessionResume(
+  ctx: ServerContext,
+  params: SessionResumeParams,
+): Promise<SessionResumeResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  // A scoped QR remote grant may only resume sessions in its granted
+  // workspaces — otherwise hiding a session from session/list is cosmetic: a
+  // phone could still resume any id and read its full history. Resolve the
+  // session's cwd from disk and reject out-of-scope ids. The local connection
+  // (no grant) is unaffected.
+  await assertSessionInGrantScope(ctx, params.sessionId);
+ // Reuse a process-wide live instance if present — creating a fresh one from
+ // disk would hand back a frozen snapshot. We look at the PROCESS-WIDE
+ // registry, not just this connection's.
+  const existing = liveSessions.get(params.sessionId)?.session
+    ?? ctx.sessions.get(params.sessionId);
+  if (existing) {
+    registerSession(ctx, existing);
+ // After the resume response, so the client has the session open first.
+    setImmediate(() => {
+      replayPrompts(ctx, existing.id);
+      forwardPendingFollowUps(ctx, existing);
+      forwardInterruptedRecovery(ctx, existing);
+    });
+    return resumeHistoryPayload(existing, params);
+  }
+  const cwd = ctx.defaultCwd;
+  const config = await loadConfigSafe(cwd);
+  const effectiveConfig = mergePermissionMode(config, ctx.defaultPermissionMode);
+  let session: Session;
+  try {
+    session = await createSession({
+      cwd,
+      config: effectiveConfig,
+      sessionId: params.sessionId,
+      ...(params.readOnly ? { readOnly: true } : {}),
+      ...(ctx.lockIdentity ? { lockIdentity: ctx.lockIdentity } : {}),
+      onPermissionRequest: (req) => requestPermissionFromClient(ctx, session, req),
+      onAskUser: (req) => requestQuestionFromClient(ctx, session, req),
+      onGoalRequest: (req) => recordPendingGoal(ctx, session.id, req),
+      onMcpOpenAuthUrl: makeMcpOpenAuthUrl(ctx),
+      diagnosticsProvider: makeDiagnosticsProvider(ctx, () => session),
+    });
+  } catch (err) {
+    // Another live process holds the write lease. Surface the owner's attach
+    // info so the client can attach to the holding daemon as a subscriber or
+    // re-open read-only (session/resume with readOnly:true). Enrich a lock
+    // missing url/token from live serve.json when the pid matches.
+    if (err instanceof SessionLockedError) {
+      const owner = await enrichLockedOwner(err.owner);
+      throw new RpcError(
+        ErrorCode.SessionLocked,
+        owner.url
+          ? `session ${err.sessionId} is owned by pid ${owner.pid} (daemon ${owner.url})`
+          : err.message,
+        { sessionId: err.sessionId, owner },
+      );
+    }
+    throw err;
+  }
+  registerSession(ctx, session);
+ // A session loaded from disk may have been sealed from a crash-interrupted
+ // run during init (reconcileStaleStatus) — before this client could subscribe.
+ // Forward the recovery advisory and any persisted follow-up queue now that
+ // the client is attached.
+  setImmediate(() => {
+    forwardPendingFollowUps(ctx, session);
+    forwardInterruptedRecovery(ctx, session);
+  });
+  return resumeHistoryPayload(session, params, {
+    ...(params.readOnly ? { readOnly: true } : {}),
+  });
+}
+
+export async function handleSessionInvocationLedger(
+  ctx: ServerContext,
+  params: SessionInvocationLedgerParams,
+): Promise<SessionInvocationLedgerResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  const live = ctx.sessions.get(params.sessionId);
+  if (live) return { entries: await live.introspection.getToolInvocationLedger() };
+  // Cold sessions are readable without taking the single-writer lease. The
+  // ledger is a derived view, so rebuild it from the authoritative JSONL rather
+  // than forcing a thin client to resume the session first.
+  const exported = await exportSession(params.sessionId, "jsonl");
+  const events = exported
+    .split("\n")
+    .map((line) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        return undefined;
+      }
+    })
+    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown }).type === "string");
+  return { entries: buildToolInvocationLedger(events) };
+}
+
+export function parseExportedEvents(body: string): Event[] {
+  return body
+    .split("\n")
+    .map((line) => {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        return undefined;
+      }
+    })
+    .filter((e): e is Event => !!e && typeof e === "object" && typeof (e as { type?: unknown }).type === "string");
+}
+
+export async function handleSessionHistory(
+  ctx: ServerContext,
+  params: SessionHistoryParams,
+): Promise<SessionHistoryResult> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) {
+    throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  }
+  if (typeof params.before !== "number" || !Number.isFinite(params.before) || params.before < 0) {
+    throw new RpcError(ErrorCode.InvalidParams, "before must be a non-negative number");
+  }
+  await assertSessionInGrantScope(ctx, params.sessionId);
+  const session = requireSession(ctx, params.sessionId);
+  const limit =
+    params.limit === undefined ? DEFAULT_RESUME_HISTORY_LIMIT : params.limit;
+  return sliceHistoryBefore(session.history.getHistory(), params.before, limit);
+}
+
+/** Replay queued follow-up prompts to a resuming client. Follow-up events are
+ * live notifications rather than persisted transcript records, so switching
+ * sessions clears client state unless the current queue is re-sent on resume. */
+function forwardPendingFollowUps(ctx: ServerContext, session: Session): void {
+  if (typeof session.followups.listFollowUps !== "function") return;
+  const items = session.followups.listFollowUps();
+  if (items.length === 0) return;
+  void ctx.peer
+    .notify<EventParams>("event", {
+      sessionId: session.id,
+      event: { type: "followup", action: "queued", items },
+    })
+    .catch(() => {});
+}
+
+/** Push the one-shot crash-recovery advisory to the resuming client, if the
+ * session was sealed from an interrupted run when it loaded. The in-session
+ * `interrupted_run` event fires during init before any client subscribes, so
+ * we re-derive it from the session and deliver it as an `"event"` here. */
+function forwardInterruptedRecovery(ctx: ServerContext, session: Session): void {
+  // Guard: some session-like objects (test doubles) may not implement this.
+  if (typeof session.lifecycle.getInterruptedRecovery !== "function") return;
+  const recovery = session.lifecycle.getInterruptedRecovery();
+  if (!recovery) return;
+  void ctx.peer
+    .notify<EventParams>("event", {
+      sessionId: session.id,
+      event: { type: "interrupted_run", ...recovery },
+    })
+    .catch(() => {});
+}
+
+export async function handleSessionList(
+  ctx: ServerContext,
+  params?: { cwd?: string },
+): Promise<SessionListResult> {
+  assertInitialized(ctx);
+ // Optional cwd filters; omit to return every session (web multi-workspace).
+  const sessions = await coreListSessions(
+    params && typeof params.cwd === "string" && params.cwd.length > 0
+      ? params.cwd
+      : undefined,
+  );
+  // Enrich with the live writer pid (if any) so a UI can mark a session as
+  // actively owned by a process. Reads the per-session lock file; fail-soft per
+  // session so a bad lock never breaks the list.
+  const enrich = (s: RichSessionSummary): RichSessionSummary => {
+    const owner = liveSessionLockOwner(s.id);
+    return owner ? { ...s, liveWriterPid: owner.pid } : s;
+  };
+  // A scoped QR remote grant authorizes only a specific set of workspaces
+  // (grant.cwds). Without this filter, a phone that paired for 2 workspaces
+  // would see EVERY session on the daemon (the client never passes a cwd), a
+  // cross-workspace leak. Restrict the list to the granted cwds. The local
+  // (ungranted) connection is unaffected.
+  const grant = ctx.remoteGrant;
+  if (grant) {
+    const allowed = grantAllowedCwds(grant);
+    return {
+      sessions: sessions
+        .filter((s) => s.cwd && allowed.has(normalizeCwd(s.cwd)))
+        .map(enrich),
+    };
+  }
+  return { sessions: sessions.map(enrich) };
+}
+
+export async function handleSessionPin(
+  ctx: ServerContext,
+  params: { sessionId: string; pinned: boolean },
+): Promise<{ ok: true }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  // Pin is one-per-workspace; core clears other pins sharing the cwd.
+  await coreSetSessionPinned(params.sessionId, params.pinned === true);
+  return { ok: true };
+}
+
+export async function handleSessionArchive(
+  ctx: ServerContext,
+  params: { sessionId: string; archived: boolean },
+): Promise<{ ok: true }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  await coreSetSessionArchived(params.sessionId, params.archived === true);
+  return { ok: true };
+}
+
+export async function handleSessionRename(
+  ctx: ServerContext,
+  params: { sessionId: string; name: string },
+): Promise<{ ok: true }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  await coreRenameSession(params.sessionId, params.name ?? "");
+  return { ok: true };
+}
+
+export async function handleSessionDelete(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): Promise<{ ok: true }> {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  // Refuse to delete a session this server currently has live: its writer
+  // would keep appending to (and recreating) the removed transcript.
+  if (ctx.sessions.has(params.sessionId)) {
+    throw new RpcError(ErrorCode.InvalidRequest, "cannot delete a live session");
+  }
+  await coreDeleteSession(params.sessionId);
+  return { ok: true };
+}

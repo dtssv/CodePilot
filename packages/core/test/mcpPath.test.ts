@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { delimiter } from "node:path";
-import { augmentedPath, mcpChildEnv } from "../src/mcp/mcp-stdio.js";
+import { augmentedPath, mcpChildEnv } from "@codepilot/mcp/mcp-stdio.js";
 
 describe("augmentedPath (MCP stdio PATH resilience)", () => {
   it("keeps the inherited PATH entries first and in order", () => {

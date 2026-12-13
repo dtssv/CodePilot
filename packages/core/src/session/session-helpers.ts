@@ -1,8 +1,9 @@
 // Pure helpers and session-local constants extracted from session.ts.
 
 import { resolve } from "node:path";
-import type { Event } from "../types.js";
+import type { Event } from "@codepilot/contracts/events.js";
 import { readUserConfigFile, writeUserConfigFile } from "../config/providerCatalog.js";
+import { expandWritablePath as expandWritablePathImpl, grantSandboxForMentionedRoots as grantSandboxForMentionedRootsImpl, type SandboxHost } from "@codepilot/sandbox/sessionBind.js";
 
 /** Built-in tools that never change workspace files; any other tool (bash,
  * file writers, `task` workers, MCP, …) triggers the turn's base-tree capture. */
@@ -42,7 +43,29 @@ export const TASK_BOUNDARY_MARKER =
   "start of a fresh task.";
 
 /** Append a path to user-level `sandbox.writablePaths` (idempotent). */
-export async function persistSandboxWritablePath(dir: string): Promise<void> {
+/** Prose-mentioned root grants with durable persistence for "always"
+ * resolutions — same composition ownership as expandWritablePathWithPersist. */
+export async function grantSandboxForMentionedRootsWithPersist(
+  host: SandboxHost,
+  dirs: string[],
+): Promise<void> {
+  return grantSandboxForMentionedRootsImpl(host, dirs, { onPersistGrant: persistSandboxWritablePath });
+}
+
+/** Expand the sandbox writable set and — when asked — persist the grant
+ * durably. Persistence is a session-composition concern: the sandbox module
+ * itself stays mechanism-free (no reverse edge into session/config). */
+export async function expandWritablePathWithPersist(
+  host: SandboxHost,
+  dir: string,
+  opts: { persist?: boolean } = {},
+): Promise<string> {
+  const res = await expandWritablePathImpl(host, dir);
+  if (opts.persist) await persistSandboxWritablePath(dir);
+  return res;
+}
+
+async function persistSandboxWritablePath(dir: string): Promise<void> {
   const abs = resolve(dir);
   const { raw } = await readUserConfigFile();
   const sandbox =
@@ -81,11 +104,6 @@ const SUBAGENT_RESULT_CAP = 4_000;
  * async rehydrate path — and its per-event microtask — for the vast majority
  * of events that have no images at all.
  */
-export function eventHasOffloadedImages(e: Event): boolean {
-  const imgs = (e as { images?: Array<{ base64?: string; ref?: string }> }).images;
-  if (!Array.isArray(imgs) || imgs.length === 0) return false;
-  return imgs.some((img) => !img.base64 && !!img.ref);
-}
 
 export function extractSkillsSection(fullPrompt: string): string {
   const start = fullPrompt.indexOf("<skills>");
@@ -104,6 +122,7 @@ export function isReplayableSubagentInnerType(type: string | undefined): boolean
     type === "tool_call" ||
     type === "tool_result" ||
     type === "tool_invocation" ||
+    type === "permission_decision" ||
     type === "hook_execution" ||
     type === "hook_rewrite" ||
     type === "plan" ||

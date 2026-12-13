@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { Session } from "../src/session/session.js";
 import { SESSIONS_DIR, sessionPath } from "../src/session/session-utils.js";
-import type { AuditRecord } from "../src/telemetry/audit.js";
+import type { AuditRecord } from "@codepilot/telemetry/audit.js";
 import type { CodepilotConfig, Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -52,7 +52,7 @@ describe("crash recovery matrix", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids) cleanup(id);
@@ -81,7 +81,7 @@ describe("crash recovery matrix", () => {
       provider: silentProvider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     return { id, events: persisted(id), session };
   }
 
@@ -111,7 +111,7 @@ describe("crash recovery matrix", () => {
     expect(resultsFor(events, "call_read")[0]?.error).toEqual({ code: "interrupted", retryable: true, origin: "runtime" });
     expect(resultsFor(events, "call_write")[0]?.error).toEqual({ code: "outcome_unknown", retryable: false, origin: "runtime" });
 
-    const ledger = session?.getToolInvocationLedger() ?? [];
+    const ledger = session?.introspection.getToolInvocationLedger() ?? [];
     expect(ledger.find((row) => row.invocationId === "call_wait")?.outcome).toBe("interrupted");
     expect(ledger.find((row) => row.invocationId === "call_read")?.outcome).toBe("interrupted");
     expect(ledger.find((row) => row.invocationId === "call_write")?.outcome).toBe("unknown_outcome");
@@ -183,15 +183,15 @@ describe("crash recovery matrix", () => {
       origin: "runtime",
     });
 
-    const recovery = loaded.getInterruptedRecovery();
+    const recovery = loaded.lifecycle.getInterruptedRecovery();
     expect(recovery?.sealedNestedInvocations).toEqual([
       expect.objectContaining({ invocationId: "nested_read", parentToolCallId: "outer_code", name: "read_file" }),
       expect.objectContaining({ invocationId: "nested_write", parentToolCallId: "outer_code", name: "write_file" }),
     ]);
-    const ledger = loaded.getToolInvocationLedger();
+    const ledger = loaded.introspection.getToolInvocationLedger();
     expect(ledger.find((row) => row.invocationId === "nested_read")?.outcome).toBe("interrupted");
     expect(ledger.find((row) => row.invocationId === "nested_write")?.outcome).toBe("unknown_outcome");
-    const prompt = loaded.getSystemPrompt()?.full ?? "";
+    const prompt = loaded.introspection.getSystemPrompt()?.full ?? "";
     expect(prompt).toContain("Interrupted nested invocations (safe to re-run): read_file[nested_read←outer_code]");
     expect(prompt).toContain("Interrupted nested invocations requiring verification before replay: write_file[nested_write←outer_code]");
   });
@@ -249,7 +249,7 @@ describe("crash recovery matrix", () => {
         },
         { type: "status", status: "running" },
       ], "audit", { audit: { dir: auditDir } });
-      await loaded.session.dispose();
+      await loaded.session.lifecycle.dispose();
       session = undefined;
       const records = readdirSync(auditDir)
         .filter((file) => file.endsWith(".jsonl"))
@@ -298,7 +298,7 @@ describe("crash recovery matrix", () => {
       subagentParentToolCallId: "task_call",
       error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
     });
-    const row = loaded.getToolInvocationLedger().find((entry) => entry.invocationId === "inner_nested");
+    const row = loaded.introspection.getToolInvocationLedger().find((entry) => entry.invocationId === "inner_nested");
     expect(row).toMatchObject({
       outcome: "unknown_outcome",
       subagentSessionId: "sub_crash",
@@ -314,7 +314,7 @@ describe("crash recovery matrix", () => {
       { type: "tool_call", id: "call_once", name: "write_file", input: {} },
       { type: "status", status: "running" },
     ], "twice");
-    await first.session.dispose();
+    await first.session.lifecycle.dispose();
     session = undefined;
 
     const second = new Session(first.id, {
@@ -334,7 +334,7 @@ describe("crash recovery matrix", () => {
       pluginRuntimes: false,
     });
     session = second;
-    await second.init();
+    await second.lifecycle.init();
     expect(resultsFor(persisted(first.id), "call_once")).toHaveLength(1);
   });
 
@@ -353,7 +353,7 @@ describe("crash recovery matrix", () => {
       },
       { type: "status", status: "running" },
     ], "canonicaltwice");
-    await first.session.dispose();
+    await first.session.lifecycle.dispose();
     session = undefined;
 
     const second = new Session(first.id, {
@@ -373,7 +373,7 @@ describe("crash recovery matrix", () => {
       pluginRuntimes: false,
     });
     session = second;
-    await second.init();
+    await second.lifecycle.init();
     const finished = persisted(first.id).filter((e) =>
       e.type === "tool_invocation" && e.invocationId === "nested_repeat" && e.phase === "finished",
     );
@@ -395,7 +395,7 @@ describe("crash recovery matrix", () => {
     ], "supersededraw");
 
     expect(resultsFor(events, "retry_1")).toHaveLength(0);
-    const row = session?.getToolInvocationLedger().find((entry) => entry.invocationId === "retry_1");
+    const row = session?.introspection.getToolInvocationLedger().find((entry) => entry.invocationId === "retry_1");
     expect(row).toMatchObject({
       outcome: "rejected",
       error: { code: "superseded", retryable: true },
@@ -485,7 +485,7 @@ describe("crash recovery matrix", () => {
     });
     expect(JSON.stringify(terminal[0])).not.toContain("objective must not be copied");
 
-    const row = session?.getToolInvocationLedger().find((entry) => entry.invocationId === "inner_write");
+    const row = session?.introspection.getToolInvocationLedger().find((entry) => entry.invocationId === "inner_write");
     expect(row).toMatchObject({
       outcome: "unknown_outcome",
       recordKind: "canonical",
@@ -494,7 +494,7 @@ describe("crash recovery matrix", () => {
       subagentParentToolCallId: "task_inner",
       error: { code: "outcome_unknown", retryable: false },
     });
-    const prompt = session?.getSystemPrompt()?.full ?? "";
+    const prompt = session?.introspection.getSystemPrompt()?.full ?? "";
     expect(prompt).toContain("write_file[inner_write@sub_inner]");
   });
 
@@ -521,7 +521,7 @@ describe("crash recovery matrix", () => {
       },
       { type: "status", status: "running" },
     ], "subagenttwice");
-    await first.session.dispose();
+    await first.session.lifecycle.dispose();
     session = undefined;
 
     const second = new Session(first.id, {
@@ -541,7 +541,7 @@ describe("crash recovery matrix", () => {
       pluginRuntimes: false,
     });
     session = second;
-    await second.init();
+    await second.lifecycle.init();
     const finished = persisted(first.id).filter((e) =>
       e.type === "tool_invocation" && e.invocationId === "repeat_write" && e.phase === "finished"
     );

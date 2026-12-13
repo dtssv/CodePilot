@@ -146,7 +146,7 @@ export function QuestionCard({
         })}
       </div>
       <div className="flex justify-end gap-2 border-t border-[var(--color-edge-subtle)] px-3 py-2">
-        <button type="button" onClick={() => onAnswer({})} title="Sending no answers is treated as 'not approved'" className="cp-btn-ghost">
+        <button type="button" onClick={() => onAnswer({})} title={t("Sending no answers is treated as 'not approved'")} className="cp-btn-ghost">
           {t("Skip")}
         </button>
         <button type="button" onClick={submit} className="cp-btn-primary">

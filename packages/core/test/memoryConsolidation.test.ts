@@ -8,13 +8,13 @@ import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { autoMemoryDir } from "../src/memory/autoMemory.js";
+import { autoMemoryDir } from "@codepilot/memory/autoMemory.js";
 import {
   extractSessionMemory,
   type MemoryPipelineDeps,
   maybeConsolidateMemory,
-} from "../src/memory/memoryConsolidation.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+} from "@codepilot/memory/memoryConsolidation.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 /** A ChatProvider that replies with a fixed string, ignoring the prompt. */
@@ -236,6 +236,65 @@ describe("memory consolidation — Phase 2 dual gate", () => {
     const schedule = JSON.parse(await readFile(join(dir, ".consolidation.json"), "utf-8"));
     expect(schedule.draftsSinceLastRun).toBe(0);
     expect(schedule.lastConsolidatedAt).toBeGreaterThan(0);
+  });
+
+  it("empty reconciliation output preserves drafts verbatim (no silent learning loss)", async () => {
+    // A transient model failure yields an empty consolidation — before the
+    // fix the drafts were deleted unconsumed (learning silently lost). Now
+    // the empty result routes to the verbatim fallback: drafts are consumed
+    // only because their content landed durable in the note tree.
+    const provider = routingProvider((system) => (system.includes("reconcile") ? "" : "[]"));
+    const deps: MemoryPipelineDeps = { cwd, provider, config: { enabled: true } };
+    await seedDrafts({ ...deps }, 2);
+
+    await maybeConsolidateMemory(deps, { force: true });
+
+    const dir = autoMemoryDir(cwd);
+    const files = await readdir(dir);
+    let found = false;
+    for (const f of files.filter((f) => f.endsWith(".md"))) {
+      if ((await readFile(join(dir, f), "utf-8")).includes("fact number 0")) found = true;
+    }
+    expect(found).toBe(true);
+  });
+
+  it("reconcile failure falls back to verbatim append and consumes only durably-written drafts", async () => {
+    // The reconcile stream errors → fallback writes the drafts verbatim into
+    // the memory tree. Those writes land, so the drafts are consumed — but
+    // the content is preserved verbatim rather than lost.
+    const provider: ChatProvider = {
+      name: "fake",
+      defaultModel: "m",
+      smallModel: "s",
+      async *stream(req): AsyncIterable<StreamEvent> {
+        if ((req.systemPrompt ?? "").includes("reconcile")) {
+          yield { kind: "error", message: "model exploded" } as never;
+          return;
+        }
+        yield { kind: "text_delta", messageId: "m", text: "[]" };
+        yield { kind: "done", finishReason: "stop" };
+      },
+    };
+    const deps: MemoryPipelineDeps = { cwd, provider, config: { enabled: true } };
+    await seedDrafts({ ...deps }, 2);
+
+    const ran = await maybeConsolidateMemory(deps, { force: true });
+    expect(ran).toBe(true);
+
+    const dir = autoMemoryDir(cwd);
+    // Drafts consumed because the verbatim append DID land durably...
+    const drafts = await readdir(join(dir, "drafts"));
+    expect(drafts.length).toBe(0);
+    // ...and the learning survives verbatim in the topic note tree.
+    const files = await readdir(dir);
+    const md = files.filter((f) => f.endsWith(".md") && f !== "MEMORY.md");
+    let found = false;
+    for (const f of md) {
+      const body = await readFile(join(dir, f), "utf-8");
+      if (body.includes("fact number 0")) found = true;
+    }
+    const index = await readFile(join(dir, "MEMORY.md"), "utf-8").catch(() => "");
+    expect(found || index.includes("fact number 0")).toBe(true);
   });
 
   it("respects a custom draft threshold", async () => {

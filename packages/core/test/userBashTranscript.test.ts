@@ -2,8 +2,8 @@
 // exclusion for the local-only form, and replay survival through JSONL.
 
 import { describe, expect, it } from "vitest";
-import { estimateEventTokens, userBashWireText } from "../src/compaction/geometry.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
+import { estimateEventTokens, userBashWireText } from "@codepilot/context/geometry.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import type { Event } from "../src/types.js";
 
 function bashEv(over: Partial<Extract<Event, { type: "user_bash" }>> = {}): Event {

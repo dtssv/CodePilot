@@ -7,7 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSession } from "../src/session/session.js";
-import { openTrustStore } from "../src/trust/projectTrust.js";
+import { openTrustStore } from "@codepilot/trust/projectTrust.js";
 
 delete process.env.CODEPILOT_PROJECT_TRUST;
 
@@ -52,13 +52,13 @@ describe("hook engine rebinding on reload", () => {
     const host = session as unknown as Host;
 
     // Untrusted: the repo config layer never merged — no hooks exist.
-    expect(host.getHookEngine().hasHooks("SessionStart")).toBe(false);
+    expect(host.introspection.getHookEngine().hasHooks("SessionStart")).toBe(false);
 
     openTrustStore().set(proj, true);
-    await host.setProjectTrust(true);
+    await host.meta.setProjectTrust(true);
 
     // The rebind rebuilt the engine from the freshly trusted config.
-    expect(host.getHookEngine().hasHooks("SessionStart")).toBe(true);
+    expect(host.introspection.getHookEngine().hasHooks("SessionStart")).toBe(true);
   }, 20_000);
 
   it("revoking trust deactivates project hooks in the live session", async () => {
@@ -67,10 +67,10 @@ describe("hook engine rebinding on reload", () => {
     openTrustStore().set(proj, true);
     const session = await createSession({ cwd: proj });
     const host = session as unknown as Host;
-    expect(host.getHookEngine().hasHooks("SessionStart")).toBe(true);
+    expect(host.introspection.getHookEngine().hasHooks("SessionStart")).toBe(true);
 
-    await host.setProjectTrust(false);
-    expect(host.getHookEngine().hasHooks("SessionStart")).toBe(false);
+    await host.meta.setProjectTrust(false);
+    expect(host.introspection.getHookEngine().hasHooks("SessionStart")).toBe(false);
   }, 20_000);
 
   it("the rebound engine carries resolvers wired with the stable runner", async () => {
@@ -79,10 +79,10 @@ describe("hook engine rebinding on reload", () => {
     openTrustStore().set(proj, true);
     const session = await createSession({ cwd: proj });
     const host = session as unknown as Host;
-    const before = host.getHookEngine().getResolvers();
-    await host.setProjectTrust(false);
-    await host.setProjectTrust(true);
-    const after = host.getHookEngine().getResolvers();
+    const before = host.introspection.getHookEngine().getResolvers();
+    await host.meta.setProjectTrust(false);
+    await host.meta.setProjectTrust(true);
+    const after = host.introspection.getHookEngine().getResolvers();
     // Resolvers survive every rebind — Stop-hook prompt/agent handlers keep working.
     expect(after).toBeDefined();
     expect(typeof (after as { prompt?: unknown }).prompt).toBe("function");
@@ -96,13 +96,13 @@ describe("hook engine rebinding on reload", () => {
     const session = await createSession({ cwd: proj });
     type H = { reload(): Promise<unknown>; getHookEngine(): { hasHooks(k: string): boolean } };
     const host = session as unknown as H;
-    expect(host.getHookEngine().hasHooks("UserPromptSubmit")).toBe(false);
+    expect(host.introspection.getHookEngine().hasHooks("UserPromptSubmit")).toBe(false);
 
     writeFileSync(
       join(proj, ".codepilot", "config.json"),
       JSON.stringify({ hooks: { UserPromptSubmit: [{ matcher: "*", prompt: "check" }] } }),
     );
-    await host.reload();
-    expect(host.getHookEngine().hasHooks("UserPromptSubmit")).toBe(true);
+    await host.lifecycle.reload();
+    expect(host.introspection.getHookEngine().hasHooks("UserPromptSubmit")).toBe(true);
   }, 20_000);
 });

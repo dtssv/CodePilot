@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function hangingThenAnsweringProvider() {
   let calls = 0;
@@ -46,7 +46,7 @@ describe("interrupt steer", () => {
   let session: Session | undefined;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -68,14 +68,14 @@ describe("interrupt steer", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
 
-    const run = session.prompt("original question");
+    const run = session.turns.prompt("original question");
     await started;
     // The stream is mid-flight; an interrupt steer must cut it now, not queue
     // behind the current step like a plain steer would.
     const delivery = await new Promise<string>((resolve) => {
-      void session!.prompt("actually, do this instead", undefined, undefined, {
+      void session!.turns.prompt("actually, do this instead", undefined, undefined, {
         delivery: "interrupt",
         onAccepted: (d) => resolve(d),
       }).catch(() => resolve("error"));
@@ -129,10 +129,10 @@ describe("interrupt steer", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    const run = session.prompt("original question");
+    await session.lifecycle.init();
+    const run = session.turns.prompt("original question");
     await started;
-    void session.prompt("queued correction", undefined, undefined, {
+    void session.turns.prompt("queued correction", undefined, undefined, {
       delivery: "steer",
       onAccepted: () => undefined,
     }).catch(() => undefined);

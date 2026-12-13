@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HookEngine } from "../src/hooks/hooks.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 
 describe("HookEngine expanded events", () => {
   let dir: string;
@@ -83,7 +83,7 @@ describe("HookEngine expanded events", () => {
     expect(payload.session_id).toBe("sess_1");
   });
 
-  it("failClosed blocks a PreToolUse hook that exits non-zero; default stays fail-open", async () => {
+  it("failClosed blocks a PreToolUse hook that exits non-zero; undeclared default now blocks too (flipped)", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-failclosed-"));
     const script = join(dir, "fail.sh");
     writeFileSync(script, "#!/bin/sh\nexit 1\n", "utf8");
@@ -96,9 +96,10 @@ describe("HookEngine expanded events", () => {
     open.setTrustFile(join(dir, "trust-open.json"));
     await open.approveHook(script);
     await open.loadTrustedHashes();
-    const allowed = await open.runPreToolUse("bash", { command: "echo hi" });
-    expect(allowed.action).toBe("allow");
-    expect(allowed.warnings.join("\n")).toMatch(/exited 1/);
+    const blockedDefault = await open.runPreToolUse("bash", { command: "echo hi" });
+    // The flipped default: an undeclared decision-gate hook that cannot run
+    // blocks — silent protection loss is the worse failure.
+    expect(blockedDefault.action).toBe("block");
 
     const closed = new HookEngine(
       { PreToolUse: [{ matcher: "bash", command: script, failClosed: true }] },

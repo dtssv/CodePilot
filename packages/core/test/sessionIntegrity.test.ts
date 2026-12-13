@@ -2,14 +2,12 @@
 // audit events for large-payload offload, and artifact mark-and-sweep GC.
 
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  mkdtempSync,
+import { mkdtempSync,
   mkdirSync,
   rmSync,
   writeFileSync,
   readFileSync,
-  existsSync,
-} from "node:fs";
+  existsSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,10 +16,10 @@ import { sessionPath, SESSIONS_DIR, deleteSession } from "../src/session/session
 import {
   gcProjectArtifacts,
   collectSessionArtifactRefs,
-} from "../src/workspace/artifactGc.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { projectStatePath } from "../src/paths/projectState.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+} from "@codepilot/workspace/artifactGc.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -57,7 +55,7 @@ describe("torn-tail JSONL repair on load", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids) cleanup(id);
@@ -100,15 +98,40 @@ describe("torn-tail JSONL repair on load", () => {
     writeFileSync(sessionPath(id), body + '{"type":"message","id":"u2"', "utf-8");
 
     const s = makeSession(id);
-    await s.init();
+    await s.lifecycle.init();
 
     // The torn fragment is gone; the file ends on the last complete record.
     const lines = readLines(id);
     expect(lines).toHaveLength(2);
     expect(readFileSync(sessionPath(id), "utf-8").endsWith("\n")).toBe(true);
-    expect(s.getTornTailRepairs()).toBe(1);
+    expect(s.introspection.getTornTailRepairs()).toBe(1);
     // Every surviving line parses.
     for (const l of lines) expect(() => JSON.parse(l)).not.toThrow();
+  });
+
+  it("repairs a torn append after a rewind branch without losing the selected branch", async () => {
+    dir = mkdtempSync(join(tmpdir(), "torn-branch-"));
+    const id = `torn_${Date.now()}_branch`;
+    mkdirSync(SESSIONS_DIR, { recursive: true });
+    const good = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "first" }], nodeId: "n1" },
+      { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "second" }], nodeId: "n2", treeParent: "n1" },
+      { type: "rewind", toMessageId: "u2", files: false, nodeId: "n3", treeParent: "n1" },
+    ] as Event[];
+    writeFileSync(
+      sessionPath(id),
+      good.map((e) => JSON.stringify(e)).join("\n") + "\n" + '{"type":"message","id":"u3","role":"user"',
+      "utf-8",
+    );
+
+    const s = makeSession(id);
+    await s.lifecycle.init();
+
+    expect(readLines(id)).toHaveLength(3);
+    expect(s.introspection.getTornTailRepairs()).toBe(1);
+    const users = s.history.getEvents().filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
+    expect(users.map((e) => e.id)).toEqual(["u1"]);
+    expect(s.history.getLeafNodeId()).toBe("n3");
   });
 
   it("restores a missing trailing newline when the last line is valid JSON", async () => {
@@ -121,13 +144,13 @@ describe("torn-tail JSONL repair on load", () => {
     writeFileSync(sessionPath(id), line1 + "\n" + line2, "utf-8");
 
     const s = makeSession(id);
-    await s.init();
+    await s.lifecycle.init();
 
     // No record dropped (both are valid); the missing newline is restored so
     // the next append starts on its own line. Not counted as a torn repair.
     expect(readFileSync(sessionPath(id), "utf-8").endsWith("\n")).toBe(true);
     expect(readLines(id)).toHaveLength(2);
-    expect(s.getTornTailRepairs()).toBe(0);
+    expect(s.introspection.getTornTailRepairs()).toBe(0);
   });
 
   it("leaves a cleanly-terminated file untouched", async () => {
@@ -144,9 +167,9 @@ describe("torn-tail JSONL repair on load", () => {
     writeFileSync(sessionPath(id), body, "utf-8");
 
     const s = makeSession(id);
-    await s.init();
+    await s.lifecycle.init();
     expect(readFileSync(sessionPath(id), "utf-8")).toBe(body);
-    expect(s.getTornTailRepairs()).toBe(0);
+    expect(s.introspection.getTornTailRepairs()).toBe(0);
   });
 
   it("a read-only open never repairs the file", async () => {
@@ -158,10 +181,10 @@ describe("torn-tail JSONL repair on load", () => {
     writeFileSync(sessionPath(id), torn, "utf-8");
 
     const s = makeSession(id, { readOnly: true });
-    await s.init();
+    await s.lifecycle.init();
     // Byte-for-byte unchanged — read-only holds no write lease.
     expect(readFileSync(sessionPath(id), "utf-8")).toBe(torn);
-    expect(s.getTornTailRepairs()).toBe(0);
+    expect(s.introspection.getTornTailRepairs()).toBe(0);
   });
 });
 
@@ -171,7 +194,7 @@ describe("content_replacement audit events", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids) cleanup(id);
@@ -226,7 +249,7 @@ describe("content_replacement audit events", () => {
       provider: toolProvider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     const recSeen = new Promise<Extract<Event, { type: "content_replacement" }>>((resolve) => {
       session!.subscribe((e) => {
         if (e.type === "content_replacement") {
@@ -234,9 +257,9 @@ describe("content_replacement audit events", () => {
         }
       });
     });
-    void session.prompt("go");
+    void session.turns.prompt("go");
     const liveRec = await recSeen;
-    session.cancel();
+    session.lifecycle.cancel();
     await new Promise((r) => setTimeout(r, 50));
 
     expect(liveRec.target).toBe("tool_result");
@@ -278,6 +301,16 @@ describe("artifact GC mark-and-sweep", () => {
     writeFileSync(join(SESSIONS_DIR, `${id}.cwd`), cwd, "utf-8");
   }
 
+  // GC youth protection covers the write→reference causal window; these tests
+  // exercise mark/sweep correctness, so artifacts are aged past the grace.
+  function ageArtifacts(cwd: string): void {
+    const dir = projectStatePath(cwd, "artifacts");
+    const past = new Date(Date.now() - 20 * 60 * 1000);
+    for (const n of readdirSync(dir)) {
+      if (n.endsWith(".txt")) utimesSync(join(dir, n), past, past);
+    }
+  }
+
   it("deletes only artifacts no session references", async () => {
     projectCwd = mkdtempSync(join(tmpdir(), "gcproj-"));
     const store = new ArtifactStore(projectStatePath(projectCwd, "artifacts"));
@@ -300,6 +333,7 @@ describe("artifact GC mark-and-sweep", () => {
       { type: "tool_result", toolCallId: "c1", name: "bash", content: "stub", artifactRef: refShared },
     ] as Event[]);
 
+    ageArtifacts(projectCwd);
     const res = await gcProjectArtifacts(projectCwd);
     // Only the orphan is removed; shared + onlyA survive.
     expect(res.removed).toEqual([refOrphan]);
@@ -347,6 +381,7 @@ describe("artifact GC mark-and-sweep", () => {
       { type: "tool_result", toolCallId: "c1", name: "bash", content: "s", artifactRef: refKept },
     ] as Event[]);
 
+    ageArtifacts(projectCwd);
     await deleteSession(idDel);
 
     // The deleted session's artifact is gone; the surviving session's is kept.

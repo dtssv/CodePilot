@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AnthropicProvider,
   resolveThinkingBudget,
-} from "../src/providers/anthropic.js";
-import type { StreamEvent } from "../src/providers/types.js";
+} from "@codepilot/providers/anthropic.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 describe("resolveThinkingBudget", () => {
   it("prefers an explicit budget over effort", () => {

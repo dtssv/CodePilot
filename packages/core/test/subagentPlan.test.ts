@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { createSubagentRunner, SUBAGENT_PLAN_ROLE_BLOCK } from "../src/subagent/subagent.js";
 import { buildSubagentToolRegistry } from "../src/tools/subagentTools.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 import { z } from "zod";
 
@@ -114,11 +114,11 @@ describe("plan sub-agent type — runner integration", () => {
     const messages = body.messages as Array<{ role: string; content: unknown }>;
     const system = (body.system as string) ?? JSON.stringify(messages.find((m) => m.role === "system")?.content ?? "");
     const all = JSON.stringify(messages) + String(system);
-    // Plan structure advertised in the system prompt…
+    // Plan role advertised in the system prompt…
     expect(all).toContain("Plan sub-agent");
-    expect(all).toContain("### Critical files");
-    // …and the first user message carries the plan field-shape footer, not Findings.
-    expect(all).toMatch(/### Plan[\s\S]*### Critical files[\s\S]*### Risks[\s\S]*### Open questions/);
+    // …and the first user message carries the qualitative plan footer (no
+    // section template — competitor-aligned contract), not Findings.
+    expect(all).toMatch(/emit ONE final plan/);
     expect(all).toMatch(/Do not wait for another turn/);
     expect(all).not.toMatch(/### Findings/);
     // Defaults to the small model (no explicit `model` passed).

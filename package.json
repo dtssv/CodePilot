@@ -18,7 +18,7 @@
     "desktop": "corepack pnpm --filter @codepilot/desktop start",
     "package:vscode": "corepack pnpm --filter @codepilot/web build && corepack pnpm --filter codepilot-vscode build && corepack pnpm --filter codepilot-vscode package",
     "package:idea": "cd apps/idea && ./gradlew buildPlugin",
-    "package:npm": "corepack pnpm -C packages/core pack && corepack pnpm -C packages/protocol pack && corepack pnpm -C packages/sdk pack && corepack pnpm -C apps/tui pack",
+    "package:npm": "corepack pnpm -C packages/contracts pack && corepack pnpm -C packages/paths pack && corepack pnpm -C packages/session-store pack && corepack pnpm -C packages/trust pack && corepack pnpm -C packages/sandbox pack && corepack pnpm -C packages/permissions pack && corepack pnpm -C packages/ui-kit pack && corepack pnpm -C packages/core pack && corepack pnpm -C packages/protocol pack && corepack pnpm -C packages/sdk pack && corepack pnpm -C apps/tui pack",
     "catalog:costs": "node scripts/update-model-costs.mjs",
     "package:cli": "node scripts/package/cli.mjs",
     "package:desktop": "node scripts/package/desktop.mjs",
@@ -27,11 +27,14 @@
     "lint:ci": "biome lint --max-diagnostics=0 --diagnostic-level=error packages/ apps/",
     "lint:fix": "biome lint --write packages/ apps/",
     "format": "biome format --write packages/ apps/",
-    "check:gates": "node scripts/check-gates.mjs"
+    "check:gates": "node scripts/check-gates.mjs",
+    "check:mutations": "node scripts/mutation-check.mjs",
+    "catalog:reasoning": "node scripts/update-model-reasoning.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.12",
     "@types/node": "^22.10.0",
+    "@vitest/coverage-v8": "^2.1.8",
     "@yao-pkg/pkg": "^6.23.0",
     "esbuild": "^0.24.0",
     "tsx": "^4.19.2",

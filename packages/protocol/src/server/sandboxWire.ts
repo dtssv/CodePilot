@@ -13,6 +13,8 @@ export type SandboxStatusWire = {
   backend: SandboxBackend;
   enforcement: "full" | "partial" | "unavailable";
   missing: string[];
+  /** Seatbelt read confinement posture; present only where it exists (macOS). */
+  readModel?: "strict" | "open" | "legacy";
   network?: {
     mode: "off" | "full" | "proxy";
     enforcement?: "enforced" | "best-effort" | "unavailable";
@@ -29,6 +31,7 @@ export function toSandboxStatusWire(status: SandboxStatus): SandboxStatusWire {
     backend: status.backend,
     enforcement: status.enforcement,
     missing: [...status.missing],
+    readModel: status.readModel,
     network: { ...status.network },
     reason: status.reason
       ? { backend: status.reason.backend, platform: status.reason.platform, hint: status.reason.hint }
@@ -63,6 +66,9 @@ export function probeSandboxStatusWire(
     backend: probed.backend,
     enforcement,
     missing,
+    ...(process.platform === "darwin"
+      ? { readModel: policy.strictReadModel === true ? "strict" as const : "open" as const }
+      : {}),
     network: {
       mode: policy.networkPolicy.mode,
       enforcement: networkEnforcement,

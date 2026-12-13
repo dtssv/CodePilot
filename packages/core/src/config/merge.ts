@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { CodepilotConfig, HookProvenance } from "../types.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { HookProvenance } from "@codepilot/contracts/hooks.js";
 import { mergeOne, patchObject } from "./internal.js";
 import type { ResolvedCodepilotConfig } from "./load.js";
 import { CodepilotConfigSchema } from "./schema.js";

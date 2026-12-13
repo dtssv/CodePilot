@@ -34,17 +34,15 @@ class FakeSession {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  getEvents(): unknown[] {
-    return [...this.events];
-  }
-  getHistory(): unknown[] {
-    return [...this.events];
-  }
+  history = {
+    getEvents: (): unknown[] => [...this.events],
+    getHistory: (): unknown[] => [...this.events],
+  };
   emit(e: unknown): void {
     this.events.push(e);
     for (const l of this.listeners) l(e);
   }
-  async prompt(
+  private async runPrompt(
     text: string,
     _images?: unknown,
     _files?: unknown,
@@ -59,14 +57,28 @@ class FakeSession {
     });
     return "started";
   }
-  isBusy(): boolean {
-    return this.busy;
-  }
-  cancel(): void {}
-  async dispose(): Promise<void> {
-    this.disposeCount++;
-    this.listeners.clear();
-  }
+  turns = {
+    prompt: (
+      text: string,
+      images?: unknown,
+      files?: unknown,
+      opts?: { onAccepted?: (result: "started" | "queued" | "steered" | "rejected") => void },
+    ): Promise<"started"> => this.runPrompt(text, images, files, opts),
+    isBusy: (): boolean => this.busy,
+  };
+  followups = {
+    listFollowUps: (): unknown[] => [],
+    removeFollowUp: (): boolean => false,
+    updateFollowUp: (): boolean => false,
+    sendFollowUpNow: (): Promise<false> => Promise.resolve(false),
+  };
+  lifecycle = {
+    cancel: (): void => {},
+    dispose: async (): Promise<void> => {
+      this.disposeCount++;
+      this.listeners.clear();
+    },
+  };
 }
 
 const sessionsById = new Map<string, FakeSession>();
@@ -77,6 +89,7 @@ vi.mock("@codepilot/core", async (importOriginal) => {
   // Artifact publishing is pure file I/O — keep the real implementation so
   // the /artifacts/ serving path can be exercised end to end.
   PublishStore: actual.PublishStore,
+  ProviderPresetSchema: actual.ProviderPresetSchema,
   // The real core exports this runtime constant; defaultCapabilities() spreads
   // it for the advertised providers list, so the mock must provide it too.
   PROVIDER_NAMES: ["anthropic", "openai", "copilot", "gemini", "azure"],
@@ -91,6 +104,14 @@ vi.mock("@codepilot/core", async (importOriginal) => {
   listSessions: vi.fn(async () => []),
   loadConfig: vi.fn(async () => undefined),
   runGoal: vi.fn(),
+  GoalLoopDriver: class {
+    record(): boolean { return true; }
+    queue(): { accepted: true; running: boolean } { return { accepted: true, running: false }; }
+    maybeStart(): void {}
+    discard(): void {}
+    isActive(): boolean { return false; }
+    hasPending(): boolean { return false; }
+  },
   // Used by ws server close() to cascade-stop background bash jobs.
   killAllJobs: vi.fn(async () => 0),
   // Used by initialize / system/update-* (engine channel).
@@ -434,6 +455,26 @@ describe("WebSocketTransport", () => {
     const t2 = new WebSocketTransport(fake as never);
     await t2.write('{"x":1}\n');
     expect(fake.send).toHaveBeenLastCalledWith('{"x":1}', expect.any(Function));
+  });
+
+  it("closes the socket when inbound lines exceed the configured byte bound", async () => {
+    const { fake, fire } = fakeSocket();
+    const transport = new WebSocketTransport(fake as never, { maxInboundBytes: 16 });
+
+    const read = transport.readLine();
+    fire("message", Buffer.from('{"toolarge":"xxxxxxxxxxxxxxxx"}'), false);
+    await expect(read).resolves.toBeNull();
+    expect(fake.close).toHaveBeenCalledWith(1009, "message too large");
+    await expect(transport.write('{"x":1}')).rejects.toThrow("websocket inbound queue overflow");
+  });
+
+  it("closes the socket when batched inbound lines exceed the configured count bound", async () => {
+    const { fake, fire } = fakeSocket();
+    const transport = new WebSocketTransport(fake as never, { maxInboundMessages: 2 });
+
+    fire("message", Buffer.from('{"a":1}\n{"b":2}\n{"c":3}'), false);
+    expect(fake.close).toHaveBeenCalledWith(1009, "message too large");
+    await expect(transport.readLine()).resolves.toBeNull();
   });
 
   it("serializes outbound writes while the socket is slow", async () => {

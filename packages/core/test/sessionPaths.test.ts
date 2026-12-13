@@ -10,7 +10,7 @@ import {
   titleSidecarPath,
   stateSidecarPath,
   inboxSidecarPath,
-} from "../src/session/sessionPaths.js";
+} from "@codepilot/session-store/paths.js";
 import { sessionLockPath } from "../src/session/sessionLock.js";
 
 describe("assertValidSessionId", () => {

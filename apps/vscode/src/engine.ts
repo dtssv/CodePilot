@@ -12,6 +12,7 @@ import WebSocket from "ws";
 import {
   discoverOrSpawnDaemon,
   serveInfoWsUrl,
+  splitDaemonArgs,
   type ServeInfo,
 } from "@codepilot/protocol/engine-connect";
 
@@ -291,7 +292,17 @@ export class Engine extends EventEmitter {
     const gen = ++this.generation;
     this.starting = true;
     try {
-      const { cmd, args } = resolveLaunchCommand(this.settings(), this.bundledCliPath, "shared");
+      const s = this.settings();
+      const { cmd, args } = resolveLaunchCommand(s, this.bundledCliPath, "shared");
+      // Binary freshness voting (see protocol engineConnect): the daemon should
+      // be hosted by the newest build on the machine, so by default the caller
+      // launch competes with the installed CLI. An explicitly configured cliPath
+      // is user intent — pin it as the only candidate so voting never
+      // substitutes another binary for it.
+      const explicitCli = Boolean(s.cliPath && s.cliPath.trim());
+      const candidates = explicitCli
+        ? [{ command: cmd, prefixArgs: splitDaemonArgs(args).prefixArgs, label: "configured-cli" }]
+        : undefined;
       // Orphan spawn via protocol — daemon is never a long-lived child of the
       // extension host (avoids VS Code "running in background" on quit).
       const { info } = await discoverOrSpawnDaemon({
@@ -299,6 +310,7 @@ export class Engine extends EventEmitter {
         args,
         cwd: this.cwd(),
         env: engineEnv(),
+        candidates,
       });
       if (gen !== this.generation) return;
       await this.attachWs(info, gen);

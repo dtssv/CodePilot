@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { loadPluginRuntimes } from "../src/plugins/runtime.js";
-import { RuntimeRegistry } from "../src/agent/runtime.js";
+import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
@@ -58,7 +59,7 @@ describe("isolated runtime loading", () => {
     const { dir, manifest } = plantPlugin(true);
     const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
     const registry = new RuntimeRegistry();
-    const res = await loadPluginRuntimes(plugins, registry);
+    const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
     expect(res.errors.size).toBe(0);
     const rt = registry.resolve("echo-runtime", { cwd: dir });
     const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as { pidEvidence?: number };
@@ -70,7 +71,7 @@ describe("isolated runtime loading", () => {
     const { dir, manifest } = plantPlugin(false);
     const plugins = new Map([["echo", fakePlugin(dir, manifest)]]);
     const registry = new RuntimeRegistry();
-    const res = await loadPluginRuntimes(plugins, registry);
+    const res = await loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE);
     expect(res.errors.size).toBe(0);
     const rt = registry.resolve("echo-runtime", { cwd: dir });
     const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as { pidEvidence?: number };

@@ -2,20 +2,22 @@ import { cpSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, stat
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { collectToolDefs } from "@codepilot/plugins/declarativeTools.js";
 import { pathToFileURL } from "node:url";
-import { runtimeRegistry, type RuntimeFactory, type RuntimeRegistry } from "../agent/runtime.js";
-import { IsolatedPluginRuntime, isolatedRuntimeAvailable } from "./isolatedRuntime.js";
-import { PluginTrustStore } from "./plugins-trust.js";
-import { pluginSensitiveTrusted } from "./capabilities.js";
+import type { RuntimeFactory } from "@codepilot/agentkernel/runtimeContract.js";
+import type { PluginRuntimeRegistry } from "@codepilot/plugins/types.js";
+import { IsolatedPluginRuntime, isolatedRuntimeAvailable } from "@codepilot/plugins/isolatedRuntime.js";
+import { PluginTrustStore } from "@codepilot/plugins/plugins-trust.js";
+import { pluginSensitiveTrusted } from "@codepilot/plugins/capabilities.js";
 import { discoverPlugins, pluginDefaultRuntime } from "./discover.js";
-import { allowsCapability, untrustedPluginMessage } from "./gating.js";
+import { allowsCapability, untrustedPluginMessage } from "@codepilot/plugins/gating.js";
 import type {
   InitPluginRuntimesOptions,
   Plugin,
   PluginRuntimeInit,
   PluginRuntimeLoadResult,
   PluginTrustGate,
-} from "./types.js";
+} from "@codepilot/plugins/types.js";
 
 /**
  * Runtime-name ownership by registry. Runtime factories themselves carry no
@@ -24,7 +26,7 @@ import type {
  * Re-registration by the same plugin is idempotent; a different plugin — or a
  * plugin trying to shadow a non-plugin/builtin runtime — is rejected.
  */
-const runtimeRegistrationOwners = new WeakMap<RuntimeRegistry, Map<string, string>>();
+const runtimeRegistrationOwners = new WeakMap<PluginRuntimeRegistry, Map<string, string>>();
 
 /**
  * Content fingerprint of the whole plugin tree (relative paths + file bytes,
@@ -104,7 +106,7 @@ function stagePluginTree(p: Plugin): string {
  */
 export async function loadPluginRuntimes(
   plugins: Map<string, Plugin>,
-  registry: RuntimeRegistry = runtimeRegistry,
+  registry: PluginRuntimeRegistry,
   trust?: PluginTrustGate,
   strictPermissions = false,
 ): Promise<PluginRuntimeLoadResult> {
@@ -156,27 +158,16 @@ export async function loadPluginRuntimes(
       // real sessions — see §10.4z16. The flip stays blocked until those
       // integration failures close; bridge coverage alone is not sufficient.
       const isolatedWanted = typeof rt === "object" && rt.isolated === true;
-      const isolatedHard = isolatedWanted;
       const nameDeclared = typeof rt === "object" && typeof rt.name === "string" && rt.name.length > 0;
       let isolated = false;
       if (isolatedWanted) {
         if (!isolatedRuntimeAvailable()) {
-          if (isolatedHard) {
-            throw new Error(
-              "runtime isolation explicitly required but no worker runtime is available in this build",
-            );
-          }
-          process.stderr.write(
-            `[plugins] runtime worker unavailable in this build — plugin "${p.manifest.name}" runs in-process (isolation degraded)\n`,
+          throw new Error(
+            "runtime isolation explicitly required but no worker runtime is available in this build",
           );
         } else if (!nameDeclared) {
-          if (isolatedHard) {
-            throw new Error(
-              "isolated runtime must declare runtime.name in the manifest (the factory name cannot be discovered without executing the module)",
-            );
-          }
-          process.stderr.write(
-            `[plugins] plugin "${p.manifest.name}" runs in-process — declare runtime.name in the manifest for process isolation\n`,
+          throw new Error(
+            "isolated runtime must declare runtime.name in the manifest (the factory name cannot be discovered without executing the module)",
           );
         } else {
           isolated = true;
@@ -233,6 +224,19 @@ export async function loadPluginRuntimes(
       if (isolated) {
         const stagedModule = join(staged, relModule);
         const fname = factoryName;
+        const declaredToolsIso = allowsCapability(p.manifest, "tools", strictPermissions);
+        const pluginLabelIso = p.manifest.name;
+        // Declarative tool contribution: module paths resolve against the
+        // staged tree exactly like the runtime module itself. The capability
+        // gate is identical to programmatic registerTool — an undeclared
+        // `tools` permission voids the channel before any import happens.
+        const contributesIso = (p.manifest as { contributes?: { tools?: string[] } }).contributes?.tools ?? [];
+        if (contributesIso.length > 0 && !declaredToolsIso) {
+          throw new Error(
+            `plugin "${pluginLabelIso}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`,
+          );
+        }
+        const stagedToolPaths = contributesIso.map((t) => join(staged, t));
         registry.register({
           name: fname,
           create: (deps) => {
@@ -240,16 +244,91 @@ export async function loadPluginRuntimes(
               runDefault: (input, d) => deps.toolkit.runDefault(input as never, d as never),
               runTool: (call, d, _mode) =>
                 deps.toolkit.runTool(call as never, d as never, async () => {}, "agent") as never,
-              registerTool: (def, execute) =>
-                deps.toolkit.registerTool({ ...def, execute } as never),
+              registerTool: (def, execute) => {
+                // Same capability enforcement as the in-process path — worker
+                // isolation must not become a bypass for undeclared tools.
+                if (!declaredToolsIso) {
+                  throw new Error(
+                    `plugin "${pluginLabelIso}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
+                  );
+                }
+                return deps.toolkit.registerTool({ ...def, execute } as never);
+              },
               setContextTransform: (t) => deps.toolkit.setContextTransform(t as never),
               registerEventSink: (s) => deps.toolkit.registerEventSink(s as never),
-            }) as never;
+            }, stagedToolPaths) as never;
             return rt0;
           },
         });
       } else {
-        registry.register({ name: factoryName, create: factory!.create.bind(factory) });
+        // Same migration semantics as the runtime/hooks/mcp gates: a missing
+        // permissions array is legacy-allow; a present array (even empty)
+        // opts into enforcement and undeclared tools are refused.
+        const declaredTools = allowsCapability(p.manifest, "tools", strictPermissions);
+        const boundCreate = factory!.create.bind(factory);
+        const pluginLabel = p.manifest.name;
+        // Declarative tool contribution (in-process twin of the worker path):
+        // modules import here, in the plugin's own execution context; a
+        // declared module with no valid export fails the load with the same
+        // contract error the worker raises.
+        const contributesInproc = (p.manifest as { contributes?: { tools?: string[] } }).contributes?.tools ?? [];
+        if (contributesInproc.length > 0 && !declaredTools) {
+          throw new Error(
+            `plugin "${pluginLabel}" declares contributes.tools without the "tools" permission in its manifest — refused (capability enforcement)`,
+          );
+        }
+        const declarativeDefs: Array<Record<string, unknown>> = [];
+        for (const toolRel of contributesInproc) {
+          const toolUrl = pathToFileURL(join(staged, toolRel)).href;
+          const toolMod = (await import(toolUrl)) as Record<string, unknown>;
+          const exported = collectToolDefs(toolMod);
+          if (exported.length === 0) {
+            throw new Error(
+              `plugin "${pluginLabel}" declared tool module ${toolRel} exports no valid tool definitions ` +
+                `(expected a ToolDef-shaped export: { name, description, parameters, execute })`,
+            );
+          }
+          declarativeDefs.push(...(exported as Array<Record<string, unknown>>));
+        }
+        registry.register({
+          name: factoryName,
+          create: (deps) => {
+            const registerDeclarative = (): void => {
+              for (const def of declarativeDefs) {
+                deps.toolkit.registerTool(def as never);
+              }
+            };
+            if (declaredTools) {
+              const rt = boundCreate(deps);
+              registerDeclarative();
+              return rt;
+            }
+            // Capability enforcement: a plugin that never declared the
+            // "tools" permission must not register tools — silently allowing
+            // it would make the permission advisory-only. The toolkit is
+            // wrapped so registerTool throws; the failure aborts create(),
+            // surfacing as a runtime-creation error rather than a silent skip.
+            const toolkit = deps.toolkit;
+            if (typeof toolkit?.registerTool !== "function") return boundCreate(deps);
+            // Proxy delegation preserves the toolkit's prototype methods;
+            // only registerTool is intercepted.
+            const wrapped = new Proxy(toolkit, {
+              get(target, prop, receiver) {
+                if (prop === "registerTool") {
+                  return () => {
+                    throw new Error(
+                      `plugin "${pluginLabel}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
+                    );
+                  };
+                }
+                return Reflect.get(target, prop, receiver);
+              },
+            });
+            const rt = boundCreate({ ...deps, toolkit: wrapped });
+            registerDeclarative();
+            return rt;
+          },
+        });
       }
       owners.set(factoryName, p.manifest.name);
       registered.set(p.manifest.name, factoryName);
@@ -267,7 +346,7 @@ export async function loadPluginRuntimes(
  */
 export async function initPluginRuntimes(
   cwd: string,
-  opts: InitPluginRuntimesOptions = {}
+  opts: InitPluginRuntimesOptions
 ): Promise<PluginRuntimeInit> {
   const plugins = await discoverPlugins(cwd, opts);
   let trust = opts.trust;

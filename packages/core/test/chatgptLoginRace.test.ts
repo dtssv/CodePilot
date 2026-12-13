@@ -4,8 +4,8 @@
 // never receives a callback.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loginChatGpt } from "../src/providers/chatgptAuth.js";
-import { loadOrCreateDeviceId } from "../src/providers/chatgptStore.js";
+import { loginChatGpt } from "@codepilot/providers/chatgptAuth.js";
+import { loadOrCreateDeviceId } from "@codepilot/providers/chatgptStore.js";
 
 describe("loginChatGpt manual paste race", () => {
   afterEach(() => {

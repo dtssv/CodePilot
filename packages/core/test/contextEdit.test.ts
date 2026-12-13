@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  compactTranscriptToProviderMessages,
-  projectContextEdits,
-} from "../src/agent/agent-messages.js";
+  projectContextEdits
+} from "@codepilot/context/contextTransform.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import type { Event } from "../src/types.js";
 
 function msg(id: string, role: "user" | "assistant", text: string): Event {

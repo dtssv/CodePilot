@@ -8,7 +8,7 @@ import {
   evaluatePermissionPolicy,
   evaluatePermissionPolicyDetailed,
   type PolicyDecisionInput,
-} from "../src/permissions/policyDecision.js";
+} from "@codepilot/permissions/policyDecision.js";
 
 const cwd = "/repo";
 

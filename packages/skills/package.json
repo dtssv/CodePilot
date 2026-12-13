@@ -1,0 +1,59 @@
+{
+  "name": "@codepilot/skills",
+  "version": "1.0.0",
+  "description": "Skill discovery, parsing, slash-command and agent-skill primitives.",
+  "type": "module",
+  "files": [
+    "dist",
+    "skills",
+    "commands"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./builtinCommands.js": {
+      "source": "./src/builtinCommands.ts",
+      "types": "./dist/builtinCommands.d.ts",
+      "import": "./dist/builtinCommands.js"
+    },
+    "./customAgents.js": {
+      "source": "./src/customAgents.ts",
+      "types": "./dist/customAgents.d.ts",
+      "import": "./dist/customAgents.js"
+    },
+    "./skillArchive.js": {
+      "source": "./src/skillArchive.ts",
+      "types": "./dist/skillArchive.d.ts",
+      "import": "./dist/skillArchive.js"
+    },
+    "./skillParse.js": {
+      "source": "./src/skillParse.ts",
+      "types": "./dist/skillParse.d.ts",
+      "import": "./dist/skillParse.js"
+    },
+    "./skills.js": {
+      "source": "./src/skills.ts",
+      "types": "./dist/skills.d.ts",
+      "import": "./dist/skills.js"
+    },
+    "./slashCommands.js": {
+      "source": "./src/slashCommands.ts",
+      "types": "./dist/slashCommands.d.ts",
+      "import": "./dist/slashCommands.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/telemetry": "workspace:*",
+    "@codepilot/trust": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

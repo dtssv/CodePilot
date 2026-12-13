@@ -3,12 +3,12 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { codeModeTool, makeCodeModeTool } from "../src/tools/code_mode.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 /** macOS /var → /private/var symlink trips the sandbox realpath check; resolve first. */
 function realTmpdir(): string {

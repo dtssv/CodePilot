@@ -7,8 +7,8 @@
 
 import { describe, expect, it } from "vitest";
 import { resolveSubagentPermissions, resolveWorktreeRoots } from "../src/subagent/subagent.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 describe("resolveSubagentPermissions", () => {
   it("inherits the parent engine by default (built-in agent, no policy)", () => {

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { buildSingleProvider } from "../src/providers/sessionProviders.js";
-import { DEFAULT_FETCH_MAX_RETRIES } from "../src/providers/retry.js";
-import { runAgent } from "../src/agent/agent-run/runAgent.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
+import { buildSingleProvider } from "@codepilot/providers/sessionProviders.js";
+import { DEFAULT_FETCH_MAX_RETRIES } from "@codepilot/providers/retry.js";
+import { runAgent } from "@codepilot/agentloop/agent-run/runAgent.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 describe("provider retry budget propagation", () => {

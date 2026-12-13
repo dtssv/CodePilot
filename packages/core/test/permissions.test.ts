@@ -2,10 +2,10 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { PermissionEngine, matchRule } from "../src/permissions/permissions.js";
-import { ToolRegistry, effectiveReplayPolicy } from "../src/tools/types.js";
+import { PermissionEngine, matchRule } from "@codepilot/permissions/permissions.js";
+import { ToolRegistry, effectiveReplayPolicy } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
-import type { ToolDef } from "../src/tools/types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import {
   readFileTool,
   bashTool,
@@ -18,7 +18,23 @@ import {
   webSearchTool,
   memoryWriteTool,
 } from "../src/tools/index.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { setDisplayEnrichmentDeps } from "@codepilot/permissions/enrichForDisplay.js";
+import { pathsFromApplyPatch } from "@codepilot/tools/apply_patch_parse.js";
+import { applyEditsOnOriginal } from "@codepilot/tools/edit_file.js";
+import { attachJobCommandForDisplay } from "@codepilot/tools/bashJobs.js";
+import { stripUtf8Bom } from "@codepilot/tools/utf8Bom.js";
+import { previewTextDiff } from "@codepilot/tools/previewDiff.js";
+
+// These tests exercise real enrichment against real tool implementations —
+// wire the same composition the session assembly performs.
+setDisplayEnrichmentDeps({
+  pathsFromApplyPatch,
+  applyEditsOnOriginal,
+  attachJobCommandForDisplay,
+  stripUtf8Bom,
+  previewTextDiff,
+});
 
 function makeTool(name: string, perm: "read" | "write" | "execute" | "network"): ToolDef {
   return {
@@ -657,7 +673,7 @@ describe("persisted-rule file CRUD", () => {
     const dir = await mkdtemp(join(tmpdir(), "perm-crud-"));
     try {
       const { persistRule, listPersistedRules, removePersistedRule } = await import(
-        "../src/permissions/permissions.js"
+        "@codepilot/permissions/permissions.js"
       );
       expect(await listPersistedRules(dir, "repo")).toEqual({ allow: [], ask: [], deny: [] });
       await persistRule(dir, "bash(npm test *)", "allow", "repo");

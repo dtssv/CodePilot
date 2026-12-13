@@ -17,13 +17,10 @@ import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import {
-  setSkillEnabled,
-  saveSkillContent,
-  saveSkillFile,
-  getSkillContent,
-  installSkillFromArchive,
-  installSkillFromSource,
+  setSkillEnabled, saveSkillContent, saveSkillFile, getSkillContent,
+  queryManagedSkills, listManagedSkills, installSkillFromConnector,
 } from "../src/skills/skillManage.js";
+import { installSkillFromArchive, installSkillFromSource } from "../src/skills/skillInstall.js";
 import { getUserConfigPath } from "../src/config/config.js";
 
 // getUserConfigPath()/defaultSkillsDir() are home-anchored; HOME is a temp dir
@@ -285,4 +282,47 @@ describe("installSkillFromSource", () => {
       installSkillFromSource(empty, { skillsDir: join(cwd, "z") }),
     ).rejects.toThrow(/SKILL\.md/);
   });
+
+describe("queryManagedSkills / listManagedSkills", () => {
+  it("lists installed project skills with state, source, and filtering", async () => {
+    writeProjectSkill("alpha-review", "name: alpha-review\ndescription: reviews alpha code");
+    writeProjectSkill("beta-build", "name: beta-build\ndescription: builds beta artifacts");
+
+    const all = await listManagedSkills(cwd);
+    const names = all.map((s) => s.name);
+    expect(names).toContain("alpha-review");
+    expect(names).toContain("beta-build");
+    const alpha = all.find((s) => s.name === "alpha-review")!;
+    expect(alpha.state).toBe("installed");
+    expect(alpha.enabled).toBe(true);
+    expect(alpha.description).toBe("reviews alpha code");
+
+    const page = await queryManagedSkills({ cwd, q: "alpha" });
+    expect(page.total).toBe(1);
+    expect(page.skills[0]!.name).toBe("alpha-review");
+
+    const installedOnly = await queryManagedSkills({ cwd, tab: "installed" });
+    expect(installedOnly.skills.every((s) => s.state === "installed")).toBe(true);
+
+    const paged = await queryManagedSkills({ cwd, tab: "installed", offset: 1, limit: 1 });
+    expect(paged.skills).toHaveLength(1);
+    expect(paged.total).toBeGreaterThanOrEqual(2);
+  });
+
+  it("marks disabled skills as not enabled but still installed", async () => {
+    writeProjectSkill("toggleable", "name: toggleable\ndescription: can be disabled");
+    await setSkillEnabled("toggleable", false);
+    const all = await listManagedSkills(cwd);
+    const row = all.find((s) => s.name === "toggleable")!;
+    expect(row.state).toBe("installed");
+    expect(row.enabled).toBe(false);
+  });
+});
+
+describe("installSkillFromConnector", () => {
+  it("rejects an unknown connector id", async () => {
+    await expect(installSkillFromConnector("definitely-not-a-connector")).rejects.toThrow(/连接器/);
+  });
+});
+
 });

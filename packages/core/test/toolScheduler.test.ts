@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ToolScheduler, retryGate } from "../src/agent/toolScheduler.js";
+import { ToolScheduler, retryGate } from "@codepilot/agentloop/toolScheduler.js";
 import type { ToolUseBlock } from "../src/types.js";
 
 function tc(id: string, name: string, input: Record<string, unknown> = {}): ToolUseBlock {
@@ -7,7 +7,7 @@ function tc(id: string, name: string, input: Record<string, unknown> = {}): Tool
 }
 
 describe("ToolScheduler", () => {
-  it("early-starts a lone exclusive when args may start (overlaps the stream)", async () => {
+  it("a lone exclusive never starts before the drain, whatever the early-start policy", async () => {
     const startedAt = new Map<string, number>();
     let awaitAllAt = 0;
     const scheduler = new ToolScheduler({
@@ -19,11 +19,13 @@ describe("ToolScheduler", () => {
       },
     });
     scheduler.admit(tc("1", "bash"));
-    expect(startedAt.has("1")).toBe(true);
-    expect(scheduler.pending).toBe(1);
+    // Mechanism invariant: write/execute calls cannot overlap the stream —
+    // the drain is only entered post-seal, so no write precedes the seal.
+    expect(startedAt.has("1")).toBe(false);
+    expect(scheduler.pending).toBe(0);
     awaitAllAt = Date.now();
     const results = await scheduler.awaitAll();
-    expect(startedAt.get("1")!).toBeLessThanOrEqual(awaitAllAt);
+    expect(startedAt.get("1")!).toBeGreaterThanOrEqual(awaitAllAt);
     expect(results[0]!.content).toBe("ok:1");
   });
 
@@ -88,7 +90,9 @@ describe("ToolScheduler", () => {
 
     scheduler.admit(tc("1", "write_file", { __raw: '{"path":' }));
     scheduler.admit(tc("2", "bash", { command: "true" }));
-    expect(started).toEqual(["2"]);
+    // Neither starts pre-drain (writes never do); the non-blocking ordering is
+    // proven by the drain results below.
+    expect(started).toEqual([]);
 
     const results = await scheduler.awaitAll({
       run: async (c) =>
@@ -96,7 +100,7 @@ describe("ToolScheduler", () => {
           ? { content: "MALFORMED_CALL", isError: true }
           : { content: `late:${c.id}` },
     });
-    expect(results.map((r) => r.content)).toEqual(["MALFORMED_CALL", "ok:2"]);
+    expect(results.map((r) => r.content)).toEqual(["MALFORMED_CALL", "late:2"]);
   });
 
   it("a deferred but executable exclusive still blocks later calls", async () => {
@@ -145,17 +149,18 @@ describe("ToolScheduler", () => {
 
     releaseRead();
     await new Promise((r) => setImmediate(r));
-    expect(started).toEqual(["1", "2"]);
+    // The write cannot start pre-drain even with nothing else in flight —
+    // and the trailing read stays queued behind it.
+    expect(started).toEqual(["1"]);
 
     releaseWrite();
-    await new Promise((r) => setImmediate(r));
-    expect(started).toEqual(["1", "2", "3"]);
-
     const results = await scheduler.awaitAll();
+    // Drain ordering: the write runs before the read that followed it.
+    expect(started).toEqual(["1", "2", "3"]);
     expect(results.map((r) => r.content)).toEqual(["ok:1", "ok:2", "ok:3"]);
   });
 
-  it("does not early-start a second exclusive during the stream", async () => {
+  it("exclusives never start during the stream; the drain runs them in order", async () => {
     const started: string[] = [];
     const scheduler = new ToolScheduler({
       isParallelSafe: () => false,
@@ -167,15 +172,15 @@ describe("ToolScheduler", () => {
     });
     scheduler.admit(tc("1", "bash"));
     scheduler.admit(tc("2", "write_file"));
-    expect(started).toEqual(["1"]);
+    expect(started).toEqual([]);
     const results = await scheduler.awaitAll({
       run: async (c) => {
         started.push(`late:${c.id}`);
         return { content: `late:${c.id}` };
       },
     });
-    expect(started).toEqual(["1", "late:2"]);
-    expect(results.map((r) => r.content)).toEqual(["ok:1", "late:2"]);
+    expect(started).toEqual(["late:1", "late:2"]);
+    expect(results.map((r) => r.content)).toEqual(["late:1", "late:2"]);
   });
 
   it("starts parallel-safe calls before awaitAll (overlap with stream)", async () => {
@@ -234,8 +239,7 @@ describe("ToolScheduler", () => {
     scheduler.admit(tc("1", "write_file"));
     scheduler.admit(tc("2", "write_file"));
     scheduler.admit(tc("3", "write_file"));
-    // First exclusive early-starts; awaitAll barrier runs none of 2/3 when paused
-    // after the early start has already filled ran.
+    // The drain runs the first exclusive; the pause barrier then skips 2/3.
     const results = await scheduler.awaitAll({
       shouldPause: () => ran.length >= 1,
       run: async (c) => {
@@ -279,8 +283,8 @@ describe("ToolScheduler", () => {
     });
     scheduler.admit(tc("1", "read_file"));
     await new Promise((r) => setTimeout(r, 5)); // 1 settles
-    scheduler.admit(tc("2", "bash")); // lone exclusive early-starts, held open
-    scheduler.admit(tc("3", "bash")); // second exclusive waits (pending)
+    scheduler.admit(tc("2", "read_file")); // read early-starts, held open
+    scheduler.admit(tc("3", "bash")); // write waits for the drain (pending)
     expect(scheduler.snapshot().map((s) => s.state)).toEqual(["settled", "running", "pending"]);
     scheduler.stubMatching(() => true, { content: "STUB", isError: true });
     release();
@@ -304,11 +308,10 @@ describe("ToolScheduler", () => {
     });
     scheduler.admit(tc("1", "read_file"));
     await new Promise((r) => setTimeout(r, 5));
-    scheduler.admit(tc("2", "bash"));
+    scheduler.admit(tc("2", "read_file")); // reads can be in flight pre-seal; writes cannot
     scheduler.admit(tc("3", "bash"));
     const before = scheduler.snapshot();
     scheduler.discard("NOT_STARTED");
-    expect(scheduler.signal.aborted).toBe(true);
     release();
     const results = await scheduler.awaitAll();
     expect(before).toEqual([
@@ -331,30 +334,28 @@ describe("ToolScheduler", () => {
       },
     });
     scheduler.admit(tc("1", "read_file")); // running
-    scheduler.admit(tc("2", "bash")); // waits for the in-flight read
+    scheduler.admit(tc("2", "bash")); // writes never start pre-drain
     scheduler.freeze();
     await new Promise((r) => setTimeout(r, 30)); // read settles → pump
     expect(ran).toEqual(["1"]);
     expect(scheduler.unstartedIds()).toEqual(["2"]);
   });
 
-  it("allocates signal eagerly so early-started tools observe discard()", async () => {
+  it("passes a per-call signal that discard() aborts for cancellable tools", async () => {
     let observedSignal: AbortSignal | undefined;
     let release!: () => void;
     const gate = new Promise<void>((r) => {
       release = r;
     });
     const scheduler = new ToolScheduler({
-      isParallelSafe: () => false,
-      run: async () => {
-        observedSignal = scheduler.signal;
+      isParallelSafe: () => true,
+      run: async (_call, signal) => {
+        observedSignal = signal;
         await gate;
         return { content: "done" };
       },
     });
-    expect(scheduler.signal.aborted).toBe(false);
-    scheduler.admit(tc("1", "bash"));
-    expect(observedSignal).toBe(scheduler.signal);
+    scheduler.admit(tc("1", "read_file"));
     expect(observedSignal?.aborted).toBe(false);
     scheduler.discard();
     expect(observedSignal?.aborted).toBe(true);
@@ -440,10 +441,26 @@ describe("retryGate", () => {
     expect(retryGate(null)).toEqual({ kind: "regenerate", discardToolCallIds: [] });
   });
 
-  it("seals once an exclusive call has started", () => {
-    const scheduler = make();
-    scheduler.admit(tc("1", "bash")); // lone exclusive early-starts
-    scheduler.admit(tc("2", "bash", { __raw: "{" }));
+  it("seals once an exclusive call has started", async () => {
+    // Writes only start inside the drain, and drain-side `ran` is marked on
+    // completion — so this state is post-seal in production. The contract is
+    // pinned over a completed drain where slot 1 ran (and failed) while
+    // slot 2 was cascade-skipped, exactly the production failure shape.
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => false,
+      cancelPendingExclusivesOnFailure: {
+        content: "WRITE_SIBLING_FAILED",
+        isError: true,
+        error: { code: "superseded", retryable: true, origin: "runtime" },
+      },
+      run: async (c) =>
+        c.id === "1"
+          ? { content: "fail", isError: true }
+          : { content: `ok:${c.id}`, isError: false },
+    });
+    scheduler.admit(tc("1", "bash"));
+    scheduler.admit(tc("2", "bash"));
+    await scheduler.awaitAll();
     expect(retryGate(scheduler)).toEqual({ kind: "seal", exclusiveStarted: true });
     expect(scheduler.unstartedIds()).toEqual(["2"]);
   });
@@ -536,5 +553,144 @@ describe("write-class sibling cancellation", () => {
     scheduler.admit(tc("w1", "bash"));
     const results = await scheduler.awaitAll();
     expect(results[1]!.content).toBe("ok:w1");
+  });
+});
+
+describe("cancelPendingExclusivesOnFailure", () => {
+  it("stubs pending exclusives when an exclusive fails; reads untouched", async () => {
+    const ran: string[] = [];
+    const scheduler = new ToolScheduler({
+      isParallelSafe: (c) => c.name === "read_file",
+      mayEarlyStart: () => false,
+      run: async (c) => {
+        ran.push(c.id);
+        if (c.id === "writeA") {
+          return { content: "disk full", isError: true };
+        }
+        return { content: `ok:${c.id}` };
+      },
+      cancelPendingExclusivesOnFailure: {
+        content: "skipped-after-exclusive-failure",
+        isError: true,
+      },
+    });
+    // Admission order mirrors a model batch: write A, write B (dependent),
+    // plus an independent read that must not be touched.
+    scheduler.admit(tc("writeA", "write_file"));
+    scheduler.admit(tc("writeB", "write_file"));
+    scheduler.admit(tc("readC", "read_file"));
+    const results = await scheduler.awaitAll();
+    const byId = new Map(scheduler.getToolCalls().map((c, i) => [c.id, results[i]]));
+    expect(ran).toContain("writeA");
+    // The dependent exclusive never started — it is settled with the stub.
+    expect(ran).not.toContain("writeB");
+    expect(byId.get("writeB")!.content).toBe("skipped-after-exclusive-failure");
+    expect(byId.get("writeB")!.isError).toBe(true);
+    // The parallel-safe read runs normally.
+    expect(ran).toContain("readC");
+    expect(byId.get("readC")!.content).toBe("ok:readC");
+  });
+
+  it("does not arm when the failing call is parallel-safe", async () => {
+    const ran: string[] = [];
+    const scheduler = new ToolScheduler({
+      isParallelSafe: (c) => c.name === "read_file",
+      mayEarlyStart: () => false,
+      run: async (c) => {
+        ran.push(c.id);
+        if (c.id === "readA") return { content: "io error", isError: true };
+        return { content: `ok:${c.id}` };
+      },
+      cancelPendingExclusivesOnFailure: {
+        content: "skipped-after-exclusive-failure",
+        isError: true,
+      },
+    });
+    scheduler.admit(tc("readA", "read_file"));
+    scheduler.admit(tc("writeB", "write_file"));
+    const results = await scheduler.awaitAll();
+    const byId = new Map(scheduler.getToolCalls().map((c, i) => [c.id, results[i]]));
+    // A read failing says nothing about writes — the exclusive still runs.
+    expect(ran).toContain("writeB");
+    expect(byId.get("writeB")!.content).toBe("ok:writeB");
+  });
+
+  it("without the option, pending exclusives still run after a failure (default off)", async () => {
+    const ran: string[] = [];
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => false,
+      mayEarlyStart: () => false,
+      run: async (c) => {
+        ran.push(c.id);
+        if (c.id === "a") return { content: "nope", isError: true };
+        return { content: `ok:${c.id}` };
+      },
+    });
+    scheduler.admit(tc("a", "write_file"));
+    scheduler.admit(tc("b", "write_file"));
+    await scheduler.awaitAll();
+    expect(ran).toEqual(["a", "b"]);
+  });
+
+  it("converts a rejecting tool run into an error result instead of crashing the drain", async () => {
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => true,
+      run: async () => {
+        throw new Error("tool exploded");
+      },
+    });
+    scheduler.admit(tc("1", "read_file"));
+    const results = await scheduler.awaitAll();
+    expect(results[0]).toMatchObject({ content: "tool exploded", isError: true });
+  });
+
+  it("admission after discard settles as a superseded stub without running", async () => {
+    const ran: string[] = [];
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => false,
+      run: async (c) => {
+        ran.push(c.id);
+        return { content: `ok:${c.id}` };
+      },
+    });
+    scheduler.admit(tc("1", "bash"));
+    scheduler.discard();
+    scheduler.admit(tc("2", "bash"));
+    const results = await scheduler.awaitAll();
+    expect(ran).toEqual([]);
+    expect(results[1]).toMatchObject({ isError: true });
+    expect(results[1]!.content).toContain("discarded before this call started");
+    expect(results[1]!.error).toMatchObject({ code: "superseded" });
+  });
+
+  it("listener exceptions in onSettled do not break scheduling", async () => {
+    const scheduler = new ToolScheduler({
+      isParallelSafe: () => true,
+      run: async (c) => ({ content: `ok:${c.id}` }),
+      onSettled: () => {
+        throw new Error("listener bug");
+      },
+    });
+    scheduler.admit(tc("1", "read_file"));
+    const results = await scheduler.awaitAll();
+    expect(results[0]!.content).toBe("ok:1");
+  });
+
+  it("shouldPause after a completed exclusive skips later unstarted calls as superseded", async () => {
+    const scheduler = new ToolScheduler({
+      isParallelSafe: (c) => c.name === "read_file",
+      run: async (c) => {
+        if (c.name === "read_file") await new Promise((r) => setTimeout(r, 30));
+        return { content: `ok:${c.id}` };
+      },
+    });
+    scheduler.admit(tc("1", "bash"));
+    await scheduler.awaitAll();
+    scheduler.admit(tc("r1", "read_file"));
+    scheduler.admit(tc("2", "bash"));
+    const results = await scheduler.awaitAll({ shouldPause: () => true });
+    expect(results[0]!.content).toBe("ok:1");
+    expect(results[2]!.content).toContain("user message was injected");
+    expect(results[2]!.error).toMatchObject({ code: "superseded", origin: "user" });
   });
 });

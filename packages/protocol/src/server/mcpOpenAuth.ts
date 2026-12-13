@@ -13,7 +13,7 @@ export interface McpOauthEntry {
 /** Process-wide MCP OAuth status so Settings can poll across connections. */
 export const mcpOauthByName = new Map<string, McpOauthEntry>();
 
-export function notifyMcpOauthRequired(name: string, url: string): void {
+function notifyMcpOauthRequired(name: string, url: string): void {
   for (const live of liveSessions.values()) {
     for (const holder of live.holders) {
       void holder.peer

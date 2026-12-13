@@ -4,52 +4,33 @@
 import { mkdir, mkdir as mkdirIo, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type {
-  AgentMode,
-  CodepilotConfig,
-  Event,
-  InterruptedRunInfo,
-  SessionOptions,
-  SessionSummary,
-} from "../types.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event, InterruptedRunInfo } from "@codepilot/contracts/events.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import type { SessionOptions, SessionSummary } from "@codepilot/contracts/session.js";
 import { loadConfig, type TelemetryConfig } from "../config/config.js";
-import { tryLoadRealTokenizer } from "../compaction/tokens.js";
+import { tryLoadRealTokenizer } from "@codepilot/context/tokens.js";
 import type { Session } from "./session.js";
+import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { initPluginRuntimes, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
-import { createLogger } from "../telemetry/logger.js";
-import { initTelemetry } from "../telemetry/telemetry.js";
+import { createLogger } from "@codepilot/telemetry/logger.js";
+import { initTelemetry } from "@codepilot/telemetry/telemetry.js";
 import { resolveDefaultModel, resolveModelTarget, applyProviderAndModel } from "../config/providerCatalog.js";
-import { openSessionIndex } from "./sessionIndex.js";
+import { openSessionIndex, getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
 import {
-  loadCwdFromDisk,
   loadSessionState,
   readSessionSearchCorpus,
   type SessionState,
 } from "./sessionIo.js";
-import { forkParentIdSync } from "./session-fork-chain.js";
-import { buildSingleProvider } from "../providers/sessionProviders.js";
-import { SESSIONS_DIR, sameCwd, sessionPath, stateSidecarPath } from "./sessionPaths.js";
+import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
+import { forkParentIdSync } from "@codepilot/session-store/forkChain.js";
+import { buildSingleProvider } from "@codepilot/providers/sessionProviders.js";
+import { SESSIONS_DIR, sameCwd, sessionPath, stateSidecarPath } from "@codepilot/session-store/paths.js";
 import { extractTitleAndMeta } from "./sessionTitle.js";
 
-/** Extended session summary with mode, model, and message count. The
- * base `SessionSummary` (in `types.ts`) is kept small for back-compat;
- * `listSessions` and `searchSessions` now return `RichSessionSummary`. */
-export interface RichSessionSummary extends SessionSummary {
-  mode?: AgentMode;
-  model?: string;
-  messageCount: number;
-  /** Pinned within its workspace (at most one per cwd — see setSessionPinned). */
-  pinned?: boolean;
-  /** Archived: hidden from the main list, shown under an "Archived" section. */
-  archived?: boolean;
-  /** Fork parent when this session branched off another — tree grouping in
-   * session pickers. Undefined for root sessions. */
-  forkedFromId?: string;
-  /** Pid of a live process currently holding the single-writer lease, or
-   * absent when the session is free. Lets a UI mark a session as being actively
-   * written (and whether THIS process is the writer). Enriched on demand. */
-  liveWriterPid?: number;
-}
+export type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
+import type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
+import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
 
 export function countMessages(events: ReadonlyArray<Event>): number {
   let n = 0;
@@ -64,7 +45,11 @@ async function writeSessionState(id: string, state: SessionState): Promise<void>
   const clean: SessionState = {};
   if (state.pinned) clean.pinned = true;
   if (state.archived) clean.archived = true;
-  await writeFile(stateSidecarPath(id), JSON.stringify(clean), "utf-8");
+  // Atomic tmp+rename: a crash or concurrent reader mid-write must never see a
+  // truncated state file — loadSessionState fails soft to defaults, so one torn
+  // write silently resets pin/archive flags across every client. Multi-client
+  // concurrent writers can still lost-update (last-writer-wins), but never corrupt.
+  await atomicWriteFile(stateSidecarPath(id), JSON.stringify(clean), "utf-8");
 }
 
 /** Archive / unarchive a session. Archiving also clears its pin (a hidden
@@ -119,7 +104,7 @@ async function resolveSessionModel(
     // session's JSONL on a cold index (the biggest first-resume stall).
     if (sessionId) {
       try {
-        const { openSessionIndex } = await import("./sessionIndex.js");
+        const { openSessionIndex } = await import("@codepilot/session-store/derivedIndex.js");
         const idx = openSessionIndex();
         if (idx) {
           try {
@@ -178,14 +163,17 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     try {
       let trust = opts.pluginTrust;
       if (!trust) {
-        const { PluginTrustStore } = await import("../plugins/plugins-trust.js");
+        const { PluginTrustStore } = await import("@codepilot/plugins/plugins-trust.js");
         const store = new PluginTrustStore();
         await store.load().catch(() => {});
         trust = store;
       }
-      const strictPermissions = config.pluginStrictPermissions === true;
+      // Default strict: undeclared capabilities are denied unless the user
+        // consciously opts back into legacy passthrough.
+        const strictPermissions = config.pluginStrictPermissions !== false;
       const init = await initPluginRuntimes(opts.cwd, {
         existingRuntime: runtime,
+        registry: runtimeRegistry,
         trust,
         strictPermissions,
       });
@@ -260,48 +248,13 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   // vendor id the user never configured.
     model: resolvedModel || config.model || "",
   });
-  await session.init();
+  await session.lifecycle.init();
   return session;
 }
 
 // SQLite metadata index. Opened lazily and cached per process. The
 // daemon and standalone CLI each hold their own handle to the shared index.db;
 // cross-process safety comes from WAL + busy_timeout inside sessionIndex.ts.
-// `null` means "index unavailable" → callers use the full-scan path below.
-let cachedIndex: import("./sessionIndex.js").SessionIndex | null | undefined;
-function sessionIndexEnabled(): boolean {
-  // Opt-out escape hatch: CODEPILOT_SESSION_INDEX=off forces the full-scan path
-  // (useful if a platform can't load the native addon).
-  return process.env.CODEPILOT_SESSION_INDEX !== "off";
-}
-/** Shared session index handle (null when unavailable / opted out). */
-export function getSessionIndex(): import("./sessionIndex.js").SessionIndex | null {
-  if (cachedIndex !== undefined) return cachedIndex;
-  if (!sessionIndexEnabled()) {
-    cachedIndex = null;
-    return null;
-  }
-  try {
-    // openSessionIndex loads better-sqlite3 behind its own createRequire and
-    // returns null on any engine failure, so importing this module is cheap and
-    // safe even when the native addon is missing.
-    cachedIndex = openSessionIndex(SESSIONS_DIR);
-  } catch {
-    cachedIndex = null;
-  }
-  return cachedIndex;
-}
-
-/** Test/shutdown hook: drop the cached index handle (closes the DB). */
-export function resetSessionIndex(): void {
-  try {
-    cachedIndex?.close();
-  } catch {
-    /* ignore */
-  }
-  cachedIndex = undefined;
-}
-
 /**
  * List session summaries (title, model, mode, message count, mtime).
  * Filter by cwd or search via `searchSessions`.
@@ -379,7 +332,7 @@ async function listSessionsFullScan(
 
 /** A crash-suspended session found by {@link recoverSuspendedSessions}: its id,
  * cwd, and the recovery outcome from sealing it. */
-export interface RecoveredSession {
+interface RecoveredSession {
   id: string;
   cwd: string;
   recovery: InterruptedRunInfo;
@@ -474,7 +427,7 @@ export async function recoverSuspendedSessions(opts?: {
         config: opts?.config,
       });
       try {
-        const recovery = session.getInterruptedRecovery();
+        const recovery = session.lifecycle.getInterruptedRecovery();
         // The index/scan can lag the on-disk truth (a session may have been
         // cleanly idled since). Only report sessions the load actually sealed.
         if (recovery) {
@@ -483,7 +436,7 @@ export async function recoverSuspendedSessions(opts?: {
           skipped += 1; // already clean when loaded
         }
       } finally {
-        await session.dispose();
+        await session.lifecycle.dispose();
       }
     } catch {
       // Isolate per-session failure — keep sweeping the rest. A live writer's

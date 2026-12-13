@@ -13,10 +13,11 @@ import { existsSync, writeFileSync } from "node:fs";
 import {
   readLiveServeInfo,
   isDaemonBinaryStale,
+  shouldReplaceDaemonByBuildTime,
   clearServeInfo,
   type ServeInfo,
 } from "@codepilot/protocol/serve-info";
-import { spawnOrphanDaemon } from "@codepilot/protocol/engine-connect";
+import { spawnOrphanDaemon, probeBinaryBuildTime } from "@codepilot/protocol/engine-connect";
 import { parseReference } from "@codepilot/protocol/paths";
 
 import { findWebRoot, initialFolder, loadSettings, saveSettings } from "./settings.js";
@@ -101,6 +102,22 @@ function daemonLaunch(): { command: string; args: string[]; env: NodeJS.ProcessE
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Desktop's replacement vote against a live daemon. Desktop only ever hosts
+ * the daemon from the installed CLI binary, so the comparison is that binary's
+ * probed buildTime against the daemon's advertised one. Falls back to the
+ * legacy mtime heuristic when the probe carries no information.
+ */
+async function daemonIsOutdated(existing: ServeInfo): Promise<boolean> {
+  const bin = resolveSharedDaemonBinary();
+  const probe = bin ? await probeBinaryBuildTime(bin, []) : null;
+  if (probe !== null && probe > 0) {
+    return shouldReplaceDaemonByBuildTime(existing.buildTime, probe);
+  }
+  if (probe === null) return isDaemonBinaryStale(existing);
+  return false;
+}
+
+/**
  * Prefer an already-running loopback daemon (the one the web client / IDE
  * plugins share); otherwise orphan-spawn one and wait for its lockfile. The
  * daemon is not a child of Electron (avoids quit "background process" prompts).
@@ -108,9 +125,9 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 async function discoverOrStartDaemon(cwd: string): Promise<ServeInfo> {
   const existing = await readLiveServeInfo();
   if (existing) {
-    // Install/upgrade replaced the CLI binary — recycle the daemon so Desktop
-    // talks to the new build (encrypted secrets, idle-exit, …).
-    const staleBinary = await isDaemonBinaryStale(existing);
+    // A newer build than the live daemon hosts is on disk — recycle the daemon
+    // so Desktop talks to it (encrypted secrets, idle-exit, …).
+    const staleBinary = await daemonIsOutdated(existing);
     // Reuse a live daemon that speaks git. Do NOT kill it for a LAN-bind
     // mismatch — that replaces the token mid-flight and leaves TUI/IDE
     // clients hammering a dead credential. Bind changes go through the

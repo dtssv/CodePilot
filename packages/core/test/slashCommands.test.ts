@@ -19,7 +19,7 @@ import {
   commandFilePath,
   commandDir,
   type SlashCommand,
-} from "../src/skills/slashCommands.js";
+} from "@codepilot/skills/slashCommands.js";
 
 function writeCommand(
   dir: string,

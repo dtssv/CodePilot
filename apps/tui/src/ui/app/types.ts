@@ -1,4 +1,4 @@
-import type { AgentMode, PermissionMode, PermissionPresetName, Session } from "@codepilot/core";
+import type { AgentMode, PermissionMode, PermissionPresetName, SessionPublic } from "@codepilot/core";
 import { PERMISSION_PRESETS } from "@codepilot/core";
 
 import type { GoalBridge, PermissionBridge, QuestionBridge, SessionController } from "../controller.js";
@@ -15,7 +15,7 @@ export const PRESET_OPTIONS: SelectOption[] = (
 export interface AppProps {
   /** Surfaced once at startup when the previous exit was abnormal. */
   initialNotice?: string;
-  session: Session;
+  session: SessionPublic;
   controller: SessionController;
   permissionBridge: PermissionBridge;
   questionBridge: QuestionBridge;

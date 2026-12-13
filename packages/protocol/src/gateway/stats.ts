@@ -16,9 +16,9 @@ import { join } from "node:path";
 export const STATS_MAX_DAYS = 30;
 /** Lines older than this are pruned; keeps the file bounded without losing
  * anything inside the 30-day view. */
-export const STATS_RETENTION_DAYS = 45;
+const STATS_RETENTION_DAYS = 45;
 /** Default window when a caller does not specify one. */
-export const STATS_DEFAULT_DAYS = 7;
+const STATS_DEFAULT_DAYS = 7;
 
 /** One served request, as written to the log. Short keys: this file grows with
  * traffic and is read back in full on every stats call. */
@@ -80,7 +80,7 @@ export interface GatewayStatsEndpoint {
   totalTokens: number;
 }
 
-export interface GatewayStatsTotals {
+interface GatewayStatsTotals {
   requests: number;
   ok: number;
   failed: number;
@@ -286,7 +286,7 @@ export function statsDir(): string {
   return join(homedir(), ".codepilot", "gateway");
 }
 
-export function statsFile(dir: string = statsDir()): string {
+function statsFile(dir: string = statsDir()): string {
   return join(dir, "usage.jsonl");
 }
 

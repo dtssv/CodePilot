@@ -26,7 +26,7 @@ import {
   transcriptViolations,
   unansweredAfterReconcile,
 } from "./helpers/transcriptInvariants.js";
-import { projectStatePath } from "../src/paths/projectState.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 import { createServer, type Server } from "node:http";
 
 const CHILD = join(__dirname, "helpers", "crashChild.mjs");
@@ -76,7 +76,7 @@ describe("kill matrix — real-process crash recovery", () => {
   const sessions: Session[] = [];
 
   afterEach(async () => {
-    for (const s of sessions.splice(0)) await s.dispose().catch(() => undefined);
+    for (const s of sessions.splice(0)) await s.lifecycle.dispose().catch(() => undefined);
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
     for (const id of ids.splice(0)) {
       for (const suffix of ["jsonl", "title", "cwd", "state", "history.md", "lock", "inbox.json"]) {
@@ -125,7 +125,7 @@ describe("kill matrix — real-process crash recovery", () => {
       pluginRuntimes: false,
     });
     sessions.push(s);
-    await s.init();
+    await s.lifecycle.init();
     // Post-reconciliation invariants are uniform across every crash point:
     // structurally clean log and zero unanswered tool uses.
     const recovered = persisted(id);
@@ -149,7 +149,7 @@ describe("kill matrix — real-process crash recovery", () => {
     expect(recovered.some((e) => e.type === "status" && e.status === "idle")).toBe(true);
     expect(userMessages(recovered)).toHaveLength(1);
 
-    await s.prompt("please continue");
+    await s.turns.prompt("please continue");
     const wire = JSON.stringify(continuation.calls[0]?.messages ?? []);
     // Exactly one durable copy of the original input reaches the provider — no
     // duplicated admission from the crashed inbox item.
@@ -166,7 +166,7 @@ describe("kill matrix — real-process crash recovery", () => {
 
     const continuation = new ScriptedChatProvider([textTurn("recovered")]);
     const s = await reopen(id, cwd, continuation);
-    await s.prompt("go again");
+    await s.turns.prompt("go again");
     expect(persisted(id).some((e) => e.type === "status" && e.status === "idle")).toBe(true);
     const wire = JSON.stringify(continuation.calls[0]?.messages ?? []);
     expect(wire.match(/do the work/g) ?? []).toHaveLength(1);
@@ -209,7 +209,7 @@ describe("kill matrix — real-process crash recovery", () => {
 
     // Continuation: the model sees the outcome-unknown evidence, and the
     // counter proves nothing re-ran the side effect in the meantime.
-    await s.prompt("continue");
+    await s.turns.prompt("continue");
     expect(readFileSync(join(cwd, "counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
     const wire = JSON.stringify(continuation.calls[0]?.messages ?? []);
     expect(wire).toContain("outcome");
@@ -282,7 +282,7 @@ describe("kill matrix — real-process crash recovery", () => {
       // projection must seal it interrupted exactly once — not leave a
       // forever-running row, and not fabricate a completion.
       const s = await reopen(id, cwd);
-      const jobs = s.listBackgroundSubagents();
+      const jobs = await s.subagents.listBackgroundSubagents();
       expect(jobs).toHaveLength(1);
       expect(jobs[0]).toMatchObject({ sessionId: memberSession, status: "interrupted", live: false });
       const terminalRows = persisted(id).filter((e) =>
@@ -347,7 +347,7 @@ describe("kill matrix — real-process crash recovery", () => {
     expect(seal && seal.type === "tool_result" ? seal.error?.code : undefined).toBe("outcome_unknown");
     expect(seal && seal.type === "tool_result" ? seal.isError : undefined).toBe(true);
 
-    await s.prompt("continue");
+    await s.turns.prompt("continue");
     expect(readFileSync(join(cwd, "chaos-counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
     expect(JSON.stringify(continuation.calls[0]?.messages ?? [])).toContain("UNKNOWN");
   }, 40_000);
@@ -378,7 +378,7 @@ describe("kill matrix — real-process crash recovery", () => {
       ok: false,
       error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
     });
-    const ledger = s.getToolInvocationLedger();
+    const ledger = s.introspection.getToolInvocationLedger();
     expect(ledger.find((row) => row.parentToolCallId === "call_code" && row.name === "chaos_write")?.outcome).toBe("unknown_outcome");
     expect(readFileSync(join(cwd, "chaos-counter.txt"), "utf-8").trim().split("\n")).toEqual(["ran"]);
   }, 40_000);

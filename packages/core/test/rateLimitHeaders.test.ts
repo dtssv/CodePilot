@@ -2,7 +2,7 @@
 // families into a camelCase snapshot the session surfaces into the status line.
 
 import { describe, expect, it } from "vitest";
-import { parseRateLimitHeaders } from "../src/providers/retry.js";
+import { parseRateLimitHeaders } from "@codepilot/providers/retry.js";
 
 function res(headers: Record<string, string>): Response {
   return new Response(null, { headers });

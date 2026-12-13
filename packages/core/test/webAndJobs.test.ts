@@ -4,13 +4,26 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { htmlToText, htmlToMarkdown, webFetchTool } from "../src/tools/web_fetch.js";
-import { parseBingHtml, parseDuckDuckGoHtml } from "../src/tools/web_search.js";
-import { bashTool, elideBinaryLines } from "../src/tools/bash.js";
-import { bashOutputTool } from "../src/tools/bash_output.js";
-import { bashKillTool } from "../src/tools/bash_kill.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { htmlToText, htmlToMarkdown, webFetchTool } from "@codepilot/tools/web_fetch.js";
+import { parseBingHtml, parseDuckDuckGoHtml } from "@codepilot/tools/web_search.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import { elideBinaryLines } from "@codepilot/tools/bashProcess.js";
+import { bashOutputTool } from "@codepilot/tools/bash_output.js";
+import { bashKillTool } from "@codepilot/tools/bash_kill.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
+
+// The private-net gate resolves hostnames with real DNS. Tests in this file
+// never exercise DNS behavior itself — the gate only needs to pass for the
+// stubbed public hosts — so pin resolution to a public IP and keep the suite
+// independent of the host network (offline CI, sandboxed DNS).
+vi.mock("node:dns/promises", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("node:dns/promises")>();
+  return {
+    ...orig,
+    lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+  };
+});
 
 describe("htmlToText", () => {
   it("strips scripts, styles and tags; keeps text", () => {
@@ -37,6 +50,62 @@ describe("htmlToMarkdown (turndown + GFM)", () => {
     expect(md).toContain("Hello");
     expect(md).toContain("world");
     expect(md).toMatch(/```|`x=1`/);
+  });
+});
+
+describe("search html parser branches", () => {
+  it("ddg: uses the raw href when no uddg redirect param is present", () => {
+    const html = '<a class="result__a" href="https://direct.example.com/x">Direct</a>';
+    const hits = parseDuckDuckGoHtml(html);
+    expect(hits).toEqual([{ title: "Direct", url: "https://direct.example.com/x", snippet: "" }]);
+  });
+
+  it("ddg: picks up the snippet in the region following the link", () => {
+    const html =
+      '<a class="result__a" href="https://a.example.com/">A</a>' +
+      '<a class="result__snippet" href="https://a.example.com/">snippet-one</a>' +
+      '<a class="result__a" href="https://b.example.com/">B</a>';
+    const hits = parseDuckDuckGoHtml(html);
+    expect(hits[0]!.snippet).toContain("snippet-one");
+    expect(hits[1]!.snippet).toBe("");
+  });
+
+  it("ddg: skips links whose title is empty after markup stripping", () => {
+    const html =
+      '<a class="result__a" href="https://x.example.com/"><script>only-script</script></a>' +
+      '<a class="result__a" href="https://y.example.com/">Real</a>';
+    const hits = parseDuckDuckGoHtml(html);
+    expect(hits.map((h) => h.url)).toEqual(["https://y.example.com/"]);
+  });
+
+  it("ddg: decodes uddg redirect targets", () => {
+    const html =
+      '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fenc.example.com%2Fp%3Fq%3D1">Enc</a>';
+    const hits = parseDuckDuckGoHtml(html);
+    expect(hits[0]!.url).toBe("https://enc.example.com/p?q=1");
+  });
+
+  it("bing: skips cards without an h2 link or with non-http urls", () => {
+    const html =
+      '<li class="b_algo"><p>no link here</p></li>' +
+      '<li class="b_algo"><h2><a href="javascript:void(0)">Js</a></h2></li>' +
+      '<li class="b_algo"><h2><a href="https://ok.example.com/">Ok</a></h2></li>';
+    const hits = parseBingHtml(html);
+    expect(hits.map((h) => h.url)).toEqual(["https://ok.example.com/"]);
+  });
+
+  it("bing: reads caption snippets through the b_caption fallback", () => {
+    const html =
+      '<li class="b_algo"><h2><a href="https://a.example.com/">A</a></h2>' +
+      '<div class="b_caption"><p>caption snippet</p></div></li>';
+    const hits = parseBingHtml(html);
+    expect(hits[0]!.snippet).toContain("caption snippet");
+  });
+
+  it("bing: cards without any paragraph yield an empty snippet", () => {
+    const html = '<li class="b_algo"><h2><a href="https://a.example.com/">A</a></h2></li>';
+    const hits = parseBingHtml(html);
+    expect(hits[0]!.snippet).toBe("");
   });
 });
 
@@ -314,7 +383,7 @@ describe("bash background jobs", () => {
   });
 
   it("killAllJobs stops every running job (engine-exit path)", async () => {
-    const { killAllJobs, getJob } = await import("../src/tools/bashJobs.js");
+    const { killAllJobs, getJob } = await import("@codepilot/tools/bashJobs.js");
     const start = await bashTool.execute(
       { command: "sleep 60", run_in_background: true },
       sandboxOffCtx(),
@@ -333,7 +402,7 @@ describe("bash background jobs", () => {
   });
 
   it("attachJobCommandForDisplay adds the shell command for transcript UI", async () => {
-    const { attachJobCommandForDisplay } = await import("../src/tools/bashJobs.js");
+    const { attachJobCommandForDisplay } = await import("@codepilot/tools/bashJobs.js");
     const start = await bashTool.execute(
       { command: "sleep 60", run_in_background: true },
       sandboxOffCtx(),

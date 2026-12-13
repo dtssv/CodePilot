@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { seedAdvertisedToolNames } from "../src/agent/agent-messages.js";
+import { seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
 import { Session } from "../src/session/session.js";
-import { projectStateRoot } from "../src/paths/projectState.js";
+import { projectStateRoot } from "@codepilot/paths/projectState.js";
 import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("seedAdvertisedToolNames", () => {
@@ -26,7 +26,7 @@ describe("tool_surface durable control event", () => {
   let session: Session | undefined;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
       rmSync(projectStateRoot(dir), { recursive: true, force: true });
@@ -54,7 +54,7 @@ describe("tool_surface durable control event", () => {
   }
 
   async function promptAndWait(s: Session, text: string): Promise<void> {
-    expect(await s.prompt(text)).toBe("started");
+    expect(await s.turns.prompt(text)).toBe("started");
     for (let i = 0; i < 200; i++) {
       await new Promise((r) => setTimeout(r, 50));
       const events = readPersistedEvents(s.id);
@@ -68,7 +68,7 @@ describe("tool_surface durable control event", () => {
   it("first turn persists the wire surface; steady state does not re-emit", async () => {
     dir = mkdtempSync(join(tmpdir(), "tool-surface-"));
     session = makeSession("test_surface_emit", new ScriptedChatProvider([textTurn("one"), textTurn("two")]));
-    await session.init();
+    await session.lifecycle.init();
     await promptAndWait(session, "first");
 
     let events = readPersistedEvents(session.id);
@@ -88,18 +88,18 @@ describe("tool_surface durable control event", () => {
   it("reload reseeds the monotonic union from the durable log", async () => {
     dir = mkdtempSync(join(tmpdir(), "tool-surface-"));
     session = makeSession("test_surface_reload", new ScriptedChatProvider([textTurn("one"), textTurn("two")]));
-    await session.init();
+    await session.lifecycle.init();
     await promptAndWait(session, "first");
     const names = (readPersistedEvents(session.id).find((e) => e.type === "tool_surface") as { names: string[] }).names;
     const beforeDispose = session as unknown as { advertisedToolNames: Set<string> };
     for (const n of names) expect(beforeDispose.advertisedToolNames.has(n)).toBe(true);
-    await session.dispose();
+    await session.lifecycle.dispose();
     session = undefined;
 
     // A fresh open starts with an empty in-memory union; loading must reseed it
     // from the log so the wire cannot silently shrink after a restart.
     const reopened = makeSession("test_surface_reload", new ScriptedChatProvider([textTurn("two")]));
-    await reopened.init();
+    await reopened.lifecycle.init();
     session = reopened;
     const reseeded = (reopened as unknown as { advertisedToolNames: Set<string> }).advertisedToolNames;
     for (const n of names) expect(reseeded.has(n)).toBe(true);

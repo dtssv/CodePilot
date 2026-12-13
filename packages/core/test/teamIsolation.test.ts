@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { runTeam } from "../src/subagent/teams.js";
+import { runTeam } from "@codepilot/subagent/teams.js";
 import type { SubagentRunSpec, SubagentRunResult } from "../src/tools/task.js";
 
 function initRepo(): string {

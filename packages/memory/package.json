@@ -1,0 +1,48 @@
+{
+  "name": "@codepilot/memory",
+  "version": "1.0.0",
+  "description": "Memory file discovery and layering primitives.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./autoMemory.js": {
+      "source": "./src/autoMemory.ts",
+      "types": "./dist/autoMemory.d.ts",
+      "import": "./dist/autoMemory.js"
+    },
+    "./memory.js": {
+      "source": "./src/memory.ts",
+      "types": "./dist/memory.d.ts",
+      "import": "./dist/memory.js"
+    },
+    "./memoryConsolidation.js": {
+      "source": "./src/memoryConsolidation.ts",
+      "types": "./dist/memoryConsolidation.d.ts",
+      "import": "./dist/memoryConsolidation.js"
+    },
+    "./memoryRecall.js": {
+      "source": "./src/memoryRecall.ts",
+      "types": "./dist/memoryRecall.d.ts",
+      "import": "./dist/memoryRecall.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "@codepilot/gitops": "workspace:*"
+  }
+}

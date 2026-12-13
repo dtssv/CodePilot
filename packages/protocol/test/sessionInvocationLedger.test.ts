@@ -5,7 +5,7 @@ import { SESSIONS_DIR } from "@codepilot/core";
 import { handleSessionInvocationLedger } from "../src/server/handlers/session.js";
 import type { ServerContext } from "../src/server/context.js";
 
-describe("session/invocationLedger cold sessions", () => {
+describe("session/introspection/invocationLedger cold sessions", () => {
   const id = `cold_invocation_${Date.now()}`;
 
   afterEach(() => {

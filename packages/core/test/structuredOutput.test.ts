@@ -3,17 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { streamOnce } from "../src/agent/agent-messages.js";
-import type { AgentDeps } from "../src/agent/agent.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { streamOnce } from "@codepilot/agentloop/streamOnce.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type {
   ChatProvider,
   ProviderMessage,
   StreamChatOptions,
   StreamEvent,
-} from "../src/providers/types.js";
+} from "@codepilot/contracts/chatProvider.js";
 
 // Captures the options a single provider.stream() call receives.
 class CaptureProvider implements ChatProvider {

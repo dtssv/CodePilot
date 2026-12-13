@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 // A provider whose first token is deferred past a microtask, so the user
@@ -26,7 +26,7 @@ describe("user message is surfaced before the model responds", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -49,10 +49,10 @@ describe("user message is surfaced before the model responds", () => {
       provider: deferredProvider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     // Skip the small-model title fetch, which would otherwise re-invoke the
     // provider and keep the turn pending under the test's deferred stream.
-    await session.setTitle("echo-test");
+    await session.meta.setTitle("echo-test");
     return session;
   }
 
@@ -68,7 +68,7 @@ describe("user message is surfaced before the model responds", () => {
       else if (e.type === "message_delta") order.push("assistant_delta");
       else if (e.type === "message" && e.role === "assistant") order.push("assistant");
     });
-    await s.prompt("do the thing");
+    await s.turns.prompt("do the thing");
     // The user bubble is the FIRST event — before the preprocessing claim and
     // any assistant output (it is surfaced the instant the prompt is accepted).
     expect(order[0]).toBe("user");
@@ -84,7 +84,7 @@ describe("user message is surfaced before the model responds", () => {
     s.subscribe((e: Event) => {
       if (e.type === "message" && e.role === "user") userMsgs.push(e);
     });
-    await s.prompt("just once please");
+    await s.turns.prompt("just once please");
     // The UI is notified twice for the SAME id — an instant placeholder, then
     // the authoritative event after preprocessing. Both carry the same message
     // id, so the live reducer upserts a single bubble in place (not a dup).

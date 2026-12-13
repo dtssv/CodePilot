@@ -6,13 +6,16 @@
  // new claim fields or auto-resuming the agent.
 
 import { readdir, readFile } from "node:fs/promises";
+import { foldSessionProjection, type SessionProjection } from "./projection.js";
 import { join } from "node:path";
-import type { CodepilotConfig, Event, ExecutionClaim, ToolErrorInfo } from "../types.js";
-import { SESSIONS_DIR } from "./sessionPaths.js";
+import type { ToolErrorInfo } from "@codepilot/contracts/blocks.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event, ExecutionClaim } from "@codepilot/contracts/events.js";
+import { SESSIONS_DIR } from "@codepilot/session-store/paths.js";
 import { flattenToolInvocationEvents } from "./invocationLedger.js";
 import type { ReconcileSummary } from "./sessionFactory.js";
 
-export type SuspendedClaim = {
+type SuspendedClaim = {
   sessionId: string;
   cwd: string;
   lastStatus: "running" | "waiting_permission";
@@ -23,7 +26,7 @@ export type SuspendedClaim = {
 const DEFAULT_RESUME_WINDOW_MS = 10 * 60_000;
 
 /** Full JSONL scan — does not open a Session or seal. */
-export async function listSuspendedClaims(opts?: {
+async function listSuspendedClaims(opts?: {
   cwd?: string;
 }): Promise<SuspendedClaim[]> {
   const candidates = await suspendedSessionsFullScan();
@@ -67,7 +70,7 @@ export function countResume(
  * Reuses {@link recoverSuspendedSessions} (append idle + orphan tool_result);
  * never calls resumeInterrupted / runAgent.
  */
-export async function releaseOrphanedChildClaims(opts?: {
+async function releaseOrphanedChildClaims(opts?: {
   config?: CodepilotConfig;
 }): Promise<ReconcileSummary> {
   // Dynamic import avoids a sessionFactory ↔ persist ↔ claims cycle.
@@ -75,7 +78,7 @@ export async function releaseOrphanedChildClaims(opts?: {
   return recoverSuspendedSessions({ config: opts?.config });
 }
 
-export interface NestedInvocationCheckpointItem {
+interface NestedInvocationCheckpointItem {
   id: string;
   name: string;
   parentToolCallId?: string;
@@ -83,7 +86,7 @@ export interface NestedInvocationCheckpointItem {
   subagentSessionId?: string;
 }
 
-export interface ToolCallCheckpointSummary {
+interface ToolCallCheckpointSummary {
   /** Tool calls from the interrupted turn that already have a non-interrupted result (skip). */
   completed: Array<{ id: string; name: string }>;
   /** Tool calls interrupted mid-flight whose replay policy is "safe" (safe to re-run). */
@@ -98,7 +101,7 @@ export interface ToolCallCheckpointSummary {
   nestedNeedsVerify: NestedInvocationCheckpointItem[];
 }
 
-import type { ToolReplayPolicy } from "../tools/types.js";
+import type { ToolReplayPolicy } from "@codepilot/toolkernel/types.js";
 
 /** Extract per-tool-call checkpoint facts from the last assistant tool batch in `events`. */
 export function summarizeInterruptedToolCheckpoint(
@@ -315,29 +318,27 @@ async function readSuspendedClaimDetail(
 } | null> {
   try {
     const text = await readFile(join(SESSIONS_DIR, `${sessionId}.jsonl`), "utf-8");
-    let lastStatus: string | null = null;
+    const parsed: Event[] = [];
     let cwd = "(unknown)";
-    let lastClaim: ExecutionClaim | undefined;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
         const e = JSON.parse(line) as Event;
-        if (e.type === "status") {
-          lastStatus = e.status;
-          if (e.claim) lastClaim = e.claim;
-        }
+        parsed.push(e);
         if (e.cwd) cwd = e.cwd;
       } catch {
         /* skip */
       }
     }
-    if (lastStatus !== "running" && lastStatus !== "waiting_permission") {
+    const projected: SessionProjection = foldSessionProjection(parsed);
+    if (!projected.run.interruptedMidFlight) {
       return null;
     }
+    const lastClaim = projected.run.lastClaim;
     return {
       cwd,
-      lastStatus,
-      ...(lastClaim ? { claim: lastClaim } : {}),
+      lastStatus: projected.run.lastStatus as "running" | "waiting_permission",
+      ...(lastClaim ? { claim: lastClaim as ExecutionClaim } : {}),
     };
   } catch {
     return null;

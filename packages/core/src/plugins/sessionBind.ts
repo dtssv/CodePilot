@@ -1,14 +1,15 @@
 // Plugin runtime toolkit: context transform, event sink, and contributed tools.
 // Extracted from Session (move-only split).
 
-import type { PluginToolDef } from "../agent/runtime.js";
-import type { ProviderMessage } from "../providers/types.js";
-import type { ToolRegistry } from "../tools/types.js";
-import { BoundedSinkQueue, type SessionEventSink } from "../session/sessionSink.js";
+import type { PluginToolDef } from "@codepilot/agentkernel/runtimeContract.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
+import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { BoundedSinkQueue, type SessionEventSink } from "@codepilot/session-store/sink.js";
 import { jsonSchemaToZod } from "../mcp/sessionBind.js";
+import { validatePluginToolDef } from "@codepilot/plugins/toolDefValidation.js";
 
 /** Wall-clock ceiling for a single plugin tool invocation (bash-aligned). */
-export const PLUGIN_TOOL_TIMEOUT_MS = 60_000;
+const PLUGIN_TOOL_TIMEOUT_MS = 60_000;
 
 export type PluginHost = {
   pluginContextTransform:
@@ -63,6 +64,18 @@ export function registerPluginEventSink(
  * rejected with a warning, so a plugin cannot silently hijack `bash`/`read_file`.
  */
 export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: { pluginName?: string } = {}): void {
+  // Deep validation: wire-incompatible definitions fail fast here with
+  // plugin attribution instead of deep inside a provider request. Errors
+  // refuse registration; warnings surface but do not block.
+  const problems = validatePluginToolDef(def, opts.pluginName);
+  for (const prob of problems) {
+    process.stderr.write(`[session] plugin tool ${prob.severity}: ${prob.message}\n`);
+  }
+  if (problems.some((prob) => prob.severity === "error")) {
+    const nameHint = typeof def?.name === "string" && def.name.trim() ? ` "${def.name.trim()}"` : "";
+    process.stderr.write(`[session] plugin tool${nameHint} ignored — invalid definition (see errors above)\n`);
+    return;
+  }
   const name = typeof def?.name === "string" ? def.name.trim() : "";
   if (!name) throw new Error("plugin tool is missing a name");
   if (host.toolRegistry.get(name)) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildSystemPrompt,
   refreshVolatileSystemPrompt,
@@ -7,8 +7,8 @@ import {
   assertStaticPrefixBudget,
   STATIC_PREFIX_TARGET_TOKENS,
   type StaticSection,
-} from "../src/systemPrompt/index.js";
-import type { EnvironmentProvider, EnvironmentSnapshot } from "../src/config/env.js";
+} from "@codepilot/system-prompt/index.js";
+import type { EnvironmentProvider, EnvironmentSnapshot } from "@codepilot/environment/env.js";
 import { taskTool } from "../src/tools/task.js";
 
 /**
@@ -203,7 +203,7 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.staticPrefix).not.toMatch(/teach by contrast/);
     expect(out.staticPrefix).not.toMatch(/research\/study/);
     expect(out.staticPrefix).not.toMatch(/easiest ~25%/);
-    const { planTool } = await import("../src/tools/plan.js");
+    const { planTool } = await import("@codepilot/tools/plan.js");
     expect(planTool.description).toMatch(/non-file outcome/);
     expect(planTool.description).toMatch(/`goal`/);
   });
@@ -746,7 +746,7 @@ describe("buildSystemPrompt dynamic suffix", () => {
   });
 });
 
-// C4 contract tests: assert behaviour, not wording. These guard the invariants
+// Contract tests: assert behaviour, not wording. These guard the invariants
 // the Section-registry redesign must preserve — tool/prompt consistency (D1),
 // required-section presence (D2), on top of the cache-stability and
 // token-budget contracts already covered above.
@@ -805,12 +805,29 @@ describe("buildSystemPrompt C4 contracts", () => {
     // The task-delegation and permission-denied bullets are tool-bound and should
     // be present when their tools are exposed. (Single-tool mechanics like
     // "prefer edit_file over write_file" now live in each tool's description,
-    // not in the cross-tool policy — C5 downlift to schema.)
+    // not in the cross-tool policy.)
     expect(block).toContain("`task`");
     expect(block).toContain("Permission denied");
   });
 
-  // C4 writing-rule C (consolidated red lines + decidable conditions):
+  it("image_gen direct-use guidance appears only when image_gen is exposed", async () => {
+    const baseTools = ["read_file", "edit_file", "write_file", "bash", "grep", "glob"];
+    const withImage = toolUsePolicyBlock((await buildSystemPrompt({
+      ...baseCtx,
+      mode: "agent",
+      toolNames: [...baseTools, "image_gen"],
+    })).staticPrefix);
+    expect(withImage).toContain("Generate images with `image_gen`");
+
+    const withoutImage = toolUsePolicyBlock((await buildSystemPrompt({
+      ...baseCtx,
+      mode: "agent",
+      toolNames: baseTools,
+    })).staticPrefix);
+    expect(withoutImage).not.toContain("Generate images with `image_gen`");
+  });
+
+  // Consolidated red lines + decidable conditions:
   // negative rules are collected into a `Never:` line per section, and vague
   // qualifiers are replaced by decidable conditions.
   it("red lines: §2 and §5 carry a consolidated Never: line", async () => {
@@ -858,8 +875,15 @@ describe("section registry (assembleSections)", () => {
     expect(out).toBe("A\n\nC\n\nB\n");
   });
 
-  it("throws on two core sections with the same name", () => {
-    expect(() => assembleSections([s("dup", 0, "X"), s("dup", 1, "Y")])).toThrow(/duplicate/);
+  it("two core sections with the same name override last-wins with a warning (no hot-path crash)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const out = assembleSections([s("dup", 0, "X"), s("dup", 1, "Y")]);
+      expect(out).toBe("Y\n");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('duplicate section "dup"'));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("lets a model section override the core section of the same name", () => {
@@ -871,10 +895,17 @@ describe("section registry (assembleSections)", () => {
     expect(out).not.toContain("CORE tool policy");
   });
 
-  it("rejects a core trying to override a model (only model overrides core)", () => {
-    expect(() =>
-      assembleSections([s("x", 0, "M", "model"), s("x", 1, "C", "core")]),
-    ).toThrow(/duplicate/);
+  it("a later core section overriding a model warns instead of throwing (direction is positional, not enforced)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const out = assembleSections([s("x", 0, "M", "model"), s("x", 1, "C", "core")]);
+      // Last registration wins universally; in practice model sections register
+      // after core, so the deliberate core->model specialization still holds.
+      expect(out).toBe("C\n");
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   // Philosophy A: capability-gated sections render only when every required

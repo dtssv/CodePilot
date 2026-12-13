@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { Session } from "../src/session/session.js";
 import { SESSIONS_DIR, sessionPath } from "../src/session/session-utils.js";
 import { clearSessionInbox } from "../src/session/session-inbox.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 class CaptureProvider implements ChatProvider {
@@ -67,7 +67,7 @@ describe("durable system notices", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids.splice(0)) {
@@ -98,12 +98,12 @@ describe("durable system notices", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("test");
+    await session.lifecycle.init();
+    await session.meta.setTitle("test");
     return session;
   }
 
-  function seedNoticeSession(kind: "plain" | "failed-receipt"): { id: string; noticeId: string } {
+  function seedNoticeSession(kind: "plain" | "failed-receipt", noticeKind = "test_background_notice"): { id: string; noticeId: string } {
     const id = `notice_${kind}_${randomUUID().slice(0, 8)}`;
     ids.push(id);
     const noticeId = `bg_test_${kind}`;
@@ -111,7 +111,7 @@ describe("durable system notices", () => {
       {
         type: "system_notice",
         id: noticeId,
-        kind: "background_subagent_completion",
+        kind: noticeKind,
         text: `[background sub-agent sub_test finished] objective: inspect\n\nresult body`,
       },
     ]);
@@ -146,11 +146,11 @@ describe("durable system notices", () => {
       done,
     });
     finish({ conclusion: "result body", steps: 2, ok: true });
-    for (let i = 0; i < 100 && !s.getEvents().some((e) => e.type === "system_notice"); i++) {
+    for (let i = 0; i < 100 && !s.history.getEvents().some((e) => e.type === "system_notice"); i++) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
 
-    const notice = s.getEvents().find((e): e is Extract<Event, { type: "system_notice" }> => e.type === "system_notice");
+    const notice = s.history.getEvents().find((e): e is Extract<Event, { type: "system_notice" }> => e.type === "system_notice");
     expect(notice).toMatchObject({
       kind: "background_subagent_completion",
     });
@@ -190,7 +190,7 @@ describe("durable system notices", () => {
       done,
     });
 
-    await s.prompt("continue");
+    await s.turns.prompt("continue");
 
     expect(provider.calls.length).toBeGreaterThanOrEqual(2);
     const secondText = provider.calls[1]!.messages
@@ -200,7 +200,7 @@ describe("durable system notices", () => {
       .join("\n");
     expect(secondText).toContain("background sub-agent sub_late finished");
     expect(secondText).toContain("late result");
-    const notice = s.getEvents().find((e): e is Extract<Event, { type: "system_notice" }> => e.type === "system_notice");
+    const notice = s.history.getEvents().find((e): e is Extract<Event, { type: "system_notice" }> => e.type === "system_notice");
     expect(notice?.id).toBeTruthy();
     const requests = persisted(id).filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
     expect(requests.at(-1)?.ok).toBe(true);
@@ -215,7 +215,7 @@ describe("durable system notices", () => {
       {
         type: "system_notice",
         id: noticeId,
-        kind: "background_subagent_completion",
+        kind: "test_background_notice",
         text: "[background sub-agent sub_compact finished] objective: compact\n\ncompacted result",
       },
     ];
@@ -230,10 +230,10 @@ describe("durable system notices", () => {
     seed(id, history);
     const provider = new CaptureProvider();
     const s = await openSession(id, provider);
-    await s.compact();
-    expect(s.getEvents().some((e) => e.type === "system_notice")).toBe(false);
+    await s.compaction.compact();
+    expect(s.history.getEvents().some((e) => e.type === "system_notice")).toBe(false);
 
-    await s.prompt("continue");
+    await s.turns.prompt("continue");
 
     expect(sentText(provider)).toContain("background sub-agent sub_compact finished");
     expect(sentText(provider)).toContain("compacted result");
@@ -246,12 +246,12 @@ describe("durable system notices", () => {
     const { id, noticeId } = seedNoticeSession("plain");
     const firstProvider = new CaptureProvider();
     const first = await openSession(id, firstProvider);
-    await first.prompt("continue");
+    await first.turns.prompt("continue");
 
     expect(sentText(firstProvider)).toContain("<system_notice>");
     expect(sentText(firstProvider)).toContain("background sub-agent sub_test finished");
     expect(sentText(firstProvider)).toContain("result body");
-    const transcriptUserNotice = first.getEvents().some((e) =>
+    const transcriptUserNotice = first.history.getEvents().some((e) =>
       e.type === "message" && e.role === "user" &&
       e.content.some((b) => b.type === "text" && b.text.includes("background sub-agent sub_test finished")),
     );
@@ -259,30 +259,52 @@ describe("durable system notices", () => {
     const firstRequests = persisted(id).filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
     expect(firstRequests.at(-1)?.ok).toBe(true);
     expect(firstRequests.at(-1)?.systemNoticeIds).toContain(noticeId);
-    await first.dispose();
+    await first.lifecycle.dispose();
     session = undefined;
 
     const secondProvider = new CaptureProvider();
     const second = await openSession(id, secondProvider);
-    await second.prompt("next turn");
+    await second.turns.prompt("next turn");
     expect(sentText(secondProvider)).not.toContain("background sub-agent sub_test finished");
+  });
+
+  it("wakes an idle reloaded session for an unacknowledged completion notice", async () => {
+    const { id, noticeId } = seedNoticeSession("plain", "background_subagent_completion");
+    // This regression covers the completion lane specifically (not the generic
+    // durability lane above): merely opening the session must start an
+    // engine-only continuation that carries the durable notice to the model.
+    const provider = new CaptureProvider();
+    const s = await openSession(id, provider);
+    for (let i = 0; i < 200 && provider.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(provider.calls.length).toBeGreaterThan(0);
+    for (let i = 0; i < 200 && !persisted(id).some((e) => e.type === "request"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(sentText(provider)).toContain("background sub-agent sub_test finished");
+    expect(s.history.getEvents().some((e) => e.type === "message" && e.role === "user")).toBe(false);
+    const requests = persisted(id).filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
+    expect(requests.at(-1)?.ok).toBe(true);
+    expect(requests.at(-1)?.systemNoticeIds).toContain(noticeId);
   });
 
   it("redelivers after a failed request because failure is not a delivery receipt", async () => {
     const { id, noticeId } = seedNoticeSession("failed-receipt");
     const failingProvider = new CaptureProvider("provider exploded");
     const first = await openSession(id, failingProvider);
-    await first.prompt("continue");
+    await first.turns.prompt("continue");
 
     const firstRequests = persisted(id).filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
     expect(firstRequests.at(-1)?.ok).toBe(false);
     expect(firstRequests.at(-1)?.systemNoticeIds).toContain(noticeId);
-    await first.dispose();
+    await first.lifecycle.dispose();
     session = undefined;
 
     const secondProvider = new CaptureProvider();
     const second = await openSession(id, secondProvider);
-    await second.prompt("next turn");
+    await second.turns.prompt("next turn");
     expect(sentText(secondProvider)).toContain("background sub-agent sub_test finished");
     const secondRequests = persisted(id).filter((e): e is Extract<Event, { type: "request" }> => e.type === "request");
     expect(secondRequests.at(-1)?.ok).toBe(true);

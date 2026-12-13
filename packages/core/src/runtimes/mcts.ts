@@ -3,15 +3,16 @@
 // phase can modify the working tree. Cost: N + 2 provider runs per prompt.
 
 import { randomUUID } from "node:crypto";
-import type { AgentDeps, AgentRunInput, AgentRunResult } from "../agent/agent.js";
+import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentloop/agent.js";
 import type {
   AgentRuntime,
   AgentRuntimeState,
   RuntimeFactory,
   RuntimeFactoryDeps,
   RuntimeToolkit,
-} from "../agent/runtime.js";
-import type { AgentMode, Event } from "../types.js";
+} from "@codepilot/agentloop/runtime.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { aborted, mergeRunResults, withPromptSuffix } from "./_shared.js";
 
 export const MCTS_RUNTIME_NAME = "mcts";

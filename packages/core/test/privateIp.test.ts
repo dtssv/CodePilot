@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBlockedDestinationIp, isLiteralIpHost } from "../src/tools/privateIp.js";
+import { isBlockedDestinationIp, isLiteralIpHost } from "@codepilot/workspace/privateIp.js";
 
 describe("isBlockedDestinationIp", () => {
   it("blocks loopback, RFC1918, link-local, CGNAT", () => {

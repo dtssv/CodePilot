@@ -1,5 +1,5 @@
 /** Canonical tool invocation diagnostics: interactive audit timeline without tool inputs. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+
 
 import type { ToolInvocationLedgerEntry, ToolInvocationOutcome } from "@codepilot/core";
 import {
@@ -7,14 +7,14 @@ import {
   collapseToolInvocationCausalRows,
   parseToolInvocationLedgerQuery,
   selectToolInvocationCausalRows,
+  type ToolInvocationCausalRow,
   toolInvocationLedgerEntryKey,
   toolInvocationTimelineSegment,
-  type ToolInvocationCausalRow,
 } from "@codepilot/core/invocation-ledger";
-
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { t } from "../../i18n.js";
 import { describeError } from "../../protocol/client.js";
 import type { Codepilot } from "../../state/useCodepilot.js";
-import { t } from "../../i18n.js";
 
 function provenance(row: ToolInvocationLedgerEntry): string {
   if (row.invocation?.source === "mcp") return `mcp:${row.invocation.mcpServer ?? "unknown"}`;
@@ -56,7 +56,7 @@ function time(ts: number | undefined): string {
 function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }): React.ReactElement {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">{label}</div>
+      <div className="text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">{t(label)}</div>
       <div className={`mt-0.5 break-all text-[12px] text-[var(--color-ink-dim)] ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );
@@ -78,7 +78,7 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
     }
     setBusy(true);
     try {
-      const r = await cp.client.sessionInvocationLedger(sessionId);
+      const r = await cp.client.sessionIntrospectionInvocationLedger(sessionId);
       setEntries(r.entries);
       setError(undefined);
     } catch (err) {
@@ -204,7 +204,7 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
                   style={{ paddingLeft: `${12 + causal.depth * 16}px` }}
                 >
                   <span className={`w-20 shrink-0 rounded-full border px-1.5 py-0.5 text-center text-[10px] ${outcomeClass(row.outcome)}`}>
-                    {row.outcome}
+                    {t(row.outcome)}
                   </span>
                   {branch && <span className="shrink-0 font-mono text-[12px] text-[var(--color-ink-faint)]">{branch}</span>}
                   {causal.childCount > 0 && (
@@ -217,10 +217,10 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
                   </span>
                   {causal.childCount > 0 && (
                     <span className="shrink-0 rounded-full border border-[var(--color-edge)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-faint)]">
-                      {causal.collapsed ? `+${causal.hiddenDescendants}` : causal.childCount} child{causal.childCount === 1 ? "" : "ren"}
+                      {t("$1 children").replace("$1", String(causal.collapsed ? `+${causal.hiddenDescendants}` : causal.childCount))}
                     </span>
                   )}
-                  {!causal.matched && <span className="shrink-0 text-[10px] uppercase text-[var(--color-ink-faint)]">context</span>}
+                  {!causal.matched && <span className="shrink-0 text-[10px] uppercase text-[var(--color-ink-faint)]">{t("context")}</span>}
                   {segment && (
                     <span className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--color-edge-subtle)] md:inline-block">
                       <span

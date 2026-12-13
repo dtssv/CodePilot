@@ -3,9 +3,9 @@
 // the turn, and fails soft (non-error guidance) when no provider is connected.
 
 import { describe, expect, it } from "vitest";
-import { diagnosticsTool } from "../src/tools/diagnostics.js";
-import type { Diagnostic, DiagnosticsProvider } from "../src/tools/diagnostics.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { diagnosticsTool } from "@codepilot/tools/diagnostics.js";
+import type { Diagnostic, DiagnosticsProvider } from "@codepilot/tools/diagnostics.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(provider?: DiagnosticsProvider): ToolContext {
   return {
@@ -115,7 +115,7 @@ describe("diagnostics tool", () => {
 
 describe("validateToolOutput outputSchema contract", () => {
   it("passes a conforming structured payload through unchanged", async () => {
-    const { validateToolOutput } = await import("../src/tools/types.js");
+    const { validateToolOutput } = await import("@codepilot/toolkernel/types.js");
     const result = {
       content: "x",
       structuredContent: { path: "a.ts", diagnostics: [] },
@@ -124,7 +124,7 @@ describe("validateToolOutput outputSchema contract", () => {
   });
 
   it("turns a schema violation into a tool error", async () => {
-    const { validateToolOutput } = await import("../src/tools/types.js");
+    const { validateToolOutput } = await import("@codepilot/toolkernel/types.js");
     const bad = validateToolOutput(diagnosticsTool, {
       content: "x",
       structuredContent: { path: "a.ts", diagnostics: [{ line: "NaN" }] },
@@ -134,7 +134,7 @@ describe("validateToolOutput outputSchema contract", () => {
   });
 
   it("ignores tools without a declared schema", async () => {
-    const { validateToolOutput } = await import("../src/tools/types.js");
+    const { validateToolOutput } = await import("@codepilot/toolkernel/types.js");
     const result = { content: "x", structuredContent: { anything: 1 } };
     expect(validateToolOutput({ name: "plain" }, result)).toBe(result);
   });

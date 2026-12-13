@@ -4,9 +4,9 @@ import {
   buildClassificationInput,
   createPromptPermissionClassifier,
   parseClassification,
-} from "../src/permissions/permissionClassifier.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ToolDef } from "../src/tools/types.js";
+} from "@codepilot/permissions/permissionClassifier.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 function makeTool(name: string, perm: "read" | "write" | "execute" | "network"): ToolDef {
   return {
@@ -170,7 +170,7 @@ describe("buildClassificationInput evidence", () => {
 describe("summarizeToolActivityForReview", () => {
   it("renders paired interactions oldest-first, newest last", async () => {
     const { summarizeToolActivityForReview } = await import(
-      "../src/permissions/permissionClassifier.js"
+      "@codepilot/permissions/permissionClassifier.js"
     );
     const events = [
       { type: "tool_call", id: "t1", name: "read_file", input: { path: "src/a.ts" } },
@@ -184,7 +184,7 @@ describe("summarizeToolActivityForReview", () => {
 
   it("skips results whose call is outside the window and caps the count", async () => {
     const { summarizeToolActivityForReview } = await import(
-      "../src/permissions/permissionClassifier.js"
+      "@codepilot/permissions/permissionClassifier.js"
     );
     const events = [
       { type: "tool_result", toolCallId: "ghost", name: "bash", content: "x" },
@@ -205,7 +205,7 @@ describe("summarizeToolActivityForReview", () => {
 
   it("collapses whitespace and truncates long primaries", async () => {
     const { summarizeToolActivityForReview } = await import(
-      "../src/permissions/permissionClassifier.js"
+      "@codepilot/permissions/permissionClassifier.js"
     );
     const long = "x".repeat(200);
     const events = [

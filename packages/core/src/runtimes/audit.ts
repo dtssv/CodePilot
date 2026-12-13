@@ -3,15 +3,15 @@
 // tool table and re-checking each call via the mode gate; and a missing required
 // section costs another reformat turn. Everything else is inherited via the toolkit.
 
-import type { AgentDeps, AgentRunInput, AgentRunResult } from "../agent/agent.js";
+import type { AgentDeps, AgentRunInput, AgentRunResult } from "@codepilot/agentloop/agent.js";
 import type {
   AgentRuntime,
   AgentRuntimeState,
   RuntimeFactory,
   RuntimeFactoryDeps,
   RuntimeToolkit,
-} from "../agent/runtime.js";
-import type { AgentMode } from "../types.js";
+} from "@codepilot/agentloop/runtime.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { aborted, mergeRunResults, withPromptSuffix } from "./_shared.js";
 
 export const AUDIT_RUNTIME_NAME = "audit";

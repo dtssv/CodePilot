@@ -13,7 +13,7 @@ import { join } from "node:path";
 
 import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
 import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event, CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -179,7 +179,7 @@ describe("sub-agent context fork (provider messages)", () => {
     expect(all).toMatch(/messages below are inherited context from the parent/);
     // …and the sub-agent's own task + conclusion footer are still present.
     expect(all).toMatch(/use alpha/);
-    expect(all).toMatch(/### Findings/);
+    expect(all).toMatch(/This is your only task/);
     expect(all).not.toMatch(/OBJECTIVE:/);
   });
 

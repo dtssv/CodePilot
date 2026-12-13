@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { McpStdioClient, mcpSpawnSpec, mcpWantsSandbox } from "../src/mcp/mcp-stdio.js";
-import { detectSandboxBackend } from "../src/sandbox/sandbox.js";
+import { McpStdioClient, mcpSpawnSpec, mcpWantsSandbox } from "@codepilot/mcp/mcp-stdio.js";
+import { detectSandboxBackend } from "@codepilot/sandbox/sandbox.js";
 
 /** A stdio MCP server that tries two writes at startup and reports the
  * outcome as its tool names (`inside_ok`, `outside_denied`, …). */
@@ -55,17 +55,22 @@ describe("MCP stdio sandbox", () => {
     return { cwd, outside, script };
   }
 
-  it("is opt-in: per server or for all servers via mcpSandbox", () => {
+  it("is default-on with explicit opt-out: sandbox:false escapes, everything else is in", () => {
     const cfg = { command: "node", args: ["x.js"] };
     const ctx = { cwd: "/w", openAuthUrl: null, sandbox: {} };
-    expect(mcpWantsSandbox(cfg, ctx)).toBe(false);
+    // The flipped default: a bare server entry is sandboxed whenever the
+    // session sandbox can enforce it — no opt-in required.
+    expect(mcpWantsSandbox(cfg, ctx)).toBe(true);
     expect(mcpWantsSandbox({ ...cfg, sandbox: true }, ctx)).toBe(true);
     expect(mcpWantsSandbox({ ...cfg, sandbox: { writablePaths: ["/x"] } }, ctx)).toBe(true);
+    // The legacy global is redundant but consistent: everything is already in.
     expect(mcpWantsSandbox(cfg, { ...ctx, mcpSandbox: true })).toBe(true);
+    // Explicit opt-out remains the only escape, even against the legacy global.
     expect(mcpWantsSandbox({ ...cfg, sandbox: false }, { ...ctx, mcpSandbox: true })).toBe(false);
-    expect(mcpWantsSandbox({ ...cfg, sandbox: true }, { ...ctx, sandbox: { mode: "off" } })).toBe(false);
-    expect(mcpWantsSandbox({ ...cfg, sandbox: true })).toBe(false);
-    expect(mcpSpawnSpec(cfg, ctx).sandbox).toBeNull();
+    expect(mcpWantsSandbox({ ...cfg, sandbox: false }, ctx)).toBe(false);
+    // Session sandbox off / absent still means no sandboxing at all.
+    expect(mcpWantsSandbox(cfg, { ...ctx, sandbox: { mode: "off" } })).toBe(false);
+    expect(mcpWantsSandbox(cfg)).toBe(false);
   });
 
   it.skipIf(!canSandbox)("expands ~ in a server's extra writable paths", () => {
@@ -93,7 +98,7 @@ describe("MCP stdio sandbox", () => {
     expect(existsSync(outside)).toBe(false);
   }, 30_000);
 
-  it.skipIf(!canSandbox)("a server that did not opt in runs unconfined", async () => {
+  it.skipIf(!canSandbox)("a bare server (no sandbox key) is confined by default", async () => {
     const { cwd, outside, script } = setup();
     const c = new McpStdioClient(
       "probe",
@@ -102,6 +107,31 @@ describe("MCP stdio sandbox", () => {
     );
     cleanups.push(() => void c.close?.());
     await c.start();
-    expect(c.listTools().map((t) => t.name).sort()).toEqual(["inside_ok", "outside_ok"]);
+    expect(c.listTools().map((t) => t.name).sort()).toEqual(["inside_ok", "outside_denied"]);
+    expect(existsSync(outside)).toBe(false);
+  }, 30_000);
+
+  it.skipIf(!canSandbox)("explicit sandbox:false runs unconfined — the audited escape hatch", async () => {
+    const { cwd, outside, script } = setup();
+    const stderrChunks: string[] = [];
+    const origErr = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      const c = new McpStdioClient(
+        "probe",
+        { command: process.execPath, args: [script], sandbox: false },
+        { cwd, openAuthUrl: null, sandbox: {} },
+      );
+      cleanups.push(() => void c.close?.());
+      await c.start();
+      expect(c.listTools().map((t) => t.name).sort()).toEqual(["inside_ok", "outside_ok"]);
+    } finally {
+      process.stderr.write = origErr;
+    }
+    // The audit surface: the operator must SEE the trust decision.
+    expect(stderrChunks.join("")).toContain('SECURITY NOTICE: server "probe" runs OUTSIDE the sandbox');
   }, 30_000);
 });

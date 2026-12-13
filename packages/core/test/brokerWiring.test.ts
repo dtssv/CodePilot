@@ -4,8 +4,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/sandbox/policyResolve.js";
-import { wrapCommand } from "../src/sandbox/wrap.js";
+import { resolveSandbox } from "@codepilot/sandbox/policyResolve.js";
+import { wrapCommand } from "@codepilot/sandbox/wrap.js";
 
 describe("credential broker wiring", () => {
   it("inject rules flow from config through resolution into the policy", () => {

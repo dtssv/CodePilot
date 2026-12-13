@@ -22,6 +22,16 @@ export interface ServeInfo {
   startedAt: string;
  /** Optional package / CLI version string. */
   version?: string;
+ /**
+  * Build identity of the binary hosting this daemon (ms since epoch at
+  * package time). Compared by clients voting on daemon replacement — see
+  * buildInfo.ts. Absent means a legacy (pre-build-info) daemon; 0 means a
+  * dev/source build, which is never auto-replaced because its freshness is
+  * not comparable to packaged artifacts.
+  */
+  buildTime?: number;
+ /** Short git sha of the hosting binary's packaged commit, when known. */
+  buildSha?: string;
 }
 
 /** Resolve the base CodePilot data directory, honoring CODEPILOT_HOME when set. */
@@ -131,6 +141,12 @@ export function installedDaemonBinaryPath(): string {
  * True when `~/.codepilot/bin/codepilot` is newer than the running daemon's
  * `startedAt` (install/upgrade replaced the binary under a live process).
  * Callers should kill + respawn so the new build is what clients talk to.
+ *
+ * Legacy fallback only: this mtime proxy cannot compare binaries across
+ * distribution channels (an IDE bundle started after the install is "fresh"
+ * even when its code is older). Prefer build-time voting via
+ * {@link shouldReplaceDaemonByBuildTime} whenever either side carries an
+ * embedded buildTime.
  */
 export async function isDaemonBinaryStale(
   info: ServeInfo,
@@ -146,4 +162,31 @@ export async function isDaemonBinaryStale(
   } catch {
     return false;
   }
+}
+
+/**
+ * Daemon-replacement vote: should the daemon advertising `daemonBuildTime`
+ * (serve.json field; `undefined` = legacy pre-build-info daemon) be replaced
+ * by a candidate binary whose probe yielded `candidateBuildTime`
+ * (`0` = dev build, negative/`0`-ish unknown = probe failed)?
+ *
+ * Rules:
+ * - A candidate without a positive buildTime never replaces anything — dev
+ *   builds and failed probes carry no freshness information.
+ * - A daemon advertising buildTime 0 is a dev/source build and is never
+ *   auto-replaced: a developer running from source did so on purpose.
+ * - A legacy daemon (no buildTime field) yields to any build-time-aware
+ *   candidate — that is the upgrade adoption path.
+ * - Otherwise strictly-newer wins. Equal never replaces, so once the newest
+ *   build hosts the daemon no client can displace it: the vote converges to
+ *   the global maximum instead of oscillating.
+ */
+export function shouldReplaceDaemonByBuildTime(
+  daemonBuildTime: number | undefined,
+  candidateBuildTime: number,
+): boolean {
+  if (!(candidateBuildTime > 0)) return false;
+  if (daemonBuildTime === 0) return false;
+  if (daemonBuildTime === undefined) return true;
+  return candidateBuildTime > daemonBuildTime;
 }

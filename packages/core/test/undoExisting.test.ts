@@ -39,9 +39,9 @@ describe("undo of a pre-existing file first written this turn", () => {
   it("restores the original content instead of deleting the file", async () => {
     writeFileSync(join(dir, "keep.txt"), "original\n");
     const s = await createSession({ cwd: dir, model: "fake", config: { sandbox: { mode: "off" }, permissionMode: "yolo", providers: { fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] } } } as never });
-    await s.prompt("overwrite keep.txt");
+    await s.turns.prompt("overwrite keep.txt");
     expect(readFileSync(join(dir, "keep.txt"), "utf-8")).toBe("agent\n");
-    await s.undo();
+    await s.history.undo();
     expect(existsSync(join(dir, "keep.txt"))).toBe(true);
     expect(readFileSync(join(dir, "keep.txt"), "utf-8")).toBe("original\n");
   }, 30_000);

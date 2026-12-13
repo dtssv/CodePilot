@@ -4,12 +4,12 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { writeStdinTool } from "../src/tools/write_stdin.js";
-import { bashTool } from "../src/tools/bash.js";
-import { bashKillTool } from "../src/tools/bash_kill.js";
-import { bashOutputTool } from "../src/tools/bash_output.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { writeStdinTool } from "@codepilot/tools/write_stdin.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import { bashKillTool } from "@codepilot/tools/bash_kill.js";
+import { bashOutputTool } from "@codepilot/tools/bash_output.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("write_stdin tool", () => {
   let dir: string;
@@ -89,7 +89,7 @@ describe("write_stdin tool", () => {
  // A job that finishes immediately.
     const id = await startJob("echo done");
  // Wait until the job is no longer "running" (status lag varies by OS).
-    const { getJob } = await import("../src/tools/bashJobs.js");
+    const { getJob } = await import("@codepilot/tools/bashJobs.js");
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       const job = await getJob(dir, id);
@@ -166,7 +166,7 @@ describe("write_stdin tool", () => {
     // Background jobs prefer a real PTY; cat should echo the line.
     const id = await startJob("cat");
     try {
-      const { getJob } = await import("../src/tools/bashJobs.js");
+      const { getJob } = await import("@codepilot/tools/bashJobs.js");
       const job = await getJob(dir, id);
       expect(job?.pty || job?.proc).toBeTruthy();
       const res = await writeStdinTool.execute(

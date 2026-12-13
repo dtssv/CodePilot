@@ -11,7 +11,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CORE_VERSION } from "../telemetry/eventMeta.js";
+import { CORE_VERSION } from "../buildinfo/version.js";
+import { compareVersions, normalizeVersion } from "@codepilot/contracts/versionCompare.js";
+export { compareVersions, normalizeVersion } from "@codepilot/contracts/versionCompare.js";
 
 function nodeRequire(): NodeRequire {
   try {
@@ -31,7 +33,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_REPO = "dtssv/CodePilot";
 const PACKAGES = ["core", "protocol", "tui"] as const;
 
-export interface UpdateCheckResult {
+interface UpdateCheckResult {
   current: string;
   latest: string;
   available: boolean;
@@ -51,7 +53,7 @@ export interface EngineUpdateInfo {
   canAutoApply: boolean;
 }
 
-export interface SelfUpdateOptions {
+interface SelfUpdateOptions {
   /** GitHub owner/repo. */
   repo?: string;
   /** Override install prefix (default: detect or ~/.codepilot). */
@@ -66,7 +68,7 @@ export interface SelfUpdateOptions {
   disabled?: boolean;
 }
 
-export interface SelfUpdateWatcherHandle {
+interface SelfUpdateWatcherHandle {
   /** Run an immediate check (same as the daily tick). */
   checkNow: () => Promise<UpdateCheckResult | null>;
   /** Stop the daily timer. */
@@ -92,32 +94,7 @@ function githubDl(): string {
   return process.env.GITHUB_DL ?? "https://github.com";
 }
 
-/** Strip leading `v` for semver-ish compare. */
-export function normalizeVersion(v: string): string {
-  return v.trim().replace(/^v/i, "");
-}
 
-/**
- * Compare dotted versions: returns >0 if a>b, <0 if a<b, 0 if equal.
- * Non-numeric segments compare lexicographically.
- */
-export function compareVersions(a: string, b: string): number {
-  const pa = normalizeVersion(a).split(/[.+-]/);
-  const pb = normalizeVersion(b).split(/[.+-]/);
-  const n = Math.max(pa.length, pb.length);
-  for (let i = 0; i < n; i++) {
-    const x = pa[i] ?? "0";
-    const y = pb[i] ?? "0";
-    const nx = /^\d+$/.test(x) ? Number(x) : NaN;
-    const ny = /^\d+$/.test(y) ? Number(y) : NaN;
-    if (!Number.isNaN(nx) && !Number.isNaN(ny)) {
-      if (nx !== ny) return nx - ny;
-    } else if (x !== y) {
-      return x < y ? -1 : 1;
-    }
-  }
-  return 0;
-}
 
 export function currentInstalledVersion(): string {
   try {
@@ -133,7 +110,7 @@ export function currentInstalledVersion(): string {
  * Detect the npm `--prefix` root used by install.sh.
  * Returns null for monorepo / pkg / IDE-bundled layouts (no self-update).
  */
-export function detectInstallRoot(): string | null {
+function detectInstallRoot(): string | null {
   if (process.env.CODEPILOT_INSTALL_DIR) {
     return process.env.CODEPILOT_INSTALL_DIR;
   }
@@ -405,6 +382,6 @@ export function resetSelfUpdateWatcherForTests(): void {
 }
 
 /** Resolve package dir for debugging (unused externally). */
-export function _packageDir(): string {
+function _packageDir(): string {
   return dirname(fileURLToPath(import.meta.url));
 }

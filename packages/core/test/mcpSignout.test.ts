@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { clearTokenBundle, loadTokenBundle, saveTokenBundle } from "../src/mcp/mcpOAuth.js";
+import { clearTokenBundle, loadTokenBundle, saveTokenBundle } from "@codepilot/mcp/mcpOAuth.js";
 import { signOutMcpServer } from "../src/mcp/mcpRegistry.js";
 
 describe("signOutMcpServer", () => {

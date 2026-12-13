@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { runAgent, type AgentDeps } from "../src/agent/agent.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
-import { executeLeafTool } from "../src/tools/executeLeaf.js";
-import { ToolRegistry, type ToolContext } from "../src/tools/types.js";
+import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
+import { ToolRegistry, type ToolContext } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 
 function makeCtx(dir: string, events: Event[]): ToolContext {
@@ -72,6 +72,43 @@ describe("nested tool invocation audit", () => {
     }
   });
 
+  it("emits durable permission decisions for nested invocations", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nested-permission-"));
+    try {
+      const tools = new ToolRegistry();
+      tools.register({
+        name: "mutate_state",
+        description: "write test tool",
+        inputSchema: z.object({}),
+        permission: "write",
+        async execute() {
+          return { content: "done" };
+        },
+      } as never);
+      const events: Event[] = [];
+
+      const result = await executeLeafTool("mutate_state", {}, {
+        tools,
+        mode: "agent",
+        permissions: new PermissionEngine({ permissionMode: "ask" }),
+        ctx: makeCtx(dir, events),
+      });
+
+      expect(result.isError).toBe(true);
+      const audit = events.find((e) => e.type === "permission_decision");
+      expect(audit).toMatchObject({
+        tool: "mutate_state",
+        parentToolCallId: "outer_call",
+        decision: "deny",
+        source: "headless",
+        scope: "once",
+      });
+      expect(audit?.type === "permission_decision" ? audit.invocationId.startsWith("nested_") : false).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("persists nested invocation events end to end through code_mode", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nested-invocation-e2e-"));
     try {
@@ -106,6 +143,7 @@ describe("nested tool invocation audit", () => {
       ]);
       const events: Event[] = [];
       const deps: AgentDeps = {
+        executeLeaf: executeLeafTool,
         provider,
         tools,
         artifacts: new ArtifactStore(join(dir, "artifacts")),

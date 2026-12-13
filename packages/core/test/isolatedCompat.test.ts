@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { loadPluginRuntimes } from "../src/plugins/runtime.js";
-import { RuntimeRegistry } from "../src/agent/runtime.js";
+import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 
 const PLUGINS_ROOT = join(__dirname, "../../../plugins");
 const RUNTIME_PLUGINS = ["runtime-example", "sink-example", "tools-example"];
@@ -20,7 +21,7 @@ function loadIsolated(name: string) {
     [name, { manifest, path: dir, source: "user", resourceDirs: {} } as never],
   ]);
   const registry = new RuntimeRegistry();
-  return { registry, loaded: loadPluginRuntimes(plugins, registry), dir };
+  return { registry, loaded: loadPluginRuntimes(plugins, registry, ALWAYS_TRUSTING_GATE), dir };
 }
 
 function stubToolkit(registrar?: (def: never) => void) {

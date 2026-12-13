@@ -14,7 +14,7 @@ function assistantMsg(text: string): Event {
   return { type: "message", role: "assistant", content: [{ type: "text", text }], ts: 1 } as Event;
 }
 
-describe("session/fork-points RPC", () => {
+describe("session/history/forkPoints RPC", () => {
   const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
 
   afterEach(() => {
@@ -22,7 +22,7 @@ describe("session/fork-points RPC", () => {
   });
 
   function stub(events: Event[]) {
-    return { id: "stub", getEvents: () => events } as never;
+    return { id: "stub", history: { getEvents: () => events } } as never;
   }
 
   it("returns user messages with their event indexes, skipping other roles", () => {

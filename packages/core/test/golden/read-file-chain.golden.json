@@ -120,6 +120,7 @@
     "durationMs": "<ts>",
     "model": "mock",
     "ok": true,
+    "inputFingerprint": "ae824cc70b930db3",
     "ts": "<ts>",
     "parentId": "<id8>",
     "nodeId": "<id10>",
@@ -129,23 +130,8 @@
     "schemaVersion": 1
   },
   {
-    "type": "tool_started",
-    "toolCallId": "<id8>",
-    "name": "write_file",
-    "invocation": {
-      "source": "builtin"
-    },
-    "ts": "<ts>",
-    "parentId": "<id11>",
-    "nodeId": "<id12>",
-    "treeParent": "n_test_golden_read-file-chain_7",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
     "type": "message",
-    "id": "<id13>",
+    "id": "<id11>",
     "role": "assistant",
     "content": [
       {
@@ -160,25 +146,9 @@
     ],
     "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id14>",
-    "nodeId": "<id15>",
-    "treeParent": "n_test_golden_read-file-chain_8",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "tool_invocation",
-    "invocationId": "<id8>",
-    "name": "write_file",
-    "phase": "started",
-    "invocation": {
-      "source": "builtin"
-    },
-    "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id16>",
-    "treeParent": "n_test_golden_read-file-chain_9",
+    "parentId": "<id12>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_read-file-chain_7",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -192,13 +162,67 @@
       "model": "mock",
       "fingerprint": "1:<id0>",
       "startedAt": "<ts>",
-      "lastSeq": 10,
+      "lastSeq": 8,
       "phase": "tools"
     },
     "ts": "<ts>",
-    "parentId": "<id13>",
+    "parentId": "<id11>",
+    "nodeId": "<id14>",
+    "treeParent": "n_test_golden_read-file-chain_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "permission_decision",
+    "invocationId": "<id8>",
+    "toolCallId": "<id8>",
+    "tool": "write_file",
+    "decision": "allow",
+    "source": "policy",
+    "scope": "policy",
+    "reason": "permission mode is yolo",
+    "cause": {
+      "kind": "mode",
+      "detail": "yolo"
+    },
+    "policyVersion": 4,
+    "inputHash": "sha256:1809d12e0411464d",
+    "ts": "<ts>",
+    "parentId": "<id11>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_read-file-chain_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id8>",
+    "name": "write_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id16>",
     "nodeId": "<id17>",
     "treeParent": "n_test_golden_read-file-chain_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id8>",
+    "name": "write_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id19>",
+    "treeParent": "n_test_golden_read-file-chain_11",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -214,9 +238,9 @@
     "ok": true,
     "durationMs": "<ts>",
     "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id18>",
-    "treeParent": "n_test_golden_read-file-chain_11",
+    "parentId": "<id18>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_read-file-chain_12",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -231,9 +255,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id19>",
-    "treeParent": "n_test_golden_read-file-chain_12",
+    "parentId": "<id18>",
+    "nodeId": "<id21>",
+    "treeParent": "n_test_golden_read-file-chain_13",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -245,9 +269,9 @@
     "maxTurns": null,
     "stalledTurns": 0,
     "ts": "<ts>",
-    "parentId": "<id20>",
-    "nodeId": "<id21>",
-    "treeParent": "n_test_golden_read-file-chain_13",
+    "parentId": "<id22>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_read-file-chain_14",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -256,16 +280,16 @@
     "type": "status",
     "status": "running",
     "ts": "<ts>",
-    "parentId": "<id20>",
-    "nodeId": "<id22>",
-    "treeParent": "n_test_golden_read-file-chain_14",
+    "parentId": "<id22>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_read-file-chain_15",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
   },
   {
     "type": "tool_call",
-    "id": "<id23>",
+    "id": "<id25>",
     "name": "read_file",
     "input": {
       "path": "a.txt"
@@ -274,24 +298,32 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id20>",
-    "nodeId": "<id24>",
-    "treeParent": "n_test_golden_read-file-chain_15",
+    "parentId": "<id22>",
+    "nodeId": "<id26>",
+    "treeParent": "n_test_golden_read-file-chain_16",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
   },
   {
-    "type": "tool_started",
-    "toolCallId": "<id23>",
-    "name": "read_file",
-    "invocation": {
-      "source": "builtin"
+    "type": "permission_decision",
+    "invocationId": "<id25>",
+    "toolCallId": "<id25>",
+    "tool": "read_file",
+    "decision": "allow",
+    "source": "policy",
+    "scope": "policy",
+    "reason": "read-only tool",
+    "cause": {
+      "kind": "read-only",
+      "detail": "tool"
     },
+    "policyVersion": 4,
+    "inputHash": "sha256:5aff422311aaf6f4",
     "ts": "<ts>",
-    "parentId": "<id23>",
-    "nodeId": "<id25>",
-    "treeParent": "n_test_golden_read-file-chain_16",
+    "parentId": "<id25>",
+    "nodeId": "<id27>",
+    "treeParent": "n_test_golden_read-file-chain_17",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -303,22 +335,7 @@
     "durationMs": "<ts>",
     "model": "mock",
     "ok": true,
-    "ts": "<ts>",
-    "parentId": "<id26>",
-    "nodeId": "<id27>",
-    "treeParent": "n_test_golden_read-file-chain_17",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "tool_invocation",
-    "invocationId": "<id23>",
-    "name": "read_file",
-    "phase": "started",
-    "invocation": {
-      "source": "builtin"
-    },
+    "inputFingerprint": "fa6b66412032838d",
     "ts": "<ts>",
     "parentId": "<id28>",
     "nodeId": "<id29>",
@@ -328,13 +345,28 @@
     "schemaVersion": 1
   },
   {
+    "type": "tool_started",
+    "toolCallId": "<id25>",
+    "name": "read_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id30>",
+    "nodeId": "<id31>",
+    "treeParent": "n_test_golden_read-file-chain_19",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
     "type": "message",
-    "id": "<id30>",
+    "id": "<id32>",
     "role": "assistant",
     "content": [
       {
         "type": "tool_use",
-        "id": "<id23>",
+        "id": "<id25>",
         "name": "read_file",
         "input": {
           "path": "a.txt"
@@ -343,27 +375,25 @@
     ],
     "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id28>",
-    "nodeId": "<id31>",
-    "treeParent": "n_test_golden_read-file-chain_19",
+    "parentId": "<id33>",
+    "nodeId": "<id34>",
+    "treeParent": "n_test_golden_read-file-chain_20",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
   },
   {
     "type": "tool_invocation",
-    "invocationId": "<id23>",
+    "invocationId": "<id25>",
     "name": "read_file",
-    "phase": "finished",
+    "phase": "started",
     "invocation": {
       "source": "builtin"
     },
-    "ok": true,
-    "durationMs": "<ts>",
     "ts": "<ts>",
-    "parentId": "<id30>",
-    "nodeId": "<id32>",
-    "treeParent": "n_test_golden_read-file-chain_20",
+    "parentId": "<id32>",
+    "nodeId": "<id35>",
+    "treeParent": "n_test_golden_read-file-chain_21",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -377,20 +407,38 @@
       "model": "mock",
       "fingerprint": "1:<id0>",
       "startedAt": "<ts>",
-      "lastSeq": 21,
+      "lastSeq": 22,
       "phase": "tools"
     },
     "ts": "<ts>",
-    "parentId": "<id30>",
-    "nodeId": "<id33>",
-    "treeParent": "n_test_golden_read-file-chain_21",
+    "parentId": "<id32>",
+    "nodeId": "<id36>",
+    "treeParent": "n_test_golden_read-file-chain_22",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id25>",
+    "name": "read_file",
+    "phase": "finished",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ok": true,
+    "durationMs": "<ts>",
+    "ts": "<ts>",
+    "parentId": "<id32>",
+    "nodeId": "<id37>",
+    "treeParent": "n_test_golden_read-file-chain_23",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
   },
   {
     "type": "tool_result",
-    "toolCallId": "<id23>",
+    "toolCallId": "<id25>",
     "name": "read_file",
     "content": "(1 lines, 9 bytes)\n\n1\tcontent-a",
     "isError": false,
@@ -398,9 +446,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id30>",
-    "nodeId": "<id34>",
-    "treeParent": "n_test_golden_read-file-chain_22",
+    "parentId": "<id32>",
+    "nodeId": "<id38>",
+    "treeParent": "n_test_golden_read-file-chain_24",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -412,9 +460,9 @@
     "maxTurns": null,
     "stalledTurns": 0,
     "ts": "<ts>",
-    "parentId": "<id35>",
-    "nodeId": "<id36>",
-    "treeParent": "n_test_golden_read-file-chain_23",
+    "parentId": "<id39>",
+    "nodeId": "<id40>",
+    "treeParent": "n_test_golden_read-file-chain_25",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -423,9 +471,9 @@
     "type": "status",
     "status": "running",
     "ts": "<ts>",
-    "parentId": "<id35>",
-    "nodeId": "<id37>",
-    "treeParent": "n_test_golden_read-file-chain_24",
+    "parentId": "<id39>",
+    "nodeId": "<id41>",
+    "treeParent": "n_test_golden_read-file-chain_26",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -438,36 +486,7 @@
     "ttftMs": "<ts>",
     "model": "mock",
     "ok": true,
-    "ts": "<ts>",
-    "parentId": "<id35>",
-    "nodeId": "<id38>",
-    "treeParent": "n_test_golden_read-file-chain_25",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "message",
-    "id": "<id39>",
-    "role": "assistant",
-    "content": [
-      {
-        "type": "text",
-        "text": "Verified the file contents."
-      }
-    ],
-    "model": "mock",
-    "ts": "<ts>",
-    "parentId": "<id40>",
-    "nodeId": "<id41>",
-    "treeParent": "n_test_golden_read-file-chain_26",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "status",
-    "status": "idle",
+    "inputFingerprint": "dc4aaa6820f5232d",
     "ts": "<ts>",
     "parentId": "<id39>",
     "nodeId": "<id42>",
@@ -477,15 +496,45 @@
     "schemaVersion": 1
   },
   {
-    "type": "undo_boundary",
-    "action": "push",
-    "baselineId": "<id43>",
-    "afterId": "<id44>",
-    "label": "turn 1",
+    "type": "message",
+    "id": "<id43>",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": "Verified the file contents."
+      }
+    ],
+    "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id39>",
+    "parentId": "<id44>",
     "nodeId": "<id45>",
     "treeParent": "n_test_golden_read-file-chain_28",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "status",
+    "status": "idle",
+    "ts": "<ts>",
+    "parentId": "<id43>",
+    "nodeId": "<id46>",
+    "treeParent": "n_test_golden_read-file-chain_29",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "undo_boundary",
+    "action": "push",
+    "baselineId": "<id47>",
+    "afterId": "<id48>",
+    "label": "turn 1",
+    "ts": "<ts>",
+    "parentId": "<id43>",
+    "nodeId": "<id49>",
+    "treeParent": "n_test_golden_read-file-chain_30",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1

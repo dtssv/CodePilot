@@ -150,9 +150,9 @@ export async function handleMcpRuntime(
   toolExposure: Record<string, Record<string, string>>;
 }> {
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  const manager = session.getMcpManager();
+  const manager = session.introspection.getMcpManager();
   const configured =
-    (session.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
+    (session.meta.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
   const disabled = Object.entries(configured)
     .filter(([, raw]) => raw && typeof raw === "object" && (raw as { disabled?: unknown }).disabled === true)
     .map(([name]) => name);
@@ -194,7 +194,7 @@ export async function handleMcpToolExposureLive(
     throw new RpcError(ErrorCode.InvalidParams, `exposure must be one of ${valid.join(", ")}`);
   }
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  const manager = session.getMcpManager();
+  const manager = session.introspection.getMcpManager();
   if (!manager) throw new RpcError(ErrorCode.InvalidParams, "MCP is not configured for this session");
   const name = params.name.trim();
   const tool = params.tool.trim();
@@ -202,7 +202,7 @@ export async function handleMcpToolExposureLive(
   const { setMcpToolExposureInConfig } = await import("@codepilot/core");
   await setMcpToolExposureInConfig(session.getCwd(), name, tool, exposure);
   const configured =
-    (session.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
+    (session.meta.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
   const entry = { ...(configured[name] ?? {}) };
   const map = { ...((entry.toolExposure as Record<string, unknown> | undefined) ?? {}) };
   if (exposure === undefined) delete map[tool];
@@ -222,7 +222,7 @@ export async function handleMcpReconnect(
 ): Promise<{ ok: true }> {
   if (!params?.name?.trim()) throw new RpcError(ErrorCode.InvalidParams, "name required");
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  const manager = session.getMcpManager();
+  const manager = session.introspection.getMcpManager();
   if (!manager) throw new RpcError(ErrorCode.InvalidParams, "MCP is not configured for this session");
   await manager.reconnectServer(params.name.trim());
   return { ok: true };
@@ -237,13 +237,13 @@ export async function handleMcpToggleLive(
 ): Promise<{ ok: true }> {
   if (!params?.name?.trim()) throw new RpcError(ErrorCode.InvalidParams, "name required");
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  const manager = session.getMcpManager();
+  const manager = session.introspection.getMcpManager();
   if (!manager) throw new RpcError(ErrorCode.InvalidParams, "MCP is not configured for this session");
   const name = params.name.trim();
   const { setMcpServerEnabledInConfig } = await import("@codepilot/core");
   await setMcpServerEnabledInConfig(session.getCwd(), name, params.enabled);
   const configured =
-    (session.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
+    (session.meta.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
   if (params.enabled) {
     const entry = { ...(configured[name] ?? {}) };
     delete entry.disabled;
@@ -265,7 +265,7 @@ export async function handleMcpSignoutLive(
   const session = liveSessionOrThrow(ctx, params.sessionId);
   const { signOutMcpServer } = await import("@codepilot/core");
   const result = await signOutMcpServer(params.name.trim(), { cwd: session.getCwd() });
-  const manager = session.getMcpManager();
+  const manager = session.introspection.getMcpManager();
   if (manager) await manager.reconnectServer(params.name.trim()).catch(() => undefined);
   return { removed: result.removed };
 }
@@ -283,14 +283,14 @@ export async function handleMcpExposureLive(
     throw new RpcError(ErrorCode.InvalidParams, `exposure must be one of ${valid.join(", ")}`);
   }
   const session = liveSessionOrThrow(ctx, params.sessionId);
-  const manager = session.getMcpManager();
+  const manager = session.introspection.getMcpManager();
   if (!manager) throw new RpcError(ErrorCode.InvalidParams, "MCP is not configured for this session");
   const name = params.name.trim();
   const exposure = params.exposure as "direct" | "codemode" | "deferred" | "hidden" | undefined;
   const { setMcpServerExposureInConfig } = await import("@codepilot/core");
   await setMcpServerExposureInConfig(session.getCwd(), name, exposure);
   const configured =
-    (session.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
+    (session.meta.getConfig() as { mcpServers?: Record<string, Record<string, unknown>> }).mcpServers ?? {};
   const entry = { ...(configured[name] ?? {}) };
   if (exposure === undefined) delete entry.exposure;
   else entry.exposure = exposure;

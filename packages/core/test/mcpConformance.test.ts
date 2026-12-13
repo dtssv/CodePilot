@@ -14,8 +14,8 @@ import {
   MCP_LATEST_PROTOCOL_VERSION,
   MCP_SUPPORTED_PROTOCOL_VERSIONS,
   negotiateProtocolVersion,
-} from "../src/mcp/mcp-jsonrpc.js";
-import { MCP_STATELESS_PROTOCOL_VERSION } from "../src/mcp/mcpStateless.js";
+} from "@codepilot/mcp/mcp-jsonrpc.js";
+import { MCP_STATELESS_PROTOCOL_VERSION } from "@codepilot/mcp/mcpStateless.js";
 
 const BASELINE_PATH = join(__dirname, "mcpConformance.baseline.json");
 

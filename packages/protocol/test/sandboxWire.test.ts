@@ -24,4 +24,34 @@ describe("probeSandboxStatusWire", () => {
     const status = probeSandboxStatusWire("off", {}, "/tmp");
     expect(status.unavailable).toBe(false);
   });
+
+  it("darwin probes expose the strict read model", () => {
+    const status = probeSandboxStatusWire("workspace-write", {}, "/tmp");
+    if (process.platform === "darwin") {
+      expect(status.readModel === "strict" || status.readModel === "open" || status.readModel === "legacy").toBe(true);
+    } else {
+      expect(status.readModel).toBeUndefined();
+    }
+  });
+
+  it("non-proxy network mode carries no enforcement field", () => {
+    const status = probeSandboxStatusWire("workspace-write", { network: "full" }, "/tmp");
+    expect(status.network.mode).toBe("full");
+    expect(status.network.enforcement).toBeUndefined();
+  });
+
+  it("backend presence shapes the reason field", () => {
+    const status = probeSandboxStatusWire("workspace-write", {}, "/tmp");
+    if (status.backend === "none") {
+      expect(status.reason?.backend).toBe("none");
+    } else {
+      expect(status.reason).toBeUndefined();
+    }
+  });
+
+  it("network allow count reflects the resolved policy", () => {
+    const status = probeSandboxStatusWire("workspace-write", {}, "/tmp");
+    expect(typeof status.network.allowCount).toBe("number");
+    expect(status.network.allowCount).toBeGreaterThanOrEqual(0);
+  });
 });

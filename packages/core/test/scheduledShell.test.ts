@@ -8,9 +8,9 @@ import {
   listScheduledTasks,
   removeScheduledTask,
   updateScheduledTask,
-} from "../src/agent/scheduledTasks.js";
+} from "../src/scheduler/scheduledTasks.js";
 import { runScheduledShellCommand } from "../src/agent/scheduledShell.js";
-import { evaluatePermissionPolicyDetailed } from "../src/permissions/policyDecision.js";
+import { evaluatePermissionPolicyDetailed } from "@codepilot/permissions/policyDecision.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -43,6 +43,83 @@ describe.skipIf(process.platform === "win32")("scheduled shell execution trust",
     expect(r.output).not.toContain("secret-value");
     expect(r.sandboxBackend).toBeDefined();
   }, 20_000);
+
+  it("non-zero exit surfaces the exit code error arm", async () => {
+    const cwd = tmp();
+    const task = await addScheduledTask({
+      title: "fail probe",
+      prompt: "",
+      cwd,
+      kind: "once",
+      runAt: Date.now(),
+      shellCommand: "echo out-text; exit 3",
+    });
+    const r = await runScheduledShellCommand(task);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("exited with code 3");
+    expect(r.output).toContain("out-text");
+  }, 20_000);
+
+  it("silent success carries no output field", async () => {
+    const cwd = tmp();
+    const task = await addScheduledTask({
+      title: "silent probe",
+      prompt: "",
+      cwd,
+      kind: "once",
+      runAt: Date.now(),
+      shellCommand: "true",
+    });
+    const r = await runScheduledShellCommand(task);
+    expect(r.ok).toBe(true);
+    expect(r.output).toBeUndefined();
+  }, 20_000);
+
+  it("timeout kills the process tree and surfaces a non-zero exit", async () => {
+    const cwd = tmp();
+    const task = await addScheduledTask({
+      title: "slow probe",
+      prompt: "",
+      cwd,
+      kind: "once",
+      runAt: Date.now(),
+      shellCommand: "sleep 30",
+    });
+    const started = Date.now();
+    const r = await runScheduledShellCommand(task, { timeoutMs: 400 });
+    expect(r.ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 20_000);
+
+  it("a deleted cwd surfaces the spawn error instead of hanging", async () => {
+    const cwd = tmp();
+    const task = await addScheduledTask({
+      title: "gone cwd",
+      prompt: "",
+      cwd,
+      kind: "once",
+      runAt: Date.now(),
+      shellCommand: "echo hi",
+    });
+    rmSync(cwd, { recursive: true, force: true });
+    const r = await runScheduledShellCommand(task);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBeTruthy();
+  }, 20_000);
+
+  it("a task without shellCommand refuses before any spawn", async () => {
+    const cwd = tmp();
+    const task = await addScheduledTask({
+      title: "prompt only",
+      prompt: "do it",
+      cwd,
+      kind: "once",
+      runAt: Date.now(),
+    });
+    const r = await runScheduledShellCommand(task);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("no shellCommand");
+  });
 
   it("refuses a persisted definition whose command changed after approval", async () => {
     const cwd = tmp();

@@ -18,8 +18,8 @@ import {
   EFFORT_BUDGET,
   headroomFor,
   setPath,
-} from "../src/providers/reasoningWire.js";
-import { modelGlobMatch } from "../src/config/modelGlob.js";
+} from "@codepilot/providers/reasoningWire.js";
+import { modelGlobMatch } from "@codepilot/providers/modelGlob.js";
 
 beforeEach(() => resetModelReasoningCatalogForTests());
 afterEach(() => resetModelReasoningCatalogForTests());

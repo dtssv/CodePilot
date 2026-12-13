@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { getSessionsDir } from "../src/session/session.js";
 import { shareSessionViaGist } from "../src/session/sessionShare.js";
-import { formatSessionHeaderLine } from "../src/session/session-format.js";
+import { formatSessionHeaderLine } from "@codepilot/session-store/format.js";
 
 function writeSessionFixture(id: string, text: string): void {
   mkdirSync(getSessionsDir(), { recursive: true });

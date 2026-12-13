@@ -1,0 +1,376 @@
+{
+  "name": "@codepilot/tools",
+  "version": "1.0.0",
+  "description": "Curated tool implementations: bash/edit/read/write/grep/glob/patch/image/notebook and leaf execution machinery.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./_shared.js": {
+      "source": "./src/_shared.ts",
+      "types": "./dist/_shared.d.ts",
+      "import": "./dist/_shared.js"
+    },
+    "./api_request.js": {
+      "source": "./src/api_request.ts",
+      "types": "./dist/api_request.d.ts",
+      "import": "./dist/api_request.js"
+    },
+    "./apply_patch.js": {
+      "source": "./src/apply_patch.ts",
+      "types": "./dist/apply_patch.d.ts",
+      "import": "./dist/apply_patch.js"
+    },
+    "./apply_patch_hunks.js": {
+      "source": "./src/apply_patch_hunks.ts",
+      "types": "./dist/apply_patch_hunks.d.ts",
+      "import": "./dist/apply_patch_hunks.js"
+    },
+    "./apply_patch_parse.js": {
+      "source": "./src/apply_patch_parse.ts",
+      "types": "./dist/apply_patch_parse.d.ts",
+      "import": "./dist/apply_patch_parse.js"
+    },
+    "./ask_user.js": {
+      "source": "./src/ask_user.ts",
+      "types": "./dist/ask_user.d.ts",
+      "import": "./dist/ask_user.js"
+    },
+    "./bash.js": {
+      "source": "./src/bash.ts",
+      "types": "./dist/bash.d.ts",
+      "import": "./dist/bash.js"
+    },
+    "./bashJobLogs.js": {
+      "source": "./src/bashJobLogs.ts",
+      "types": "./dist/bashJobLogs.d.ts",
+      "import": "./dist/bashJobLogs.js"
+    },
+    "./bashJobs.js": {
+      "source": "./src/bashJobs.ts",
+      "types": "./dist/bashJobs.d.ts",
+      "import": "./dist/bashJobs.js"
+    },
+    "./bashProcess.js": {
+      "source": "./src/bashProcess.ts",
+      "types": "./dist/bashProcess.d.ts",
+      "import": "./dist/bashProcess.js"
+    },
+    "./bash_kill.js": {
+      "source": "./src/bash_kill.ts",
+      "types": "./dist/bash_kill.d.ts",
+      "import": "./dist/bash_kill.js"
+    },
+    "./bash_output.js": {
+      "source": "./src/bash_output.ts",
+      "types": "./dist/bash_output.d.ts",
+      "import": "./dist/bash_output.js"
+    },
+    "./codeModeRuntime.js": {
+      "source": "./src/codeModeRuntime.ts",
+      "types": "./dist/codeModeRuntime.d.ts",
+      "import": "./dist/codeModeRuntime.js"
+    },
+    "./codeModeStore.js": {
+      "source": "./src/codeModeStore.ts",
+      "types": "./dist/codeModeStore.d.ts",
+      "import": "./dist/codeModeStore.js"
+    },
+    "./diagnostics.js": {
+      "source": "./src/diagnostics.ts",
+      "types": "./dist/diagnostics.d.ts",
+      "import": "./dist/diagnostics.js"
+    },
+    "./editApply.js": {
+      "source": "./src/editApply.ts",
+      "types": "./dist/editApply.d.ts",
+      "import": "./dist/editApply.js"
+    },
+    "./editMatch.js": {
+      "source": "./src/editMatch.ts",
+      "types": "./dist/editMatch.d.ts",
+      "import": "./dist/editMatch.js"
+    },
+    "./editTypography.js": {
+      "source": "./src/editTypography.ts",
+      "types": "./dist/editTypography.d.ts",
+      "import": "./dist/editTypography.js"
+    },
+    "./edit_file.js": {
+      "source": "./src/edit_file.ts",
+      "types": "./dist/edit_file.d.ts",
+      "import": "./dist/edit_file.js"
+    },
+    "./executeLeaf.js": {
+      "source": "./src/executeLeaf.ts",
+      "types": "./dist/executeLeaf.d.ts",
+      "import": "./dist/executeLeaf.js"
+    },
+    "./glob.js": {
+      "source": "./src/glob.ts",
+      "types": "./dist/glob.d.ts",
+      "import": "./dist/glob.js"
+    },
+    "./grep.js": {
+      "source": "./src/grep.ts",
+      "types": "./dist/grep.d.ts",
+      "import": "./dist/grep.js"
+    },
+    "./grepRipgrep.js": {
+      "source": "./src/grepRipgrep.ts",
+      "types": "./dist/grepRipgrep.d.ts",
+      "import": "./dist/grepRipgrep.js"
+    },
+    "./grepWalker.js": {
+      "source": "./src/grepWalker.ts",
+      "types": "./dist/grepWalker.d.ts",
+      "import": "./dist/grepWalker.js"
+    },
+    "./grepWindow.js": {
+      "source": "./src/grepWindow.ts",
+      "types": "./dist/grepWindow.d.ts",
+      "import": "./dist/grepWindow.js"
+    },
+    "./harnessCodexProto.js": {
+      "source": "./src/harnessCodexProto.ts",
+      "types": "./dist/harnessCodexProto.d.ts",
+      "import": "./dist/harnessCodexProto.js"
+    },
+    "./imageDownsample.js": {
+      "source": "./src/imageDownsample.ts",
+      "types": "./dist/imageDownsample.d.ts",
+      "import": "./dist/imageDownsample.js"
+    },
+    "./imageJobs.js": {
+      "source": "./src/imageJobs.ts",
+      "types": "./dist/imageJobs.d.ts",
+      "import": "./dist/imageJobs.js"
+    },
+    "./image_gen.js": {
+      "source": "./src/image_gen.ts",
+      "types": "./dist/image_gen.d.ts",
+      "import": "./dist/image_gen.js"
+    },
+    "./ls.js": {
+      "source": "./src/ls.ts",
+      "types": "./dist/ls.d.ts",
+      "import": "./dist/ls.js"
+    },
+    "./lsp_navigate.js": {
+      "source": "./src/lsp_navigate.ts",
+      "types": "./dist/lsp_navigate.d.ts",
+      "import": "./dist/lsp_navigate.js"
+    },
+    "./memory_write.js": {
+      "source": "./src/memory_write.ts",
+      "types": "./dist/memory_write.d.ts",
+      "import": "./dist/memory_write.js"
+    },
+    "./notebook_edit.js": {
+      "source": "./src/notebook_edit.ts",
+      "types": "./dist/notebook_edit.d.ts",
+      "import": "./dist/notebook_edit.js"
+    },
+    "./patchRollback.js": {
+      "source": "./src/patchRollback.ts",
+      "types": "./dist/patchRollback.d.ts",
+      "import": "./dist/patchRollback.js"
+    },
+    "./plan.js": {
+      "source": "./src/plan.ts",
+      "types": "./dist/plan.d.ts",
+      "import": "./dist/plan.js"
+    },
+    "./previewDiff.js": {
+      "source": "./src/previewDiff.ts",
+      "types": "./dist/previewDiff.d.ts",
+      "import": "./dist/previewDiff.js"
+    },
+    "./ptyProcess.js": {
+      "source": "./src/ptyProcess.ts",
+      "types": "./dist/ptyProcess.d.ts",
+      "import": "./dist/ptyProcess.js"
+    },
+    "./read_artifact.js": {
+      "source": "./src/read_artifact.ts",
+      "types": "./dist/read_artifact.d.ts",
+      "import": "./dist/read_artifact.js"
+    },
+    "./read_file.js": {
+      "source": "./src/read_file.ts",
+      "types": "./dist/read_file.d.ts",
+      "import": "./dist/read_file.js"
+    },
+    "./read_image.js": {
+      "source": "./src/read_image.ts",
+      "types": "./dist/read_image.d.ts",
+      "import": "./dist/read_image.js"
+    },
+    "./sessionSearch.js": {
+      "source": "./src/sessionSearch.ts",
+      "types": "./dist/sessionSearch.d.ts",
+      "import": "./dist/sessionSearch.js"
+    },
+    "./skill.js": {
+      "source": "./src/skill.ts",
+      "types": "./dist/skill.d.ts",
+      "import": "./dist/skill.js"
+    },
+    "./start_new_task.js": {
+      "source": "./src/start_new_task.ts",
+      "types": "./dist/start_new_task.d.ts",
+      "import": "./dist/start_new_task.js"
+    },
+    "./suggest_mode.js": {
+      "source": "./src/suggest_mode.ts",
+      "types": "./dist/suggest_mode.d.ts",
+      "import": "./dist/suggest_mode.js"
+    },
+    "./taskSchema.js": {
+      "source": "./src/taskSchema.ts",
+      "types": "./dist/taskSchema.d.ts",
+      "import": "./dist/taskSchema.js"
+    },
+    "./toolSearch.js": {
+      "source": "./src/toolSearch.ts",
+      "types": "./dist/toolSearch.d.ts",
+      "import": "./dist/toolSearch.js"
+    },
+    "./utf8Bom.js": {
+      "source": "./src/utf8Bom.ts",
+      "types": "./dist/utf8Bom.d.ts",
+      "import": "./dist/utf8Bom.js"
+    },
+    "./video_gen.js": {
+      "source": "./src/video_gen.ts",
+      "types": "./dist/video_gen.d.ts",
+      "import": "./dist/video_gen.js"
+    },
+    "./web_fetch.js": {
+      "source": "./src/web_fetch.ts",
+      "types": "./dist/web_fetch.d.ts",
+      "import": "./dist/web_fetch.js"
+    },
+    "./web_search.js": {
+      "source": "./src/web_search.ts",
+      "types": "./dist/web_search.d.ts",
+      "import": "./dist/web_search.js"
+    },
+    "./writeBaseline.js": {
+      "source": "./src/writeBaseline.ts",
+      "types": "./dist/writeBaseline.d.ts",
+      "import": "./dist/writeBaseline.js"
+    },
+    "./writeLock.js": {
+      "source": "./src/writeLock.ts",
+      "types": "./dist/writeLock.d.ts",
+      "import": "./dist/writeLock.js"
+    },
+    "./writeLockCrossProcess.js": {
+      "source": "./src/writeLockCrossProcess.ts",
+      "types": "./dist/writeLockCrossProcess.d.ts",
+      "import": "./dist/writeLockCrossProcess.js"
+    },
+    "./write_file.js": {
+      "source": "./src/write_file.ts",
+      "types": "./dist/write_file.d.ts",
+      "import": "./dist/write_file.js"
+    },
+    "./write_stdin.js": {
+      "source": "./src/write_stdin.ts",
+      "types": "./dist/write_stdin.d.ts",
+      "import": "./dist/write_stdin.js"
+    },
+    "./web_search/backend.js": {
+      "source": "./src/web_search/backend.ts",
+      "types": "./dist/web_search/backend.d.ts",
+      "import": "./dist/web_search/backend.js"
+    },
+    "./web_search/filter.js": {
+      "source": "./src/web_search/filter.ts",
+      "types": "./dist/web_search/filter.d.ts",
+      "import": "./dist/web_search/filter.js"
+    },
+    "./web_search/html.js": {
+      "source": "./src/web_search/html.ts",
+      "types": "./dist/web_search/html.d.ts",
+      "import": "./dist/web_search/html.js"
+    },
+    "./web_search/index.js": {
+      "source": "./src/web_search/index.ts",
+      "types": "./dist/web_search/index.d.ts",
+      "import": "./dist/web_search/index.js"
+    },
+    "./web_search/providers/brave.js": {
+      "source": "./src/web_search/providers/brave.ts",
+      "types": "./dist/web_search/providers/brave.d.ts",
+      "import": "./dist/web_search/providers/brave.js"
+    },
+    "./web_search/providers/custom.js": {
+      "source": "./src/web_search/providers/custom.ts",
+      "types": "./dist/web_search/providers/custom.d.ts",
+      "import": "./dist/web_search/providers/custom.js"
+    },
+    "./web_search/providers/duckduckgo.js": {
+      "source": "./src/web_search/providers/duckduckgo.ts",
+      "types": "./dist/web_search/providers/duckduckgo.d.ts",
+      "import": "./dist/web_search/providers/duckduckgo.js"
+    },
+    "./web_search/providers/google.js": {
+      "source": "./src/web_search/providers/google.ts",
+      "types": "./dist/web_search/providers/google.d.ts",
+      "import": "./dist/web_search/providers/google.js"
+    },
+    "./web_search/providers/serper.js": {
+      "source": "./src/web_search/providers/serper.ts",
+      "types": "./dist/web_search/providers/serper.d.ts",
+      "import": "./dist/web_search/providers/serper.js"
+    },
+    "./web_search/tool.js": {
+      "source": "./src/web_search/tool.ts",
+      "types": "./dist/web_search/tool.d.ts",
+      "import": "./dist/web_search/tool.js"
+    },
+    "./web_search/types.js": {
+      "source": "./src/web_search/types.ts",
+      "types": "./dist/web_search/types.d.ts",
+      "import": "./dist/web_search/types.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
+    "@codepilot/memory": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/session-store": "workspace:*",
+    "@codepilot/skills": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "@codepilot/workspace": "workspace:*",
+    "@joplin/turndown-plugin-gfm": "^1.0.71",
+    "@vscode/ripgrep": "^1.18.0",
+    "node-pty": "^1.1.0",
+    "turndown": "^7.2.5",
+    "undici": "7.16.0",
+    "zod": "^3.23.8"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/turndown": "^5.0.6"
+  }
+}

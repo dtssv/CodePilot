@@ -1,0 +1,32 @@
+{
+  "name": "@codepilot/gitops",
+  "version": "1.0.0",
+  "description": "Git worktree/repo-root resolution primitives.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./gitMachinery.js": {
+      "source": "./src/gitMachinery.ts",
+      "types": "./dist/gitMachinery.d.ts",
+      "import": "./dist/gitMachinery.js"
+    },
+    "./worktree.js": {
+      "source": "./src/worktree.ts",
+      "types": "./dist/worktree.d.ts",
+      "import": "./dist/worktree.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "license": "Apache-2.0"
+}

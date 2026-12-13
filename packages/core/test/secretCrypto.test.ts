@@ -17,13 +17,16 @@ import { writeUserConfigFile, readUserConfigFile } from "../src/config/providerC
 
 describe("secretCrypto", () => {
   let prevHome: string | undefined;
+  let prevCodepilotHome: string | undefined;
   let home: string;
 
   beforeEach(async () => {
     _resetSecretCryptoCacheForTests();
     home = await mkdtemp(join(tmpdir(), "cp-secrets-"));
     prevHome = process.env.HOME;
+    prevCodepilotHome = process.env.CODEPILOT_HOME;
     process.env.HOME = home;
+    process.env.CODEPILOT_HOME = home;
     // Also cover macOS where Node may use USERPROFILE / HOMEPATH differently —
     // secretCrypto uses os.homedir() which reads HOME on Unix.
     await mkdir(join(home, ".codepilot"), { recursive: true });
@@ -33,6 +36,8 @@ describe("secretCrypto", () => {
     _resetSecretCryptoCacheForTests();
     if (prevHome === undefined) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    if (prevCodepilotHome === undefined) delete process.env.CODEPILOT_HOME;
+    else process.env.CODEPILOT_HOME = prevCodepilotHome;
     await rm(home, { recursive: true, force: true });
   });
 

@@ -2,13 +2,13 @@
 // project/user commands; expanded via McpManager.getPrompt at resolve time.
 
 import type { McpManager } from "./mcp.js";
-import type { McpPromptDescriptor } from "./mcp-types.js";
+import type { McpPromptDescriptor } from "@codepilot/mcp/mcp-types.js";
 import {
   mcpPromptCommandName,
   mcpPromptCommandNamePrefixed,
-} from "./mcp-names.js";
-import type { SlashCommand } from "../skills/slashCommands.js";
-import { sanitizeUntrustedMcpText } from "./mcpResultSanitize.js";
+} from "@codepilot/mcp/mcp-names.js";
+import type { SlashCommand } from "@codepilot/skills/slashCommands.js";
+import { sanitizeUntrustedMcpText } from "@codepilot/mcp/mcpResultSanitize.js";
 
 /** Turn an MCP prompt descriptor into a synthetic slash command. */
 export function mcpPromptToSlashCommand(
@@ -42,7 +42,7 @@ export function mcpPromptToSlashCommand(
   };
 }
 
-export interface ListMcpPromptSlashOptions {
+interface ListMcpPromptSlashOptions {
   /** Names already claimed by markdown/builtin commands — MCP side gets a
    * prefixed name and a warning instead of silently shadowing. */
   takenNames?: ReadonlySet<string>;

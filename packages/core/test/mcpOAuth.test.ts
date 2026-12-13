@@ -14,7 +14,7 @@ import {
   type McpTokenBundle,
   type McpOAuthServerConfig,
   type AuthorizationServerMetadata,
-} from "../src/mcp/mcpOAuth.js";
+} from "@codepilot/mcp/mcpOAuth.js";
 
 // ---------------------------------------------------------------------------
 // PKCE

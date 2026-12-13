@@ -4,7 +4,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sessionSearchTool, sessionReadTool } from "../src/tools/sessionSearch.js";
+import { sessionSearchTool, sessionReadTool } from "@codepilot/tools/sessionSearch.js";
 import { getSessionsDir, resetSessionIndex } from "../src/session/session.js";
 
 function writeSession(id: string, cwd: string, messages: Array<[string, string]>): void {
@@ -141,5 +141,48 @@ describe("session_read tool", () => {
     const bad = await sessionReadTool.execute({ sessionId: "zeta1", turn: 99 }, ctx);
     expect(bad.isError).toBeTruthy();
     expect(bad.content).toMatch(/no turn 99/);
+  });
+});
+
+describe("session_search JSONL scan fallback (index unavailable)", () => {
+  it("falls back to scanning JSONL when the SQLite index is off", async () => {
+    writeSession("scan1", process.cwd(), [
+      ["user", "the quixotic fallback scanner test"],
+      ["assistant", "scanning works without sqlite"],
+    ]);
+    writeSession("scan2", process.cwd(), [["user", "nothing relevant here"]]);
+    const prev = process.env.CODEPILOT_SESSION_INDEX;
+    process.env.CODEPILOT_SESSION_INDEX = "off";
+    resetSessionIndex();
+    try {
+      const r = await sessionSearchTool.execute({ query: "quixotic" }, ctx);
+      expect(r.isError).toBeFalsy();
+      expect(r.content).toMatch(/scan1/);
+      expect(r.content).not.toMatch(/scan2 —/);
+      expect(r.content).toMatch(/turn 1/);
+      expect(r.content).toMatch(/scanning sessions directly/);
+    } finally {
+      if (prev === undefined) delete process.env.CODEPILOT_SESSION_INDEX;
+      else process.env.CODEPILOT_SESSION_INDEX = prev;
+      resetSessionIndex();
+    }
+  });
+
+  it("scan fallback lists recent sessions with no query and honors project scope", async () => {
+    writeSession("scanlist", process.cwd(), [["user", "list me"]]);
+    writeSession("scanother", "/some/other/place", [["user", "other project"]]);
+    const prev = process.env.CODEPILOT_SESSION_INDEX;
+    process.env.CODEPILOT_SESSION_INDEX = "off";
+    resetSessionIndex();
+    try {
+      const r = await sessionSearchTool.execute({}, ctx);
+      expect(r.isError).toBeFalsy();
+      expect(r.content).toMatch(/scanlist/);
+      expect(r.content).not.toMatch(/scanother —/);
+    } finally {
+      if (prev === undefined) delete process.env.CODEPILOT_SESSION_INDEX;
+      else process.env.CODEPILOT_SESSION_INDEX = prev;
+      resetSessionIndex();
+    }
   });
 });

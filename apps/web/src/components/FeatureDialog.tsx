@@ -18,7 +18,7 @@ import { XIcon } from "./Icons.js";
 export type HubTab = "skills" | "connectors" | "custom-mcp";
 
 /** First-class feature surfaces (plugins intentionally excluded). */
-export type FeatureSection = HubTab | "remote" | "schedule" | "invocations" | "subagents";
+export type FeatureSection = HubTab | "remote" | "schedule" | "invocations" | "subagents" | "permissions";
 
 export const FEATURE_SECTIONS: readonly FeatureSection[] = [
   "connectors",
@@ -28,6 +28,7 @@ export const FEATURE_SECTIONS: readonly FeatureSection[] = [
   "schedule",
   "invocations",
   "subagents",
+  "permissions",
 ] as const;
 
 const HUB_TABS: readonly HubTab[] = ["skills", "connectors", "custom-mcp"];
@@ -63,13 +64,15 @@ type View =
   | { kind: "schedule" }
   | { kind: "remote" }
   | { kind: "invocations"; args?: string }
-  | { kind: "subagents" };
+  | { kind: "subagents" }
+  | { kind: "permissions" };
 
 function viewFromSection(section: FeatureSection): View {
   if (section === "schedule") return { kind: "schedule" };
   if (section === "remote") return { kind: "remote" };
   if (section === "invocations") return { kind: "invocations" };
   if (section === "subagents") return { kind: "subagents" };
+  if (section === "permissions") return { kind: "permissions" };
   return { kind: "hub", tab: section };
 }
 
@@ -169,7 +172,7 @@ function FeatureDialogView({
 }): React.ReactElement {
   const fill = extras.layout === "embedded";
   const section =
-    view.kind === "hub" ? view.tab : view.kind === "schedule" ? "schedule" : view.kind === "invocations" ? "invocations" : view.kind === "subagents" ? "subagents" : "remote";
+    view.kind === "hub" ? view.tab : view.kind === "schedule" ? "schedule" : view.kind === "invocations" ? "invocations" : view.kind === "subagents" ? "subagents" : view.kind === "permissions" ? "permissions" : "remote";
   const title =
     view.kind === "hub"
       ? t("Skills · Connectors")
@@ -179,7 +182,9 @@ function FeatureDialogView({
           ? t("Invocations")
           : view.kind === "subagents"
             ? t("Background sub-agents")
-            : t("Remote");
+            : view.kind === "permissions"
+              ? t("Permissions")
+              : t("Remote");
 
   return (
     <FeatureShell

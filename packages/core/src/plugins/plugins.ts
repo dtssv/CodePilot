@@ -18,11 +18,11 @@ export type {
   PluginRuntimeLoadResult,
   PluginRuntimeInit,
   InitPluginRuntimesOptions,
-} from "./types.js";
+} from "@codepilot/plugins/types.js";
 
-export { PLUGIN_PERMISSIONS } from "./types.js";
+export { PLUGIN_PERMISSIONS } from "@codepilot/plugins/types.js";
 
-export { pluginSensitiveTrusted, pluginPermissionReport, describePluginCapabilities } from "./capabilities.js";
+export { pluginSensitiveTrusted, pluginPermissionReport, describePluginCapabilities } from "@codepilot/plugins/capabilities.js";
 
 export {
   discoverPlugins,
@@ -40,7 +40,7 @@ export {
   inspectPluginSource,
   uninstallPlugin,
   derivePluginName,
-} from "./install.js";
+} from "@codepilot/plugins/install.js";
 
 export {
   fetchMarketplaceIndex,

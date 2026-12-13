@@ -5,32 +5,12 @@
 
 import * as vscode from "vscode";
 
+import { compareVersions, normalizeVersion } from "@codepilot/contracts/versionCompare.js";
 import { nls } from "./nls.js";
 
 const DEFAULT_REPO = "dtssv/CodePilot";
 const RELEASES_URL = "https://github.com/dtssv/CodePilot/releases";
 
-function normalizeVersion(v: string): string {
-  return v.trim().replace(/^v/i, "");
-}
-
-function compareVersions(a: string, b: string): number {
-  const pa = normalizeVersion(a).split(/[.+-]/);
-  const pb = normalizeVersion(b).split(/[.+-]/);
-  const n = Math.max(pa.length, pb.length);
-  for (let i = 0; i < n; i++) {
-    const x = pa[i] ?? "0";
-    const y = pb[i] ?? "0";
-    const nx = /^\d+$/.test(x) ? Number(x) : NaN;
-    const ny = /^\d+$/.test(y) ? Number(y) : NaN;
-    if (!Number.isNaN(nx) && !Number.isNaN(ny)) {
-      if (nx !== ny) return nx - ny;
-    } else if (x !== y) {
-      return x < y ? -1 : 1;
-    }
-  }
-  return 0;
-}
 
 export interface ExtensionUpdateCheck {
   channel: "plugin";
@@ -73,9 +53,10 @@ export async function checkExtensionUpdate(
 /** Notify once if a newer extension release exists. Does not update the engine. */
 export async function notifyExtensionUpdateIfAvailable(
   context: vscode.ExtensionContext,
+  fetchImpl?: typeof fetch,
 ): Promise<void> {
   const current = context.extension.packageJSON.version as string;
-  const check = await checkExtensionUpdate(current);
+  const check = await checkExtensionUpdate(current, fetchImpl);
   if (!check.available || !check.latest) return;
 
   const openReleases = nls("Open Releases");
@@ -92,7 +73,10 @@ export async function notifyExtensionUpdateIfAvailable(
   }
 }
 
-export async function runCheckUpdatesCommand(context: vscode.ExtensionContext): Promise<void> {
+export async function runCheckUpdatesCommand(
+  context: vscode.ExtensionContext,
+  fetchImpl?: typeof fetch,
+): Promise<void> {
   const current = context.extension.packageJSON.version as string;
   await vscode.window.withProgress(
     {
@@ -100,7 +84,7 @@ export async function runCheckUpdatesCommand(context: vscode.ExtensionContext): 
       title: nls("CodePilot: checking extension update…"),
     },
     async () => {
-      const check = await checkExtensionUpdate(current);
+      const check = await checkExtensionUpdate(current, fetchImpl);
       const openReleases = nls("Open Releases");
       if (check.available && check.latest) {
         const choice = await vscode.window.showInformationMessage(

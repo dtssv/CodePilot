@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export interface ExitReason {
+interface ExitReason {
   /** Machine category: terminal-death | crash | signal | clean. */
   kind: "terminal-death" | "crash" | "signal" | "clean";
   /** Human one-liner, e.g. "write EPIPE on stdout". */

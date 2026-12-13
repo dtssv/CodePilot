@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CodepilotConfig, ProviderName } from "../types.js";
-import { providerCatalogAuth } from "./providerPorts.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import { bedrockRegion } from "@codepilot/providers/sessionProviders.js";
+import type { ProviderName } from "@codepilot/contracts/provider.js";
+import { providerCatalogAuth } from "@codepilot/providers/providerPorts.js";
 import {
   DEFAULT_MODEL_CONTEXT_WINDOW,
   DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
@@ -22,323 +24,16 @@ import {
 import {
   findProviderIdForFlat,
   resolveConfiguredModelCapabilities,
-} from "./activeProvider.js";
+} from "@codepilot/providers/activeProvider.js";
+import type { RemoteModelInfo, SelectableModel } from "./providerTemplates.js";
 import { loadCatalogDocument } from "./remoteCatalog.js";
 // Static import required: Bun --compile drops nested dynamic import() modules.
 import { decryptSecretFields, encryptSecretFields } from "./secretCrypto.js";
-import { validateVirtualModel, VIRTUAL_MODEL_PREFIX, type VirtualModelDef } from "../config/virtualModels.js";
+import { validateVirtualModel, VIRTUAL_MODEL_PREFIX, type VirtualModelDef } from "@codepilot/providers/virtualModels.js";
 
 export { findProviderIdForFlat, resolveConfiguredModelCapabilities };
 
 /** One row in the cross-provider model picker. */
-export interface SelectableModel {
- /** Stable id: `${providerId}/${model}`. */
-  id: string;
-  providerId: string;
-  providerLabel: string;
-  model: string;
-  kind: "chat" | "small";
-}
-
-/** Built-in vendor template (no secrets). */
-export interface ProviderTemplate {
-  id: string;
-  displayName: string;
-  provider: ProviderName;
-  baseURL?: string;
-  models?: string[];
-  smallModel?: string;
-  /** Default OpenAI dialect when `provider` is openai. */
-  apiStyle?: "chat" | "responses";
-  /** Bedrock wire when `provider` is bedrock. */
-  bedrockApi?: "openai" | "messages";
- /** Hint shown in the settings UI. */
-  description?: string;
- /**
- * When true the settings UI requires the user to supply `baseURL`
- * (custom OpenAI-compatible gateways). Built-ins hide baseURL.
- */
-  requiresBaseURL?: boolean;
-}
-
-/** One model row from a provider `/models` probe (context + modalities). */
-export interface RemoteModelInfo {
-  id: string;
- /** Provider-reported context ceiling in tokens, when known. */
-  contextWindowMax?: number;
-  modalities?: ModelModality[];
-  maxOutputTokens?: number;
-}
-
-/** Desensitized preset for `config/get`. */
-
-
-interface ProviderTemplatesDoc {
-  version?: number;
-  updatedAt?: string;
-  templates?: ProviderTemplate[];
-}
-
-/**
- * Offline seed, shipped inside the bundle. Kept equal to
- * `catalog/provider-templates.json` (enforced by test). A compiled binary has no
- * `catalog/` directory next to the module, so the on-disk read fails there and
- * this constant is what the vendor pickers actually list.
- */
-export const BUNDLED_PROVIDER_TEMPLATES: readonly ProviderTemplate[] = [
-  {
-    id: "anthropic",
-    displayName: "Anthropic",
-    provider: "anthropic",
-    description: "Claude Messages API",
-  },
-  {
-    id: "openai",
-    displayName: "OpenAI",
-    provider: "openai",
-    baseURL: "https://api.openai.com/v1",
-    description: "OpenAI Chat Completions",
-  },
-  {
-    id: "deepseek",
-    displayName: "DeepSeek",
-    provider: "openai",
-    baseURL: "https://api.deepseek.com/v1",
-    description: "OpenAI-compatible",
-  },
-  {
-    id: "tongyi",
-    displayName: "通义千问",
-    provider: "openai",
-    baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    description: "DashScope OpenAI-compatible",
-  },
-  {
-    id: "moonshot",
-    displayName: "Moonshot / Kimi",
-    provider: "openai",
-    baseURL: "https://api.moonshot.cn/v1",
-    description: "OpenAI-compatible",
-  },
-  {
-    id: "zhipu",
-    displayName: "智谱 GLM",
-    provider: "openai",
-    baseURL: "https://open.bigmodel.cn/api/paas/v4",
-    description: "OpenAI-compatible",
-  },
-  {
-    id: "siliconflow",
-    displayName: "SiliconFlow",
-    provider: "openai",
-    baseURL: "https://api.siliconflow.cn/v1",
-    description: "OpenAI-compatible aggregator",
-  },
-  {
-    id: "ollama",
-    displayName: "Ollama",
-    provider: "openai",
-    baseURL: "http://127.0.0.1:11434/v1",
-    description: "Local OpenAI-compatible",
-  },
-  {
-    id: "openrouter",
-    displayName: "OpenRouter",
-    provider: "openai",
-    baseURL: "https://openrouter.ai/api/v1",
-    description: "OpenAI-compatible multi-vendor gateway",
-  },
-  {
-    id: "groq",
-    displayName: "Groq",
-    provider: "openai",
-    baseURL: "https://api.groq.com/openai/v1",
-    description: "OpenAI-compatible",
-  },
-  {
-    id: "custom-openai",
-    displayName: "Custom (OpenAI Chat Completions)",
-    provider: "openai",
-    apiStyle: "chat",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "OpenAI Chat Completions (/v1/chat/completions). Requires a baseURL; optional custom headers.",
-  },
-  {
-    id: "custom-openai-responses",
-    displayName: "Custom (OpenAI Responses)",
-    provider: "openai",
-    apiStyle: "responses",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "OpenAI Responses API (/v1/responses). Requires a baseURL; optional custom headers.",
-  },
-  {
-    id: "custom-anthropic",
-    displayName: "Custom (Anthropic Messages)",
-    provider: "anthropic",
-    models: [],
-    requiresBaseURL: true,
-    description: "Anthropic Messages (/v1/messages). Requires a baseURL; optional custom headers.",
-  },
-  {
-    id: "custom-gemini",
-    displayName: "Custom (Google Gemini)",
-    provider: "gemini",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "Gemini generateContent (/v1beta/models/<model>:streamGenerateContent). Requires a baseURL.",
-  },
-  {
-    id: "amazon-bedrock-openai",
-    displayName: "Amazon Bedrock (OpenAI-compatible)",
-    provider: "openai",
-    apiStyle: "chat",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "Bedrock Chat Completions. baseURL: https://bedrock-runtime.<region>.amazonaws.com/openai/v1; API key: Bedrock API key (AWS_BEARER_TOKEN_BEDROCK).",
-  },
-  {
-    id: "amazon-bedrock-sigv4",
-    displayName: "Amazon Bedrock (SigV4)",
-    provider: "bedrock",
-    models: [],
-    description:
-      "Bedrock OpenAI-compatible endpoint signed with AWS SigV4. Uses AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY (+ session token), ~/.aws/credentials, ECS, or EC2 IMDSv2; baseURL defaults to https://bedrock-runtime.<AWS_REGION>.amazonaws.com/openai/v1.",
-  },
-  {
-    id: "amazon-bedrock-claude",
-    displayName: "Amazon Bedrock (Claude Messages)",
-    provider: "bedrock",
-    bedrockApi: "messages",
-    models: [],
-    description:
-      "Native Anthropic Messages API on Bedrock (invoke-with-response-stream) with SigV4 or a Bedrock API key. Region from baseURL or AWS_REGION; model is a Bedrock Claude model id.",
-  },
-  {
-    id: "google-vertex-openai",
-    displayName: "Google Vertex AI (OpenAI-compatible)",
-    provider: "openai",
-    apiStyle: "chat",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "Vertex AI Chat Completions. baseURL: https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/endpoints/openai; API key: OAuth access token.",
-  },
-  {
-    id: "google-vertex-gemini",
-    displayName: "Google Vertex AI (Gemini)",
-    provider: "gemini",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "Gemini on Vertex via generateContent. baseURL: https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/publishers/google/models; apiKey: OAuth access token, or omit it to use Application Default Credentials.",
-  },
-  {
-    id: "google-vertex-claude",
-    displayName: "Google Vertex AI (Claude)",
-    provider: "anthropic",
-    models: [],
-    requiresBaseURL: true,
-    description:
-      "Claude on Vertex via the Anthropic Messages API. baseURL: https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/publishers/anthropic/models; apiKey: OAuth access token, or omit it to use Application Default Credentials.",
-  },
-  {
-    id: "azure-openai",
-    displayName: "Azure OpenAI",
-    provider: "azure",
-    models: [],
-    requiresBaseURL: true,
-    description: "Azure OpenAI. baseURL is the endpoint, model is the deployment name.",
-  },
-  {
-    id: "copilot",
-    displayName: "GitHub Copilot",
-    provider: "copilot",
-    description: "Requires GITHUB_TOKEN",
-  },
-  {
-    id: "gemini",
-    displayName: "Google Gemini",
-    provider: "gemini",
-    description: "Gemini generateContent API (GEMINI_API_KEY / GOOGLE_API_KEY)",
-  },
-];
-
-function bundledProviderTemplates(): ProviderTemplate[] {
-  try {
-    const path = join(
-      dirname(fileURLToPath(import.meta.url)),
-      "..",
-      "..",
-      "catalog",
-      "provider-templates.json",
-    );
-    const doc = JSON.parse(readFileSync(path, "utf-8")) as ProviderTemplatesDoc;
-    if (Array.isArray(doc.templates) && doc.templates.length > 0) return doc.templates;
-  } catch {
-    /* A compiled binary has no catalog/ directory — fall through to the seed. */
-  }
-  return [...BUNDLED_PROVIDER_TEMPLATES];
-}
-
-/** Offline / boot fallback (bundled JSON, else the embedded seed). Prefer
- * {@link listProviderTemplates}. */
-export const PROVIDER_TEMPLATES: readonly ProviderTemplate[] = bundledProviderTemplates();
-
-function mergeTemplates(
-  base: readonly ProviderTemplate[],
-  overlay: ProviderTemplate[],
-): ProviderTemplate[] {
-  const map = new Map<string, ProviderTemplate>();
-  for (const t of base) map.set(t.id, t);
-  for (const t of overlay) {
-    if (!t?.id) continue;
-    const prev = map.get(t.id);
-    // Bundled custom wire-protocol templates (Chat / Responses / Anthropic /
-    // Gemini) win over a stale ~/.codepilot/catalog cache that still has the
-    // old two-protocol list and legacy display names.
-    if (prev?.requiresBaseURL && t.requiresBaseURL && prev.id.startsWith("custom-")) {
-      map.set(t.id, {
-        ...t,
-        ...prev,
-        // Remote may still contribute a fresher description when present.
-        description: prev.description ?? t.description,
-      });
-      continue;
-    }
-    map.set(t.id, t);
-  }
-  return [...map.values()];
-}
-
-/**
- * GitHub catalog (update daily; keep local forever on failure). `overlay` merges
- * extra templates on top of bundled+remote and wins on id clash; plugin ids are
- * namespaced `<plugin>/<id>` so collisions with built-ins don't occur.
- */
-export async function listProviderTemplates(opts?: {
-  force?: boolean;
-  overlay?: ProviderTemplate[];
-}): Promise<ProviderTemplate[]> {
-  const overlay = opts?.overlay ?? [];
-  try {
-    const { data } = await loadCatalogDocument<ProviderTemplatesDoc>(
-      "provider-templates",
-      opts,
-    );
-    const remote = Array.isArray(data.templates) ? data.templates : [];
-    return mergeTemplates(mergeTemplates(PROVIDER_TEMPLATES, remote), overlay);
-  } catch {
-    return mergeTemplates(PROVIDER_TEMPLATES, overlay);
-  }
-}
-
-/** Allocate a unique providers-map id from a template / base name. */
 export function nextProviderId(base: string, existing: Iterable<string>): string {
   const taken = new Set(existing);
   const root = base.trim() || "endpoint";
@@ -382,6 +77,27 @@ export function resolveDefaultModel(
 /** List every (providerId, model) pair the UI/CLI can switch to. */
 import { clampContextWindow } from "./providerRedact.js";
 export { redactApiKey, redactProviderPreset, clampContextWindow } from "./providerRedact.js";
+export {
+  BUNDLED_PROVIDER_TEMPLATES,
+  PROVIDER_TEMPLATES,
+  listProviderTemplates,
+} from "./providerTemplates.js";
+export type {
+  ProviderTemplate,
+  RemoteModelInfo,
+  SelectableModel,
+} from "./providerTemplates.js";
+export {
+  deleteUserProvider,
+  normalizeProviderPreset,
+  readUserConfigFile,
+  setUserActiveEndpoint,
+  templateToPreset,
+  upsertUserProvider,
+  writeUserConfigFile,
+} from "./providerUserConfig.js";
+export type { UserConfigFile } from "./providerUserConfig.js";
+
 export type { RedactedProviderPreset } from "./providerRedact.js";
 
 export function listSelectableModels(
@@ -677,149 +393,6 @@ export function applyProviderAndModel(
   };
 }
 
-export interface UserConfigFile {
-  raw: Record<string, unknown>;
-  path: string;
-}
-
-export async function readUserConfigFile(): Promise<UserConfigFile> {
-  const path = getUserConfigPath();
-  try {
-    const text = await readFile(path, "utf-8");
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    const raw = parsed && typeof parsed === "object" ? parsed : {};
-    // Return plaintext in memory; on-disk form stays ciphertext via writeUserConfigFile.
-    return {
-      raw: (await decryptSecretFields(raw)) as Record<string, unknown>,
-      path,
-    };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { raw: {}, path };
-    throw err;
-  }
-}
-
-export async function writeUserConfigFile(
-  raw: Record<string, unknown>,
-): Promise<string> {
-  const path = getUserConfigPath();
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const { value } = await encryptSecretFields(raw);
-  const body = JSON.stringify(value, null, 2) + "\n";
-  await writeFile(path, body, { encoding: "utf-8", mode: 0o600 });
-  try {
-    await chmod(path, 0o600);
-  } catch {
-    /* best-effort */
-  }
-  return path;
-}
-
-/** Ensure per-model context budgets never exceed provider max (when known). */
-export function normalizeProviderPreset(preset: ProviderPreset): ProviderPreset {
-  if (!preset.modelCapabilities) return preset;
-  const modelCapabilities: Record<string, ModelCapabilities> = {};
-  for (const [modelId, caps] of Object.entries(preset.modelCapabilities)) {
-    modelCapabilities[modelId] = {
-      ...caps,
-      contextWindow:
-        caps.contextWindowMax !== undefined
-          ? clampContextWindow(caps.contextWindow, caps.contextWindowMax)
-          : Math.max(1, Math.floor(caps.contextWindow)),
-      modalities: caps.modalities.includes("text")
-        ? caps.modalities
-        : (["text", ...caps.modalities] as ModelModality[]),
-    };
-  }
-  return { ...preset, modelCapabilities };
-}
-
-/** Upsert a provider preset into the user-level config.json. */
-export async function upsertUserProvider(
-  id: string,
-  preset: ProviderPreset,
-): Promise<ProvidersConfig> {
-  const normalized = normalizeProviderPreset(preset);
-  const { raw } = await readUserConfigFile();
-  const providers = {
-    ...((raw.providers as ProvidersConfig | undefined) ?? {}),
-    [id]: normalized,
-  };
-  raw.providers = providers;
-  await writeUserConfigFile(raw);
-  return providers;
-}
-
-/** Delete a provider preset from the user-level config.json. */
-export async function deleteUserProvider(id: string): Promise<ProvidersConfig> {
-  const { raw } = await readUserConfigFile();
-  const providers = {
-    ...((raw.providers as ProvidersConfig | undefined) ?? {}),
-  };
-  delete providers[id];
-  raw.providers = providers;
-  await writeUserConfigFile(raw);
-  return providers;
-}
-
-/**
- * Persist the active flat endpoint fields onto the user config
- * (and optionally stamp `activeProvider`).
- */
-export async function setUserActiveEndpoint(opts: {
-  providerId?: string;
-  provider?: ProviderName;
-  model?: string;
-  smallModel?: string;
-  baseURL?: string;
-  apiKey?: string;
-  apiStyle?: "chat" | "responses";
-  bedrockApi?: "openai" | "messages";
-  headers?: Record<string, string>;
- /** Effective context budget for the active model (≤ provider max). */
-  contextWindow?: number;
-}): Promise<void> {
-  const { raw } = await readUserConfigFile();
-  if (opts.provider !== undefined) raw.provider = opts.provider;
-  if (opts.model !== undefined) raw.model = opts.model;
-  if (opts.smallModel !== undefined) raw.smallModel = opts.smallModel;
-  if (opts.baseURL !== undefined) raw.baseURL = opts.baseURL;
-  if (opts.apiKey !== undefined) raw.apiKey = opts.apiKey;
-  if (opts.apiStyle !== undefined) raw.apiStyle = opts.apiStyle;
-  else if (opts.providerId !== undefined) delete raw.apiStyle;
-  if (opts.bedrockApi !== undefined) raw.bedrockApi = opts.bedrockApi;
-  else if (opts.providerId !== undefined) delete raw.bedrockApi;
-  if (opts.headers !== undefined) raw.headers = opts.headers;
-  else if (opts.providerId !== undefined) delete raw.headers;
-  if (opts.providerId !== undefined) raw.activeProvider = opts.providerId;
-  if (opts.contextWindow !== undefined) raw.contextWindow = opts.contextWindow;
-  await writeUserConfigFile(raw);
-}
-
-export function templateToPreset(template: ProviderTemplate): ProviderPreset {
-  return {
-    provider: template.provider,
-    displayName: template.displayName,
-    baseURL: template.baseURL,
-    model: template.models?.[0],
-    smallModel: template.smallModel,
-    models: template.models?.length ? [...template.models] : undefined,
-    apiStyle: template.apiStyle,
-    bedrockApi: template.bedrockApi,
-  };
-}
-
-function bedrockRegion(baseURL?: string): string | undefined {
-  const env = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION;
-  if (!baseURL) return env;
-  try {
-    const host = new URL(baseURL).hostname;
-    return /^bedrock(?:-runtime)?\.([a-z0-9-]+)\.amazonaws\.com$/.exec(host)?.[1] ?? env;
-  } catch {
-    return env;
-  }
-}
 
 function modelIdFromPublisher(name: string): string | undefined {
   const idx = name.lastIndexOf("/models/");

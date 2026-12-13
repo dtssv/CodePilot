@@ -6,11 +6,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { runAgent, type AgentDeps } from "../src/agent/agent.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 
 class ScriptedProvider implements ChatProvider {

@@ -1,0 +1,434 @@
+// Permission decision pipeline for a single tool call: preflight, non-
+// interactive resolution (dont-ask / auto classifier), interactive request
+// with abort racing, sandbox widening on approval, pattern-narrowed Always
+// grants (session/project), audit hook emission, and denial result shaping.
+// The outcome is binary: proceed to hooks/validation, or short-circuit with
+// the already-shaped tool result.
+
+import { randomUUID } from "node:crypto";
+import type { Event, PermissionDecisionAuditScope, PermissionDecisionAuditSource } from "@codepilot/contracts/events.js";
+import type { AgentDeps } from "./agent.js";
+import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
+import type { ToolExecResult } from "./agent-tools.js";
+import {
+  describeInvalidResolution,
+  normalizePermissionResolution,
+} from "@codepilot/trust/permissionResolution.js";
+import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
+import { permissionDenialContent } from "@codepilot/permissions/permissions.js";
+import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
+
+type ToolPermissionOutcome =
+  | { kind: "proceed"; decidedPolicyVersion: number; modeSwitchAlways: false | "session" | "project" }
+  | { kind: "short"; result: ToolExecResult };
+
+/** Resolve the permission decision for one tool call. */
+export async function resolveToolPermission(args: {
+  tc: ToolUseBlock;
+  deps: AgentDeps;
+  tool: NonNullable<ReturnType<AgentDeps["tools"]["get"]>>;
+  effectiveInput: unknown;
+  emit: (e: Event) => Promise<void>;
+  endToolSpan: (err?: Error) => void;
+  tracer: ReturnType<typeof import("@codepilot/telemetry/telemetry.js").getTracer>;
+  toolSpan: unknown;
+  reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence;
+}): Promise<ToolPermissionOutcome> {
+  const { tc, deps, tool, effectiveInput, emit, endToolSpan, tracer, reviewEvidence } = args;
+  const toolSpan = args.toolSpan as { spanId: string } | undefined;
+ // Permission check.
+  const check = deps.permissions.preflightDetailed(tool, effectiveInput);
+  const auditPolicyVersion = deps.permissions.policyAuditRevision;
+  let decision: import("@codepilot/contracts/permissions.js").PermissionDecision = "allow";
+ // Set when the host declines WITH a correction message — surfaced to the
+ // model as the tool result so a denial becomes steering, not a dead end.
+  let denyFeedback: string | undefined;
+ // True when `denyFeedback` is a complete system-authored message (dont-ask /
+ // auto classifier) rather than a human's correction, so it is surfaced to the
+ // model verbatim instead of wrapped in "the user declined …".
+  let denyFeedbackIsSystem = false;
+ // Set when the user chose "deny & stop": deny this call AND end the prompt.
+  let abortTurn = false;
+ // Set by a non-interactive mode (dont-ask / auto classifier) that resolves a
+ // would-be prompt without the UI, so the interactive block below is skipped.
+  let resolvedWithoutPrompt = false;
+  /** Audit fields for PostPermissionDecision (observational hook). */
+  let permReason: string | undefined;
+  let permScope: PermissionDecisionAuditScope = "once";
+  /** Decision as recorded for audit before always→allow normalization. */
+  let permRecorded: string = "allow";
+  let permSource: PermissionDecisionAuditSource = "policy";
+  let handlerErrorReason: string | undefined;
+  if (check.decision === "ask") {
+ // Non-interactive permission modes resolve a would-be prompt without the UI.
+  // `dont-ask` denies every ask; `auto` routes SOFT asks to a background
+  // classifier but HARD-floor asks still prompt.
+    const permMode = deps.permissions.getMode();
+    if (permMode === "dont-ask") {
+      decision = "deny";
+      permScope = "auto";
+      permSource = "mode";
+      permReason = "dont-ask mode";
+      if (deps.config.dontAskFeedback !== false) {
+        denyFeedback =
+          `This session is configured to run without permission prompts (dont-ask mode). ` +
+          `\`${tc.name}\` has no matching allow rule, so it was refused. ` +
+          `Work with what is already permitted, or report that an allow rule is needed.`;
+        denyFeedbackIsSystem = true;
+      }
+      resolvedWithoutPrompt = true;
+    } else if (
+      permMode === "auto" &&
+      deps.permissionClassifier &&
+      deps.permissions.askSeverity(tool, effectiveInput) === "soft" &&
+      !deps.permissions.classifierShouldDefer()
+    ) {
+      const classifySpan = tracer.enabled
+        ? tracer.startSpan("codepilot.permission_classify", {
+            parentSpanId: toolSpan?.spanId ?? deps.parentSpan?.spanId,
+            attributes: { "codepilot.tool_name": tc.name },
+          })
+        : undefined;
+      const req = deps.permissions.buildRequest(
+        `perm_${randomUUID()}`,
+        tool,
+        effectiveInput,
+      );
+      const { buildClassificationInput } = await import("@codepilot/permissions/permissionClassifier.js");
+      const { primaryArgOf } = await import("@codepilot/permissions/permissions.js");
+      const verdict = await deps.permissionClassifier
+        .classify(
+          buildClassificationInput(
+            tool,
+            primaryArgOf(tc.name, effectiveInput),
+            deps.cwd,
+            req.reason,
+            reviewEvidence?.(),
+          ),
+          deps.signal,
+        )
+        .catch(() => ({ decision: "uncertain" as const }));
+      if (classifySpan) {
+        classifySpan.attributes["codepilot.decision"] = verdict.decision;
+        tracer.end(classifySpan);
+      }
+      if (verdict.decision === "allow") {
+        deps.permissions.recordClassifierVerdict(false);
+        decision = "allow";
+        permScope = "auto";
+        permSource = "classifier";
+        permReason = "classifier allow";
+        resolvedWithoutPrompt = true;
+      } else if (verdict.decision === "deny") {
+        deps.permissions.recordClassifierVerdict(true);
+        decision = "deny";
+        permScope = "auto";
+        permSource = "classifier";
+        permReason = verdict.reason;
+        denyFeedback =
+          `Auto-permission classifier refused \`${tc.name}\`: ${verdict.reason} ` +
+          `Adjust the approach instead of re-issuing the same call.`;
+        denyFeedbackIsSystem = true;
+        resolvedWithoutPrompt = true;
+      } else {
+        // uncertain → reset the streak (not a denial) and fall through to a prompt.
+        deps.permissions.recordClassifierVerdict(false);
+      }
+    }
+  }
+  // When the user picks Always on suggest_mode, stamp rememberAuto on the
+  // mode_request block and notify the session (auto-accept + optional persist).
+  let modeSwitchAlways: false | "session" | "project" = false;
+  if (check.decision === "ask" && !resolvedWithoutPrompt) {
+ // Telemetry: one child span per interactive permission request.
+    const permSpan = tracer.enabled
+      ? tracer.startSpan("codepilot.permission_request", {
+          parentSpanId: toolSpan?.spanId ?? deps.parentSpan?.spanId,
+          attributes: { "codepilot.tool_name": tc.name },
+        })
+      : undefined;
+    if (!deps.onPermissionRequest) {
+      // Headless: deny by default. Mode-switch tools auto-allow (same as the
+      // prior ask_user headless path) so plan_done / suggest_mode still work
+      // in CI / scripted runs.
+      const planDone =
+        tc.name === "plan" &&
+        (effectiveInput as { action?: unknown } | null)?.action === "done";
+      decision =
+        tc.name === "suggest_mode" || planDone
+          ? "allow"
+          : "deny";
+      permSource = "headless";
+      permScope = "once";
+      permReason = decision === "allow"
+        ? "headless mode-switch auto-allow"
+        : "headless permission request denied";
+    } else {
+      await emit({ type: "status", status: "waiting_permission" });
+      const reqId = `perm_${randomUUID()}`;
+      const req = deps.permissions.buildRequest(reqId, tool, effectiveInput, check);
+      // bash_kill / write_stdin only pass job_id — attach the real command
+      // so the approval UI is not opaque JSON.
+      await deps.permissions.enrichForDisplay(req, deps.cwd).catch(() => undefined);
+      if (deps.hooks?.hasHooks("PermissionRequest")) {
+        await deps.hooks
+          .runPermissionRequest({
+            tool: tc.name,
+            input: effectiveInput,
+            requestId: reqId,
+            reason: req.reason,
+          })
+          .catch(() => undefined);
+      }
+      permSource = "user";
+      try {
+        // Stop must unblock this wait; otherwise the prompt never finishes
+        // and the follow-up queue cannot drain.
+        const resolution = await racePermissionWithAbort(
+          deps.onPermissionRequest(req),
+          deps.signal,
+        );
+        const answer = normalizePermissionResolution(resolution);
+        decision = answer.decision;
+        abortTurn = answer.abortTurn;
+        if (answer.feedback !== undefined) denyFeedback = answer.feedback;
+        if ("invalid" in answer) {
+          permSource = "handler-error";
+          handlerErrorReason = `invalid permission resolution: ${describeInvalidResolution(answer.invalid)}`;
+          await emit({
+            type: "system_notice",
+            id: `perm_invalid_${randomUUID()}`,
+            kind: "permission_resolution_invalid",
+            text:
+              `The permission handler returned an invalid resolution for \`${tc.name}\` ` +
+              `(${describeInvalidResolution(answer.invalid)}), so the call was denied. ` +
+              `Valid resolutions are "allow", "deny", "always", "always-project", ` +
+              `{ decision: "deny", feedback }, or { decision: "abort" }.`,
+            ts: Date.now(),
+          });
+        }
+      } catch (err) {
+        decision = "deny";
+        permSource = "handler-error";
+        handlerErrorReason = "permission handler failed";
+        void err;
+      }
+      if (decision === "deny" && deps.signal?.aborted) permSource = "abort";
+      if (decision !== "deny" && req.sandboxExpand && deps.expandSandboxWritable) {
+ // Allow once → session-only root; Always (either scope) → also persist
+ // writablePaths so the folder grant survives beyond this session.
+        try {
+          await deps.expandSandboxWritable(req.sandboxExpand.path, {
+            persist: decision === "always" || decision === "always-project",
+          });
+        } catch (err) {
+          endToolSpan(
+            new Error(
+              `failed to expand sandbox writable path: ${(err as Error).message}`,
+            ),
+          );
+          return { kind: "short", result: {
+            content:
+              `failed to expand sandbox writable path ` +
+              `${req.sandboxExpand.path}: ${(err as Error).message}`,
+            isError: true,
+            error: { code: "sandbox_denied", retryable: false, origin: "sandbox" },
+          } };
+        }
+      }
+      if (decision === "always" || decision === "always-project") {
+        permScope = decision === "always-project" ? "project" : "session";
+        permReason =
+          decision === "always-project"
+            ? "user always-project grant"
+            : "user always (session) grant";
+        permRecorded = decision;
+        if (tc.name === "suggest_mode") {
+          modeSwitchAlways = decision === "always-project" ? "project" : "session";
+        }
+        // The grant records EXACTLY the rules the approval card displayed
+        // (req.alwaysProposal — server-computed, what-you-see-is-what-you-get).
+        // Special flows carry no proposal: network
+        // domains grant their host rule, escalations their exact unsandboxed
+        // pattern, mode switches their tool. When neither exists the button
+        // could not have been offered by an up-to-date client — a stale one
+        // gets an honest downgrade to allow-once rather than a dead rule.
+        const specialRule = req.networkDomain?.rule;
+        const escalated = !!req.sandboxEscalation;
+        const modeSwitch =
+          tc.name === "suggest_mode" ||
+          (tc.name === "plan" && (effectiveInput as { action?: unknown } | null)?.action === "done");
+        const rules: string[] = req.alwaysProposal?.rules.length
+          ? [...req.alwaysProposal.rules]
+          : specialRule || escalated || modeSwitch
+            ? [specialRule ?? PermissionEngine.suggestRule(tool, effectiveInput)]
+            : [];
+        if (rules.length === 0) {
+          permReason = "user allow (no grantable rule — always unavailable)";
+        }
+        if (escalated) {
+          // Jail-drop Always: escalation-scoped session grant only (same
+          // pattern as sandboxed Always). Do not persist to project config.
+          for (const rule of rules) deps.permissions.addSessionEscalationRule(rule);
+        } else {
+          for (const rule of rules) {
+            deps.permissions.addSessionRule(rule, "allow");
+          }
+          // "always-project" also persists the SAME narrowed rules to the project
+          // config so they auto-apply in future sessions. Best-effort: a write
+          // failure must not fail the tool call — the session grant above already
+          // covers the rest of this session.
+          if (decision === "always-project") {
+            try {
+              const { persistRule } = await import("@codepilot/permissions/permissions.js");
+              for (const rule of rules) {
+                await persistRule(deps.cwd, rule, "allow", "repo");
+              }
+            } catch {
+              /* persistence is opt-in sugar; never block the tool on it */
+            }
+          }
+        }
+        decision = "allow";
+      } else if (decision === "allow") {
+        permScope = "once";
+        permReason = "user allow";
+      } else if (decision === "deny") {
+        permScope = "once";
+        permReason = handlerErrorReason
+          ?? (permSource === "abort"
+            ? "permission request aborted"
+            : abortTurn
+              ? "user deny & stop"
+              : denyFeedback
+                ? "user deny with feedback"
+                : "user deny");
+      }
+      if (modeSwitchAlways) {
+        try {
+          deps.onModeSuggestionAlways?.(modeSwitchAlways === "project");
+        } catch {
+          /* best-effort */
+        }
+      }
+      await emit({ type: "status", status: "running" });
+    }
+    if (permSpan) {
+      permSpan.attributes["codepilot.decision"] = decision;
+      tracer.end(permSpan);
+    }
+  } else if (check.decision !== "ask") {
+    // preflight returned a concrete allow/deny — carry it through. (A resolved
+    // ask keeps the decision set by the non-interactive path above.)
+    decision = check.decision;
+    const ruleBacked = check.provenance.kind === "allow-rule" ||
+      check.provenance.kind === "deny-rule" ||
+      check.provenance.kind === "fallback-allow";
+    permScope = ruleBacked ? "rule" : "policy";
+    permSource = ruleBacked ? "rule" : "policy";
+    permReason = check.reason;
+  }
+
+  if (permRecorded !== "always" && permRecorded !== "always-project") {
+    permRecorded = decision;
+  }
+  // Policy version the (final) permission decision was made under; a result
+  // cached below is only replayed while the policy is still this version.
+  const decidedPolicyVersion = deps.permissions.policyVersion;
+  await emit(buildPermissionDecisionEvent({
+    invocationId: tc.id,
+    toolCallId: tc.id,
+    tool: tc.name,
+    decision: decision === "deny" ? "deny" : "allow",
+    source: permSource,
+    scope: permScope,
+    ...(permReason ? { reason: permReason } : {}),
+    cause: check.provenance,
+    policyVersion: auditPolicyVersion,
+    toolInput: effectiveInput,
+  }));
+
+  if (deps.hooks?.hasHooks("PostPermissionDecision")) {
+    await deps.hooks
+      .runPostPermissionDecision({
+        tool: tc.name,
+        decision: permRecorded,
+        reason: permReason,
+        scope: permScope,
+        cause: check.provenance,
+        input: effectiveInput,
+      })
+      .catch(() => undefined);
+  }
+  if (decision === "deny" && deps.hooks?.hasHooks("PermissionDenied")) {
+    await deps.hooks
+      .runPermissionDenied({
+        tool: tc.name,
+        input: effectiveInput,
+        reason: permReason,
+        scope: permScope,
+        cause: check.provenance,
+      })
+      .catch(() => undefined);
+  }
+
+  if (decision === "deny") {
+    endToolSpan(new Error(`permission denied for tool ${tc.name}`));
+    // "Deny & stop": record the denial AND signal the loop to end the prompt.
+    if (abortTurn) {
+      return { kind: "short", result: {
+        content: `The user denied \`${tc.name}\` and stopped the turn.`,
+        isError: true,
+        aborted: true,
+        error: { code: "permission_denied", retryable: false, origin: "user" },
+      } };
+    }
+    // Decline-with-feedback: hand the correction to the model so it can adapt
+    // (e.g. edit a different file) instead of just seeing "denied". A
+    // system-authored message (dont-ask / auto classifier) is already a complete
+    // instruction and is surfaced verbatim; a human's correction is wrapped.
+    if (denyFeedback && denyFeedback.trim().length > 0) {
+      return { kind: "short", result: {
+        content: denyFeedbackIsSystem
+          ? denyFeedback.trim()
+          : `The user declined \`${tc.name}\` and left this instruction: ${denyFeedback.trim()}\n` +
+            `Follow it instead of re-issuing the same call.`,
+        isError: true,
+        error: { code: "permission_denied", retryable: false, origin: "user" },
+      } };
+    }
+    return { kind: "short", result: {
+      content: permissionDenialContent(tc.name, permScope, permReason),
+      isError: true,
+      error: { code: "permission_denied", retryable: false, origin: "permission" },
+    } };
+  }
+
+  return { kind: "proceed", decidedPolicyVersion, modeSwitchAlways };
+}
+
+/** Resolve with the permission decision, or `"deny"` as soon as `signal` aborts. */
+function racePermissionWithAbort(
+  pending: Promise<import("@codepilot/contracts/permissions.js").PermissionResolution>,
+  signal: AbortSignal | undefined,
+): Promise<import("@codepilot/contracts/permissions.js").PermissionResolution> {
+  if (!signal) return pending;
+  if (signal.aborted) return Promise.resolve("deny");
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      signal.removeEventListener("abort", onAbort);
+      resolve("deny");
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    void pending.then(
+      (d) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(d);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve("deny");
+      },
+    );
+  });
+}

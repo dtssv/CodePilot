@@ -12,7 +12,7 @@ import {
   listProjectMcpServers,
   McpTrustStore,
   mcpServerConfigHash,
-} from "../src/mcp/mcpTrust.js";
+} from "@codepilot/mcp/mcpTrust.js";
 
 function tmpTrust(): string {
   return join(mkdtempSync(join(tmpdir(), "mcptrust-")), "trust.json");
@@ -59,7 +59,7 @@ describe("McpTrustStore", () => {
     const cfg = { command: "npx", args: ["s"] };
     const hash = mcpServerConfigHash(cfg);
     const store = new McpTrustStore(file);
-    await store.approve("srv", hash);
+    await store.record("srv", hash);
 
     const reread = new McpTrustStore(file);
     await reread.load();
@@ -80,8 +80,8 @@ describe("McpTrustStore", () => {
     const file = tmpTrust();
     const hash = mcpServerConfigHash({ command: "x" });
     const store = new McpTrustStore(file);
-    await store.approve("srv", hash);
-    await store.revoke("srv");
+    await store.record("srv", hash);
+    await store.forget("srv");
     const reread = new McpTrustStore(file);
     await reread.load();
     expect(reread.isTrusted("srv", hash)).toBe(false);

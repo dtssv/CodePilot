@@ -1,0 +1,254 @@
+{
+  "name": "@codepilot/providers",
+  "version": "1.0.0",
+  "description": "Provider adapters, wire normalization, auth/credential machinery, capability enforcement, and provider composition.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./activeProvider.js": {
+      "source": "./src/activeProvider.ts",
+      "types": "./dist/activeProvider.d.ts",
+      "import": "./dist/activeProvider.js"
+    },
+    "./anthropic.js": {
+      "source": "./src/anthropic.ts",
+      "types": "./dist/anthropic.d.ts",
+      "import": "./dist/anthropic.js"
+    },
+    "./anthropicWire.js": {
+      "source": "./src/anthropicWire.ts",
+      "types": "./dist/anthropicWire.d.ts",
+      "import": "./dist/anthropicWire.js"
+    },
+    "./awsEventStream.js": {
+      "source": "./src/awsEventStream.ts",
+      "types": "./dist/awsEventStream.d.ts",
+      "import": "./dist/awsEventStream.js"
+    },
+    "./awsSigV4.js": {
+      "source": "./src/awsSigV4.ts",
+      "types": "./dist/awsSigV4.d.ts",
+      "import": "./dist/awsSigV4.js"
+    },
+    "./capabilities.js": {
+      "source": "./src/capabilities.ts",
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js"
+    },
+    "./chatgptAuth.js": {
+      "source": "./src/chatgptAuth.ts",
+      "types": "./dist/chatgptAuth.d.ts",
+      "import": "./dist/chatgptAuth.js"
+    },
+    "./chatgptRefresh.js": {
+      "source": "./src/chatgptRefresh.ts",
+      "types": "./dist/chatgptRefresh.d.ts",
+      "import": "./dist/chatgptRefresh.js"
+    },
+    "./chatgptStore.js": {
+      "source": "./src/chatgptStore.ts",
+      "types": "./dist/chatgptStore.d.ts",
+      "import": "./dist/chatgptStore.js"
+    },
+    "./copilot.js": {
+      "source": "./src/copilot.ts",
+      "types": "./dist/copilot.d.ts",
+      "import": "./dist/copilot.js"
+    },
+    "./copilotAuth.js": {
+      "source": "./src/copilotAuth.ts",
+      "types": "./dist/copilotAuth.d.ts",
+      "import": "./dist/copilotAuth.js"
+    },
+    "./errorTaxonomy.js": {
+      "source": "./src/errorTaxonomy.ts",
+      "types": "./dist/errorTaxonomy.d.ts",
+      "import": "./dist/errorTaxonomy.js"
+    },
+    "./failure.js": {
+      "source": "./src/failure.ts",
+      "types": "./dist/failure.d.ts",
+      "import": "./dist/failure.js"
+    },
+    "./fallback.js": {
+      "source": "./src/fallback.ts",
+      "types": "./dist/fallback.d.ts",
+      "import": "./dist/fallback.js"
+    },
+    "./gemini.js": {
+      "source": "./src/gemini.ts",
+      "types": "./dist/gemini.d.ts",
+      "import": "./dist/gemini.js"
+    },
+    "./image.js": {
+      "source": "./src/image.ts",
+      "types": "./dist/image.d.ts",
+      "import": "./dist/image.js"
+    },
+    "./index.js": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./kimiAuth.js": {
+      "source": "./src/kimiAuth.ts",
+      "types": "./dist/kimiAuth.d.ts",
+      "import": "./dist/kimiAuth.js"
+    },
+    "./kimiStore.js": {
+      "source": "./src/kimiStore.ts",
+      "types": "./dist/kimiStore.d.ts",
+      "import": "./dist/kimiStore.js"
+    },
+    "./modelCosts.js": {
+      "source": "./src/modelCosts.ts",
+      "types": "./dist/modelCosts.d.ts",
+      "import": "./dist/modelCosts.js"
+    },
+    "./modelGlob.js": {
+      "source": "./src/modelGlob.ts",
+      "types": "./dist/modelGlob.d.ts",
+      "import": "./dist/modelGlob.js"
+    },
+    "./modelReasoning.js": {
+      "source": "./src/modelReasoning.ts",
+      "types": "./dist/modelReasoning.d.ts",
+      "import": "./dist/modelReasoning.js"
+    },
+    "./openai.js": {
+      "source": "./src/openai.ts",
+      "types": "./dist/openai.d.ts",
+      "import": "./dist/openai.js"
+    },
+    "./openaiChatApi.js": {
+      "source": "./src/openaiChatApi.ts",
+      "types": "./dist/openaiChatApi.d.ts",
+      "import": "./dist/openaiChatApi.js"
+    },
+    "./openaiResponsesApi.js": {
+      "source": "./src/openaiResponsesApi.ts",
+      "types": "./dist/openaiResponsesApi.d.ts",
+      "import": "./dist/openaiResponsesApi.js"
+    },
+    "./openaiUsage.js": {
+      "source": "./src/openaiUsage.ts",
+      "types": "./dist/openaiUsage.d.ts",
+      "import": "./dist/openaiUsage.js"
+    },
+    "./package.json": "./package.json",
+    "./providerPorts.js": {
+      "source": "./src/providerPorts.ts",
+      "types": "./dist/providerPorts.d.ts",
+      "import": "./dist/providerPorts.js"
+    },
+    "./reasoningEffort.js": {
+      "source": "./src/reasoningEffort.ts",
+      "types": "./dist/reasoningEffort.d.ts",
+      "import": "./dist/reasoningEffort.js"
+    },
+    "./reasoningWire.js": {
+      "source": "./src/reasoningWire.ts",
+      "types": "./dist/reasoningWire.d.ts",
+      "import": "./dist/reasoningWire.js"
+    },
+    "./requestFingerprint.js": {
+      "source": "./src/requestFingerprint.ts",
+      "types": "./dist/requestFingerprint.d.ts",
+      "import": "./dist/requestFingerprint.js"
+    },
+    "./retry.js": {
+      "source": "./src/retry.ts",
+      "types": "./dist/retry.d.ts",
+      "import": "./dist/retry.js"
+    },
+    "./runtimeContext.js": {
+      "source": "./src/runtimeContext.ts",
+      "types": "./dist/runtimeContext.d.ts",
+      "import": "./dist/runtimeContext.js"
+    },
+    "./sessionProviders.js": {
+      "source": "./src/sessionProviders.ts",
+      "types": "./dist/sessionProviders.d.ts",
+      "import": "./dist/sessionProviders.js"
+    },
+    "./sse.js": {
+      "source": "./src/sse.ts",
+      "types": "./dist/sse.d.ts",
+      "import": "./dist/sse.js"
+    },
+    "./streamRetry.js": {
+      "source": "./src/streamRetry.ts",
+      "types": "./dist/streamRetry.d.ts",
+      "import": "./dist/streamRetry.js"
+    },
+    "./transientError.js": {
+      "source": "./src/transientError.ts",
+      "types": "./dist/transientError.d.ts",
+      "import": "./dist/transientError.js"
+    },
+    "./vertexAuth.js": {
+      "source": "./src/vertexAuth.ts",
+      "types": "./dist/vertexAuth.d.ts",
+      "import": "./dist/vertexAuth.js"
+    },
+    "./video.js": {
+      "source": "./src/video.ts",
+      "types": "./dist/video.d.ts",
+      "import": "./dist/video.js"
+    },
+    "./virtualModels.js": {
+      "source": "./src/virtualModels.ts",
+      "types": "./dist/virtualModels.d.ts",
+      "import": "./dist/virtualModels.js"
+    },
+    "./xaiAuth.js": {
+      "source": "./src/xaiAuth.ts",
+      "types": "./dist/xaiAuth.d.ts",
+      "import": "./dist/xaiAuth.js"
+    },
+    "./xaiStore.js": {
+      "source": "./src/xaiStore.ts",
+      "types": "./dist/xaiStore.d.ts",
+      "import": "./dist/xaiStore.js"
+    },
+    "./connectors.js": {
+      "source": "./src/connectors.ts",
+      "types": "./dist/connectors.d.ts",
+      "import": "./dist/connectors.js"
+    },
+    "./connectorsSeed.js": {
+      "source": "./src/connectorsSeed.ts",
+      "types": "./dist/connectorsSeed.d.ts",
+      "import": "./dist/connectorsSeed.js"
+    },
+    "./remoteCatalog.js": {
+      "source": "./src/remoteCatalog.ts",
+      "types": "./dist/remoteCatalog.d.ts",
+      "import": "./dist/remoteCatalog.js"
+    },
+    "./providerTemplates.js": {
+      "source": "./src/providerTemplates.ts",
+      "types": "./dist/providerTemplates.d.ts",
+      "import": "./dist/providerTemplates.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

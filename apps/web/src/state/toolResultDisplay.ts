@@ -225,6 +225,20 @@ const RESULT_RULES: Rule[] = [
   { match: /^cannot read (.+): (.+)$/, key: "cannot read $1: $2" },
   { match: /^sandbox: path not allowed$/, key: "sandbox: path not allowed" },
   {
+    match:
+      /^sandbox: reading (.+) is blocked \(sensitive path\)\. Ask the user to provide the needed information directly\.$/,
+    key: "sandbox: reading $1 is blocked (sensitive path). Ask the user to provide the needed information directly.",
+  },
+  {
+    match: /^sandbox: mode is read-only; writing (.+) is not allowed\.$/,
+    key: "sandbox: mode is read-only; writing $1 is not allowed.",
+  },
+  {
+    match:
+      /^sandbox: writing (.+?) is outside the writable roots \((.+)\)\. Add it to sandbox\.writablePaths or sandbox\.mode="off" to allow\.$/,
+    key: 'sandbox: writing $1 is outside the writable roots ($2). Add it to sandbox.writablePaths or sandbox.mode="off" to allow.',
+  },
+  {
     match: /^EISDIR: (.+) is a directory\. Use `ls` for one directory or `glob` to find files\.$/,
     key: "EISDIR: $1 is a directory. Use ls for one directory or glob to find files.",
   },

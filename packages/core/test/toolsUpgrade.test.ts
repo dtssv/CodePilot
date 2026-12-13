@@ -5,13 +5,13 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { readFileTool } from "../src/tools/read_file.js";
-import { readArtifactTool } from "../src/tools/read_artifact.js";
-import { editFileTool } from "../src/tools/edit_file.js";
-import { writeFileTool } from "../src/tools/write_file.js";
-import { sniffImageMediaType } from "../src/tools/read_image.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import { readArtifactTool } from "@codepilot/tools/read_artifact.js";
+import { editFileTool } from "@codepilot/tools/edit_file.js";
+import { writeFileTool } from "@codepilot/tools/write_file.js";
+import { sniffImageMediaType } from "@codepilot/tools/read_image.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 let dir: string;
 

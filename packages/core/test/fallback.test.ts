@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FallbackProvider } from "../src/providers/fallback.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import { FallbackProvider } from "@codepilot/providers/fallback.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 /** A stub provider that records the options it was called with, then either
  * fails pre-content or completes. */

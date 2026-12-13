@@ -4,6 +4,7 @@
 // GFM tables, hr, inline code/bold/italic/strike/links. Raw HTML is escaped by
 // React — never interpreted.
 
+import { parseMarkdownBlocks } from "@codepilot/ui-kit";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { t } from "../i18n.js";
@@ -102,15 +103,7 @@ export type Block =
   | { kind: "rule" }
   | { kind: "para"; text: string };
 
-const CODE_FENCE = /^(`{3,})([^\n`]*)$/;
-const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
-function splitRow(line: string): string[] {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|")) s = s.slice(0, -1);
-  return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
-}
 
 /**
  * Collect a fenced code block. Per CommonMark, the block ends at the FIRST line
@@ -123,146 +116,43 @@ function splitRow(line: string): string[] {
  * every following heading/table/paragraph was swallowed into one giant code
  * block. Closing on the first bare fence keeps the rest of the message intact.
  */
-function readFence(
-  lines: string[],
-  start: number,
-): { lang?: string; body: string[]; end: number } | null {
-  const open = (lines[start] ?? "").trim().match(CODE_FENCE);
-  if (!open) return null;
-  const tick = open[1]!.length;
-  const lang = open[2]!.trim() || undefined;
-  const body: string[] = [];
-  let i = start + 1;
-  while (i < lines.length) {
-    const raw = lines[i] ?? "";
-    const fence = raw.trim().match(CODE_FENCE);
-    if (fence && fence[1]!.length >= tick && fence[2]!.trim() === "") {
-      return { lang, body, end: i };
-    }
-    body.push(raw);
-    i++;
-  }
-  return { lang, body, end: Math.max(start, lines.length - 1) };
-}
 
 export function parseBlocks(src: string): Block[] {
-  const lines = src.split("\n");
+  const canonical = parseMarkdownBlocks(src);
   const blocks: Block[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i] ?? "";
-
-    if (line.trim() === "") {
-      i++;
-      continue;
-    }
-
-    if (CODE_FENCE.test(line.trim())) {
-      const fence = readFence(lines, i);
-      if (fence) {
-        blocks.push({ kind: "code", lang: fence.lang, lines: fence.body });
-        i = fence.end + 1;
-        continue;
-      }
-    }
-
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
-    if (heading) {
-      blocks.push({
-        kind: "heading",
-        level: Math.min(4, heading[1]?.length ?? 1) as 1 | 2 | 3 | 4,
-        text: (heading[2] ?? "").replace(/\s+#+\s*$/, ""),
-      });
-      i++;
-      continue;
-    }
-
-    if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) {
-      blocks.push({ kind: "rule" });
-      i++;
-      continue;
-    }
-
-    if (line.includes("|") && TABLE_SEP.test(lines[i + 1] ?? "")) {
-      const header = splitRow(line);
-      const align: Align[] = splitRow(lines[i + 1] ?? "").map((c) =>
-        c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : undefined,
-      );
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && (lines[i] ?? "").includes("|") && (lines[i] ?? "").trim() !== "") {
-        rows.push(splitRow(lines[i] ?? ""));
-        i++;
-      }
-      blocks.push({ kind: "table", header, align, rows });
-      continue;
-    }
-
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
-      const start = ordered ? Number(line.trim().match(/^\d+/)?.[0] ?? 1) : 1;
-      const items: Array<{ text: string; task?: boolean; done?: boolean }> = [];
-      while (i < lines.length) {
-        const l = lines[i] ?? "";
-        const nextOrdered = /^\s*\d+[.)]\s+/.test(l);
-        const nextUnordered = /^\s*[-*+]\s+/.test(l);
-        // Do not merge `1. SECTION` with following `-` bullets into one list —
-        // that strips section numbers and renumbers everything as 1,2,3…
-        if (items.length > 0 && (nextOrdered || nextUnordered) && nextOrdered !== ordered) break;
-        const m = l.match(/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/);
-        if (m) {
-          const body = m[1] ?? "";
-          const task = body.match(/^\[([ xX])\]\s+(.*)$/);
-          items.push(task ? { text: task[2] ?? "", task: true, done: task[1] !== " " } : { text: body });
-          i++;
-          continue;
-        }
- // Indented continuation lines belong to the current item.
-        if (l.trim() !== "" && items.length > 0 && /^\s{2,}/.test(l)) {
-          items[items.length - 1]!.text += ` ${l.trim()}`;
-          i++;
-          continue;
-        }
+  for (const b of canonical) {
+    switch (b.kind) {
+      case "code":
+        blocks.push({ kind: "code", ...(b.lang ? { lang: b.lang } : {}), lines: b.lines });
         break;
-      }
-      blocks.push({ kind: "list", ordered, start, items });
-      continue;
+      case "heading":
+        blocks.push({
+          kind: "heading",
+          level: Math.min(4, b.level) as 1 | 2 | 3 | 4,
+          text: b.text.replace(/\s+#+\s*$/, ""),
+        });
+        break;
+      case "list":
+        blocks.push({ kind: "list", ordered: b.ordered, start: b.start, items: b.items });
+        break;
+      case "quote":
+        blocks.push({ kind: "quote", text: b.text });
+        break;
+      case "table":
+        blocks.push({ kind: "table", header: b.header, align: b.align, rows: b.rows });
+        break;
+      case "rule":
+        blocks.push({ kind: "rule" });
+        break;
+      case "blank":
+        break;
+      case "para":
+        blocks.push({ kind: "para", text: b.lines.join("\n") });
+        break;
     }
-
-    if (/^\s*>\s?/.test(line)) {
-      const body: string[] = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i] ?? "")) {
-        body.push((lines[i] ?? "").replace(/^\s*>\s?/, ""));
-        i++;
-      }
-      blocks.push({ kind: "quote", text: body.join("\n") });
-      continue;
-    }
-
- // Paragraph: consecutive non-empty lines that are not another block.
-    const para: string[] = [];
-    while (
-      i < lines.length &&
-      (lines[i] ?? "").trim() !== "" &&
-      !CODE_FENCE.test((lines[i] ?? "").trim()) &&
-      !/^(#{1,6})\s/.test(lines[i] ?? "") &&
-      !(para.length > 0 && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i] ?? "")) &&
-      // Stop before a table that follows text with no blank line between: the
-      // current line is the header row and the next is the alignment separator.
-      // Without this, the whole table is swallowed into the paragraph and never
-      // rendered as a table.
-      !((lines[i] ?? "").includes("|") && TABLE_SEP.test(lines[i + 1] ?? ""))
-    ) {
-      para.push(lines[i] ?? "");
-      i++;
-    }
-    blocks.push({ kind: "para", text: para.join("\n") });
   }
-
   return normalizeSectionNumbers(blocks);
 }
-
 /**
  * Display-only: restart numbering under each heading. Models often emit a
  * global `1…N` across `##` sections (and `**7. title**` fake lists) — browsers

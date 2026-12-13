@@ -1,158 +1,62 @@
 import { z } from "zod";
+import { PROVIDER_NAMES } from "@codepilot/contracts/provider.js";
+import { REASONING_EFFORTS_NO_OFF } from "./reasoningEffort.js";
 import { SandboxConfigSchema } from "./sandboxSchema.js";
 export { SandboxConfigSchema } from "./sandboxSchema.js";
 import { subagentConfigFields } from "./schemaSubagent.js";
+import { GatewayConfigSchema } from "./schemaGateway.js";
+import { HooksConfigSchema } from "./schemaHooks.js";
+import { McpServerConfigSchema } from "./schemaMcp.js";
+import {
+  ModelsConfigSchema,
+  ProviderPresetSchema,
+  ProvidersConfigSchema,
+} from "./schemaModels.js";
+import { PermissionRulesSchema } from "./schemaPermissions.js";
+import {
+  ImageGenConfigSchema,
+  VideoGenConfigSchema,
+  WebFetchConfigSchema,
+  WebSearchConfigSchema,
+} from "./schemaWeb.js";
 
-/** Names we allow as a model alias target — see `ModelsConfig`. */
-const ModelAliasTargetSchema = z.string().min(1);
+export {
+  DEFAULT_MODEL_CONTEXT_WINDOW,
+  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
+  ModelCapabilitiesSchema,
+  ModelModalitySchema,
+  ModelsConfigSchema,
+  ProviderPresetSchema,
+  ProvidersConfigSchema,
+} from "./schemaModels.js";
+export type {
+  ModelCapabilities,
+  ModelModality,
+  ModelsConfig,
+  ProviderPreset,
+  ProvidersConfig,
+} from "./schemaModels.js";
+export {
+  GATEWAY_PROTOCOLS,
+  GatewayConfigSchema,
+  GatewayTokenSchema,
+} from "./schemaGateway.js";
+export type { GatewayProtocol } from "./schemaGateway.js";
+export type { GatewayConfig, GatewayToken } from "./schemaGateway.js";
+export { HookEntrySchema, HooksConfigSchema } from "./schemaHooks.js";
+export { McpServerConfigSchema } from "./schemaMcp.js";
+export { PermissionRulesSchema } from "./schemaPermissions.js";
+export {
+  CustomSearchTemplateSchema,
+  ImageGenConfigSchema,
+  VideoGenConfigSchema,
+  WebFetchConfigSchema,
+  WebSearchConfigSchema,
+} from "./schemaWeb.js";
 
-import { PROVIDER_NAMES } from "../types.js";
-import { REASONING_EFFORT_CHOICES, REASONING_EFFORTS_NO_OFF } from "./reasoningEffort.js";
-
-/** Aliases resolve short names to a fully-qualified model id. */
-export const ModelsConfigSchema = z
-  .object({
-    aliases: z.record(z.string().min(1), ModelAliasTargetSchema).optional(),
-  })
-  .strict();
-
-/** Input modalities a model advertises (from `/models` or user edit). */
-export const ModelModalitySchema = z.enum(["text", "image", "audio", "video"]);
-
-/** Default user context budget when `/models` does not report a window. */
-export const DEFAULT_MODEL_CONTEXT_WINDOW = 200_000;
-
-/** Default max output tokens when `/models` does not report one. */
-export const DEFAULT_MODEL_MAX_OUTPUT_TOKENS = 32_000;
-
-/** Per-model context / modality settings stored on a provider preset.
- * `contextWindowMax` is the provider-reported ceiling (often omitted);
- * `contextWindow` is the user-effective budget (≤ max when set).
- * Optional `reasoningEffortChoices` overrides id heuristics for the effort UI. */
-export const ModelCapabilitiesSchema = z
-  .object({
-    contextWindowMax: z.number().int().positive().optional(),
-    contextWindow: z.number().int().positive(),
-    modalities: z.array(ModelModalitySchema).min(1),
-    maxOutputTokens: z.number().int().positive().optional(),
-    reasoningEffortChoices: z.array(z.enum(REASONING_EFFORT_CHOICES)).optional(),
-  })
-  .strict()
-  .superRefine((val, ctx) => {
-    if (
-      val.contextWindowMax !== undefined &&
-      val.contextWindow > val.contextWindowMax
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `contextWindow (${val.contextWindow}) cannot exceed contextWindowMax (${val.contextWindowMax})`,
-        path: ["contextWindow"],
-      });
-    }
-  });
-
-/** A named provider preset — switching to it is just `useProvider("work")`. */
-const ProviderPresetSchema = z
-  .object({
-    provider: z.enum(PROVIDER_NAMES),
- /** Human label shown in pickers (falls back to the map key). */
-    displayName: z.string().min(1).optional(),
-    baseURL: z.string().min(1).optional(),
-    apiKey: z.string().optional(),
-    model: z.string().min(1).optional(),
-    smallModel: z.string().min(1).optional(),
- /** Azure OpenAI api-version (only used when provider is "azure"). */
-    azureApiVersion: z.string().min(1).optional(),
-    /** OpenAI API dialect (only used when provider is "openai"). */
-    apiStyle: z.enum(["chat", "responses"]).optional(),
-    /** Bedrock wire: OpenAI-compatible (default) or native Messages API. */
-    bedrockApi: z.enum(["openai", "messages"]).optional(),
-    /** Extra HTTP headers merged into every provider request (gateways needing
-     * Referer / custom auth). Provider auth headers still win on collision. */
-    headers: z.record(z.string(), z.string()).optional(),
- /** Models offered in the picker for this preset. */
-    models: z.array(z.string().min(1)).optional(),
- /** Per-model context ceiling + modalities (from `/models` fetch, user-editable). */
-    modelCapabilities: z.record(z.string().min(1), ModelCapabilitiesSchema).optional(),
-  })
-  .strict();
-
-export const ProvidersConfigSchema = z
-  .record(z.string().min(1), ProviderPresetSchema)
-  .optional();
-
-// ---------------------------------------------------------------------------
-// Model gateway
-// ---------------------------------------------------------------------------
-
-/** Wire dialects the gateway accepts on its single endpoint. The dialect is a
- * property of each request body, never of the URL — one endpoint serves all
- * three (see docs/design/L-local-models-and-gateway.md, D13). */
-export const GATEWAY_PROTOCOLS = ["openai-chat", "anthropic", "openai-responses"] as const;
-
-export type GatewayProtocol = (typeof GATEWAY_PROTOCOLS)[number];
-
-/** A gateway access token. The hash is what authentication compares. */
-export const GatewayTokenSchema = z
-  .object({
-    id: z.string().min(1),
-    label: z.string().min(1).optional(),
-    /** `sha256:<hex>` of the plaintext token — what a request is checked against. */
-    hash: z.string().min(1),
-    /**
-     * The plaintext, kept so the settings panel can re-copy a token after mint
-     * time. `secretCrypto` encrypts it at rest (`cpenc:v1:` blob, file mode
-     * 0600) exactly like a provider `apiKey` — plaintext never lands on disk.
-     * Absent on pre-existing tokens; those must be re-minted.
-     */
-    token: z.string().min(1).optional(),
-    /** Last 4 characters, so the UI can tell tokens apart. */
-    hint: z.string().min(1).optional(),
-    createdAt: z.string().min(1),
-    /**
-     * ISO instant after which the token is refused. Absent means the token
-     * never expires — the default, so an existing config keeps working.
-     */
-    expiresAt: z.string()
-      .refine((s) => !Number.isNaN(Date.parse(s)), "expiresAt must be an ISO timestamp")
-      .optional(),
-    revokedAt: z.string().optional(),
-  })
-  .strict();
-
-export const GatewayConfigSchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    /** The single path that serves every dialect (default `/v1/gateway`). */
-    endpoint: z.string().min(1).regex(/^\//, "endpoint must start with /").optional(),
-    tokens: z.array(GatewayTokenSchema).optional(),
-    /** Request-body ceiling; larger bodies are refused before parsing. */
-    maxBodyBytes: z.number().int().positive().optional(),
-    /** Whole-gateway fixed-window ceiling, shared by every model. */
-    rateLimit: z
-      .object({
-        rpm: z.number().int().positive().max(100_000).optional(),
-        tpm: z.number().int().positive().max(100_000_000).optional(),
-      })
-      .strict().optional(),
-  })
-  .strict()
-  .superRefine((val, ctx) => {
-    const ids = new Set<string>();
-    for (const [i, token] of (val.tokens ?? []).entries()) {
-      if (ids.has(token.id)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `duplicate token id ${token.id}`,
-          path: ["tokens", i, "id"],
-        });
-      }
-      ids.add(token.id);
-    }
-  });
 
 /** Skill discovery configuration. */
-export const SkillsConfigSchema = z
+const SkillsConfigSchema = z
   .object({
     /** Master switch: `false` disables skill discovery entirely (no skills
      * advertised or loadable). Default on. */
@@ -171,7 +75,7 @@ export const SkillsConfigSchema = z
  * to built-in constants. `refuseAt` is conservative: a refused call has side
  * effects on legitimate retries, so prefer warning over refusing. `exclude`
  * lists tool names / `tool::glob` patterns never counted toward layers 1/2. */
-export const DoomLoopConfigSchema = z
+const DoomLoopConfigSchema = z
   .object({
     /** Exact-repetition count at which a tool call is WARNED (default 3). */
     warnAt: z.number().int().min(1).max(1000).optional(),
@@ -198,7 +102,7 @@ export const DoomLoopConfigSchema = z
   .optional();
 
 /** File + console logger configuration consumed by `logger.ts`. */
-export const LoggingConfigSchema = z
+const LoggingConfigSchema = z
   .object({
     level: z.enum(["debug", "info", "warn", "error"]).optional(),
     file: z.string().min(1).optional(),
@@ -208,7 +112,7 @@ export const LoggingConfigSchema = z
   .optional();
 
 /** Opt-in OTLP telemetry. OTEL_* env vars take precedence over these settings. */
-export const TelemetryConfigSchema = z
+const TelemetryConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
     endpoint: z.string().url().optional(),
@@ -217,7 +121,7 @@ export const TelemetryConfigSchema = z
   .optional();
 
 /** Reserved for future usage reporting — currently a passthrough. */
-export const UsageConfigSchema = z
+const UsageConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
     endpoint: z.string().url().optional(),
@@ -226,7 +130,7 @@ export const UsageConfigSchema = z
   .optional();
 
 /** Session-lifecycle tuning for a long-lived daemon. */
-export const SessionsConfigSchema = z
+const SessionsConfigSchema = z
   .object({
     // On daemon boot, seal any session left in-flight (crash/kill) to idle.
     // Default true; false defers sealing until next open. Seal-and-idle only —
@@ -240,13 +144,18 @@ export const SessionsConfigSchema = z
     coldCompress: z.boolean().optional(),
     // Inactivity threshold (days) for cold compression. Default 30.
     coldCompressAfterDays: z.number().int().positive().optional(),
+    // Minutes an unreferenced artifact ages before becoming a sweep candidate.
+    // References in any session JSONL always win. Default 10.
+    artifactOrphanRetentionMinutes: z.number().int().nonnegative().optional(),
+    // Minutes between recurring artifact sweeps. Default 360.
+    artifactSweepIntervalMinutes: z.number().int().positive().optional(),
   })
   .strict()
   .optional();
 
 // Status line: declarative preset (no scripting) or custom command; union on
 // `type`.
-export const StatusLineConfigSchema = z
+const StatusLineConfigSchema = z
   .union([
     z
       .object({
@@ -273,201 +182,6 @@ export const StatusLineConfigSchema = z
       .strict(),
   ])
   .optional();
-
-export const McpServerConfigSchema = z.union([
- // stdio transport (default; `type` may be omitted for back-compat)
-  z
-    .object({
-      type: z.enum(["stdio", ""]).optional(),
-      command: z.string().min(1),
-      args: z.array(z.string()).optional(),
-      env: z.record(z.string(), z.string()).optional(),
-      // Env allowlist (default false): stdio servers receive only the baseline (PATH,
-      // HOME, locale, proxy, …) + `envPassthrough` + `env`; true inherits parent env.
-      inheritEnv: z.boolean().optional(),
-      envPassthrough: z.array(z.string().min(1)).optional(),
-      sandbox: z.union([z.boolean(), z.object({ writablePaths: z.array(z.string().min(1)).optional() }).strict()]).optional(),
-      disabled: z.boolean().optional(),
-      timeoutMs: z.number().int().min(1_000).max(3_600_000).optional(),
-      // "2026-07-28" speaks only the stateless revision; omitted auto-probes.
-      protocol: z.literal("2026-07-28").optional(),
-    })
-    .strict(),
- // Streamable HTTP (2025-03-26) and SSE transports
-  z
-    .object({
-      type: z.enum(["http", "sse"]),
-      url: z.string().min(1),
-      headers: z.record(z.string(), z.string()).optional(),
-      // OAuth 2.1 (Authorization Code + PKCE) client fields. Optional: omitting
-      // them leaves the transport on static headers / dynamic registration.
-      oauthClientId: z.string().min(1).optional(),
-      oauthClientSecret: z.string().min(1).optional(),
-      oauthScopes: z.array(z.string().min(1)).optional(),
-      disabled: z.boolean().optional(),
-      timeoutMs: z.number().int().min(1_000).max(3_600_000).optional(),
-      protocol: z.literal("2026-07-28").optional(),
-    })
-    .strict(),
-]);
-
-/** allow/ask/deny permission rule lists. */
-export const PermissionRulesSchema = z
-  .object({
-    allow: z.array(z.string().min(1)).optional(),
-    ask: z.array(z.string().min(1)).optional(),
-    deny: z.array(z.string().min(1)).optional(),
-    /** Policy for reads/writes OUTSIDE the working set (cwd + extra dirs +
-     * sandbox roots + delivery roots). `ask` (default) prompts; `deny-write`
-     * hard-denies writes only; `deny-read-write` denies reads AND writes. */
-    workspaceBoundary: z.enum(["ask", "deny-write", "deny-read-write"]).optional(),
-    /** Outside-workspace *reads* on file read tools. Default `ask`; set
-     * `allow` to restore silent outside reads. Independent of
-     * `workspaceBoundary` write policy. */
-    workspaceBoundaryRead: z.enum(["allow", "ask"]).optional(),
-    readOnlyPrograms: z.array(z.string().min(1)).optional(), // org read-only binaries joining the built-in table; deny still wins
-    /** Extra directories treated as in-boundary in addition to cwd; UI
-     * "Allow this directory" grants persist here. */
-    additionalWorkingDirectories: z.array(z.string().min(1)).optional(),
-    /** Network-tier tools (web_fetch / web_search): `ask` approves by domain
-     * (pre-approved docs/registry hosts run; others prompt once with
-     * once / this domain for the session / save to project); `full` restores
-     * the legacy auto-allow. Unset → `full` only when `sandbox.network` is
-     * explicitly full, else `ask`. */
-    network: z.enum(["ask", "full"]).optional(),
-    approval: z
-      .object({
-        sandbox: z.boolean().optional(),
-        rules: z.boolean().optional(),
-        network: z.boolean().optional(),
-        plugin: z.boolean().optional(),
-        mcp: z.boolean().optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
-/** Lifecycle hook entry (see hooks.ts). At least one handler type required. */
-export const HookEntrySchema = z
-  .object({
-    matcher: z.string().min(1),
-    command: z.string().min(1).optional(),
-    http: z.string().min(1).optional(),
-    httpHeaders: z.record(z.string(), z.string()).optional(),
-    timeout: z.number().int().positive().optional(),
-    mcpTool: z.string().min(1).optional(),
-    prompt: z.string().min(1).optional(),
-    agent: z.string().min(1).optional(),
-    failClosed: z.boolean().optional(),
-    provenance: z
-      .object({
-        kind: z.enum(["config", "plugin", "runtime"]),
-        layer: z.string().min(1).optional(),
-        name: z.string().min(1).optional(),
-        path: z.string().min(1).optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict()
-  .refine((h) => !!(h.command || h.http || h.mcpTool || h.prompt || h.agent), {
-    message: "hook entry needs command, http, mcpTool, prompt, or agent",
-  });
-
-export const HooksConfigSchema = z
-  .object({
-    SessionStart: z.array(HookEntrySchema).optional(),
-    SessionEnd: z.array(HookEntrySchema).optional(),
-    Setup: z.array(HookEntrySchema).optional(),
-    UserPromptSubmit: z.array(HookEntrySchema).optional(),
-    PreToolUse: z.array(HookEntrySchema).optional(),
-    PostToolUse: z.array(HookEntrySchema).optional(),
-    PostToolUseFailure: z.array(HookEntrySchema).optional(),
-    PermissionRequest: z.array(HookEntrySchema).optional(),
-    PermissionDenied: z.array(HookEntrySchema).optional(),
-    PostPermissionDecision: z.array(HookEntrySchema).optional(),
-    PreCompact: z.array(HookEntrySchema).optional(),
-    PostCompact: z.array(HookEntrySchema).optional(),
-    SubagentStart: z.array(HookEntrySchema).optional(),
-    SubagentStop: z.array(HookEntrySchema).optional(),
-    FileChanged: z.array(HookEntrySchema).optional(),
-    CwdChanged: z.array(HookEntrySchema).optional(),
-    WorktreeCreate: z.array(HookEntrySchema).optional(),
-    Notification: z.array(HookEntrySchema).optional(),
-    Stop: z.array(HookEntrySchema).optional(),
-    // Per-event fail-open/fail-closed default (see types.ts HooksConfig.failPolicy).
-    failPolicy: z
-      .record(
-        z.enum([
-          "SessionStart", "SessionEnd", "Setup", "UserPromptSubmit", "PreToolUse",
-          "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
-          "PostPermissionDecision", "PreCompact", "PostCompact", "SubagentStart",
-          "SubagentStop", "FileChanged", "CwdChanged", "WorktreeCreate", "Notification", "Stop",
-        ]),
-        z.enum(["open", "closed"]),
-      )
-      .optional(),
-  })
-  .strict();
-
-
-/** web_fetch per-domain allowlist + cache TTL (see types.ts WebFetchConfig). */
-export const WebFetchConfigSchema = z
-  .object({
-    allowedDomains: z.array(z.string().min(1)).optional(),
-    blockedDomains: z.array(z.string().min(1)).optional(),
-    cacheTtlMinutes: z.number().int().min(0).optional(),
-    allowLocal: z.boolean().optional(),
-  })
-  .strict();
-
-export const CustomSearchTemplateSchema = z
-  .object({
-    method: z.enum(["GET", "POST"]).optional(),
-    url: z.string().min(1),
-    headers: z.record(z.string()).optional(),
-    body: z.string().optional(),
-    resultsPath: z.string().optional(),
-    fields: z
-      .object({
-        title: z.string().optional(),
-        url: z.string().optional(),
-        snippet: z.string().optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
-export const WebSearchConfigSchema = z
-  .object({
-    provider: z.enum(["duckduckgo", "brave", "serper", "google", "custom"]).optional(),
-    apiKey: z.string().optional(),
-    cx: z.string().optional(),
-    endpoint: z.string().url().optional(),
-    engineId: z.string().min(1).optional(),
-    env: z.record(z.string(), z.string()).optional(),
-    language: z.string().optional(),
-    region: z.string().optional(),
-    freshness: z.enum(["day", "week", "month", "year"]).optional(),
-    allowedDomains: z.array(z.string().min(1)).optional(),
-    blockedDomains: z.array(z.string().min(1)).optional(),
-    custom: CustomSearchTemplateSchema.optional(),
-  })
-  .strict();
-
-export const ImageGenConfigSchema = z
-  .object({
-    baseURL: z.string().optional(),
-    apiKey: z.string().optional(),
-    model: z.string().optional(),
-    enabled: z.boolean().optional(),
-  })
-  .strict();
-
-// Same endpoint shape as images, separate key: video model families differ.
-export const VideoGenConfigSchema = ImageGenConfigSchema;
 
 /**
  * Top-level config schema. All fields optional (configs layer from defaults
@@ -638,11 +352,11 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     // registers too many tools.
     pluginToolDiscovery: z.enum(["auto", "lazy", "eager"]).optional(),
     pluginLazyThreshold: z.number().int().min(1).max(1000).optional(),
-    // Plugin capability enforcement. Default false (legacy): a plugin that
-    // omits `manifest.permissions` keeps its hooks/MCP/runtime. When true,
-    // undeclared gated capabilities (hooks / mcp / runtime / tools) are
-    // refused — plugins must declare what they ship. Plugins that DO declare
-    // `permissions` are always enforced regardless of this flag.
+    // Plugin capability enforcement. Default TRUE (strict): undeclared gated
+    // capabilities (hooks / mcp / runtime / tools) are refused — plugins must
+    // declare what they ship. Setting this to false consciously restores the
+    // legacy passthrough for manifests that omit `permissions`. Plugins that
+    // DO declare `permissions` are always enforced regardless of this flag.
     pluginStrictPermissions: z.boolean().optional(),
     // Context gauge precision. "off" (default) uses the local estimate;
     // "on-demand" calls the provider token-count API once for an exact count via
@@ -926,13 +640,6 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
   })
   .strict();
 
-export type ModelsConfig = z.infer<typeof ModelsConfigSchema>;
-export type ModelModality = z.infer<typeof ModelModalitySchema>;
-export type ModelCapabilities = z.infer<typeof ModelCapabilitiesSchema>;
-export type ProviderPreset = z.infer<typeof ProviderPresetSchema>;
-export type ProvidersConfig = Record<string, ProviderPreset>;
-export type GatewayToken = z.infer<typeof GatewayTokenSchema>;
-export type GatewayConfig = z.infer<typeof GatewayConfigSchema>;
 export type SkillsConfig = z.infer<typeof SkillsConfigSchema>;
 export type LoggingConfig = z.infer<typeof LoggingConfigSchema>;
 export type TelemetryConfig = z.infer<typeof TelemetryConfigSchema>;

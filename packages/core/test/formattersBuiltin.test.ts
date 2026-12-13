@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createPostWrite } from "../src/workspace/postWrite.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { createPostWrite } from "@codepilot/workspace/postWrite.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 const dirs: string[] = [];
 afterEach(() => {

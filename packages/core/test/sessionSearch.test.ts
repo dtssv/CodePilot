@@ -208,12 +208,12 @@ describe("session search & export", () => {
 
   it("Session.setTitle persists to sidecar and getTitle reads it back", async () => {
     const session = await createSession({ cwd: workDir });
-    await session.setTitle("My Custom Title");
-    expect(session.getTitle()).toBe("My Custom Title");
+    await session.meta.setTitle("My Custom Title");
+    expect(session.meta.getTitle()).toBe("My Custom Title");
     const sidecar = join(getSessionsDir(), `${session.id}.title`);
     expect(existsSync(sidecar)).toBe(true);
     expect(readFileSync(sidecar, "utf-8")).toBe("My Custom Title");
-    await session.dispose();
+    await session.lifecycle.dispose();
   });
 });
 

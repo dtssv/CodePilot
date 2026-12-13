@@ -5,10 +5,10 @@ import { mkdtemp, rm, writeFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { readFileTool, FILE_UNCHANGED_STUB } from "../src/tools/read_file.js";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { readFileTool, FILE_UNCHANGED_STUB } from "@codepilot/tools/read_file.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("read_file unchanged stub", () => {
   let dir: string;

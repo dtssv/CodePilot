@@ -2,13 +2,13 @@
 // `forkedFrom` header, so a tree is reconstructed by joining children to
 // their parent reference.
 
-import type { ForkOrigin } from "../types.js";
-import { readSessionTextSync } from "./session-fork-chain.js";
-import { parseSessionForkOrigin } from "./session-format.js";
+import type { ForkOrigin } from "@codepilot/contracts/session.js";
+import { readSessionTextSync } from "@codepilot/session-store/forkChain.js";
+import { parseSessionForkOrigin } from "@codepilot/session-store/format.js";
 import { listSessions } from "./sessionFactory.js";
-import { getSessionsDir } from "./sessionPaths.js";
+import { getSessionsDir } from "@codepilot/session-store/paths.js";
 
-export interface SessionTreeEntry {
+interface SessionTreeEntry {
   id: string;
   title: string;
   current: boolean;

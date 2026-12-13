@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSse } from "../src/providers/sse.js";
+import { parseSse } from "@codepilot/providers/sse.js";
 
 /** A ReadableStream that emits the given chunks, then (optionally) stalls
  * forever without closing — modelling an LLM that stopped producing tokens

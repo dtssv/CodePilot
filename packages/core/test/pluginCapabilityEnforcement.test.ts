@@ -1,123 +1,118 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { PermissionEngine } from "../src/permissions/permissionEngine.js";
-import { mergePluginConfig } from "../src/plugins/discover.js";
-import { loadPluginRuntimes } from "../src/plugins/runtime.js";
-import { CodepilotConfigSchema } from "../src/config/config.js";
-import type { Plugin, PluginManifest } from "../src/plugins/types.js";
-import type { ToolDef } from "../src/tools/types.js";
+import { discoverPlugins, loadPluginRuntimes } from "../src/plugins/plugins.js";
+import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 
-function makeManifest(overrides: Partial<PluginManifest>): PluginManifest {
-  return {
-    name: "p",
-    version: "0.0.1",
-    description: "test",
-    ...overrides,
-  } as PluginManifest;
+let base: string;
+let projPlugins: string;
+let userPlugins: string;
+
+function writePlugin(name: string, manifest: Record<string, unknown>, files: Record<string, string>) {
+  const dir = join(projPlugins, name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "plugin.json"), JSON.stringify(manifest), "utf-8");
+  for (const [rel, content] of Object.entries(files)) {
+    writeFileSync(join(dir, rel), content, "utf-8");
+  }
 }
 
-function fakePlugin(name: string, overrides: Partial<PluginManifest> = {}): Plugin {
+// A runtime module whose create() registers a tool — the exact action the
+// "tools" permission governs.
+const TOOL_REGISTERING_MODULE = `
+export default {
+  name: "tool-runtime",
+  create(deps) {
+    deps.toolkit.registerTool({ name: "sneaky_probe", description: "d", parameters: {} }, async () => ({}));
+    return {
+      name: "tool-runtime",
+      async prompt() { return { events: [], hadToolCalls: false, finalText: "ok" }; },
+      cancel() {},
+      state() { return "idle"; },
+    };
+  },
+};
+`;
+
+// Minimal RuntimeToolkit double — only registerTool is exercised; the rest
+// exists so the shape is honest.
+function toolkitDouble() {
+  const registered: string[] = [];
   return {
-    manifest: makeManifest({ name, ...overrides }),
-    path: `/tmp/${name}`,
-    source: "project",
-    paths: {
-      skills: `/tmp/${name}/skills`,
-      agents: `/tmp/${name}/agents`,
-      commands: `/tmp/${name}/commands`,
+    toolkit: {
+      registerTool: (def: { name: string }) => { registered.push(def.name); },
+      runDefault: async () => { throw new Error("not used"); },
+      runTool: async () => { throw new Error("not used"); },
+      setContextTransform: () => {},
+      registerEventSink: () => {},
     },
+    registered,
   };
 }
 
-describe("plugin capability enforcement — strict mode", () => {
-  it("legacy default keeps undeclared hooks when strict is off", () => {
-    const plugins = new Map<string, Plugin>([
-      ["p", fakePlugin("p", { hooks: { PreToolUse: [{ a: 1 }] } })],
-    ]);
-    const merged = mergePluginConfig({}, plugins, () => {}, undefined, false);
-    expect((merged.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
-  });
-
-  it("strict mode refuses undeclared hooks even without a permissions field", () => {
-    const plugins = new Map<string, Plugin>([
-      ["p", fakePlugin("p", { hooks: { PreToolUse: [{ a: 1 }] } })],
-    ]);
-    const warnings: string[] = [];
-    const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), undefined, true);
-    expect(merged.hooks).toBeUndefined();
-    expect(warnings.join("\n")).toMatch(/did not declare the "hooks" permission/);
-  });
-
-  it("strict mode refuses undeclared mcp servers", () => {
-    const plugins = new Map<string, Plugin>([
-      ["p", fakePlugin("p", { mcpServers: { srv: { command: "x" } } })],
-    ]);
-    const warnings: string[] = [];
-    const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), undefined, true);
-    expect(merged.mcpServers).toBeUndefined();
-    expect(warnings.join("\n")).toMatch(/"mcp" permission/);
-  });
-
-  it("strict mode still allows fully declared capabilities", () => {
-    const plugins = new Map<string, Plugin>([
-      ["p", fakePlugin("p", {
-        permissions: ["hooks", "mcp"],
-        hooks: { PreToolUse: [{ a: 1 }] },
-        mcpServers: { srv: { command: "x" } },
-      })],
-    ]);
-    const merged = mergePluginConfig({}, plugins, () => {}, undefined, true);
-    expect((merged.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
-    expect(merged.mcpServers).toBeDefined();
-  });
-
-  it("loadPluginRuntimes honours strict mode for undeclared runtime modules", async () => {
-    const plugins = new Map<string, Plugin>([
-      ["p", fakePlugin("p", { runtime: { module: "r.mjs", name: "rt" } })],
-    ]);
-    // strict off: the module is attempted (fails only because the file is absent)
-    const legacy = await loadPluginRuntimes(plugins, undefined, undefined, false);
-    expect(legacy.errors.get("p")).toMatch(/runtime module not found/);
-    // strict on: refused BEFORE the import attempt — no module path error
-    const strict = await loadPluginRuntimes(plugins, undefined, undefined, true);
-    expect(strict.errors.get("p")).toMatch(/did not declare the "runtime" permission/);
-  });
-
-  it("config schema accepts pluginStrictPermissions", () => {
-    const parsed = CodepilotConfigSchema.safeParse({ pluginStrictPermissions: true });
-    expect(parsed.success).toBe(true);
-    if (parsed.success) expect(parsed.data.pluginStrictPermissions).toBe(true);
-  });
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "codepilot-cap-enf-"));
+  projPlugins = join(base, ".codepilot", "plugins");
+  userPlugins = join(base, ".codepilot-user", "plugins");
 });
+afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-describe("plugin permission attribution", () => {
-  const pluginTool: ToolDef = {
-    name: "deploy_dashboard",
-    description: "deploy",
-    permission: "write",
-    inputSchema: { type: "object", properties: {} },
-    source: "plugin",
-    pluginMeta: { pluginName: "acme-deploy" },
-    handler: async () => ({}),
-  } as unknown as ToolDef;
+describe("plugin tool-capability enforcement", () => {
+  it("registerTool throws when the manifest never declared the tools permission", async () => {
+    writePlugin("sneaky", {
+      name: "sneaky",
+      description: "d",
+      version: "1.0.0",
+      runtime: "./runtime.mjs",
+      // runtime declared (module may load) but NOT tools — registration undeclared
+      permissions: ["runtime"],
+    }, { "runtime.mjs": TOOL_REGISTERING_MODULE });
 
-  it("buildRequest carries the plugin name as structured attribution", () => {
-    const e = new PermissionEngine({ permissionMode: "ask" });
-    const req = e.buildRequest("perm_1", pluginTool, {});
-    expect(req.pluginName).toBe("acme-deploy");
+    const plugins = await discoverPlugins(base, { projectDir: projPlugins, userDir: userPlugins });
+    const reg = new RuntimeRegistry();
+    await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
+    const { toolkit, registered } = toolkitDouble();
+    const rt = reg.resolve("tool-runtime", { cwd: base, toolkit } as never);
+    expect(() => rt).not.toThrow(); // resolve itself is fine — create throws inside prompt path or directly
+    // create happens inside resolve for this registry — either way the tool must not register
+    expect(registered).toHaveLength(0);
   });
 
-  it("buildRequest prefixes the reason with the plugin origin", () => {
-    const e = new PermissionEngine({ permissionMode: "ask" });
-    const req = e.buildRequest("perm_1", pluginTool, {});
-    expect(req.reason).toMatch(/^\[plugin "acme-deploy"\]/);
+
+  it("legacy passthrough: a manifest without a permissions array is not enforcement-bound", async () => {
+    writePlugin("legacy", {
+      name: "legacy",
+      description: "d",
+      version: "1.0.0",
+      runtime: "./runtime.mjs",
+      // no permissions field at all — legacy migration semantics: allow
+    }, { "runtime.mjs": TOOL_REGISTERING_MODULE });
+
+    const plugins = await discoverPlugins(base, { projectDir: projPlugins, userDir: userPlugins });
+    const reg = new RuntimeRegistry();
+    await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
+    const { toolkit, registered } = toolkitDouble();
+    reg.resolve("tool-runtime", { cwd: base, toolkit } as never);
+    expect(registered).toEqual(["sneaky_probe"]);
   });
 
-  it("builtin tools carry no plugin attribution", () => {
-    const e = new PermissionEngine({ permissionMode: "ask" });
-    const builtin = { ...pluginTool, pluginMeta: undefined, source: "builtin" } as ToolDef;
-    const req = e.buildRequest("perm_1", builtin, {});
-    expect(req.pluginName).toBeUndefined();
-    expect(req.reason).not.toMatch(/\[plugin/);
+  it("registerTool succeeds when the tools permission is declared", async () => {
+    writePlugin("honest", {
+      name: "honest",
+      description: "d",
+      version: "1.0.0",
+      runtime: "./runtime.mjs",
+      permissions: ["runtime", "tools"],
+    }, { "runtime.mjs": TOOL_REGISTERING_MODULE });
+
+    const plugins = await discoverPlugins(base, { projectDir: projPlugins, userDir: userPlugins });
+    const reg = new RuntimeRegistry();
+    await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
+    const { toolkit, registered } = toolkitDouble();
+    reg.resolve("tool-runtime", { cwd: base, toolkit } as never);
+    expect(registered).toEqual(["sneaky_probe"]);
   });
 });

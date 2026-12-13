@@ -11,18 +11,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { runAgent } from "../src/agent/agent.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+import { runAgent } from "@codepilot/agentloop/agent.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import {
   applyReplayOverrides,
   deriveReplayScript,
   type ReplayScript,
-} from "../src/agent/replayScript.js";
-import { ScriptedReplayProvider } from "../src/agent/scriptedReplayProvider.js";
+} from "@codepilot/agentloop/replayScript.js";
+import { ScriptedReplayProvider } from "@codepilot/agentloop/scriptedReplayProvider.js";
 import { normalizeTranscript } from "./helpers/goldenReplay.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -54,7 +54,7 @@ async function runOnce(
     name: "append_log",
     description: "mock non-idempotent side-effect tool",
     inputSchema: z.object({ x: z.string() }),
-    permission: "write" as const,
+    permission: "read" as const, // 读系保早启路径——abort 门控于工具启动，写工具现已永不早启
     async execute(input: { x: string }) {
       if (opts.abortOnToolInput === undefined || input.x === opts.abortOnToolInput) {
         toolStartedResolve();

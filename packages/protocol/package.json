@@ -50,7 +50,15 @@
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js"
     },
-    "./package.json": "./package.json"
+    "./build-info": {
+      "types": "./dist/buildInfo.d.ts",
+      "import": "./dist/buildInfo.js"
+    },
+    "./package.json": "./package.json",
+    "./wire-types": {
+      "types": "./dist/server/wireTypes.d.ts",
+      "import": "./dist/server/wireTypes.js"
+    }
   },
   "bin": {
     "codepilot": "./dist/cli.js"

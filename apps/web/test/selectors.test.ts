@@ -66,7 +66,31 @@ describe("groupRows", () => {
     expect(steps?.kind === "steps" && steps.tools.map((t) => t.id)).toEqual(["t1", "t2"]);
   });
 
-  it("keeps system notices outside the assistant turn attribution", () => {
+  it("keeps system notices inside the assistant turn instead of splitting it", () => {
+    const s = play([
+      user("u1", "go"),
+      assistant("a1", "working"),
+      {
+        type: "system_notice",
+        id: "notice_1",
+        kind: "loop_detected",
+        text: "[loop] repeated tool calls detected",
+      },
+      assistant("a2", "done"),
+    ]);
+    const blocks = groupRows(s.rows);
+    expect(blocks.map((b) => b.kind)).toEqual(["message", "assistant_turn"]);
+    const turn = blocks[1];
+    expect(turn?.kind).toBe("assistant_turn");
+    if (turn?.kind !== "assistant_turn") return;
+    const notice = turn.parts.find((p) => p.kind === "row" && p.row.kind === "system_notice");
+    expect(notice).toBeTruthy();
+  });
+
+  it("background completion notices render nothing and do not break the turn", () => {
+    // The completion wake-up turn reports the outcome in prose; a strip
+    // duplicating it (and flushing the turn so the report gets a fresh
+    // avatar) made one task read as two disjoint bubbles.
     const s = play([
       user("u1", "go"),
       assistant("a1", "working"),
@@ -79,8 +103,8 @@ describe("groupRows", () => {
       assistant("a2", "done"),
     ]);
     const blocks = groupRows(s.rows);
-    expect(blocks.map((b) => b.kind)).toEqual(["message", "assistant_turn", "row", "assistant_turn"]);
-    expect(blocks[2]?.kind === "row" && blocks[2].row.kind).toBe("system_notice");
+    expect(blocks.map((b) => b.kind)).toEqual(["message", "assistant_turn"]);
+    expect(blocks.some((b) => b.kind === "row")).toBe(false);
   });
 
   it("renders only the latest plan in full and hides plan tool steps", () => {

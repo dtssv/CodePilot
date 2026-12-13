@@ -3,8 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import { normalizeBashPrimary, stripLeadingCd } from "../src/permissions/bashRules.js";
-import { applyEdit, detectLineEnding, splitLinesWithEol } from "../src/tools/edit_file.js";
+import { normalizeBashPrimary, stripLeadingCd } from "@codepilot/permissions/bashRules.js";
+import { applyEdit } from "@codepilot/tools/edit_file.js";
+import { detectLineEnding, splitLinesWithEol } from "@codepilot/tools/editMatch.js";
 
 const NOISE = ["cd /tmp", "cd ..", "cd ~/x", "echo hi", "echo 'done'"];
 const REAL = ["ls -la", "rm -rf /tmp/x", "git status", "cat file.txt", "make all"];

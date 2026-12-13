@@ -4,9 +4,9 @@ import {
   classifyFailover,
   shouldCascadeFailover,
   isTransientError,
-} from "../src/providers/transientError.js";
-import { isTransientError as fromAgent } from "../src/agent/agent.js";
-import { isTransientJudgeFailure } from "../src/agent/stopVerify.js";
+} from "@codepilot/providers/transientError.js";
+import { isTransientError as fromAgent } from "@codepilot/agentloop/agent.js";
+import { isTransientJudgeFailure } from "@codepilot/agentloop/stopVerify.js";
 
 describe("isTransientError (shared classifier)", () => {
   it("matches the network / errno / timeout / overload / rate-limit families", () => {
@@ -119,6 +119,14 @@ describe("classifyProviderFailure", () => {
       classifyProviderFailure("OpenAI 413: request exceeds the model's maximum context length"),
     ).toBe("context_overflow");
     expect(classifyProviderFailure("OpenAI 413: payload too large")).toBe("payload_too_large");
+  });
+
+  it("classifies deterministic reasoning-signature and content-policy rejections separately", () => {
+    expect(classifyProviderFailure("400: Invalid signature in thinking block 2")).toBe("invalid_reasoning");
+    expect(classifyProviderFailure("400: thinking block is bound to a different conversation")).toBe("invalid_reasoning");
+    expect(classifyProviderFailure("400: output blocked by content filtering policy")).toBe("content_policy");
+    expect(classifyProviderFailure("400: moderation_blocked")).toBe("content_policy");
+    expect(classifyProviderFailure("400: Unknown parameter: content_policy_id")).not.toBe("content_policy");
   });
 
   it("falls back to transient / fatal for everything else", () => {

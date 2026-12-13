@@ -14,8 +14,8 @@ import {
   scrubChildEnv,
   isSecretEnvKey,
 } from "../src/tools/harnessBridge.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("buildHarnessCommand", () => {
   it("builds the claude-code one-shot command with a quoted prompt", () => {

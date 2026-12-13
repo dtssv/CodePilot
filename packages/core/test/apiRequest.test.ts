@@ -6,13 +6,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { apiRequestTool } from "../src/tools/api_request.js";
+import { apiRequestTool } from "@codepilot/tools/api_request.js";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 let server: Server;
 let base: string;

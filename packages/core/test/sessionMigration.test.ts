@@ -7,7 +7,7 @@ import {
   UnsupportedSessionVersionError,
   migrateSessionEvents,
   migrateV0ToV1,
-} from "../src/session/session-migrate.js";
+} from "@codepilot/session-store/migrate.js";
 import { createSession, deleteSession, getSessionsDir } from "../src/session/session.js";
 import type { Event } from "../src/types.js";
 

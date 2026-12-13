@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { estimateEventTokens } from "../src/compaction/geometry.js";
+import { estimateEventTokens } from "@codepilot/context/geometry.js";
 import type { Event } from "../src/types.js";
 
 // 1 token per character — exact arithmetic, no estimator fuzz.

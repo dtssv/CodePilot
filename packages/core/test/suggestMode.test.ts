@@ -3,9 +3,9 @@
 // permission was already granted.
 
 import { describe, it, expect } from "vitest";
-import { suggestModeTool } from "../src/tools/suggest_mode.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { suggestModeTool } from "@codepilot/tools/suggest_mode.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {
@@ -81,7 +81,7 @@ describe("suggest_mode permission preflight", () => {
 
 describe("plan action=done permission preflight", () => {
   it("asks for plan done; update stays read-auto-allow", async () => {
-    const { planTool } = await import("../src/tools/plan.js");
+    const { planTool } = await import("@codepilot/tools/plan.js");
     const eng = new PermissionEngine({ permissionMode: "ask" });
     expect(eng.preflight(planTool, { action: "done", summary: "ship" })).toBe("ask");
     expect(eng.preflight(planTool, { action: "update", steps: [{ title: "a", status: "pending" }] })).toEqual(

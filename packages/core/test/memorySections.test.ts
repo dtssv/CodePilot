@@ -9,7 +9,7 @@ import {
   summariseMemoryText,
   FileMemorySink,
   MEMORY_SECTIONS,
-} from "../src/memory/memory.js";
+} from "@codepilot/memory/memory.js";
 
 describe("parseMemory", () => {
   it("returns empty sections for empty input", () => {

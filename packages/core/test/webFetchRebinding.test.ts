@@ -8,7 +8,7 @@ import type { lookup as dnsLookupCb } from "node:dns";
 import { Agent } from "undici";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { makeValidatingLookup } from "../src/tools/web_fetch.js";
+import { makeValidatingLookup } from "@codepilot/tools/web_fetch.js";
 
 type Addr = { address: string; family: number };
 type LookupCb = (err: NodeJS.ErrnoException | null, address: string, family: number) => void;

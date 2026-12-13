@@ -6,15 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AnthropicProvider } from "../src/providers/anthropic.js";
-import { GeminiProvider } from "../src/providers/gemini.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { AnthropicProvider } from "@codepilot/providers/anthropic.js";
+import { GeminiProvider } from "@codepilot/providers/gemini.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import {
   isVertexAnthropicBaseURL,
   isVertexGeminiBaseURL,
   resetVertexTokenCache,
   resolveVertexAccessToken,
-} from "../src/providers/vertexAuth.js";
+} from "@codepilot/providers/vertexAuth.js";
 
 const BASE = "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/anthropic/models";
 

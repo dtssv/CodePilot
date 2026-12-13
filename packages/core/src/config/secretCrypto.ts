@@ -16,7 +16,8 @@ import { join } from "node:path";
 
 export const SECRET_PREFIX = "cpenc:v1:";
 
-const SECRETS_DIR = (): string => join(homedir(), ".codepilot", "secrets");
+const SECRETS_DIR = (): string =>
+  join(process.env.CODEPILOT_HOME?.trim() || homedir(), ".codepilot", "secrets");
 const PRIVATE_PATH = (): string => join(SECRETS_DIR(), "private.pem");
 const PUBLIC_PATH = (): string => join(SECRETS_DIR(), "public.pem");
 

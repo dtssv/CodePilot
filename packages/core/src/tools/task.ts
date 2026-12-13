@@ -6,306 +6,51 @@
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Event, UsageInfo } from "../types.js";
-import type { ToolDef } from "./types.js";
-import { isTransientError } from "../providers/transientError.js";
-import { BackgroundSubagentRegistry } from "./subagentJobs.js";
-import { taskInputSchema } from "./taskSchema.js";
-import { spillHeadTail } from "./_shared.js";
+import type { UsageInfo } from "@codepilot/contracts/blocks.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import {
+  AGENT_TYPES,
+  type AgentType,
+  emitParentUsage,
+  ISOLATION_MODES,
+  type Isolation,
+  linkAbortSignal,
+  parseCsv,
+  Semaphore,
+  SUBAGENT_CANCEL_GRACE_MS,
+  type SubagentRunResult,
+  type SubagentRunner,
+  type SubagentRunSpec,
+  DEFAULT_SUBAGENT_MAX_DEPTH,
+  delegationDepthRefusal,
+  SubagentTimeoutError,
+  withSubagentTimeout,
+} from "@codepilot/subagent/subagentPrimitives.js";
 
-/** Named sub-agent types. "explore" and "plan" are read-only; "worker" may
- * edit files. "plan" additionally structures its output as a plan. */
-export const AGENT_TYPES = ["explore", "plan", "worker"] as const;
-export type AgentType = (typeof AGENT_TYPES)[number];
+export {
+  AGENT_TYPES,
+  emitParentUsage,
+  ISOLATION_MODES,
+  linkAbortSignal,
+  parseCsv,
+  Semaphore,
+  SUBAGENT_CANCEL_GRACE_MS,
+  SubagentTimeoutError,
+  withSubagentTimeout,
+} from "@codepilot/subagent/subagentPrimitives.js";
+export type {
+  AgentType,
+  Isolation,
+  SubagentRunResult,
+  SubagentRunner,
+  SubagentRunSpec,
+} from "@codepilot/subagent/subagentPrimitives.js";
 
-export interface SubagentRunSpec {
-  objective: string;
-  cwd: string;
- /** Built-in type ("explore"|"worker") or custom agent name. */
-  agentType?: string;
-  tools?: string[];
-  model?: string;
-  maxSteps?: number;
-  onEvent?: (e: Event) => void;
- /** Every sub-agent event as it happens (including failed retry attempts),
- * for live progress UIs. `onEvent` replays only the adopted attempt. */
-  onLiveEvent?: (e: Event) => void;
- /** Spawned sub-agent's nesting depth: 1 for a top-level task call's child,
- * 2 for a level-1 sub-agent's child, etc. Defaults to 1 when omitted. */
-  depth?: number;
- /** Optional JSON schema the sub-agent's final answer must conform to.
- * When provided, the runner swaps the free-text conclusion format for
- * a "return a single JSON object matching this schema" instruction,
- * parses the final message, and returns the JSON as the conclusion
- * (wrapped in a ```json fence). The caller can then JSON.parse it. */
-  outputSchema?: Record<string, unknown>;
- /** Filesystem isolation. "worktree" creates a linked git worktree and
- * runs the sub-agent there; "none" (default) runs in the parent cwd.
- * See ../worktree.ts. */
-  isolation?: Isolation;
- /** Continue an EXISTING sub-agent instead of spawning a fresh one. When set,
-  * the runner loads that sub-agent's stored transcript as history and sends
-  * `objective` (or `continueText`) as a follow-up — the sub-agent keeps its
-  * full conversation. The id is the `sessionId` a prior run returned. */
-  resumeSessionId?: string;
- /** When "fork", the runner seeds the sub-agent with a copy of the parent's
-  * model-visible history (via {@link SubagentFactoryOptions.getParentEvents})
-  * as a prefix before the objective, so it inherits what the parent has read.
-  * "fresh" (default) starts empty. Mutually exclusive with resumeSessionId. */
-  context?: "fresh" | "fork";
- /** When forking, hard-cap the inherited history to this many estimated tokens
-  * (older turns folded/trimmed). Omit for the runner's default. */
-  forkMaxTokens?: number;
- /** When true, the sub-agent's system prompt omits the project/user memory
-  * index (used by a focused `plan` sub-agent, or any caller that wants the
-  * agent to reason only from the objective + what it reads). */
-  omitMemory?: boolean;
- /** The follow-up message when continuing (defaults to `objective`). Sent
-  * WITHOUT the "you are a sub-agent" preamble — the resumed agent already has
-  * that context. */
-  continueText?: string;
- /** The sub-agent's stable id. Set by the `task` tool so the id in the
-  * progress events, the persisted transcript, and the returned
-  * `session_id` all match. When omitted the runner generates one. */
-  ownerId?: string;
-  /** A pre-created shared worktree the sub-agent runs inside without creating
-   * its own (used by `team` with `shared_worktree`). When set, the runner
-   * re-anchors sandbox + delivery roots to this path so writes to the shared
-   * checkout aren't rejected as out-of-root. `isolation` stays "none". */
-  sharedWorktreePath?: string;
- /** External abort signal for this run. Threaded into the sub-agent's agent
-  * loop so a background job can be interrupted via `subagent_interrupt`. When
-  * aborted, the run stops at the next loop checkpoint and returns a blocker. */
-  signal?: AbortSignal;
-  /** In-flight message lane: the agent loop drains user items into the
-   * transcript at turn boundaries and cuts the in-flight stream at safe
-   * points while items are pending. */
-  mailbox?: import("./subagentJobs.js").SubagentMailbox;
-}
-
-/** Sub-agent filesystem isolation modes. */
-export const ISOLATION_MODES = ["none", "worktree"] as const;
-export type Isolation = (typeof ISOLATION_MODES)[number];
-
-export interface SubagentRunResult {
-  conclusion: string;
-  steps: number;
- /**
- * False when the sub-agent soft-failed (provider error, empty final text,
- * etc.) without throwing. Callers must treat `ok: false` as a failed task
- * — do not report it as a successful exploration.
- */
-  ok: boolean;
- /** Token usage for the adopted attempt only (retries excluded). Tracked
- * separately during the run; callers should roll this into the parent
- * after the sub-agent finishes. */
-  usage?: UsageInfo;
- /** The sub-agent's stable, unique run id (`sub_…`). The parent surfaces this
-  * so a later `task` call can pass it as `continue_session_id` to continue
-  * the SAME sub-agent instead of dispatching a new one. */
-  sessionId?: string;
- /** True when the run hit its configured turn/step cap (after soft-land).
-  * Parent should resume via continue_session_id if more work is needed. */
-  reachedTurnBudget?: boolean;
-}
-
-/** Emit sub-agent usage onto the parent event stream so session totals
- * include it after the child completes. Nested under a parent sub-agent,
- * this lands in that child's transcript and is summed into its result. */
-export function emitParentUsage(
-  emitEvent: ((e: Event) => void | Promise<void>) | undefined,
-  usage: UsageInfo | undefined,
-): void {
-  if (!emitEvent || !usage) return;
-  if (usage.input <= 0 && usage.output <= 0) return;
-  void Promise.resolve(
-    emitEvent({ type: "usage", usage, rollup: true, ts: Date.now() }),
-  ).catch(() => {});
-}
-
-export interface SubagentRunner {
-  run(spec: SubagentRunSpec): Promise<SubagentRunResult>;
-}
-
-/**
- * Minimal CSV parser: quoted fields (commas embedded, `""` escapes), CRLF/LF.
- * First row is the header. No multi-line quoted fields (rows must be
- * single-line) — sufficient for `csv` batch mode.
- */
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; }
-        else { inQuotes = false; }
-      } else {
-        field += ch;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ",") {
-        row.push(field); field = "";
-      } else if (ch === "\n" || ch === "\r") {
-        if (ch === "\r" && text[i + 1] === "\n") i++;
-        row.push(field); field = "";
-        if (row.length > 1 || row[0] !== "") rows.push(row);
-        row = [];
-      } else {
-        field += ch;
-      }
-    }
-  }
- // Last field/row.
-  if (field !== "" || row.length > 0) { row.push(field); if (row.length > 1 || row[0] !== "") rows.push(row); }
-  return rows;
-}
-
-/** Forward cancellation from a parent signal into a child controller.
- * Returns a cleanup function for the listener. If the parent is already
- * aborted the child is aborted synchronously. */
-export function linkAbortSignal(
-  parent: AbortSignal | undefined,
-  child: AbortController,
-): () => void {
-  if (!parent) return () => {};
-  const forward = (): void => child.abort();
-  if (parent.aborted) {
-    forward();
-    return () => {};
-  }
-  parent.addEventListener("abort", forward, { once: true });
-  return () => parent.removeEventListener("abort", forward);
-}
-
-/** Structured error for the orchestrator's wall-clock budget. Unlike a
- * provider/network timeout, this is not automatically retryable: the cancelled
- * child may already have performed side effects, so its outcome is unknown. */
-export class SubagentTimeoutError extends Error {
-  readonly code = "subagent_timeout";
-
-  constructor(timeoutMs: number) {
-    super(`sub-agent exceeded ${timeoutMs}ms time budget`);
-    this.name = "SubagentTimeoutError";
-  }
-}
-
-/** Once abort is signalled, give a cooperative child a short bounded window to
- * unwind finally-blocks (worktree snapshots, provider cleanup, audit writes)
- * before the orchestrator releases the slot and reports the timeout. */
-export const SUBAGENT_CANCEL_GRACE_MS = 1_000;
-
-/** Race a sub-agent operation against its wall-clock budget. Timeout first
- * invokes the cancellation hook, then waits up to SUBAGENT_CANCEL_GRACE_MS for
- * cooperative cleanup before rejecting with the canonical budget error. Even
- * if the child eventually returns success after the budget fired, the caller
- * observes a timeout: the run exceeded its contracted execution budget. */
-export async function withSubagentTimeout<T>(
-  fn: () => Promise<T>,
-  timeoutMs: number | undefined,
-  onTimeout: (() => void) | undefined,
-): Promise<T> {
-  if (!timeoutMs || timeoutMs <= 0) return await fn();
-  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
-  let drainTimer: ReturnType<typeof setTimeout> | undefined;
-  let budgetExceeded = false;
-  const timeoutError = new SubagentTimeoutError(timeoutMs);
-  const observed = fn().then(
-    (value) => {
-      if (budgetExceeded) throw timeoutError;
-      return value;
-    },
-    (err) => {
-      if (budgetExceeded) throw timeoutError;
-      throw err;
-    },
-  );
-  const timeout = new Promise<never>((_, reject) => {
-    budgetTimer = setTimeout(() => {
-      budgetExceeded = true;
-      try {
-        onTimeout?.();
-      } catch {
-        /* cancellation hooks must not mask the timeout */
-      }
-      drainTimer = setTimeout(() => reject(timeoutError), SUBAGENT_CANCEL_GRACE_MS);
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([observed, timeout]);
-  } finally {
-    if (budgetTimer) clearTimeout(budgetTimer);
-    if (drainTimer) clearTimeout(drainTimer);
-  }
-}
-
-/** A counting semaphore to cap concurrent sub-agent executions. Shared
- * across all `task` tool invocations in a session so that nested fan-outs
- * can't exceed the global limit. */
-export class Semaphore {
-  private permits: number;
-  private readonly waiters: Array<{ resolve: () => void; reject: (e: Error) => void; onAbort?: () => void; signal?: AbortSignal }> = [];
-  constructor(permits: number) {
-    this.permits = permits;
-  }
- /**
- * Acquire a permit: immediate when free, otherwise FIFO-queued. A provided
- * `signal` makes a waiting acquire reject (and dequeue) on abort, so a
- * cancelled/stuck caller never holds the queue hostage.
- */
-  async acquire(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) throw new Error("semaphore acquire aborted");
-    if (this.permits > 0) {
-      this.permits--;
-      return;
-    }
-    await new Promise<void>((resolve, reject) => {
-      const waiter = { resolve, reject, signal } as (typeof this.waiters)[number];
-      if (signal) {
-        waiter.onAbort = () => {
-          const i = this.waiters.indexOf(waiter);
-          if (i >= 0) this.waiters.splice(i, 1);
-          reject(new Error("semaphore acquire aborted"));
-        };
-        signal.addEventListener("abort", waiter.onAbort, { once: true });
-      }
-      this.waiters.push(waiter);
-    });
-  }
-  release(): void {
-    const w = this.waiters.shift();
-    if (w) {
-      if (w.onAbort && w.signal) w.signal.removeEventListener("abort", w.onAbort);
-      w.resolve();
-    } else {
-      this.permits++;
-    }
-  }
- /**
- * Run `fn` under the semaphore, always releasing the permit. `timeoutMs`
- * bounds `fn`'s runtime (permit released on timeout so others proceed);
- * `signal` cancels a queued acquire. A stuck sub-agent can't starve the pool.
- */
-  async withPermit<T>(
-    fn: () => Promise<T>,
-    opts: { signal?: AbortSignal; timeoutMs?: number; onTimeout?: () => void } = {},
-  ): Promise<T> {
-    await this.acquire(opts.signal);
-    try {
-      // Timeout is a cancellation request first and a scheduling decision
-      // second. The permit may be released so the pool does not starve, but
-      // the child simultaneously receives abort through the timeout hook.
-      return await withSubagentTimeout(fn, opts.timeoutMs, opts.onTimeout);
-    } finally {
-      this.release();
-    }
-  }
-}
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import { isTransientError } from "@codepilot/providers/transientError.js";
+import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
+import { taskInputSchema } from "@codepilot/tools/taskSchema.js";
+import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
 
 export const taskTool: ToolDef<typeof taskInputSchema> & {
   runner?: SubagentRunner;
@@ -360,6 +105,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
   // arbitrary work. After a crash mid-dispatch, blindly re-issuing duplicates
   // all of it — recovery must inspect the durable sub-agent transcript first.
   replay: "never",
+  interrupt: { behavior: "cancel", termination: "terminating", graceMs: 2_000 },
   async execute(input, ctx) {
     if (input.action === "list" || input.action === "wait" || input.action === "interrupt" || input.action === "steer") {
       const {
@@ -389,15 +135,9 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
  // Default max 3 (coordinator → orchestrator → worker), configurable via the
  // runner's `maxDepth` option (set on the factory).
     const currentDepth = ctx.subagentDepth ?? 0;
-    const maxDepth = this.maxDepth ?? 3;
-    if (currentDepth >= maxDepth) {
-      return {
-        content:
-          `Refused: sub-agent nesting depth ${currentDepth} would exceed the max ` +
-          `depth ${maxDepth}. Sub-agents cannot spawn further sub-agents at this ` +
-          `depth — do the work yourself instead of delegating.`,
-        isError: true,
-      };
+    const depthRefusal = delegationDepthRefusal(currentDepth, this.maxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH, "spawning a sub-agent");
+    if (depthRefusal) {
+      return { content: depthRefusal, isError: true };
     }
     // `context: "fork"` inherits the parent conversation; `continue_session_id`
     // resumes a sub-agent that already has its own — they can't both apply.
@@ -460,12 +200,15 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
       // Abort wire for `subagent_interrupt`. Independent of the parent turn's
       // signal: a background job outlives the turn that dispatched it.
       const controller = new AbortController();
-      const mailbox: import("./subagentJobs.js").SubagentMailbox = { items: [] };
+      const mailbox: import("@codepilot/subagent/subagentJobs.js").SubagentMailbox = { items: [] };
       const progress = (extra: {
         state?: "running" | "ok" | "failed" | "interrupted";
         event?: Event;
         summary?: string;
         steps?: number;
+        usage?: UsageInfo;
+        agentType?: string;
+        model?: string;
       }): void => {
         if (!ctx.emitEvent || !ctx.toolCallId) return;
         void Promise.resolve(
@@ -526,6 +269,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
           () =>
             this.runner!.run({
               ...spec,
+              parentSpan: ctx.span,
               onLiveEvent: (event) => progress({ event }),
             }),
           {
@@ -539,8 +283,17 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
             state: controller.signal.aborted ? "interrupted" : r.ok ? "ok" : "failed",
             summary: r.conclusion,
             steps: r.steps,
+            usage: r.usage,
+            agentType: r.agentType,
+            model: r.model,
           })).catch(() => undefined);
-          emitParentUsage(ctx.emitEvent, r.usage);
+          await emitParentUsage(ctx.emitEvent, r.usage, {
+            kind: "subagent",
+            parentToolCallId: ctx.toolCallId,
+            subagentSessionId: r.sessionId ?? ownerId,
+            ...(r.agentType ? { agentType: r.agentType } : {}),
+            ...(r.model ? { model: r.model } : {}),
+          });
           return r;
         })
         .catch((err) => {
@@ -577,7 +330,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
           isError: true,
         };
       }
-      const { runTeam, renderTeamResult } = await import("../subagent/teams.js");
+      const { runTeam, renderTeamResult } = await import("@codepilot/subagent/teams.js");
       // Backgrounded team: the whole orchestration detaches under its own
       // abort wire. Members register individually as they launch (quiet — the
       // merged team entry delivers the parent-facing completion), so list /
@@ -624,6 +377,11 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
         // itself is a cheap await and must NOT hold one — a team-sized roster
         // plus a held permit could deadlock the pool. The spawn-cap reservation
         // is cumulative accounting and is not returned on settle.
+        // Team-level steer: the team has no single transcript, so a steer on
+        // the team id broadcasts into every live member's mailbox — the same
+        // semantic the detached child applies through its file lane.
+        const { createTeamSteerBroadcast } = await import("@codepilot/subagent/teamSteer.js");
+        const broadcast = createTeamSteerBroadcast();
         const done = (async (): Promise<SubagentRunResult> => {
           const result = await runTeam(
             {
@@ -639,12 +397,14 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
               cwd: ctx.cwd,
               emitEvent: ctx.emitEvent,
               parentToolCallId: ctx.toolCallId,
+              parentSpan: ctx.span,
               semaphore: sem,
               depth: currentDepth + 1,
               signal: teamController.signal,
               subagentTimeoutMs: this.subagentTimeoutMs,
               projectStateDir: ctx.projectStateDir,
               onMemberLaunch: (launch) => {
+                broadcast.addMember(launch.mailbox, launch.done);
                 registry.register({
                   sessionId: launch.ownerId,
                   objective: launch.objective,
@@ -673,13 +433,15 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
           runSeq: teamRunSeq,
           controller: teamController,
           done: tracked,
+          mailbox: broadcast.mailbox,
         });
         return {
           content:
             `team dispatched in background: ${teamId}
 ` +
             `members register individually as they launch — use action=list to discover their session_ids, ` +
-            `action=steer with a member session_id to correct course mid-run, action=wait on ${teamId} for the merged result.`,
+            `action=steer with a member session_id corrects one member, action=steer on ${teamId} broadcasts to all running members, ` +
+            `action=wait on ${teamId} for the merged result.`,
         };
       }
       try {
@@ -697,6 +459,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
             cwd: ctx.cwd,
             emitEvent: ctx.emitEvent,
             parentToolCallId: ctx.toolCallId,
+              parentSpan: ctx.span,
             semaphore: sem,
             depth: currentDepth + 1,
             signal: ctx.signal,
@@ -802,7 +565,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
         // task result returns, or the result can persist ahead of them and a
         // replayed/live-folded run sticks in "running" forever. Relays of inner
         // events stay fire-and-forget by the callers that ignore the promise.
-        const progress = (extra: { state?: "running" | "ok" | "failed"; event?: Event; summary?: string; steps?: number }): Promise<void> => {
+        const progress = (extra: { state?: "running" | "ok" | "failed"; event?: Event; summary?: string; steps?: number; usage?: UsageInfo; agentType?: string; model?: string }): Promise<void> => {
           if (!ctx.emitEvent || !ctx.toolCallId) return Promise.resolve();
           return Promise.resolve(
             ctx.emitEvent({
@@ -830,7 +593,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
           const attemptAbort = new AbortController();
           const unlink = linkAbortSignal(ctx.signal, attemptAbort);
           return sem.withPermit(
-            () => this.runner!.run({ ...spec, ownerId, signal: attemptAbort.signal, onLiveEvent: (event) => progress({ event }) }),
+            () => this.runner!.run({ ...spec, parentSpan: ctx.span, ownerId, signal: attemptAbort.signal, onLiveEvent: (event) => progress({ event }) }),
             {
               signal: attemptAbort.signal,
               timeoutMs: this.subagentTimeoutMs,
@@ -843,9 +606,22 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
           if (!r.ok && r.steps === 0 && isTransient(r.conclusion ?? "") && !ctx.signal?.aborted) {
             r = await runOnce();
           }
-          await progress({ state: r.ok ? "ok" : "failed", summary: r.conclusion, steps: r.steps });
+          await progress({
+            state: r.ok ? "ok" : "failed",
+            summary: r.conclusion,
+            steps: r.steps,
+            usage: r.usage,
+            agentType: r.agentType,
+            model: r.model,
+          });
           // Roll sub-agent tokens into the parent only after it finishes.
-          emitParentUsage(ctx.emitEvent, r.usage);
+          await emitParentUsage(ctx.emitEvent, r.usage, {
+            kind: "subagent",
+            parentToolCallId: ctx.toolCallId,
+            subagentSessionId: r.sessionId ?? ownerId,
+            ...(r.agentType ? { agentType: r.agentType } : {}),
+            ...(r.model ? { model: r.model } : {}),
+          });
  // Honour the runner's soft-failure flag (empty conclusion /
  // provider error). Previously we marked every non-throwing run
  // as ok, so "Model not exist" sub-agents looked like successful

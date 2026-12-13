@@ -5,8 +5,8 @@
 // bounded by max_chars.)
 
 import { describe, it, expect } from "vitest";
-import { spillHeadTail, ARTIFACT_THRESHOLD } from "../src/tools/_shared.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { spillHeadTail, ARTIFACT_THRESHOLD } from "@codepilot/toolkernel/spill.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function captureCtx(): { ctx: ToolContext; store: Map<string, string> } {
   const store = new Map<string, string>();
@@ -61,6 +61,28 @@ describe("spillHeadTail", () => {
     expect(before!.endsWith("\n")).toBe(true);
     const after = r.content.slice(r.content.lastIndexOf("...]\n\n") + 6);
     expect(after.startsWith("abcdefghij\n") || after.length === 0).toBe(true);
+  });
+
+  it("marks the gap with line provenance in read_artifact's units", async () => {
+    const { ctx } = captureCtx();
+    // 900 newline-terminated lines sized to clearly exceed the threshold;
+    // the middle hundreds are omitted. The marker must tell the model the
+    // artifact's total line count in the same units read_artifact windows
+    // over (split-length), plus how many lines the gap hides — chars alone
+    // cannot plan a startLine slice.
+    const body = Array.from({ length: 900 }, (_, i) => `line-${i}-padding-padding`).join("\n") + "\n";
+    const r = await spillHeadTail(ctx, body, "hint", { head: 300, tail: 300 });
+    expect(r.artifactRef).toBeTruthy();
+    expect(body.length).toBeGreaterThan(ARTIFACT_THRESHOLD);
+    const m = r.content.match(/\[\.\.\. ([\d,]+) chars omitted \(([\d,]+) lines\); full output in artifact \S+ \(([\d,]+) lines total\)/);
+    expect(m).toBeTruthy();
+    const omittedLines = Number(m![2].replace(/,/g, ""));
+    const totalLines = Number(m![3].replace(/,/g, ""));
+    expect(totalLines).toBe(901); // 900 lines + trailing-empty split element
+    const headLines = r.content.slice(0, r.content.indexOf("\n\n[...")).split("\n").length - 1;
+    const tailPart = r.content.slice(r.content.lastIndexOf("...]\n\n") + 6);
+    const tailLines = tailPart.endsWith("\n") ? tailPart.split("\n").length - 1 : tailPart.split("\n").length;
+    expect(headLines + omittedLines + tailLines).toBe(900);
   });
 
   it("default head+tail just over threshold is shorter than the original", async () => {

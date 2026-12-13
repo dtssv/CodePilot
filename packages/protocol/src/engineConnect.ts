@@ -6,12 +6,15 @@
 
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createConnection } from "node:net";
+import { existsSync } from "node:fs";
 
 import {
   readLiveServeInfo,
   serveInfoWsUrl,
   isDaemonBinaryStale,
+  shouldReplaceDaemonByBuildTime,
   clearServeInfo,
+  installedDaemonBinaryPath,
   type ServeInfo,
 } from "./serve-info.js";
 import { spawnOrphanDaemon } from "./orphanDaemon.js";
@@ -83,6 +86,184 @@ export interface DiscoverOrSpawnOptions {
   /** How long to wait for serve.json after spawn. Default 15s. */
   waitMs?: number;
   spawner?: Spawner;
+  /**
+   * Daemon-binary candidates for freshness voting. When omitted, the list is
+   * the caller's own launch plus the installed CLI (`~/.codepilot/bin/codepilot`,
+   * deduped). Pass an explicit one-entry list to pin a specific binary (e.g. a
+   * user-configured path) and opt out of substitution. The serve args are the
+   * caller's `args` minus anything before the `serve` token; only the binary
+   * invocation prefix differs per candidate.
+   */
+  candidates?: readonly DaemonCandidate[];
+}
+
+/** One binary that could host the shared daemon. */
+export interface DaemonCandidate {
+  /** Executable — a packaged binary path, or the node runtime for script launches. */
+  command: string;
+  /** Args before the subcommand — e.g. `["/path/codepilot-cli.cjs"]` for a node+script
+   * launch, `[]` for a self-contained binary. */
+  prefixArgs: readonly string[];
+  /** Human-readable label for diagnostics. */
+  label?: string;
+}
+
+/**
+ * Split daemon launch args at the `serve` token: everything before it is the
+ * binary invocation prefix (e.g. the script path for `node cli.cjs serve …`),
+ * the token and everything after it are the serve arguments shared by every
+ * candidate binary.
+ */
+export function splitDaemonArgs(args: readonly string[]): {
+  prefixArgs: string[];
+  serveArgs: string[];
+} {
+  const idx = args.indexOf("serve");
+  if (idx < 0) return { prefixArgs: [], serveArgs: [...args] };
+  return { prefixArgs: args.slice(0, idx), serveArgs: args.slice(idx) };
+}
+
+/** Parse a `--build-info` payload line out of probe stdout. Returns the
+ * buildTime (0 = dev build) or null when no valid payload is present. */
+export function parseBuildInfoProbe(stdout: string): number | null {
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{") || !trimmed.includes("buildTime")) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as { buildTime?: unknown };
+      if (typeof parsed.buildTime === "number" && Number.isFinite(parsed.buildTime)) {
+        return parsed.buildTime;
+      }
+    } catch {
+      /* try next line */
+    }
+  }
+  return null;
+}
+
+/** In-process probe cache: probing executes the candidate binary, which costs
+ * up to a few hundred milliseconds (or the full timeout for a legacy binary
+ * that mistakes the flag for a TUI launch). Keyed by the full invocation. */
+const probeCache = new Map<string, { promise: Promise<number | null>; at: number }>();
+/** Probes dedupe burst parallelism at startup; they must not memoize across
+ * upgrades. The cache key (command path) survives CLI replacement, so an
+ * unbounded cache pins a long-lived host to the pre-upgrade build time and
+ * the daemon never converges to the newest build. One minute bounds both the
+ * staleness and the re-probe cost (<100ms healthy). */
+const PROBE_CACHE_TTL_MS = 60_000;
+
+/**
+ * Execute `<command> [prefixArgs…] --build-info` and parse the embedded build
+ * identity. Result semantics:
+ * - `> 0` — packaged artifact, value is its build timestamp (ms since epoch)
+ * - `0`   — build-info-aware dev build (no injection; freshness incomparable)
+ * - `null` — probe failed: legacy artifact without the flag, spawn error, or
+ *   timeout (a legacy binary may treat the unknown flag as a TUI launch and
+ *   hang — the timeout is the backstop)
+ */
+export function probeBinaryBuildTime(
+  command: string,
+  prefixArgs: readonly string[] = [],
+  timeoutMs = 800,
+): Promise<number | null> {
+  const key = `${command}\u0000${prefixArgs.join(" ")}`;
+  const cached = probeCache.get(key);
+  if (cached && Date.now() - cached.at < PROBE_CACHE_TTL_MS) return cached.promise;
+  if (cached) probeCache.delete(key);
+  const probe = (async (): Promise<number | null> => {
+    let child: ChildProcess;
+    try {
+      const { spawn } = await import("node:child_process");
+      child = spawn(command, [...prefixArgs, "--build-info"], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      return null;
+    }
+    return new Promise<number | null>((resolve) => {
+      let out = "";
+      let settled = false;
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      timer.unref?.();
+      const finish = (value: number | null): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          child.kill();
+        } catch {
+          /* already gone */
+        }
+        resolve(value);
+      };
+      child.on("error", () => finish(null));
+      child.stdout?.on("data", (chunk) => {
+        if (out.length < 65_536) out += String(chunk);
+      });
+      child.on("close", () => finish(parseBuildInfoProbe(out)));
+    });
+  })();
+  probeCache.set(key, { promise: probe, at: Date.now() });
+  return probe;
+}
+
+/**
+ * Index of the winning candidate given probe results in candidate order.
+ * Ranking: positive buildTimes compare numerically; a failed probe (null)
+ * ranks below everything as -1; a dev build (0) ranks above a failed probe but
+ * below any packaged artifact. Ties go to the earliest candidate, so callers
+ * control the fallback by ordering — with the legacy all-unknown case reducing
+ * to the caller's original preference.
+ */
+export function pickBestCandidateIndex(probes: readonly (number | null)[]): number {
+  if (probes.length === 0) return -1;
+  const rank = (p: number | null): number => (p === null ? -1 : p);
+  let best = 0;
+  for (let i = 1; i < probes.length; i++) {
+    if (rank(probes[i]!) > rank(probes[best]!)) best = i;
+  }
+  return best;
+}
+
+/**
+ * Probe every candidate in parallel and pick the freshest one. Dev protection:
+ * when the FIRST candidate (the caller's own preference) is a build-info-aware
+ * dev build (probe 0), it wins unconditionally — a developer running from
+ * source opted into exactly that code, and voting never substitutes packaged
+ * artifacts for it.
+ */
+export async function resolveBestDaemonCandidate(
+  candidates: readonly DaemonCandidate[],
+): Promise<{ index: number; probes: (number | null)[] }> {
+  const probes = await Promise.all(
+    candidates.map((c) => probeBinaryBuildTime(c.command, c.prefixArgs)),
+  );
+  if (probes[0] === 0) return { index: 0, probes };
+  return { index: pickBestCandidateIndex(probes), probes };
+}
+
+/**
+ * Default candidate list: the caller's own launch first, then the installed
+ * CLI when it exists and is not literally the same invocation. Ordering makes
+ * the caller's preference the tie-breaker, preserving legacy behaviour when
+ * nothing carries build info.
+ */
+export function defaultDaemonCandidates(
+  command: string,
+  args: readonly string[],
+): DaemonCandidate[] {
+  const { prefixArgs } = splitDaemonArgs(args);
+  const list: DaemonCandidate[] = [{ command, prefixArgs, label: "caller" }];
+  try {
+    const installed = installedDaemonBinaryPath();
+    const sameBinary = command === installed && prefixArgs.length === 0;
+    if (!sameBinary && existsSync(installed)) {
+      list.push({ command: installed, prefixArgs: [], label: "installed-cli" });
+    }
+  } catch {
+    /* installed CLI unknown — caller-only voting */
+  }
+  return list;
 }
 
 export interface DiscoverOrSpawnResult {
@@ -96,15 +277,44 @@ export interface DiscoverOrSpawnResult {
  * Prefer an already-running loopback daemon; otherwise orphan-spawn one and
  * wait for its lockfile. Do not kill the daemon on one client leaving — other
  * UIs may share it; the daemon exits on idle grace after the last client leaves.
+ *
+ * Binary freshness "voting": every candidate binary is probed for its embedded
+ * buildTime; a running daemon advertising an older (or legacy/absent) buildTime
+ * in serve.json is killed and respawned from the freshest candidate. The vote
+ * converges to the newest build on the machine — replacement requires a
+ * strictly-greater buildTime, so once the maximum hosts the daemon nothing can
+ * displace it. Dev builds (buildTime 0) never participate: a dev daemon is
+ * never auto-replaced and a dev caller never gets substituted. When no binary
+ * carries build info at all, the legacy mtime heuristic decides as before.
  */
 export async function discoverOrSpawnDaemon(
   opts: DiscoverOrSpawnOptions,
 ): Promise<DiscoverOrSpawnResult> {
+  const candidates = opts.candidates ?? defaultDaemonCandidates(opts.command, opts.args);
+  const { serveArgs } = splitDaemonArgs(opts.args);
+  const best = await resolveBestDaemonCandidate(candidates);
+  const winner = candidates[best.index] ?? candidates[0];
+  const launchCommand = winner?.command ?? opts.command;
+  const launchArgs = winner ? [...winner.prefixArgs, ...serveArgs] : [...opts.args];
+  const bestBuildTime = best.index >= 0 ? (best.probes[best.index] ?? null) : null;
+  const launchDisplay = `${launchCommand} ${launchArgs.join(" ")}`;
+
+  // Replacement vote against a live daemon. Positive-buildTime comparisons are
+  // authoritative in both directions; the mtime fallback applies only when the
+  // winning probe carries no information (null) — a fully legacy world.
+  const shouldReplace = async (info: ServeInfo): Promise<boolean> => {
+    if (bestBuildTime !== null && bestBuildTime > 0) {
+      return shouldReplaceDaemonByBuildTime(info.buildTime, bestBuildTime);
+    }
+    if (bestBuildTime === null) return isDaemonBinaryStale(info);
+    return false;
+  };
+
   const existing = await readLiveServeInfo();
   if (existing) {
-    // Install/upgrade replaced ~/.codepilot/bin/codepilot under a live daemon —
-    // recycle so clients pick up the new binary (schema, idle-exit, …).
-    if (await isDaemonBinaryStale(existing)) {
+    // Install/upgrade put a newer build on disk than the live daemon hosts —
+    // recycle so clients pick it up (schema, idle-exit, …).
+    if (await shouldReplace(existing)) {
       try {
         process.kill(existing.pid);
       } catch {
@@ -132,7 +342,7 @@ export async function discoverOrSpawnDaemon(
   if (port !== null && (await portInUse(port))) {
     const republished = await waitForLiveServeInfo(opts.waitMs ?? 15_000);
     if (republished) {
-      if (!(await isDaemonBinaryStale(republished))) {
+      if (!(await shouldReplace(republished))) {
         return { info: republished, owned: null };
       }
       try {
@@ -151,7 +361,7 @@ export async function discoverOrSpawnDaemon(
   // Custom spawner (tests): keep a direct child handle for assertions.
   // Default: orphan spawn so the daemon is never an IDE/Electron child.
   if (opts.spawner) {
-    const child = opts.spawner(opts.command, [...opts.args], {
+    const child = opts.spawner(launchCommand, launchArgs, {
       cwd: opts.cwd,
       env: opts.env,
       stdio: ["ignore", "ignore", "pipe"],
@@ -175,17 +385,17 @@ export async function discoverOrSpawnDaemon(
         /* ignore */
       }
       throw new Error(
-        `CodePilot daemon did not publish ~/.codepilot/serve.json after starting \`${opts.command} ${opts.args.join(" ")}\``,
+        `CodePilot daemon did not publish ~/.codepilot/serve.json after starting \`${launchDisplay}\``,
       );
     }
     return { info, owned: child };
   }
 
-  spawnOrphanDaemon(opts.command, opts.args, { cwd: opts.cwd, env: opts.env });
+  spawnOrphanDaemon(launchCommand, launchArgs, { cwd: opts.cwd, env: opts.env });
   const info = await waitForLiveServeInfo(opts.waitMs ?? 15_000);
   if (!info) {
     throw new Error(
-      `CodePilot daemon did not publish ~/.codepilot/serve.json after starting \`${opts.command} ${opts.args.join(" ")}\``,
+      `CodePilot daemon did not publish ~/.codepilot/serve.json after starting \`${launchDisplay}\``,
     );
   }
   return { info, owned: null };

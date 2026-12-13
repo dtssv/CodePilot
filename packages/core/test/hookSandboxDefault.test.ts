@@ -3,9 +3,9 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { HookEngine } from "../src/hooks/hooks.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { createSession } from "../src/session/session.js";
-import { openTrustStore } from "../src/trust/projectTrust.js";
+import { openTrustStore } from "@codepilot/trust/projectTrust.js";
 
 delete process.env.CODEPILOT_PROJECT_TRUST;
 
@@ -31,7 +31,7 @@ describe("hookSandbox default", () => {
       expect(spy).toHaveBeenCalled();
       expect(spy.mock.calls[0]?.[0]?.mode).not.toBe("off");
     } finally {
-      await session.dispose().catch(() => undefined);
+      await session.lifecycle.dispose().catch(() => undefined);
     }
   });
 
@@ -45,7 +45,7 @@ describe("hookSandbox default", () => {
     try {
       expect(spy).not.toHaveBeenCalled();
     } finally {
-      await session.dispose().catch(() => undefined);
+      await session.lifecycle.dispose().catch(() => undefined);
     }
   });
 });

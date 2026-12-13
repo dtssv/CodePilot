@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Session } from "../src/session/session.js";
 import { interruptedClaimResumeNote, summarizeInterruptedToolCheckpoint } from "../src/session/session-claims.js";
 import { sessionPath, SESSIONS_DIR } from "../src/session/session-utils.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -42,7 +42,7 @@ describe("Session.resumeInterrupted", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids) cleanup(id);
     ids.length = 0;
@@ -89,18 +89,18 @@ describe("Session.resumeInterrupted", () => {
       provider: silentProvider,
       pluginRuntimes: false,
     });
-    await session.init();
-    const recovery = session.getInterruptedRecovery();
+    await session.lifecycle.init();
+    const recovery = session.lifecycle.getInterruptedRecovery();
     expect(recovery?.claim?.executionId).toBe("exec_test");
     expect(recovery?.claim?.phase).toBe("sampling");
     expect(recovery?.claim?.lastSeq).toBe(1);
-    expect(session.canResumeInterrupted()).toBe(true);
+    expect(session.lifecycle.canResumeInterrupted()).toBe(true);
 
-    const result = await session.resumeInterrupted();
+    const result = await session.lifecycle.resumeInterrupted();
     expect(result).toBe("started");
     // Second Continue has nothing left.
-    expect(session.canResumeInterrupted()).toBe(false);
-    expect(await session.resumeInterrupted()).toBe("noop");
+    expect(session.lifecycle.canResumeInterrupted()).toBe(false);
+    expect(await session.lifecycle.resumeInterrupted()).toBe("noop");
   });
 
   it("seals started read tools with replay-safe copy", async () => {
@@ -152,8 +152,8 @@ describe("Session.resumeInterrupted", () => {
       provider: silentProvider,
       pluginRuntimes: false,
     });
-    await session.init();
-    const events = session.getEvents();
+    await session.lifecycle.init();
+    const events = session.history.getEvents();
     const sealed = events.find(
       (e) => e.type === "tool_result" && e.toolCallId === "c1",
     );

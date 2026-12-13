@@ -51,6 +51,25 @@ describe("dayKey / dayList", () => {
   });
 });
 
+describe("host-offset fallback arms", () => {
+  it("dayKey without an explicit offset still yields a calendar-shaped key", () => {
+    const key = dayKey(Date.parse("2026-11-20T12:00:00.000Z"));
+    expect(key).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("dayList without an explicit offset ends on the host's today", () => {
+    const days = dayList(Date.now(), 2);
+    expect(days).toHaveLength(2);
+    expect(days[1]).toBe(dayKey(Date.now()));
+  });
+
+  it("explicit and host-derived keys agree when the host offset is passed", () => {
+    const ts = Date.parse("2026-11-20T12:00:00.000Z");
+    const hostOff = -new Date(ts).getTimezoneOffset();
+    expect(dayKey(ts, hostOff)).toBe(dayKey(ts));
+  });
+});
+
 describe("summarize", () => {
   it("aggregates tokens, cache hits and success rate per day/provider/model", () => {
     const records = [

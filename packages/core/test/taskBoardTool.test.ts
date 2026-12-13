@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { taskBoardTool } from "../src/tools/task_board.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(dir: string | undefined, sessionId: string): ToolContext {
   return {
@@ -80,5 +80,80 @@ describe("taskBoardTool", () => {
     const r = await taskBoardTool.execute({ action: "list" }, ctx(undefined, "s1"));
     expect(r.isError).toBe(true);
     expect(r.content).toContain("no project state dir");
+  });
+});
+
+describe("taskBoardTool coordination lifecycle", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "tbtool-life-"));
+  });
+
+  it("end-to-end team flow: create open → member claims itself → completes", async () => {
+    // Simulates the seeded-team flow: the leader session creates the task,
+    // a member session (different id) claims and completes it.
+    const created = await taskBoardTool.execute(
+      { action: "create", title: "work a" },
+      ctx(dir, "team-leader"),
+    );
+    const id = created.content.match(/task_[a-f0-9]+/)![0];
+    const claim = await taskBoardTool.execute({ action: "claim", id }, ctx(dir, "sub_member_a"));
+    expect(claim.isError).toBeFalsy();
+    const done = await taskBoardTool.execute(
+      { action: "complete", id, result: "ok" },
+      ctx(dir, "sub_member_a"),
+    );
+    expect(done.isError).toBeFalsy();
+  });
+
+  it("dependencies: blocked claim is refused until the blocker completes", async () => {
+    const a = (await taskBoardTool.execute({ action: "create", title: "base" }, ctx(dir, "s1")))
+      .content.match(/task_[a-f0-9]+/)![0];
+    const b = (
+      await taskBoardTool.execute(
+        { action: "create", title: "dep", blocked_by: [a] },
+        ctx(dir, "s1"),
+      )
+    ).content.match(/task_[a-f0-9]+/)![0];
+
+    const blocked = await taskBoardTool.execute({ action: "claim", id: b }, ctx(dir, "s2"));
+    expect(blocked.isError).toBe(true);
+    expect(blocked.content).toContain("blocked by unfinished dependencies");
+
+    await taskBoardTool.execute({ action: "claim", id: a }, ctx(dir, "s1"));
+    await taskBoardTool.execute({ action: "complete", id: a }, ctx(dir, "s1"));
+    expect((await taskBoardTool.execute({ action: "claim", id: b }, ctx(dir, "s2"))).isError).toBeFalsy();
+  });
+
+  it("write scopes: overlapping claims warn but succeed", async () => {
+    const a = (
+      await taskBoardTool.execute(
+        { action: "create", title: "a", write_scopes: ["src/auth/"] },
+        ctx(dir, "s1"),
+      )
+    ).content.match(/task_[a-f0-9]+/)![0];
+    const b = (
+      await taskBoardTool.execute(
+        { action: "create", title: "b", write_scopes: ["src/auth/login.ts"] },
+        ctx(dir, "s1"),
+      )
+    ).content.match(/task_[a-f0-9]+/)![0];
+    await taskBoardTool.execute({ action: "claim", id: a }, ctx(dir, "s1"));
+    const r = await taskBoardTool.execute({ action: "claim", id: b }, ctx(dir, "s2"));
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toContain("warning: write scopes overlap");
+  });
+
+  it("release reopens the claim for a peer; reopen/delete lifecycle works", async () => {
+    const id = (await taskBoardTool.execute({ action: "create", title: "x" }, ctx(dir, "s1")))
+      .content.match(/task_[a-f0-9]+/)![0];
+    await taskBoardTool.execute({ action: "claim", id }, ctx(dir, "s1"));
+    expect((await taskBoardTool.execute({ action: "release", id }, ctx(dir, "s2"))).isError).toBe(true);
+    expect((await taskBoardTool.execute({ action: "release", id }, ctx(dir, "s1"))).isError).toBeFalsy();
+    expect((await taskBoardTool.execute({ action: "claim", id }, ctx(dir, "s2"))).isError).toBeFalsy();
+    await taskBoardTool.execute({ action: "complete", id }, ctx(dir, "s2"));
+    expect((await taskBoardTool.execute({ action: "reopen", id }, ctx(dir, "s1"))).isError).toBeFalsy();
+    expect((await taskBoardTool.execute({ action: "delete", id }, ctx(dir, "s1"))).isError).toBeFalsy();
+    expect((await taskBoardTool.execute({ action: "get", id }, ctx(dir, "s1"))).isError).toBe(true);
   });
 });

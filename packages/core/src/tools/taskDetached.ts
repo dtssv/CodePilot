@@ -4,15 +4,25 @@
 // same controller/done/mailbox contract the in-process path uses: the
 // registry and control plane stay transport-unaware.
 
-import type { Event } from "../types.js";
-import type { BackgroundSubagentRegistry, SubagentMailbox } from "./subagentJobs.js";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import type { Event } from "@codepilot/contracts/events.js";
+import type { BackgroundSubagentRegistry, SubagentMailbox } from "@codepilot/subagent/subagentJobs.js";
 import { spawnDetachedSubagent } from "../subagent/detachedSpawn.js";
+import { formatTraceparent } from "@codepilot/telemetry/telemetry.js";
+import { emitParentUsage } from "@codepilot/subagent/subagentPrimitives.js";
+import { estimateCostUSD } from "@codepilot/context/tokens.js";
+import type { TreeCostLedger } from "@codepilot/subagent/subagentCostLedger.js";
 
 export interface DetachedContext {
   stateDir: string;
-  permissionMode: "ask" | "auto" | "yolo";
+  // Evaluated at SPAWN time, not construction: rules granted and mode
+  // switches landing after session start must reach the child exactly as the
+  // parent's own engine sees them — a construction-time snapshot is empty.
+  permissionMode: () => "ask" | "auto" | "yolo";
   permissionRules: string[];
-  permissionRuleBuckets?: { allow: string[]; ask: string[]; deny: string[] };
+  permissionRuleBuckets?: () => { allow: string[]; ask: string[]; deny: string[] };
   sandboxSnapshot: Record<string, unknown>;
   deliveryRoots: () => string[];
   artifactStoreDir?: string;
@@ -22,7 +32,14 @@ export interface DetachedContext {
   timeoutMs?: number;
   maxCostUSD?: number;
   enabled: boolean;
-  endpoint?: import("../subagent/detachedSpec.js").DetachedEndpointSnapshot;
+  /** Evaluated at each spawn — never frozen at session construction: the
+   * parent switches provider/model mid-session, and the snapshot must carry
+   * the resolution the parent is actually using at dispatch time. */
+  endpoint?: () => import("@codepilot/subagent/detachedSpec.js").DetachedEndpointSnapshot;
+  /** Shared tree-wide dollar pool. Detached runs cannot feed it mid-flight
+   * (separate process), so completion retro-feeds: finished spend counts
+   * against the pool and trips the spawn gate for later dispatches. */
+  treeCostLedger?: TreeCostLedger;
 }
 
 interface TeamMemberInput {
@@ -50,7 +67,13 @@ interface TaskInput {
 
 export async function dispatchDetachedSubagent(args: {
   dc: DetachedContext;
-  ctx: { cwd: string; sessionId?: string };
+  ctx: {
+    cwd: string;
+    sessionId?: string;
+    span?: import("@codepilot/telemetry/telemetry.js").Span;
+    emitEvent?: (e: Event) => void | Promise<void>;
+    toolCallId?: string;
+  };
   input: TaskInput;
   ownerId: string;
   runSeq: number;
@@ -72,6 +95,14 @@ export async function dispatchDetachedSubagent(args: {
   timeoutMs?: number;
   registry: BackgroundSubagentRegistry;
 }): Promise<{ content: string }> {
+  if (args.dc.treeCostLedger?.exceeded) {
+    return {
+      content:
+        `Refused: the delegation tree has exhausted its shared cost budget ` +
+        `($${args.dc.treeCostLedger.usd.toFixed(2)} of $${args.dc.treeCostLedger.budgetUsd}). ` +
+        `No further sub-agents can be spawned in this tree.`,
+    };
+  }
   const { dc, ctx, input, ownerId, runSeq, currentDepth, controller, mailbox, progress, sem, registry } = args;
   const spawned = await spawnDetachedSubagent({
     stateDir: dc.stateDir,
@@ -90,12 +121,11 @@ export async function dispatchDetachedSubagent(args: {
       continueSessionId: input.continue_session_id,
       omitMemory: input.omit_memory ?? false,
       outputSchema: input.output_schema,
-      ...(dc.endpoint ? { endpoint: dc.endpoint } : {}),
-      ...(dc.endpoint ? { endpoint: dc.endpoint } : {}),
+      ...(dc.endpoint ? { endpoint: dc.endpoint() } : {}),
       permissions: {
-        mode: dc.permissionMode,
+        mode: dc.permissionMode(),
         rules: dc.permissionRules,
-        ...(dc.permissionRuleBuckets ? { ruleBuckets: dc.permissionRuleBuckets } : {}),
+        ...(dc.permissionRuleBuckets ? { ruleBuckets: dc.permissionRuleBuckets() } : {}),
       },
       sandbox: dc.sandboxSnapshot,
       deliveryRoots: dc.deliveryRoots(),
@@ -107,6 +137,7 @@ export async function dispatchDetachedSubagent(args: {
       ownerId,
       timeoutMs: dc.timeoutMs,
       maxCostUSD: dc.maxCostUSD,
+      ...(ctx.span ? { traceparent: formatTraceparent(ctx.span) } : {}),
     },
   });
 
@@ -125,6 +156,40 @@ export async function dispatchDetachedSubagent(args: {
     return innerAbort(reason);
   }) as typeof controller.abort;
 
+  // Live transcript bridging: a detached child appends events to its own
+  // jsonl as they happen. Forwarding them incrementally keeps the parent's
+  // sub-agent chip honestly "running, N steps" — previously the detail only
+  // filled in at completion, so the running row sat static/empty (which
+  // read as premature completion or a dead task). Offset-tracked; the
+  // end-of-run replay below resumes where this stops — no dupes, no gaps.
+  let replayOffset = 0;
+  let bridging = true;
+  const transcriptPath = dc.projectStateDir
+    ? join(dc.projectStateDir, "subagents", `${ownerId}.jsonl`)
+    : undefined;
+  const bridgeNewEvents = async (): Promise<void> => {
+    if (!transcriptPath) return;
+    try {
+      const text = await readFile(transcriptPath, "utf8");
+      const lines = text.split("\n").filter(Boolean);
+      for (; replayOffset < lines.length; replayOffset++) {
+        if (!bridging) return;
+        try {
+          progress({ event: JSON.parse(lines[replayOffset]!) as Event });
+        } catch {
+          /* half-written trailing line — retried next tick at same offset */
+          break;
+        }
+      }
+    } catch {
+      /* transcript may not exist yet — next tick retries */
+    }
+  };
+  const bridgeTimer = transcriptPath
+    ? setInterval(() => void bridgeNewEvents().catch(() => undefined), 1_500)
+    : undefined;
+  bridgeTimer?.unref?.();
+
   const done = sem
     .withPermit(() => spawned.done, {
       signal: controller.signal,
@@ -132,6 +197,25 @@ export async function dispatchDetachedSubagent(args: {
       onTimeout: () => controller.abort(),
     })
     .then(async (r) => {
+      bridging = false;
+      if (bridgeTimer) clearInterval(bridgeTimer);
+      // Detail-view backfill: a detached child writes its transcript to
+      // <projectStateDir>/subagents/<sessionId>.jsonl instead of streaming
+      // live events like the in-process path. Forward the recorded events
+      // before the terminal state so expanding the run shows what it did —
+      // without this the detail view is always empty for detached runs.
+      if (dc.projectStateDir) {
+        try {
+          const lines = (await readFile(join(dc.projectStateDir, "subagents", `${ownerId}.jsonl`), "utf8"))
+            .split("\n")
+            .filter(Boolean);
+          for (let li = replayOffset; li < lines.length; li++) {
+            progress({ event: JSON.parse(lines[li]!) as Event });
+          }
+        } catch {
+          // Missing/partial transcript — the terminal state still lands.
+        }
+      }
       await Promise.resolve(
         progress({
           state: controller.signal.aborted ? "interrupted" : r.ok ? "ok" : "failed",
@@ -139,9 +223,22 @@ export async function dispatchDetachedSubagent(args: {
           steps: r.steps,
         }),
       ).catch(() => undefined);
+      if (r.usage) {
+        const usage = r.usage;
+        await emitParentUsage(args.ctx.emitEvent, usage, {
+          kind: "subagent",
+          ...(args.ctx.toolCallId ? { parentToolCallId: args.ctx.toolCallId } : {}),
+          subagentSessionId: ownerId,
+          ...(args.input.model ? { model: args.input.model } : {}),
+        });
+        const usd = usage.costUSD ?? estimateCostUSD(args.input.model, usage) ?? 0;
+        if (usd > 0) args.dc.treeCostLedger?.track(usd);
+      }
       return r;
     })
     .catch((err) => {
+      bridging = false;
+      if (bridgeTimer) clearInterval(bridgeTimer);
       const msg = err instanceof Error ? err.message : String(err);
       progress({ state: "failed" });
       return { conclusion: msg, steps: 0, ok: false as const };
@@ -167,7 +264,13 @@ export async function dispatchDetachedSubagent(args: {
  * group; the merged result lands in the same result-file contract. */
 export async function dispatchDetachedTeam(args: {
   dc: DetachedContext;
-  ctx: { cwd: string; sessionId?: string };
+  ctx: {
+    cwd: string;
+    sessionId?: string;
+    span?: import("@codepilot/telemetry/telemetry.js").Span;
+    emitEvent?: (e: Event) => void | Promise<void>;
+    toolCallId?: string;
+  };
   input: TaskInput & {
     team: TeamMemberInput[];
     merge_strategy?: "leader_summary" | "voting" | "concat";
@@ -189,6 +292,14 @@ export async function dispatchDetachedTeam(args: {
   registry: BackgroundSubagentRegistry;
 }): Promise<{ content: string }> {
   const { dc, ctx, input, teamId, runSeq, currentDepth, controller, sem, registry } = args;
+  if (dc.treeCostLedger?.exceeded) {
+    return {
+      content:
+        `Refused: the delegation tree has exhausted its shared cost budget ` +
+        `($${dc.treeCostLedger.usd.toFixed(2)} of $${dc.treeCostLedger.budgetUsd}). ` +
+        `No further sub-agents can be spawned in this tree.`,
+    };
+  }
   const spawned = await spawnDetachedSubagent({
     stateDir: dc.stateDir,
     spec: {
@@ -200,9 +311,9 @@ export async function dispatchDetachedTeam(args: {
       context: "fresh",
       omitMemory: false,
       permissions: {
-        mode: dc.permissionMode,
+        mode: dc.permissionMode(),
         rules: dc.permissionRules,
-        ...(dc.permissionRuleBuckets ? { ruleBuckets: dc.permissionRuleBuckets } : {}),
+        ...(dc.permissionRuleBuckets ? { ruleBuckets: dc.permissionRuleBuckets() } : {}),
       },
       sandbox: dc.sandboxSnapshot,
       deliveryRoots: dc.deliveryRoots(),
@@ -214,6 +325,7 @@ export async function dispatchDetachedTeam(args: {
       ownerId: teamId,
       timeoutMs: dc.timeoutMs,
       maxCostUSD: dc.maxCostUSD,
+      ...(ctx.span ? { traceparent: formatTraceparent(ctx.span) } : {}),
       team: {
         members: input.team,
         merge_strategy: input.merge_strategy,
@@ -236,20 +348,39 @@ export async function dispatchDetachedTeam(args: {
       timeoutMs: args.timeoutMs,
       onTimeout: () => controller.abort(),
     })
+    .then(async (r) => {
+      if (r.usage) {
+        const usage = r.usage;
+        await emitParentUsage(ctx.emitEvent, usage, {
+          kind: "subagent",
+          ...(ctx.toolCallId ? { parentToolCallId: ctx.toolCallId } : {}),
+          subagentSessionId: teamId,
+        });
+        const usd = usage.costUSD ?? estimateCostUSD(undefined, usage) ?? 0;
+        if (usd > 0) dc.treeCostLedger?.track(usd);
+      }
+      return r;
+    })
     .catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       return { conclusion: msg, steps: 0, ok: false as const, outcome: "failed" };
     });
 
-  // No mailbox lane: the team child consumes no steers in v1 — the registry
-  // entry is complete without one because wait/interrupt are the control
-  // surface that crosses the boundary meaningfully.
-  registry.register({ sessionId: teamId, objective: input.objective!, runSeq, controller, done });
+  // Steer bridge: same file transport as single sub-agents. The child drains
+  // its mailbox lane and broadcasts each steer into every live member's
+  // in-process mailbox, so a team steer means the same thing on both backends.
+  const mailbox: SubagentMailbox = { items: [] };
+  const origPush = mailbox.items.push.bind(mailbox.items);
+  mailbox.items.push = (...pushed) => {
+    for (const item of pushed) void spawned.steer(item.text);
+    return origPush(...pushed);
+  };
+  registry.register({ sessionId: teamId, objective: input.objective!, runSeq, controller, done, mailbox });
   return {
     content:
       `team dispatched in background as a detached process: ${teamId}\n` +
       `members run inside the team process as its internal fan-out — they do not register individually. ` +
-      `Use action=wait on ${teamId} for the merged result, action=interrupt to stop the whole team. ` +
-      `Member-level steer is unavailable in this mode.`,
+      `Use action=wait on ${teamId} for the merged result, action=interrupt to stop the whole team, ` +
+      `action=steer on ${teamId} to broadcast a course correction to all running members.`,
   };
 }

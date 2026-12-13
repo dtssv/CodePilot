@@ -9,9 +9,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import { buildSeatbeltProfile, wrapCommand } from "../src/sandbox/wrap.js";
-import { projectStatePath } from "../src/paths/projectState.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { buildSeatbeltProfile, wrapCommand } from "@codepilot/sandbox/wrap.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 
 const haveSandboxExec = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
 

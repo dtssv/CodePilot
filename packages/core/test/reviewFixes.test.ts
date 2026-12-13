@@ -14,18 +14,18 @@ import {
 import {
   SESSION_FORMAT_VERSION,
   parseSessionFormatHeader,
-} from "../src/session/session-persist.js";
+} from "../src/session/session-rehydrate.js";
 import {
   isCopilotTokenExpiring,
   pollCopilotDeviceFlow,
   refreshCopilotAccessToken,
-} from "../src/providers/copilotAuth.js";
-import { editFileTool } from "../src/tools/edit_file.js";
-import { evaluatePermissionPolicy } from "../src/permissions/policyDecision.js";
-import { PermissionEngine } from "../src/permissions/permissionEngine.js";
+} from "@codepilot/providers/copilotAuth.js";
+import { editFileTool } from "@codepilot/tools/edit_file.js";
+import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
+import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
 import { isInboxOutOfSync } from "../src/session/session-inbox.js";
 import { narrowSubagentTools } from "../src/tools/subagentTools.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
 
 describe("modelReasoning local overrides", () => {

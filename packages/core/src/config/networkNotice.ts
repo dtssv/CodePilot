@@ -6,11 +6,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { CodepilotConfig } from "../types.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 
 /** Marker-file id under `~/.codepilot/notices/`. Bump it to show a revised
  * notice once more. */
-export const NETWORK_DEFAULTS_NOTICE_ID = "network-defaults";
+const NETWORK_DEFAULTS_NOTICE_ID = "network-defaults";
 
 /** The notice text, or undefined when the user already configured
  * `sandbox.network` or `permissions.network` (nothing changed for them). */

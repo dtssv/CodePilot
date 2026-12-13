@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "../src/compaction/compactionRestore.js";
+import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "@codepilot/context/compactionRestore.js";
 import type { Event } from "../src/types.js";
 
 const call = (name: string, path: string, id = path): Event =>

@@ -7,9 +7,9 @@ import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
-import { rankToolSearchDocuments } from "../src/tools/toolSearch.js";
-import { ToolRegistry, type ToolDef, type ToolContext } from "../src/tools/types.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { rankToolSearchDocuments } from "@codepilot/tools/toolSearch.js";
+import { ToolRegistry, type ToolDef, type ToolContext } from "@codepilot/toolkernel/types.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 function deferredTool(name: string, description: string): ToolDef {
   return {

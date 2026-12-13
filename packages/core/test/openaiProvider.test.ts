@@ -1,8 +1,8 @@
 // OpenAI provider request-shape tests (fetch stubbed, no real API calls).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mapOpenAIUsage, OpenAIProvider } from "../src/providers/openai.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { mapOpenAIUsage, OpenAIProvider } from "@codepilot/providers/openai.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function sseResponse(frames: string[]): Response {
   const enc = new TextEncoder();
@@ -627,11 +627,11 @@ describe("OpenAIProvider Responses dialect", () => {
     expect(events.findIndex((e) => e.kind === "thinking_delta")).toBeLessThan(
       events.findIndex((e) => e.kind === "text_delta"),
     );
-    // Usage maps input_tokens/output_tokens → input/output, cached → cacheRead.
+    // Normalized invariant: input = full-price uncached portion (5 total - 2 cached = 3).
     const usage = events.find((e) => e.kind === "usage") as
       | { usage: { input: number; output: number; cacheRead?: number } }
       | undefined;
-    expect(usage?.usage).toMatchObject({ input: 5, output: 3, cacheRead: 2 });
+    expect(usage?.usage).toMatchObject({ input: 3, output: 3, cacheRead: 2 });
     // The stream terminates with a done event (no [DONE] sentinel on the wire).
     expect(events[events.length - 1]).toMatchObject({ kind: "done" });
   });
@@ -768,7 +768,7 @@ describe("mapOpenAIUsage", () => {
         completion_tokens: 10,
         prompt_tokens_details: { cached_tokens: 80 },
       }),
-    ).toMatchObject({ input: 100, output: 10, cacheRead: 80 });
+    ).toMatchObject({ input: 20, output: 10, cacheRead: 80 });
 
     expect(
       mapOpenAIUsage({
@@ -776,7 +776,7 @@ describe("mapOpenAIUsage", () => {
         completion_tokens: 5,
         prompt_cache_hit_tokens: 40,
       }),
-    ).toMatchObject({ input: 50, output: 5, cacheRead: 40 });
+    ).toMatchObject({ input: 10, output: 5, cacheRead: 40 });
 
     expect(
       mapOpenAIUsage({

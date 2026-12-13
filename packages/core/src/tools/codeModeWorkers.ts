@@ -7,12 +7,12 @@
 
 import type { SubagentRunner } from "./task.js";
 
-export interface WorkerStartOptions {
+interface WorkerStartOptions {
   agent?: string;
   model?: string;
 }
 
-export interface WorkerAskResult {
+interface WorkerAskResult {
   value: unknown;
 }
 
@@ -39,7 +39,7 @@ function parseConclusion(conclusion: string, hasSchema: boolean): unknown {
   return JSON.parse(text.trim());
 }
 
-export interface CodeModeWorkerRegistry {
+interface CodeModeWorkerRegistry {
   start(options: WorkerStartOptions | undefined, cwd: string, depth: number): Promise<string>;
   ask(id: string, prompt: string, options?: Record<string, unknown>): Promise<unknown>;
   close(id: string): Promise<void>;

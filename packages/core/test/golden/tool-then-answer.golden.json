@@ -120,6 +120,7 @@
     "durationMs": "<ts>",
     "model": "mock",
     "ok": true,
+    "inputFingerprint": "30df0b8ee4c036e3",
     "ts": "<ts>",
     "parentId": "<id8>",
     "nodeId": "<id10>",
@@ -129,23 +130,8 @@
     "schemaVersion": 1
   },
   {
-    "type": "tool_started",
-    "toolCallId": "<id8>",
-    "name": "write_file",
-    "invocation": {
-      "source": "builtin"
-    },
-    "ts": "<ts>",
-    "parentId": "<id11>",
-    "nodeId": "<id12>",
-    "treeParent": "n_test_golden_tool-then-answer_7",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
     "type": "message",
-    "id": "<id13>",
+    "id": "<id11>",
     "role": "assistant",
     "content": [
       {
@@ -160,25 +146,9 @@
     ],
     "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id14>",
-    "nodeId": "<id15>",
-    "treeParent": "n_test_golden_tool-then-answer_8",
-    "cwd": "<cwd>",
-    "version": "1.0.0",
-    "schemaVersion": 1
-  },
-  {
-    "type": "tool_invocation",
-    "invocationId": "<id8>",
-    "name": "write_file",
-    "phase": "started",
-    "invocation": {
-      "source": "builtin"
-    },
-    "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id16>",
-    "treeParent": "n_test_golden_tool-then-answer_9",
+    "parentId": "<id12>",
+    "nodeId": "<id13>",
+    "treeParent": "n_test_golden_tool-then-answer_7",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -192,13 +162,67 @@
       "model": "mock",
       "fingerprint": "1:<id0>",
       "startedAt": "<ts>",
-      "lastSeq": 10,
+      "lastSeq": 8,
       "phase": "tools"
     },
     "ts": "<ts>",
-    "parentId": "<id13>",
+    "parentId": "<id11>",
+    "nodeId": "<id14>",
+    "treeParent": "n_test_golden_tool-then-answer_8",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "permission_decision",
+    "invocationId": "<id8>",
+    "toolCallId": "<id8>",
+    "tool": "write_file",
+    "decision": "allow",
+    "source": "policy",
+    "scope": "policy",
+    "reason": "permission mode is yolo",
+    "cause": {
+      "kind": "mode",
+      "detail": "yolo"
+    },
+    "policyVersion": 4,
+    "inputHash": "sha256:a90b3002ad87f342",
+    "ts": "<ts>",
+    "parentId": "<id11>",
+    "nodeId": "<id15>",
+    "treeParent": "n_test_golden_tool-then-answer_9",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_started",
+    "toolCallId": "<id8>",
+    "name": "write_file",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id16>",
     "nodeId": "<id17>",
     "treeParent": "n_test_golden_tool-then-answer_10",
+    "cwd": "<cwd>",
+    "version": "1.0.0",
+    "schemaVersion": 1
+  },
+  {
+    "type": "tool_invocation",
+    "invocationId": "<id8>",
+    "name": "write_file",
+    "phase": "started",
+    "invocation": {
+      "source": "builtin"
+    },
+    "ts": "<ts>",
+    "parentId": "<id18>",
+    "nodeId": "<id19>",
+    "treeParent": "n_test_golden_tool-then-answer_11",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -214,9 +238,9 @@
     "ok": true,
     "durationMs": "<ts>",
     "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id18>",
-    "treeParent": "n_test_golden_tool-then-answer_11",
+    "parentId": "<id18>",
+    "nodeId": "<id20>",
+    "treeParent": "n_test_golden_tool-then-answer_12",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -231,9 +255,9 @@
       "source": "builtin"
     },
     "ts": "<ts>",
-    "parentId": "<id13>",
-    "nodeId": "<id19>",
-    "treeParent": "n_test_golden_tool-then-answer_12",
+    "parentId": "<id18>",
+    "nodeId": "<id21>",
+    "treeParent": "n_test_golden_tool-then-answer_13",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -245,9 +269,9 @@
     "maxTurns": null,
     "stalledTurns": 0,
     "ts": "<ts>",
-    "parentId": "<id20>",
-    "nodeId": "<id21>",
-    "treeParent": "n_test_golden_tool-then-answer_13",
+    "parentId": "<id22>",
+    "nodeId": "<id23>",
+    "treeParent": "n_test_golden_tool-then-answer_14",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -256,9 +280,9 @@
     "type": "status",
     "status": "running",
     "ts": "<ts>",
-    "parentId": "<id20>",
-    "nodeId": "<id22>",
-    "treeParent": "n_test_golden_tool-then-answer_14",
+    "parentId": "<id22>",
+    "nodeId": "<id24>",
+    "treeParent": "n_test_golden_tool-then-answer_15",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -271,17 +295,18 @@
     "ttftMs": "<ts>",
     "model": "mock",
     "ok": true,
+    "inputFingerprint": "7e04eae2559525d6",
     "ts": "<ts>",
-    "parentId": "<id20>",
-    "nodeId": "<id23>",
-    "treeParent": "n_test_golden_tool-then-answer_15",
+    "parentId": "<id22>",
+    "nodeId": "<id25>",
+    "treeParent": "n_test_golden_tool-then-answer_16",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
   },
   {
     "type": "message",
-    "id": "<id24>",
+    "id": "<id26>",
     "role": "assistant",
     "content": [
       {
@@ -291,9 +316,9 @@
     ],
     "model": "mock",
     "ts": "<ts>",
-    "parentId": "<id25>",
-    "nodeId": "<id26>",
-    "treeParent": "n_test_golden_tool-then-answer_16",
+    "parentId": "<id27>",
+    "nodeId": "<id28>",
+    "treeParent": "n_test_golden_tool-then-answer_17",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -302,9 +327,9 @@
     "type": "status",
     "status": "idle",
     "ts": "<ts>",
-    "parentId": "<id24>",
-    "nodeId": "<id27>",
-    "treeParent": "n_test_golden_tool-then-answer_17",
+    "parentId": "<id26>",
+    "nodeId": "<id29>",
+    "treeParent": "n_test_golden_tool-then-answer_18",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1
@@ -312,13 +337,13 @@
   {
     "type": "undo_boundary",
     "action": "push",
-    "baselineId": "<id28>",
-    "afterId": "<id29>",
+    "baselineId": "<id30>",
+    "afterId": "<id31>",
     "label": "turn 1",
     "ts": "<ts>",
-    "parentId": "<id24>",
-    "nodeId": "<id30>",
-    "treeParent": "n_test_golden_tool-then-answer_18",
+    "parentId": "<id26>",
+    "nodeId": "<id32>",
+    "treeParent": "n_test_golden_tool-then-answer_19",
     "cwd": "<cwd>",
     "version": "1.0.0",
     "schemaVersion": 1

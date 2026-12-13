@@ -1,11 +1,12 @@
+import { parsePluginManifest, PluginProviderTemplateSchema } from "./manifestSchema.js";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { PROVIDER_NAMES } from "../types.js";
-import { pluginContentHash, PluginTrustStore } from "./plugins-trust.js";
-import { pluginSensitiveTrusted } from "./capabilities.js";
-import { allowsCapability, untrustedPluginMessage } from "./gating.js";
+import { PROVIDER_NAMES } from "@codepilot/contracts/provider.js";
+import { pluginContentHash, PluginTrustStore } from "@codepilot/plugins/plugins-trust.js";
+import { pluginDataPlaneCutOff, pluginSensitiveTrusted } from "@codepilot/plugins/capabilities.js";
+import { allowsCapability, untrustedPluginMessage } from "@codepilot/plugins/gating.js";
 import type {
   DiscoverPluginsOptions,
   Plugin,
@@ -13,8 +14,9 @@ import type {
   PluginPermission,
   PluginProviderTemplate,
   PluginTrustGate,
-} from "./types.js";
-import { openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
+} from "@codepilot/plugins/types.js";
+import { PLUGIN_API_VERSION } from "@codepilot/plugins/types.js";
+import { openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
 
 /**
  * Discover plugins from project + user sources. Project plugins take
@@ -28,6 +30,7 @@ export async function discoverPlugins(
   const projectDir = opts.projectDir ?? join(cwd, ".codepilot", "plugins");
   const userDir = opts.userDir ?? join(homedir(), ".codepilot", "plugins");
   const out = new Map<string, Plugin>();
+  const rejected: Array<{ plugin: string; dir: string; reason: string }> = [];
 
  // User plugins first (lower priority), then project plugins overwrite.
   // Project plugins load only for trusted projects — the per-plugin consent
@@ -37,18 +40,20 @@ export async function discoverPlugins(
     ? [["user", userDir], ["project", projectDir]]
     : [["user", userDir]];
   for (const [source, dir] of sources) {
-    const found = await scanPluginsDir(dir, source);
+    const found = await scanPluginsDir(dir, source, rejected);
     for (const p of found) {
       if (p.manifest.enabled === false) continue;
       out.set(p.manifest.name, p);
     }
   }
+  for (const r of rejected) opts.onPluginRejected?.(r);
   return out;
 }
 
 async function scanPluginsDir(
   dir: string,
-  source: "project" | "user"
+  source: "project" | "user",
+  rejected: Array<{ plugin: string; dir: string; reason: string }>,
 ): Promise<Plugin[]> {
   let entries: string[];
   try {
@@ -65,8 +70,25 @@ async function scanPluginsDir(
       const manifestPath = join(pluginDir, "plugin.json");
       if (!existsSync(manifestPath)) continue;
       const text = await readFile(manifestPath, "utf-8");
-      const manifest = JSON.parse(text) as PluginManifest;
-      if (!manifest.name || !manifest.description || !manifest.version) continue;
+      const parsed = parsePluginManifest(text);
+      if (!parsed.ok) {
+        // Fail-closed with a visible reason: a malformed or schema-violating
+        // manifest never merges anything, and the operator must be able to
+        // tell "plugin missing" apart from "plugin rejected".
+        rejected.push({ plugin: name, dir: pluginDir, reason: parsed.reason });
+        continue;
+      }
+      const manifest = parsed.manifest;
+      // apiVersion gate: a plugin written against a newer plugin API than the
+      // host implements can never load — its contract assumptions may not hold.
+      if (manifest.apiVersion !== undefined && manifest.apiVersion > PLUGIN_API_VERSION) {
+        rejected.push({
+          plugin: name,
+          dir: pluginDir,
+          reason: `requires plugin apiVersion ${manifest.apiVersion} but this host implements ${PLUGIN_API_VERSION} — upgrade codepilot`,
+        });
+        continue;
+      }
       out.push({
         manifest,
         path: pluginDir,
@@ -112,15 +134,14 @@ export function pluginResourcePaths(
   const commands: string[] = [];
   const warned = new Set<string>();
   for (const p of plugins.values()) {
-    if (trust) {
-      const ok = pluginSensitiveTrusted(p, trust);
-      if (!ok) {
-        if (!warned.has(p.manifest.name)) {
-          warned.add(p.manifest.name);
-          onWarn(untrustedPluginMessage(p, trust));
-        }
-        continue;
+    // Data plane: only a tampered (recorded-then-drifted) plugin is cut off —
+    // first-seen data carries no execution, see pluginDataPlaneCutOff.
+    if (pluginDataPlaneCutOff(p, trust)) {
+      if (!warned.has(p.manifest.name)) {
+        warned.add(p.manifest.name);
+        onWarn(untrustedPluginMessage(p, trust));
       }
+      continue;
     }
     if (existsSync(p.paths.skills)) skills.push(p.paths.skills);
     if (existsSync(p.paths.agents)) agents.push(p.paths.agents);
@@ -144,16 +165,17 @@ export async function collectPluginProviderTemplates(
     const templates = p.manifest.providerTemplates;
     if (!Array.isArray(templates)) continue;
     for (const t of templates) {
-      if (!t || typeof t !== "object") continue;
-      if (!t.id || !t.displayName || !t.provider) continue;
+      // Single source of truth: the exported item schema owns field checking;
+      // malformed entries are skipped per the lenient contract.
+      const item = PluginProviderTemplateSchema.safeParse(t);
+      if (!item.success) continue;
       // Skip templates naming an unsupported provider adapter.
-      if (!(PROVIDER_NAMES as readonly string[]).includes(t.provider)) continue;
+      if (!(PROVIDER_NAMES as readonly string[]).includes(item.data.provider)) continue;
       out.push({
-        ...t,
+        ...item.data,
         // Namespace so plugin templates can't shadow built-ins or each other.
-        id: `${p.manifest.name}/${t.id}`,
-        displayName: t.displayName,
-      });
+        id: `${p.manifest.name}/${item.data.id}`,
+      } as PluginProviderTemplate);
     }
   }
   return out;

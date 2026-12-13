@@ -18,6 +18,7 @@ apps/idea/.kotlin/
 playground/
 .codepilot/
 .tmp/
+tmp-*
 
 # Design / planning docs — never commit (product README only)
 docs/

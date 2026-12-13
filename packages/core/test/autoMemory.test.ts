@@ -14,8 +14,8 @@ import {
   truncateIndexBullet,
   writeAdHocMemoryNote,
   writeAutoMemoryNote,
-} from "../src/memory/autoMemory.js";
-import { FileMemorySink } from "../src/memory/memory.js";
+} from "@codepilot/memory/autoMemory.js";
+import { FileMemorySink } from "@codepilot/memory/memory.js";
 import { readdirSync } from "node:fs";
 
 describe("resolveMemoryTopic", () => {
@@ -263,7 +263,7 @@ describe("writeAutoMemoryNote + index", () => {
         ),
       ),
     );
-    const { projectMemoryPath } = await import("../src/memory/memory.js");
+    const { projectMemoryPath } = await import("@codepilot/memory/memory.js");
     const text = readFileSync(projectMemoryPath(cwd), "utf-8");
     for (let i = 0; i < n; i++) {
       expect(text).toContain(`entry ${i}`);

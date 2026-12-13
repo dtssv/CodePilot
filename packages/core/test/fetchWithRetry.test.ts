@@ -2,8 +2,8 @@
 // The explicit directive wins over the status heuristic in both directions.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchWithRetry, shouldRetryHeader } from "../src/providers/retry.js";
-import { streamWithBodyRetry } from "../src/providers/streamRetry.js";
+import { fetchWithRetry, shouldRetryHeader } from "@codepilot/providers/retry.js";
+import { streamWithBodyRetry } from "@codepilot/providers/streamRetry.js";
 
 function res(status: number, headers: Record<string, string> = {}): Response {
   return new Response(status === 204 ? null : "body", { status, headers });
@@ -83,5 +83,106 @@ describe("streamWithBodyRetry terminal HTTP errors", () => {
     expect(events[0]).toMatchObject({ kind: "error" });
     expect(events[0].retryAfterMs).toBeGreaterThan(1_900);
     expect(events[0].retryAfterMs).toBeLessThanOrEqual(2_000);
+  });
+});
+
+// Segmented retry budgets (opencode-style): unreachable-network failures have
+// their own pool and must not consume the general retry count; timeouts cap
+// low; general failures consume the general budget as before.
+describe("segmented retry budgets", () => {
+  function failingFetch(err: Error, times: number) {
+    let calls = 0;
+    const fn = async () => {
+      calls++;
+      if (calls <= times) throw err;
+      return new Response("ok", { status: 200 });
+    };
+    return { fn: fn as typeof fetch, calls: () => calls };
+  }
+
+  it("unreachable errors retry beyond the general budget without consuming it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fn } = failingFetch(new Error("fetch failed: ENETUNREACH"), 3);
+      const p = fetchWithRetry("http://x", {}, { maxRetries: 1, baseDelayMs: 1, fetch: fn });
+      await vi.advanceTimersByTimeAsync(300_000);
+      const res = await p;
+      expect(res.status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("unreachable retries eventually exhaust their own pool", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fn } = failingFetch(new Error("ENOTFOUND"), 99);
+      const p = fetchWithRetry("http://x", {}, { maxRetries: 1, baseDelayMs: 1, maxDelayMs: 2, fetch: fn });
+      const assertion = expect(p).rejects.toThrow("ENOTFOUND");
+      await vi.advanceTimersByTimeAsync(2_000_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("timeout errors cap at 3 retries even with general budget left", async () => {
+    const { fn, calls } = failingFetch(new Error("request timed out"), 99);
+    await expect(
+      fetchWithRetry("http://x", {}, { maxRetries: 5, baseDelayMs: 1, fetch: fn }),
+    ).rejects.toThrow("timed out");
+    expect(calls()).toBe(4); // initial + 3 timeout retries
+  });
+
+  it("general network errors still consume the general budget", async () => {
+    const { fn, calls } = failingFetch(new Error("socket hang up"), 99);
+    await expect(
+      fetchWithRetry("http://x", {}, { maxRetries: 2, baseDelayMs: 1, fetch: fn }),
+    ).rejects.toThrow("socket hang up");
+    expect(calls()).toBe(3); // initial + 2 general retries
+  });
+
+  it("classifyTransportFailure sorts errno/timeout/general", async () => {
+    const { classifyTransportFailure } = await import("@codepilot/providers/failure.js");
+    expect(classifyTransportFailure("connect ENOTFOUND proxy.local")).toBe("unreachable");
+    expect(classifyTransportFailure("read EHOSTUNREACH")).toBe("unreachable");
+    expect(classifyTransportFailure("ETIMEDOUT")).toBe("timeout");
+    expect(classifyTransportFailure("The request timed out")).toBe("timeout");
+    expect(classifyTransportFailure("stream ended unexpectedly")).toBe("general");
+    expect(classifyTransportFailure("socket hang up")).toBe("general");
+  });
+
+  it("streamWithBodyRetry: unreachable stream errors do not burn general attempts", async () => {
+    vi.useFakeTimers();
+    try {
+      let fetches = 0;
+      const fetchOnce = async () => {
+        fetches++;
+        return new Response("data: x\n\n", { status: 200 });
+      };
+      const isTransient = (m: string) => m.includes("ENETUNREACH") || m.includes("stream ended");
+      const consume = (res: Response) =>
+        (async function* (): AsyncGenerator<any> {
+          throw new Error("read ENETUNREACH");
+        })();
+      const events: any[] = [];
+      const run = (async () => {
+        for await (const ev of streamWithBodyRetry(fetchOnce as any, consume as any, {
+          label: "T",
+          isTransient,
+          maxAttempts: 2,
+        })) {
+          events.push(ev);
+        }
+      })();
+      await vi.advanceTimersByTimeAsync(2_000_000);
+      await run;
+      // General budget of 2 attempts would give up at 2 fetches; unreachable pool
+      // (10 retries) means many more fetches before the error surfaces.
+      expect(fetches).toBe(11); // initial + 10 unreachable retries
+      expect(events.at(-1).kind).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -9,9 +9,9 @@
 
 import { describe, expect, it } from "vitest";
 
-import { AnthropicProvider } from "../src/providers/anthropic.js";
-import { GeminiProvider } from "../src/providers/gemini.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { AnthropicProvider } from "@codepilot/providers/anthropic.js";
+import { GeminiProvider } from "@codepilot/providers/gemini.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 const live = process.env.CODEPILOT_LIVE_CLOUD === "1";
 const project = process.env.GOOGLE_VERTEX_PROJECT;

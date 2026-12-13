@@ -4,18 +4,18 @@ import {
   STALL_LADDERS,
   NO_PROGRESS_LOCK_TURNS,
   NO_EXPLORATION_LOCK_TURNS,
-} from "../src/agent/agent-convergence.js";
+} from "@codepilot/agentloop/agent-convergence.js";
 import {
   shrinkStepsFor,
   OVERFLOW_SHRINK_STEPS,
   PAYLOAD_SHRINK_STEPS,
   RESUME_LIMITS,
-} from "../src/agent/agent-resume.js";
+} from "@codepilot/agentloop/agent-resume.js";
 import {
   detectOutputIssue,
   detectDegenerateText,
   looksLikePseudoToolCall,
-} from "../src/compaction/textDegeneration.js";
+} from "@codepilot/context/textDegeneration.js";
 
 describe("evaluateStallLadder", () => {
   it("returns none / soft / strong / lock by threshold", () => {

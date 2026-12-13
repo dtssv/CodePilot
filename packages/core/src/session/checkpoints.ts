@@ -4,17 +4,28 @@
 // `~/.codepilot/projects/<hash>/checkpoints/<id>.md`; a resumed session injects
 // the summary into the system prompt instead of replaying the JSONL.
 
+import { checkpointPath, readCheckpoint } from "@codepilot/session-store/checkpointFile.js";
+export {
+  checkpointPath,
+  legacyCheckpointPath,
+  readCheckpoint,
+  checkpointExists,
+  summariseCheckpointForPrompt,
+  lastCheckpointRound,
+  appendCheckpointRound,
+} from "@codepilot/session-store/checkpointFile.js";
 import { mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Event, PlanStep } from "../types.js";
-import { estimateTokens } from "../compaction/tokens.js";
+import type { PlanStep } from "@codepilot/contracts/blocks.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import { estimateTokens } from "@codepilot/context/tokens.js";
 import {
   DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
   estimateEventTokens,
-} from "../compaction/compaction.js";
-import type { ChatProvider } from "../providers/types.js";
-import { projectStatePath } from "../paths/projectState.js";
+} from "@codepilot/context/compaction.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 
 /** Canonical section order — keep aligned with the markdown layout. */
 export const CHECKPOINT_SECTIONS = [
@@ -27,10 +38,10 @@ export const CHECKPOINT_SECTIONS = [
   "Decisions",
 ] as const;
 
-export type CheckpointSection = (typeof CHECKPOINT_SECTIONS)[number];
+type CheckpointSection = (typeof CHECKPOINT_SECTIONS)[number];
 
 /** Heuristics for the writer. All fields are optional; sane defaults apply. */
-export interface CheckpointOptions {
+interface CheckpointOptions {
  /** When the source session's estimated token total exceeds this, the
  * writer is triggered. Default = compaction threshold. */
   tokenThreshold?: number;
@@ -47,7 +58,7 @@ export interface CheckpointOptions {
   summaryModel?: string;
 }
 
-export interface CheckpointTrigger {
+interface CheckpointTrigger {
   shouldCheckpoint: boolean;
   reason: string;
   estimatedTokens: number;
@@ -115,7 +126,7 @@ function countTurnsUpTo(events: ReadonlyArray<Event>, idx: number): number {
 }
 
 /** Structured snapshot of the writer's input. Exposed for tests. */
-export interface CheckpointSnapshot {
+interface CheckpointSnapshot {
   activeIntent: string;
   nextAction: string;
   taskTree: string;
@@ -453,65 +464,7 @@ function mapSectionToKey(title: string): keyof CheckpointSnapshot | null {
 // File-backed store.
 // ---------------------------------------------------------------------------
 
-/** Resolve the on-disk path for a session's checkpoint (home project state). */
-export function checkpointPath(cwd: string, sessionId: string): string {
-  return projectStatePath(cwd, "checkpoints", `${sessionId}.md`);
-}
-
-/** Pre-migration path under the workspace (read fallback only). */
-export function legacyCheckpointPath(cwd: string, sessionId: string): string {
-  return join(cwd, ".codepilot", "checkpoints", `${sessionId}.md`);
-}
-
-/** Read the persisted checkpoint text (or null if none). */
-export async function readCheckpoint(cwd: string, sessionId: string): Promise<string | null> {
-  try {
-    return await readFile(checkpointPath(cwd, sessionId), "utf-8");
-  } catch {
-    try {
-      return await readFile(legacyCheckpointPath(cwd, sessionId), "utf-8");
-    } catch {
-      return null;
-    }
-  }
-}
-
-/** True if a checkpoint file exists for this session. */
-export async function checkpointExists(cwd: string, sessionId: string): Promise<boolean> {
-  try {
-    await access(checkpointPath(cwd, sessionId));
-    return true;
-  } catch {
-    try {
-      await access(legacyCheckpointPath(cwd, sessionId));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-
-/** Build a short summary suitable for system-prompt injection. */
-export function summariseCheckpointForPrompt(text: string, maxChars = 1800): string {
- // The checkpoint file is already sectioned; we keep the first 1-2 lines
- // of each section and strip the rest. Cheap and stable.
-  const sections = text.split(/^##\s+/m);
-  const head = sections[0]?.split("\n").slice(0, 2).join("\n") ?? "";
-  const out: string[] = [`[Earlier-session checkpoint]\n${head.trim()}`];
-  for (const sec of sections.slice(1)) {
-    const newline = sec.indexOf("\n");
-    if (newline < 0) continue;
-    const title = sec.slice(0, newline).trim();
-    const body = sec.slice(newline + 1).trim();
-    const head2 = body.split(/\r?\n/).slice(0, 4).join("\n");
-    out.push(`## ${title}\n${head2}`);
-  }
-  const joined = out.join("\n\n");
-  if (joined.length <= maxChars) return joined;
-  return joined.slice(0, maxChars) + `\n\n[...truncated ${joined.length - maxChars} chars]`;
-}
-
-export interface WriteCheckpointResult {
+interface WriteCheckpointResult {
   path: string;
   bytes: number;
   usedModel: boolean;
@@ -557,53 +510,6 @@ export async function writeCheckpointFromSnapshot(
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content, "utf-8");
   return { path, bytes: Buffer.byteLength(content, "utf-8"), usedModel };
-}
-
-// A round header at a line start, or glued straight onto an ISO timestamp by
-// older writers (`...Z### Round 2`); both must count or a resumed run replays.
-const ROUND_HEADER_RE = /(?:^|Z)### Round (\d+) —/gm;
-
-/** Highest round number recorded in a goal checkpoint (0 when none). Lets a
- * resumed goal loop continue numbering instead of overwriting rounds 1..N. */
-export function lastCheckpointRound(text: string): number {
-  let last = 0;
-  for (const m of text.matchAll(ROUND_HEADER_RE)) {
-    const n = Number(m[1]);
-    if (Number.isFinite(n) && n > last) last = n;
-  }
-  return last;
-}
-
-/** Append a round-level delta to an existing checkpoint (used by goal loop). */
-export async function appendCheckpointRound(
-  cwd: string,
-  sessionId: string,
-  round: number,
-  status: "running" | "completed" | "blocked" | "round_limit",
-  reason: string | undefined,
-  blockedReason: string | undefined
-): Promise<void> {
-  const path = checkpointPath(cwd, sessionId);
-  let existing = "";
-  try {
-    existing = await readFile(path, "utf-8");
-  } catch {
- /* fresh */
-  }
-  const block =
-    "\n" +
-    [
-      `### Round ${round} — ${status} @ ${new Date().toISOString()}`,
-      reason ? `**Reason:** ${reason}` : "",
-      blockedReason ? `**Blocked reason:** ${blockedReason}` : "",
-    ]
-      .filter((l) => l !== "")
-      .join("\n") +
-    "\n";
-  await mkdir(dirname(path), { recursive: true });
-  // Ensure the previous block ends with a newline (older files could be glued).
-  const sep = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-  await writeFile(path, existing + sep + block, "utf-8");
 }
 
 async function callSummariser(
@@ -667,4 +573,4 @@ export function makeCheckpointHook(
 }
 
 /** Internal: unique run id for logging. */
-export const _RUN_ID = (): string => randomUUID().slice(0, 8);
+const _RUN_ID = (): string => randomUUID().slice(0, 8);

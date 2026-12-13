@@ -1,3 +1,4 @@
+import type { GoalLoopDriver } from "@codepilot/core";
 import { relative, resolve, sep } from "node:path";
 import type { FSWatcher } from "node:fs";
 import type { AgentMode, PermissionMode, RemoteGrant, Session } from "@codepilot/core";
@@ -42,13 +43,9 @@ export interface ServerContext {
    * connection subscribes independently so several clients can follow the
    * same live session at once (and a reconnect re-subscribes cleanly). */
   sessionSubs: Map<string, () => void>;
-  /** Goal loops requested by the model (via `start_goal`) but not yet started,
-   * keyed by session id. A pending entry is consumed when the triggering turn
-   * settles (`status: idle`), at which point `driveGoalRounds` takes over. */
-  pendingGoals: Map<string, { objective: string; maxRounds?: number }>;
-  /** Session ids with a goal loop currently driving, so the idle-watcher does
-   * not re-trigger on the per-round idle events the loop itself produces. */
-  activeGoalLoops: Set<string>;
+  /** Goal-loop trigger supervisor: owns pending objectives and active-loop
+   * bookkeeping; idle events consume pending entries and drive rounds. */
+  goalDriver: GoalLoopDriver;
   /** Present when this connection authenticated via QR remote grant. */
   remoteGrant?: RemoteGrant;
   /** Daemon identity recorded in each session's write-lease lock file so a

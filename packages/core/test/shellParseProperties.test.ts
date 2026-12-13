@@ -5,8 +5,8 @@
 
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
-import { parseShell } from "../src/sandbox/shellParse.js";
-import { isReadOnlyCommand, parseCommand } from "../src/permissions/commandSafety.js";
+import { parseShell } from "@codepilot/sandbox/shellParse.js";
+import { isReadOnlyCommand, parseCommand } from "@codepilot/permissions/commandSafety.js";
 
 const PROGRAMS = ["ls", "rm", "cat", "echo", "sudo", "env", "bash", "sh", "xargs", "git", "find", "curl"];
 const OPERATORS = [";", "|", "&&", "||", "&", "\n"];

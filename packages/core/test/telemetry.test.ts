@@ -9,7 +9,7 @@ import {
   TELEMETRY_SPAN_HARD_CAP,
   type Span,
   type TelemetryConfig,
-} from "../src/telemetry/telemetry.js";
+} from "@codepilot/telemetry/telemetry.js";
 
 function enabledConfig(endpoint: string, extra: Partial<TelemetryConfig> = {}): TelemetryConfig {
   return {
@@ -334,7 +334,7 @@ describe("flush() OTLP export", () => {
     const entry = attrs.find((a: any) => a.key === key);
     if (!entry) return undefined;
     const v = entry.value;
-    return v.stringValue ?? v.doubleValue ?? v.boolValue;
+    return v.stringValue ?? (v.intValue === undefined ? undefined : Number(v.intValue)) ?? v.doubleValue ?? v.boolValue;
   }
 
   it("posts a well-formed OTLP/JSON payload to /v1/traces", async () => {
@@ -342,7 +342,7 @@ describe("flush() OTLP export", () => {
       enabledConfig(endpoint, { resourceAttributes: { env: "test" } })
     );
     const parent = tracer.startSpan("codepilot.prompt", {
-      attributes: { "session.id": "s-1", "turn": 2, "cached": false },
+      attributes: { "session.id": "s-1", "turn": 2, "cached": false, "gen_ai.response.finish_reasons": ["stop"] },
     });
     tracer.end(parent);
     const child = tracer.startSpan("codepilot.tool_call", { parentSpanId: parent.spanId });
@@ -382,7 +382,11 @@ describe("flush() OTLP export", () => {
     expect(parentOut.endTimeUnixNano).toBe(parent.endTimeUnixNano);
     expect(findAttr(parentOut.attributes, "session.id")).toBe("s-1");
     expect(findAttr(parentOut.attributes, "turn")).toBe(2);
+    expect(parentOut.attributes.find((a: any) => a.key === "turn")?.value).toEqual({ intValue: "2" });
     expect(findAttr(parentOut.attributes, "cached")).toBe(false);
+    expect(parentOut.attributes.find((a: any) => a.key === "gen_ai.response.finish_reasons")?.value).toEqual({
+      arrayValue: { values: [{ stringValue: "stop" }] },
+    });
     expect(parentOut.status).toEqual({ code: 0 });
 
  // Child span links to the parent trace.
@@ -446,7 +450,7 @@ describe("flush() OTLP export", () => {
       // Buffer a span through the global tracer without hitting the batch cap.
       tracer.end(tracer.startSpan("codepilot.prompt"));
       expect(tracer.bufferedCount()).toBe(1);
-      await session.dispose();
+      await session.lifecycle.dispose();
       // dispose() flushed the buffer and the batch reached the server.
       expect(tracer.bufferedCount()).toBe(0);
       expect(requests.length).toBeGreaterThanOrEqual(1);

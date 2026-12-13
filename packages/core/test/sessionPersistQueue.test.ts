@@ -30,8 +30,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-const { sessionPersistEvent } = await import("../src/session/session-persist.js");
-type PersistHost = import("../src/session/session-persist.js").PersistHost;
+const { sessionPersistEvent } = await import("@codepilot/session-store/append.js");
+type PersistHost = import("../src/session/session-rehydrate.js").PersistHost;
 
 function fakeHost(id: string): PersistHost {
   return {

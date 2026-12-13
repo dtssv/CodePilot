@@ -11,7 +11,9 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Event } from "../../src/types.js";
-import { projectStateRoot } from "../../src/paths/projectState.js";
+import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { fingerprintProviderCalls, normalizeValue, stableStringify } from "@codepilot/providers/requestFingerprint.js";
+export { fingerprintProviderCalls } from "@codepilot/providers/requestFingerprint.js";
 
 const GOLDEN_DIR = new URL("../golden/", import.meta.url).pathname;
 
@@ -19,68 +21,9 @@ const GOLDEN_DIR = new URL("../golden/", import.meta.url).pathname;
  * durations). They are replaced by stable placeholders keyed on first
  * appearance so cross-references (tool_call.id ↔ tool_result.toolCallId)
  * stay checkable in the golden. */
-const VOLATILE_KEYS = new Set([
-  "ts",
-  "timestamp",
-  "createdAt",
-  "updatedAt",
-  "enqueuedAt",
-  "startedAt",
-  "completedAt",
-  "finishedAt",
-  "endedAt",
-  "durationMs",
-  "ms",
-]);
-
 // Id-shaped fragments anywhere inside a string (whole values AND composites
 // like a WAL `fingerprint` of "1:msg_<uuid>"). Each distinct fragment maps to
 // one stable placeholder so cross-references stay consistent within a run.
-const EMBEDDED_ID =
-  /(?:msg_|tc_|call_|perm_|sub_|inv_|hook_|inbox_|node_)[0-9A-Za-z_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-
-function normalizeValue(
-  value: unknown,
-  ids: Map<string, string>,
-  paths: ReadonlyArray<[string, string]>,
-): unknown {
-  if (typeof value === "string") {
-    // Machine-specific absolute paths (scenario cwd, per-project state root)
-    // → placeholders, so goldens are identical across machines and runs.
-    let text = value;
-    for (const [actual, placeholder] of paths) {
-      if (actual && text.includes(actual)) text = text.split(actual).join(placeholder);
-    }
-    // Session/message/tool ids and uuids → stable placeholders, whether the
-    // whole value is an id or ids are embedded in a composite string.
-    return text.replace(EMBEDDED_ID, (fragment) => {
-      if (!ids.has(fragment)) ids.set(fragment, `<id${ids.size}>`);
-      return ids.get(fragment)!;
-    });
-  }
-  if (Array.isArray(value)) return value.map((v) => normalizeValue(v, ids, paths));
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      // Exact volatile keys, plus any *Ms duration-shaped field (ttftMs,
-      // latencyMs, elapsedMs, …): timings can never be golden-stable.
-      if (VOLATILE_KEYS.has(k) || /Ms$/.test(k)) {
-        out[k] = "<ts>";
-        continue;
-      }
-      // ids inside known id-shaped fields normalize even without prefix matches.
-      if (typeof v === "string" && /(^id$|Id$|_id$|sessionId|toolCallId|messageId|invocationId)/.test(k)) {
-        if (!ids.has(v)) ids.set(v, `<id${ids.size}>`);
-        out[k] = ids.get(v);
-        continue;
-      }
-      out[k] = normalizeValue(v, ids, paths);
-    }
-    return out;
-  }
-  return value;
-}
-
 /** Normalize a persisted transcript into its deterministic golden shape.
  * `cwd` is the scenario working directory: it and the per-project state root
  * derived from it are replaced with placeholders throughout. */
@@ -141,5 +84,50 @@ export function compareWithGolden(
       `first difference at line ${i + 1} of ${goldenPath}\n` +
       `--- golden\n${ctx(a, "-")}\n+++ actual\n${ctx(b, "+")}\n` +
       `(if this change is intentional, regenerate: GOLDEN_UPDATE=1)`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Provider-input fingerprint oracle
+// ---------------------------------------------------------------------------
+// The transcript golden pins what the loop PERSISTED; this pins what the loop
+// SENT. Every provider request is normalized through the same volatile-field
+// machinery, canonically serialized, and hashed — a system-prompt regression,
+// tool-declaration drift, or message-ordering change fails here even when the
+// transcript happens to come out identical.
+
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
+
+
+/** Compare a run's provider-input fingerprint sequence against the committed
+ * sidecar golden (`<scenario>.input-fp.golden.json`), same GOLDEN_UPDATE=1
+ * regeneration discipline as the transcript golden. */
+export function compareFingerprintsWithGolden(
+  scenario: string,
+  calls: readonly StreamChatOptions[],
+  cwd = "",
+): GoldenComparison {
+  const goldenPath = join(GOLDEN_DIR, `${scenario}.input-fp.golden.json`);
+  const actual = JSON.stringify(fingerprintProviderCalls(calls, cwd), null, 2) + "\n";
+  if (process.env.GOLDEN_UPDATE === "1") {
+    mkdirSync(GOLDEN_DIR, { recursive: true });
+    writeFileSync(goldenPath, actual, "utf8");
+    return { ok: true, goldenPath };
+  }
+  if (!existsSync(goldenPath)) {
+    return {
+      ok: false,
+      goldenPath,
+      diff: `no fingerprint golden at ${goldenPath} — run with GOLDEN_UPDATE=1 and review before committing`,
+    };
+  }
+  const expected = readFileSync(goldenPath, "utf8");
+  if (expected === actual) return { ok: true, goldenPath };
+  return {
+    ok: false,
+    goldenPath,
+    diff: `provider-input fingerprints drifted\nexpected: ${expected.trim()}\nactual:   ${actual.trim()}`,
   };
 }

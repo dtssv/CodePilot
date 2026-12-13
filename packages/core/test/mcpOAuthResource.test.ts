@@ -7,14 +7,14 @@ import { McpHttpClient } from "../src/mcp/mcp.js";
 import {
   MCP_LATEST_PROTOCOL_VERSION,
   negotiateProtocolVersion,
-} from "../src/mcp/mcp-jsonrpc.js";
+} from "@codepilot/mcp/mcp-jsonrpc.js";
 import {
   buildAuthorizationUrl,
   canonicalResourceUri,
   maybeRefresh,
   resolveOAuthResource,
   type McpOAuthServerConfig,
-} from "../src/mcp/mcpOAuth.js";
+} from "@codepilot/mcp/mcpOAuth.js";
 
 // RFC 8707 `resource` on authorize/token/refresh, PRM resource
 // validation, and MCP protocol-version negotiation.

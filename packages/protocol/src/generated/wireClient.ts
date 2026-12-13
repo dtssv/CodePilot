@@ -5,16 +5,27 @@
  */
 
 import type {
+  BranchNodeSummary,
+  BudgetReport,
+  CacheWasteReport,
   CatalogListTab,
   CommandsExpandParams,
   CommandsExpandResult,
   CommandsListParams,
   CommandsListResult,
   ConfigDeleteProviderParams,
+  ConfigGetWireResult,
   ConfigSetActiveParams,
   ConfigUpsertProviderParams,
+  ConnectorListPage,
+  CopilotAuthCancelWireResult,
   CopilotAuthStartParams,
+  CopilotAuthStartWireResult,
+  CopilotAuthStatusWireResult,
   CustomSearchTemplate,
+  DeviceAuthSnapshot,
+  GatewayGetResult,
+  GatewayStatsSummary,
   GitActionParams,
   GitBranchesResult,
   GitCheckoutParams,
@@ -26,7 +37,14 @@ import type {
   InitializeResult,
   InlineCompletionParams,
   InlineCompletionResult,
+  InspectMcpServerResult,
+  InstallMcpJsonResult,
+  InstallSkillArchiveResult,
+  InstalledMcpServer,
+  MarketplaceEntry,
+  McpMarketLink,
   McpOauthState,
+  McpRuntimeWireResult,
   PermissionMode,
   PermissionPresetName,
   PermissionRespondParams,
@@ -35,6 +53,8 @@ import type {
   PermissionsListParams,
   PermissionsListResult,
   PermissionsRemoveResult,
+  PluginCapabilityReport,
+  ProjectMcpServer,
   PromptCancelParams,
   PromptFollowupRemoveParams,
   PromptFollowupSendNowParams,
@@ -46,12 +66,16 @@ import type {
   ProviderName,
   QuestionRespondParams,
   ReasoningEffort,
-  Session,
+  SandboxStatusWire,
+  SaveSkillResult,
+  ScheduledTask,
   SessionBranchParams,
   SessionBranchTreeParams,
+  SessionContextReport,
   SessionEventsSinceParams,
   SessionEventsSinceResult,
   SessionForkParams,
+  SessionGetEndpointWireResult,
   SessionHistoryParams,
   SessionHistoryResult,
   SessionInvocationLedgerParams,
@@ -68,9 +92,14 @@ import type {
   SessionSubagentListParams,
   SessionSubagentListResult,
   SessionSubagentWaitResult,
+  SessionUsageSummary,
+  SkillContent,
+  SkillFileContent,
+  SkillListPage,
   SkillListTab,
   SystemUpdateApplyResult,
   SystemUpdateCheckResult,
+  TerminalShellsResult,
   WebSearchConfig,
   WorkspaceBrowseParams,
   WorkspaceBrowseResult,
@@ -95,17 +124,6 @@ import type {
   WorkspaceWriteParams,
   WorkspaceWriteResult,
 } from "../server/wireTypes.js";
-import type { handleConfigGet, handleConfigSetSandbox } from "../server/handlers/config.js";
-import type { handleConnectorsInstall, handleConnectorsList, handleConnectorsSetEnabled, handleConnectorsUpdate, handleSkillsCreatorPrompt, handleSkillsGet, handleSkillsGetFile, handleSkillsInstall, handleSkillsInstallArchive, handleSkillsInstallSource, handleSkillsList, handleSkillsSave, handleSkillsSaveFile, handleSkillsSetEnabled } from "../server/handlers/connectors.js";
-import type { handleCopilotAuthCancel, handleCopilotAuthStart, handleCopilotAuthStatus, handleDeviceAuthCancel, handleDeviceAuthStart, handleDeviceAuthStatus } from "../server/handlers/copilotAuth.js";
-import type { handleGatewayGet, handleGatewaySet, handleGatewayStats, handleGatewayTokenCreate, handleGatewayTokenReveal, handleGatewayTokenRevoke } from "../server/handlers/gateway.js";
-import type { handleMcpApproveProject, handleMcpExposureLive, handleMcpInspect, handleMcpInstallJson, handleMcpList, handleMcpListProject, handleMcpMarkets, handleMcpOauthCancel, handleMcpRuntime, handleMcpSetEnabled, handleMcpToolExposureLive } from "../server/handlers/mcp.js";
-import type { handlePluginsInspect, handlePluginsInstall, handlePluginsList, handlePluginsMarket, handlePluginsTrust, handlePluginsUninstall } from "../server/handlers/plugins.js";
-import type { handleRemotePairRedeem, handleRemoteRevokeAll } from "../server/handlers/remote.js";
-import type { handleScheduleAdd, handleScheduleList, handleScheduleRemove, handleScheduleUpdate } from "../server/handlers/schedule.js";
-import type { handleSessionBranchNodes, handleSessionExport, handleSessionForkPoints, handleSessionGetBudgetReport, handleSessionGetCacheWaste, handleSessionGetEndpoint, handleSessionGetSandboxStatus, handleSessionProjectTrust, handleSessionReload, handleSessionSetModel, handleSessionSetPreset } from "../server/handlers/session.js";
-import type { handleSystemLanIps } from "../server/handlers/system.js";
-import type { listTerminalShells } from "../terminalHost.js";
 import type { redactProviderPreset } from "@codepilot/core";
 
 /** Minimal peer shape the facade needs — the real JSON-RPC peer satisfies it. */
@@ -134,7 +152,7 @@ export class WireClient {
     return this.peer.request("config/deleteProvider", params);
   }
 
-  configGet(params: {cwd?:string}): Promise<Awaited<ReturnType<typeof handleConfigGet>>> {
+  configGet(params: {cwd?:string}): Promise<ConfigGetWireResult> {
     return this.peer.request("config/get", params);
   }
 
@@ -154,7 +172,7 @@ export class WireClient {
     return this.peer.request("config/setOnboarded", params);
   }
 
-  configSetSandbox(params: {mode?:"off"|"workspace-write"|"read-only";  sessionId?:string}): Promise<Awaited<ReturnType<typeof handleConfigSetSandbox>>> {
+  configSetSandbox(params: {mode?:"off"|"workspace-write"|"read-only";  sessionId?:string}): Promise<{sandbox:SandboxStatusWire;}> {
     return this.peer.request("config/setSandbox", params);
   }
 
@@ -166,43 +184,43 @@ export class WireClient {
     return this.peer.request("config/upsertProvider", params);
   }
 
-  connectorsInstall(params: {connectorId:string;  values:Record<string, string>}): Promise<Awaited<ReturnType<typeof handleConnectorsInstall>>> {
+  connectorsInstall(params: {connectorId:string;  values:Record<string, string>}): Promise<{mcpName?:string|undefined;  skillPath?:string|undefined;  mcpConfigPath:string;  message:string;}> {
     return this.peer.request("connectors/install", params);
   }
 
-  connectorsList(params: {q?:string;  tab?:import("@codepilot/core").CatalogListTab;  offset?:number;  limit?:number}): Promise<Awaited<ReturnType<typeof handleConnectorsList>>> {
+  connectorsList(params: {q?:string;  tab?:import("@codepilot/core").CatalogListTab;  offset?:number;  limit?:number}): Promise<ConnectorListPage> {
     return this.peer.request("connectors/list", params);
   }
 
-  connectorsSetEnabled(params: {connectorId:string;  enabled:boolean}): Promise<Awaited<ReturnType<typeof handleConnectorsSetEnabled>>> {
+  connectorsSetEnabled(params: {connectorId:string;  enabled:boolean}): Promise<{connectorId:string;  enabled:boolean;  message:string;}> {
     return this.peer.request("connectors/set-enabled", params);
   }
 
-  connectorsUpdate(params: {connectorId:string;  values:Record<string, string>}): Promise<Awaited<ReturnType<typeof handleConnectorsUpdate>>> {
+  connectorsUpdate(params: {connectorId:string;  values:Record<string, string>}): Promise<{mcpName?:string|undefined;  skillPath?:string|undefined;  mcpConfigPath:string;  message:string;}> {
     return this.peer.request("connectors/update", params);
   }
 
-  gatewayGet(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handleGatewayGet>>> {
+  gatewayGet(params: Record<string, never>): Promise<GatewayGetResult> {
     return this.peer.request("gateway/get", params);
   }
 
-  gatewaySet(params: {gateway?:unknown}): Promise<Awaited<ReturnType<typeof handleGatewaySet>>> {
+  gatewaySet(params: {gateway?:unknown}): Promise<GatewayGetResult> {
     return this.peer.request("gateway/set", params);
   }
 
-  gatewayStats(params: {days?:number;  now?:number;  tzOffsetMinutes?:number}): Promise<Awaited<ReturnType<typeof handleGatewayStats>>> {
+  gatewayStats(params: {days?:number;  now?:number;  tzOffsetMinutes?:number}): Promise<GatewayStatsSummary&{days:number;}> {
     return this.peer.request("gateway/stats", params);
   }
 
-  gatewayTokenCreate(params: {label?:string;  expiresInDays?:number}): Promise<Awaited<ReturnType<typeof handleGatewayTokenCreate>>> {
+  gatewayTokenCreate(params: {label?:string;  expiresInDays?:number}): Promise<{token:string;  id:string;  hint:string;  gateway:GatewayGetResult;}> {
     return this.peer.request("gateway/tokenCreate", params);
   }
 
-  gatewayTokenReveal(params: {id:string}): Promise<Awaited<ReturnType<typeof handleGatewayTokenReveal>>> {
+  gatewayTokenReveal(params: {id:string}): Promise<{id:string;  token:string;  hint?:string|undefined;}> {
     return this.peer.request("gateway/tokenReveal", params);
   }
 
-  gatewayTokenRevoke(params: {id:string}): Promise<Awaited<ReturnType<typeof handleGatewayTokenRevoke>>> {
+  gatewayTokenRevoke(params: {id:string}): Promise<GatewayGetResult> {
     return this.peer.request("gateway/tokenRevoke", params);
   }
 
@@ -250,35 +268,35 @@ export class WireClient {
     return this.peer.request("initialize", params);
   }
 
-  mcpApproveProject(params: {name:string;  cwd?:string}): Promise<Awaited<ReturnType<typeof handleMcpApproveProject>>> {
+  mcpApproveProject(params: {name:string;  cwd?:string}): Promise<{name:string;  message:string;}> {
     return this.peer.request("mcp/approve-project", params);
   }
 
-  mcpExposureLive(params: {sessionId:string;  name?:string;  exposure?:string}): Promise<Awaited<ReturnType<typeof handleMcpExposureLive>>> {
+  mcpExposureLive(params: {sessionId:string;  name?:string;  exposure?:string}): Promise<{ok:true;}> {
     return this.peer.request("mcp/exposure-live", params);
   }
 
-  mcpInspect(params: {name:string}): Promise<Awaited<ReturnType<typeof handleMcpInspect>>> {
+  mcpInspect(params: {name:string}): Promise<InspectMcpServerResult> {
     return this.peer.request("mcp/inspect", params);
   }
 
-  mcpInstallJson(params: {json:string;  name?:string}): Promise<Awaited<ReturnType<typeof handleMcpInstallJson>>> {
+  mcpInstallJson(params: {json:string;  name?:string}): Promise<InstallMcpJsonResult> {
     return this.peer.request("mcp/install-json", params);
   }
 
-  mcpList(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handleMcpList>>> {
+  mcpList(params: Record<string, never>): Promise<{servers:InstalledMcpServer[];}> {
     return this.peer.request("mcp/list", params);
   }
 
-  mcpListProject(params: {cwd?:string}): Promise<Awaited<ReturnType<typeof handleMcpListProject>>> {
+  mcpListProject(params: {cwd?:string}): Promise<{servers:ProjectMcpServer[];}> {
     return this.peer.request("mcp/list-project", params);
   }
 
-  mcpMarkets(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handleMcpMarkets>>> {
+  mcpMarkets(params: Record<string, never>): Promise<{markets:McpMarketLink[];}> {
     return this.peer.request("mcp/markets", params);
   }
 
-  mcpOauthCancel(params: {name:string}): Promise<ReturnType<typeof handleMcpOauthCancel>> {
+  mcpOauthCancel(params: {name:string}): Promise<{state:McpOauthState;}> {
     return this.peer.request("mcp/oauth-cancel", params);
   }
 
@@ -294,11 +312,11 @@ export class WireClient {
     return this.peer.request("mcp/reconnect", params);
   }
 
-  mcpRuntime(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleMcpRuntime>>> {
+  mcpRuntime(params: {sessionId:string}): Promise<McpRuntimeWireResult> {
     return this.peer.request("mcp/runtime", params);
   }
 
-  mcpSetEnabled(params: {name:string;  enabled:boolean}): Promise<Awaited<ReturnType<typeof handleMcpSetEnabled>>> {
+  mcpSetEnabled(params: {name:string;  enabled:boolean}): Promise<{name:string;  enabled:boolean;  message:string;}> {
     return this.peer.request("mcp/set-enabled", params);
   }
 
@@ -310,7 +328,7 @@ export class WireClient {
     return this.peer.request("mcp/toggle-live", params);
   }
 
-  mcpToolExposureLive(params: {sessionId:string;  name?:string;  tool?:string;  exposure?:string}): Promise<Awaited<ReturnType<typeof handleMcpToolExposureLive>>> {
+  mcpToolExposureLive(params: {sessionId:string;  name?:string;  tool?:string;  exposure?:string}): Promise<{ok:true;}> {
     return this.peer.request("mcp/tool-exposure-live", params);
   }
 
@@ -334,27 +352,27 @@ export class WireClient {
     return this.peer.request("permissions/remove", params);
   }
 
-  pluginsInspect(params: {source:string}): Promise<Awaited<ReturnType<typeof handlePluginsInspect>>> {
+  pluginsInspect(params: {source:string}): Promise<PluginCapabilityReport> {
     return this.peer.request("plugins/inspect", params);
   }
 
-  pluginsInstall(params: {source:string;  force?:boolean}): Promise<Awaited<ReturnType<typeof handlePluginsInstall>>> {
+  pluginsInstall(params: {source:string;  force?:boolean}): Promise<{name:string;  path:string;}> {
     return this.peer.request("plugins/install", params);
   }
 
-  pluginsList(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handlePluginsList>>> {
+  pluginsList(params: Record<string, never>): Promise<{plugins:{name:string;  description:string;  version:string;  source:string;  enabled:boolean;  trusted:boolean;}[];}> {
     return this.peer.request("plugins/list", params);
   }
 
-  pluginsMarket(params: {query?:string}): Promise<Awaited<ReturnType<typeof handlePluginsMarket>>> {
+  pluginsMarket(params: {query?:string}): Promise<{plugins:MarketplaceEntry[];  describe:Record<string, string>;}> {
     return this.peer.request("plugins/market", params);
   }
 
-  pluginsTrust(params: {name:string}): Promise<Awaited<ReturnType<typeof handlePluginsTrust>>> {
+  pluginsTrust(params: {name:string}): Promise<{trusted:boolean;}> {
     return this.peer.request("plugins/trust", params);
   }
 
-  pluginsUninstall(params: {name:string}): Promise<Awaited<ReturnType<typeof handlePluginsUninstall>>> {
+  pluginsUninstall(params: {name:string}): Promise<{removed:boolean;}> {
     return this.peer.request("plugins/uninstall", params);
   }
 
@@ -382,27 +400,27 @@ export class WireClient {
     return this.peer.request("prompt/send", params);
   }
 
-  providerCopilotAuthCancel(params: Record<string, never>): Promise<ReturnType<typeof handleCopilotAuthCancel>> {
+  providerCopilotAuthCancel(params: Record<string, never>): Promise<CopilotAuthCancelWireResult> {
     return this.peer.request("provider/copilotAuth-cancel", params);
   }
 
-  providerCopilotAuthStart(params: CopilotAuthStartParams): Promise<Awaited<ReturnType<typeof handleCopilotAuthStart>>> {
+  providerCopilotAuthStart(params: CopilotAuthStartParams): Promise<CopilotAuthStartWireResult> {
     return this.peer.request("provider/copilotAuth-start", params);
   }
 
-  providerCopilotAuthStatus(params: Record<string, never>): Promise<ReturnType<typeof handleCopilotAuthStatus>> {
+  providerCopilotAuthStatus(params: Record<string, never>): Promise<CopilotAuthStatusWireResult> {
     return this.peer.request("provider/copilotAuth-status", params);
   }
 
-  providerDeviceAuthCancel(params: {providerId?:string}): Promise<Awaited<ReturnType<typeof handleDeviceAuthCancel>>> {
+  providerDeviceAuthCancel(params: {providerId?:string}): Promise<DeviceAuthSnapshot> {
     return this.peer.request("provider/deviceAuth-cancel", params);
   }
 
-  providerDeviceAuthStart(params: {providerId?:string}): Promise<Awaited<ReturnType<typeof handleDeviceAuthStart>>> {
+  providerDeviceAuthStart(params: {providerId?:string}): Promise<DeviceAuthSnapshot> {
     return this.peer.request("provider/deviceAuth-start", params);
   }
 
-  providerDeviceAuthStatus(params: {providerId?:string}): Promise<Awaited<ReturnType<typeof handleDeviceAuthStatus>>> {
+  providerDeviceAuthStatus(params: {providerId?:string}): Promise<DeviceAuthSnapshot> {
     return this.peer.request("provider/deviceAuth-status", params);
   }
 
@@ -418,27 +436,27 @@ export class WireClient {
     return this.peer.request("remote/pair-mint", params);
   }
 
-  remotePairRedeem(params: {code:string;  secret:string}): Promise<Awaited<ReturnType<typeof handleRemotePairRedeem>>> {
+  remotePairRedeem(params: {code:string;  secret:string}): Promise<{token:string;  cwd:string;  sessionId?:string|undefined;  caps:string[];}> {
     return this.peer.request("remote/pair-redeem", params);
   }
 
-  remoteRevokeAll(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handleRemoteRevokeAll>>> {
+  remoteRevokeAll(params: Record<string, never>): Promise<{revoked:boolean;}> {
     return this.peer.request("remote/revoke-all", params);
   }
 
-  scheduleAdd(params: {title:string;  prompt:string;  cwd?:string;  kind:"idle"|"once"|"daily"|"weekly"|"interval"|"cron";  at?:string;  daysOfWeek?:number[];  cron?:string;  timezone?:string;  runAt?:number;  everyMinutes?:number;  idleAfterMs?:number;  delivery?:"new_session"|{sessionId:string};  paused?:boolean;  endsAt?:number;  model?:string;  providerId?:string;  agentMode?:"chat"|"plan"|"agent";}): Promise<Awaited<ReturnType<typeof handleScheduleAdd>>> {
+  scheduleAdd(params: {title:string;  prompt:string;  cwd?:string;  kind:"idle"|"once"|"daily"|"weekly"|"interval"|"cron";  at?:string;  daysOfWeek?:number[];  cron?:string;  timezone?:string;  runAt?:number;  everyMinutes?:number;  idleAfterMs?:number;  delivery?:"new_session"|{sessionId:string};  paused?:boolean;  endsAt?:number;  model?:string;  providerId?:string;  agentMode?:"chat"|"plan"|"agent";}): Promise<{task:ScheduledTask;}> {
     return this.peer.request("schedule/add", params);
   }
 
-  scheduleList(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handleScheduleList>>> {
+  scheduleList(params: Record<string, never>): Promise<{tasks:ScheduledTask[];}> {
     return this.peer.request("schedule/list", params);
   }
 
-  scheduleRemove(params: {id:string}): Promise<Awaited<ReturnType<typeof handleScheduleRemove>>> {
+  scheduleRemove(params: {id:string}): Promise<{removed:boolean;}> {
     return this.peer.request("schedule/remove", params);
   }
 
-  scheduleUpdate(params: {id:string;  title?:string;  prompt?:string;  cwd?:string;  at?:string;  daysOfWeek?:number[];  cron?:string;  timezone?:string;  runAt?:number;  everyMinutes?:number;  idleAfterMs?:number;  delivery?:"new_session"|{sessionId:string};  paused?:boolean;  endsAt?:number;  model?:string;  providerId?:string;  agentMode?:"chat"|"plan"|"agent";  enabled?:boolean;}): Promise<Awaited<ReturnType<typeof handleScheduleUpdate>>> {
+  scheduleUpdate(params: {id:string;  title?:string;  prompt?:string;  cwd?:string;  at?:string;  daysOfWeek?:number[];  cron?:string;  timezone?:string;  runAt?:number;  everyMinutes?:number;  idleAfterMs?:number;  delivery?:"new_session"|{sessionId:string};  paused?:boolean;  endsAt?:number;  model?:string;  providerId?:string;  agentMode?:"chat"|"plan"|"agent";  enabled?:boolean;}): Promise<{task:ScheduledTask;}> {
     return this.peer.request("schedule/update", params);
   }
 
@@ -450,88 +468,48 @@ export class WireClient {
     return this.peer.request("session/archive", params);
   }
 
-  sessionBranch(params: SessionBranchParams): Promise<{leaf?:string}> {
-    return this.peer.request("session/branch", params);
-  }
-
   sessionBranchFrom(params: {sessionId:string;  nodeId:string}): Promise<{ok:true}> {
     return this.peer.request("session/branch-from", params);
   }
 
-  sessionBranchNodes(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionBranchNodes>>> {
+  sessionBranchNodes(params: {sessionId:string}): Promise<{nodes:BranchNodeSummary[];  leafId?:string|undefined;}> {
     return this.peer.request("session/branch-nodes", params);
   }
 
-  sessionBranchTree(params: SessionBranchTreeParams): Promise<{leaf?:string;  nodes:Array<{id:string;  parentId?:string;  index:number;  type:string;  label:string;  current:boolean;}>;}> {
-    return this.peer.request("session/branchTree", params);
+  sessionCompactionClear(params: {sessionId:string;  reason?:string}): Promise<{cleared:boolean}> {
+    return this.peer.request("session/compaction/clear", params);
   }
 
-  sessionClearContext(params: {sessionId:string;  reason?:string}): Promise<{cleared:boolean}> {
-    return this.peer.request("session/clear-context", params);
+  sessionCompactionCompact(params: {sessionId:string;  focus?:string}): Promise<{ok:true}> {
+    return this.peer.request("session/compaction/compact", params);
   }
 
-  sessionCompact(params: {sessionId:string;  focus?:string}): Promise<{ok:true}> {
-    return this.peer.request("session/compact", params);
+  sessionCompactionCountPrecise(params: {sessionId:string}): Promise<{inputTokens:number}|null> {
+    return this.peer.request("session/compaction/countPrecise", params);
   }
 
-  sessionContextCountPrecise(params: {sessionId:string}): Promise<{inputTokens:number}|null> {
-    return this.peer.request("session/contextCountPrecise", params);
+  sessionCompactionPinMessage(params: {sessionId:string;  messageId:string;  pinned?:boolean}): Promise<{ok:boolean;  pinned:string[]}> {
+    return this.peer.request("session/compaction/pinMessage", params);
   }
 
-  sessionContextReport(params: {sessionId:string}): Promise<ReturnType<Session["contextReport"]>> {
-    return this.peer.request("session/contextReport", params);
+  sessionCompactionReport(params: {sessionId:string}): Promise<SessionContextReport> {
+    return this.peer.request("session/compaction/report", params);
   }
 
   sessionDelete(params: {sessionId:string}): Promise<{ok:true}> {
     return this.peer.request("session/delete", params);
   }
 
-  sessionDescribeAgents(params: {sessionId?:string;  cwd?:string}): Promise<{text:string}> {
-    return this.peer.request("session/describeAgents", params);
-  }
-
-  sessionDescribeHooks(params: {sessionId:string}): Promise<{text:string}> {
-    return this.peer.request("session/describeHooks", params);
-  }
-
-  sessionEditContext(params: {sessionId:string;  target:string;  replacement:string|null;  reason?:string}): Promise<{target:string;  kind:"message"|"tool_result"}> {
-    return this.peer.request("session/editContext", params);
-  }
-
   sessionEventsSince(params: SessionEventsSinceParams): Promise<SessionEventsSinceResult> {
     return this.peer.request("session/eventsSince", params);
   }
 
-  sessionExport(params: {sessionId:string;  format?:"markdown"|"jsonl"|"invocations"|"html"}): Promise<Awaited<ReturnType<typeof handleSessionExport>>> {
+  sessionExport(params: {sessionId:string;  format?:"markdown"|"jsonl"|"invocations"|"html"}): Promise<{format:"markdown"|"jsonl"|"invocations"|"html";  body:string;  suggestedName:string;}> {
     return this.peer.request("session/export", params);
-  }
-
-  sessionFork(params: SessionForkParams): Promise<{sessionId:string}> {
-    return this.peer.request("session/fork", params);
-  }
-
-  sessionForkPoints(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionForkPoints>>> {
-    return this.peer.request("session/fork-points", params);
   }
 
   sessionGcArtifacts(params: {sessionId:string;  dryRun?:boolean}): Promise<{removed:number;  bytesReclaimed:number;  scanned:number;  referenced:number}> {
     return this.peer.request("session/gc-artifacts", params);
-  }
-
-  sessionGetBudgetReport(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionGetBudgetReport>>> {
-    return this.peer.request("session/getBudgetReport", params);
-  }
-
-  sessionGetCacheWaste(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionGetCacheWaste>>> {
-    return this.peer.request("session/getCacheWaste", params);
-  }
-
-  sessionGetEndpoint(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionGetEndpoint>>> {
-    return this.peer.request("session/getEndpoint", params);
-  }
-
-  sessionGetSandboxStatus(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionGetSandboxStatus>>> {
-    return this.peer.request("session/getSandboxStatus", params);
   }
 
   sessionGoal(params: {sessionId:string;  objective:string;  maxRounds?:number}): Promise<{accepted:true;  running:boolean}> {
@@ -542,36 +520,108 @@ export class WireClient {
     return this.peer.request("session/history", params);
   }
 
-  sessionInvocationLedger(params: SessionInvocationLedgerParams): Promise<SessionInvocationLedgerResult> {
-    return this.peer.request("session/invocationLedger", params);
+  sessionHistoryBranch(params: SessionBranchParams): Promise<{leaf?:string}> {
+    return this.peer.request("session/history/branch", params);
+  }
+
+  sessionHistoryBranchTree(params: SessionBranchTreeParams): Promise<{leaf?:string;  nodes:Array<{id:string;  parentId?:string;  index:number;  type:string;  label:string;  current:boolean;}>;}> {
+    return this.peer.request("session/history/branchTree", params);
+  }
+
+  sessionHistoryEditContext(params: {sessionId:string;  target:string;  replacement:string|null;  reason?:string}): Promise<{target:string;  kind:"message"|"tool_result"}> {
+    return this.peer.request("session/history/editContext", params);
+  }
+
+  sessionHistoryFork(params: SessionForkParams): Promise<{sessionId:string}> {
+    return this.peer.request("session/history/fork", params);
+  }
+
+  sessionHistoryForkPoints(params: {sessionId:string}): Promise<{points:{index:number;  text:string;}[];}> {
+    return this.peer.request("session/history/forkPoints", params);
+  }
+
+  sessionHistoryRedo(params: {sessionId:string}): Promise<{restored:string[];  deleted:string[];  label:string}> {
+    return this.peer.request("session/history/redo", params);
+  }
+
+  sessionHistoryRewind(params: {sessionId:string;  messageId?:string;  files?:boolean}): Promise<{messageId:string;  text:string;  turns:number;  restored:string[];  deleted:string[]}> {
+    return this.peer.request("session/history/rewind", params);
+  }
+
+  sessionHistoryRewindTargets(params: {sessionId:string}): Promise<Array<{messageId:string;  text:string;  ts?:number}>> {
+    return this.peer.request("session/history/rewindTargets", params);
+  }
+
+  sessionHistoryUndo(params: {sessionId:string}): Promise<{restored:string[];  deleted:string[];  label:string}> {
+    return this.peer.request("session/history/undo", params);
+  }
+
+  sessionIntrospectionBudgetReport(params: {sessionId:string}): Promise<BudgetReport> {
+    return this.peer.request("session/introspection/budgetReport", params);
+  }
+
+  sessionIntrospectionCacheWaste(params: {sessionId:string}): Promise<CacheWasteReport> {
+    return this.peer.request("session/introspection/cacheWaste", params);
+  }
+
+  sessionIntrospectionDescribeAgents(params: {sessionId?:string;  cwd?:string}): Promise<{text:string}> {
+    return this.peer.request("session/introspection/describeAgents", params);
+  }
+
+  sessionIntrospectionDescribeHooks(params: {sessionId:string}): Promise<{text:string}> {
+    return this.peer.request("session/introspection/describeHooks", params);
+  }
+
+  sessionIntrospectionInvocationLedger(params: SessionInvocationLedgerParams): Promise<SessionInvocationLedgerResult> {
+    return this.peer.request("session/introspection/invocationLedger", params);
+  }
+
+  sessionIntrospectionUsage(params: {sessionId:string}): Promise<SessionUsageSummary> {
+    return this.peer.request("session/introspection/usage", params);
+  }
+
+  sessionLifecycleReload(params: {sessionId:string}): Promise<unknown> {
+    return this.peer.request("session/lifecycle/reload", params);
   }
 
   sessionList(params: {cwd?:string}): Promise<SessionListResult> {
     return this.peer.request("session/list", params);
   }
 
+  sessionModelsGetEndpoint(params: {sessionId:string}): Promise<SessionGetEndpointWireResult> {
+    return this.peer.request("session/models/getEndpoint", params);
+  }
+
+  sessionModelsSet(params: SessionSetModelParams): Promise<{model:string;  providerId?:string|undefined;  reasoningEffort?:ReasoningEffort|undefined;}> {
+    return this.peer.request("session/models/set", params);
+  }
+
+  sessionModelsSetReasoningEffort(params: SessionSetReasoningEffortParams): Promise<{reasoningEffort?:ReasoningEffort}> {
+    return this.peer.request("session/models/setReasoningEffort", params);
+  }
+
+  sessionModesSet(params: SessionSetModeParams): Promise<Record<string, never>> {
+    return this.peer.request("session/modes/set", params);
+  }
+
   sessionNew(params: SessionNewParams): Promise<{sessionId:string}> {
     return this.peer.request("session/new", params);
+  }
+
+  sessionPermissionsSetMode(params: {sessionId:string;  mode:PermissionMode}): Promise<{mode:PermissionMode}> {
+    return this.peer.request("session/permissions/setMode", params);
+  }
+
+  sessionPermissionsSetPreset(params: {sessionId:string;  preset:import("@codepilot/core").PermissionPresetName}): Promise<{preset:PermissionPresetName;  permissionMode:PermissionMode;  sandbox:SandboxStatusWire;}> {
+    return this.peer.request("session/permissions/setPreset", params);
   }
 
   sessionPin(params: {sessionId:string;  pinned:boolean}): Promise<{ok:true}> {
     return this.peer.request("session/pin", params);
   }
 
-  sessionPinMessage(params: {sessionId:string;  messageId:string;  pinned?:boolean}): Promise<{ok:boolean;  pinned:string[]}> {
-    return this.peer.request("session/pinMessage", params);
-  }
-
-  sessionProjectTrust(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionProjectTrust>>> {
+  sessionProjectTrust(params: {sessionId:string}): Promise<{trusted:boolean;  undecided:boolean;  resourcesPresent:boolean;}> {
     return this.peer.request("session/project-trust", params);
-  }
-
-  sessionRedo(params: {sessionId:string}): Promise<{restored:string[];  deleted:string[];  label:string}> {
-    return this.peer.request("session/redo", params);
-  }
-
-  sessionReload(params: {sessionId:string}): Promise<Awaited<ReturnType<typeof handleSessionReload>>> {
-    return this.peer.request("session/reload", params);
   }
 
   sessionRename(params: {sessionId:string;  name:string}): Promise<{ok:true}> {
@@ -582,12 +632,8 @@ export class WireClient {
     return this.peer.request("session/resume", params);
   }
 
-  sessionRewind(params: {sessionId:string;  messageId?:string;  files?:boolean}): Promise<{messageId:string;  text:string;  turns:number;  restored:string[];  deleted:string[]}> {
-    return this.peer.request("session/rewind", params);
-  }
-
-  sessionRewindTargets(params: {sessionId:string}): Promise<Array<{messageId:string;  text:string;  ts?:number}>> {
-    return this.peer.request("session/rewindTargets", params);
+  sessionSandboxStatus(params: {sessionId:string}): Promise<{sandbox:SandboxStatusWire;}> {
+    return this.peer.request("session/sandbox/status", params);
   }
 
   sessionSetLabel(params: {sessionId:string;  nodeId:string;  label?:string}): Promise<{ok:true}> {
@@ -596,26 +642,6 @@ export class WireClient {
 
   sessionSetProjectTrust(params: {sessionId:string;  trusted:boolean}): Promise<{ok:true}> {
     return this.peer.request("session/set-project-trust", params);
-  }
-
-  sessionSetMode(params: SessionSetModeParams): Promise<Record<string, never>> {
-    return this.peer.request("session/setMode", params);
-  }
-
-  sessionSetModel(params: SessionSetModelParams): Promise<Awaited<ReturnType<typeof handleSessionSetModel>>> {
-    return this.peer.request("session/setModel", params);
-  }
-
-  sessionSetPermissionMode(params: {sessionId:string;  mode:PermissionMode}): Promise<{mode:PermissionMode}> {
-    return this.peer.request("session/setPermissionMode", params);
-  }
-
-  sessionSetPreset(params: {sessionId:string;  preset:import("@codepilot/core").PermissionPresetName}): Promise<Awaited<ReturnType<typeof handleSessionSetPreset>>> {
-    return this.peer.request("session/setPreset", params);
-  }
-
-  sessionSetReasoningEffort(params: SessionSetReasoningEffortParams): Promise<{reasoningEffort?:ReasoningEffort}> {
-    return this.peer.request("session/setReasoningEffort", params);
   }
 
   sessionSubagentsInterrupt(params: SessionSubagentControlParams): Promise<SessionSubagentInterruptResult> {
@@ -630,10 +656,6 @@ export class WireClient {
     return this.peer.request("session/subagents/wait", params);
   }
 
-  sessionUndo(params: {sessionId:string}): Promise<{restored:string[];  deleted:string[];  label:string}> {
-    return this.peer.request("session/undo", params);
-  }
-
   sessionUserBash(params: {sessionId:string;  command:string;  excludeFromContext?:boolean}): Promise<{ok:true}> {
     return this.peer.request("session/user-bash", params);
   }
@@ -642,47 +664,47 @@ export class WireClient {
     return this.peer.request("shutdown", params);
   }
 
-  skillsCreatorPrompt(params: Record<string, never>): Promise<Awaited<ReturnType<typeof handleSkillsCreatorPrompt>>> {
+  skillsCreatorPrompt(params: Record<string, never>): Promise<{prompt:string;}> {
     return this.peer.request("skills/creator-prompt", params);
   }
 
-  skillsGet(params: {name:string}): Promise<Awaited<ReturnType<typeof handleSkillsGet>>> {
+  skillsGet(params: {name:string}): Promise<SkillContent> {
     return this.peer.request("skills/get", params);
   }
 
-  skillsGetFile(params: {name:string;  relativePath:string}): Promise<Awaited<ReturnType<typeof handleSkillsGetFile>>> {
+  skillsGetFile(params: {name:string;  relativePath:string}): Promise<SkillFileContent> {
     return this.peer.request("skills/get-file", params);
   }
 
-  skillsInstall(params: {connectorId:string}): Promise<Awaited<ReturnType<typeof handleSkillsInstall>>> {
+  skillsInstall(params: {connectorId:string}): Promise<{skillPath:string;  message:string;}> {
     return this.peer.request("skills/install", params);
   }
 
-  skillsInstallArchive(params: {filename:string;  dataBase64:string}): Promise<Awaited<ReturnType<typeof handleSkillsInstallArchive>>> {
+  skillsInstallArchive(params: {filename:string;  dataBase64:string}): Promise<InstallSkillArchiveResult> {
     return this.peer.request("skills/install-archive", params);
   }
 
-  skillsInstallSource(params: {source:string}): Promise<Awaited<ReturnType<typeof handleSkillsInstallSource>>> {
+  skillsInstallSource(params: {source:string}): Promise<InstallSkillArchiveResult> {
     return this.peer.request("skills/install-source", params);
   }
 
-  skillsList(params: {q?:string;  tab?:import("@codepilot/core").SkillListTab;  offset?:number;  limit?:number}): Promise<Awaited<ReturnType<typeof handleSkillsList>>> {
+  skillsList(params: {q?:string;  tab?:import("@codepilot/core").SkillListTab;  offset?:number;  limit?:number}): Promise<SkillListPage> {
     return this.peer.request("skills/list", params);
   }
 
-  skillsSave(params: {name:string;  markdown:string}): Promise<Awaited<ReturnType<typeof handleSkillsSave>>> {
+  skillsSave(params: {name:string;  markdown:string}): Promise<SaveSkillResult> {
     return this.peer.request("skills/save", params);
   }
 
-  skillsSaveFile(params: {name:string;  relativePath:string;  content:string}): Promise<Awaited<ReturnType<typeof handleSkillsSaveFile>>> {
+  skillsSaveFile(params: {name:string;  relativePath:string;  content:string}): Promise<SaveSkillResult> {
     return this.peer.request("skills/save-file", params);
   }
 
-  skillsSetEnabled(params: {name:string;  enabled:boolean}): Promise<Awaited<ReturnType<typeof handleSkillsSetEnabled>>> {
+  skillsSetEnabled(params: {name:string;  enabled:boolean}): Promise<{name:string;  enabled:boolean;  message:string;}> {
     return this.peer.request("skills/set-enabled", params);
   }
 
-  systemLanIps(params: Record<string, never>): Promise<ReturnType<typeof handleSystemLanIps>> {
+  systemLanIps(params: Record<string, never>): Promise<{lanIps:string[];  bindHostHint:string;}> {
     return this.peer.request("system/lan-ips", params);
   }
 
@@ -698,7 +720,7 @@ export class WireClient {
     return this.peer.request("terminal/close", params);
   }
 
-  terminalListShells(params: Record<string, never>): Promise<ReturnType<typeof listTerminalShells>> {
+  terminalListShells(params: Record<string, never>): Promise<TerminalShellsResult> {
     return this.peer.request("terminal/list-shells", params);
   }
 

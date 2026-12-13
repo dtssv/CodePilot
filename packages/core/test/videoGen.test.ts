@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, realpathSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { videoGenTool } from "../src/tools/video_gen.js";
-import { onImageJobCompletion, type ImageJobMeta } from "../src/tools/imageJobs.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { videoGenTool } from "@codepilot/tools/video_gen.js";
+import { onImageJobCompletion, type ImageJobMeta } from "@codepilot/tools/imageJobs.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function makeCtx(cwd: string): ToolContext {
   return {

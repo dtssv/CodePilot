@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { IsolatedPluginRuntime } from "../src/plugins/isolatedRuntime.js";
+import { IsolatedPluginRuntime } from "@codepilot/plugins/isolatedRuntime.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {

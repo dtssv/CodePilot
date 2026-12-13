@@ -6,7 +6,7 @@ import {
   mintRemotePairing,
   redeemRemotePairing,
   revokeAllRemoteControl,
-} from "../src/workspace/remoteControl.js";
+} from "@codepilot/workspace/remoteControl.js";
 
 describe("remoteControl one-time pairing", () => {
   afterEach(async () => {

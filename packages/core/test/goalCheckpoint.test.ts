@@ -2,18 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runGoal } from "../src/subagent/goal.js";
+import { runGoal } from "@codepilot/subagent/goal.js";
 import { getSessionsDir, deleteSession } from "../src/session/session.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type {
   ChatProvider,
   StreamChatOptions,
   StreamEvent,
-} from "../src/providers/types.js";
-import { runAgent } from "../src/agent/agent.js";
+} from "@codepilot/contracts/chatProvider.js";
+import { runAgent } from "@codepilot/agentloop/agent.js";
 import { readCheckpoint, checkpointPath } from "../src/session/checkpoints.js";
 import { writeCheckpoint } from "../src/session/checkpoints.js";
 import { mkdirSync } from "node:fs";
@@ -113,7 +113,7 @@ describe("driveGoalRounds — busy session does not spin / pile up round prompts
   });
 
   it("waits for the session to drain before scanning when prompt() returns 'queued'", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
 
     // A minimal Session-shaped fake that reproduces the real race: the session
     // is "busy", so prompt() enqueues (returns "queued") instead of executing.
@@ -128,24 +128,32 @@ describe("driveGoalRounds — busy session does not spin / pile up round prompts
     const fakeSession = {
       id: "busy-session",
       cwd: workDir,
-      getConfig: () => ({}) as never,
-      prompt: async (text: string) => {
-        prompts.push(text);
-        // Busy: the round prompt is enqueued, not executed; no new output yet.
-        return "queued" as const;
+      meta: {
+        getConfig: () => ({}) as never,
       },
-      waitUntilIdle: async () => {
-        // The enqueued round prompt now runs and the model reports completed.
-        busy = false;
-        events = [
-          {
-            type: "message",
-            role: "assistant",
-            content: [{ type: "text", text: "<goal_status>completed</goal_status>" }],
-          },
-        ];
+      turns: {
+        prompt: async (text: string) => {
+          prompts.push(text);
+          // Busy: the round prompt is enqueued, not executed; no new output yet.
+          return "queued" as const;
       },
-      getEvents: () => events.slice(),
+      },
+      lifecycle: {
+        waitUntilIdle: async () => {
+          // The enqueued round prompt now runs and the model reports completed.
+          busy = false;
+          events = [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "<goal_status>completed</goal_status>" }],
+            },
+          ];
+      },
+      },
+      history: {
+        getEvents: () => events.slice(),
+      },
     } as unknown as import("../src/session/session.js").Session;
 
     const result = await driveGoalRounds(fakeSession, {
@@ -171,7 +179,7 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
   });
 
   it("continues after the last recorded round instead of replaying 1..N", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     const { appendCheckpointRound, lastCheckpointRound } = await import(
       "../src/session/checkpoints.js"
     );
@@ -187,16 +195,24 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
     const fakeSession = {
       id: sessionId,
       cwd: workDir,
-      getConfig: () => ({}) as never,
-      prompt: async () => "started" as const,
-      waitUntilIdle: async () => undefined,
-      getEvents: () => [
-        {
-          type: "message",
-          role: "assistant",
-          content: [{ type: "text", text: "<goal_status>completed</goal_status>" }],
-        },
-      ],
+      meta: {
+        getConfig: () => ({}) as never,
+      },
+      turns: {
+        prompt: async () => "started" as const,
+      },
+      lifecycle: {
+        waitUntilIdle: async () => undefined,
+      },
+      history: {
+        getEvents: () => [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "text", text: "<goal_status>completed</goal_status>" }],
+          },
+        ],
+      },
     } as unknown as import("../src/session/session.js").Session;
 
     const result = await driveGoalRounds(fakeSession, {
@@ -222,7 +238,7 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
   });
 
   it("stays inside the total budget: no new round when prior rounds hit the cap", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     const { appendCheckpointRound } = await import("../src/session/checkpoints.js");
     const sessionId = "exhausted-goal-session";
     await writeCheckpoint(workDir, sessionId, []);
@@ -233,13 +249,21 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
     const fakeSession = {
       id: sessionId,
       cwd: workDir,
-      getConfig: () => ({}) as never,
-      prompt: async () => {
-        prompts++;
-        return "started" as const;
+      meta: {
+        getConfig: () => ({}) as never,
       },
-      waitUntilIdle: async () => undefined,
-      getEvents: () => [],
+      turns: {
+        prompt: async () => {
+          prompts++;
+          return "started" as const;
+      },
+      },
+      lifecycle: {
+        waitUntilIdle: async () => undefined,
+      },
+      history: {
+        getEvents: () => [],
+      },
     } as unknown as import("../src/session/session.js").Session;
 
     const result = await driveGoalRounds(fakeSession, {
@@ -268,15 +292,23 @@ describe("driveGoalRounds — harness-level stall detection", () => {
     const session = {
       id: "stall-session",
       cwd: workDir,
-      getConfig: () => ({}) as never,
-      prompt: async () => {
-        const batch = rounds[i] ?? [];
-        i++;
-        for (const e of batch) events.push(e);
-        return "ok" as const;
+      meta: {
+        getConfig: () => ({}) as never,
       },
-      waitUntilIdle: async () => {},
-      getEvents: () => events.slice(),
+      turns: {
+        prompt: async () => {
+          const batch = rounds[i] ?? [];
+          i++;
+          for (const e of batch) events.push(e);
+          return "ok" as const;
+      },
+      },
+      lifecycle: {
+        waitUntilIdle: async () => {},
+      },
+      history: {
+        getEvents: () => events.slice(),
+      },
     } as unknown as import("../src/session/session.js").Session;
     return { session };
   }
@@ -290,7 +322,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
   const writeOk = (id: string) => ({ type: "tool_result", toolCallId: id, name: "write_file", content: "ok" });
 
   it("forces blocked after maxStalls consecutive no-progress rounds", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     // Every round the agent only narrates — no writes, no shell, no plan step
     // completed, no status marker. With maxStalls=3 it must stop at round 3,
     // not burn all 20 rounds.
@@ -310,7 +342,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
   });
 
   it("resets the stall counter when a round makes a write", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     // Rounds: idle, idle, PRODUCTIVE (a write), idle, idle, then completed.
     // The productive round at index 2 resets the counter, so with maxStalls=3
     // the loop never force-blocks and instead reaches the completion marker.
@@ -337,7 +369,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
   });
 
   it("does not force-block when stall detection is disabled (maxStalls=0)", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     const rounds = Array.from({ length: 4 }, () => [assistant("idle")]);
     const { session } = fakeStallSession(rounds);
     const onStall: unknown[] = [];
@@ -353,7 +385,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
   });
 
   it("stops on a structured goal_status event (dual channel, no text marker)", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     // The round carries NO <goal_status> text marker — only the structured
     // goal_status event the tool emits. The loop must still complete.
     const rounds: Array<Array<Record<string, unknown>>> = [
@@ -372,7 +404,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
   });
 
   it("still completes via the text marker when no goal_status event is present", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     const rounds: Array<Array<Record<string, unknown>>> = [
       [assistant("<goal_status>completed</goal_status>")],
     ];
@@ -385,7 +417,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
   });
 
   it("a structured blocked event carries its reason into the result", async () => {
-    const { driveGoalRounds } = await import("../src/subagent/goal.js");
+    const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     const rounds: Array<Array<Record<string, unknown>>> = [
       [
         { type: "goal_status", status: "blocked", reason: "needs GH_TOKEN" },
@@ -406,7 +438,7 @@ describe("driveGoalRounds — harness-level stall detection", () => {
 describe("extractBlockedReason via goalPromptBody behaviour", () => {
   it("recognises the standard marker set", async () => {
  // Smoke test for the exported regex array.
-    const { COMPLETION_MARKERS } = await import("../src/subagent/goal.js");
+    const { COMPLETION_MARKERS } = await import("@codepilot/subagent/goal.js");
     expect(COMPLETION_MARKERS.length).toBe(2);
     expect(/completed/i.test(COMPLETION_MARKERS[0]!.source)).toBe(true);
     expect(/blocked/i.test(COMPLETION_MARKERS[1]!.source)).toBe(true);

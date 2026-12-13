@@ -78,6 +78,80 @@ describe("tool invocation ledger", () => {
     });
   });
 
+
+  it("correlates durable permission decisions with their invocation without copying input", () => {
+    const rows = buildToolInvocationLedger([
+      { type: "tool_call", id: "call_perm", name: "bash", input: { command: "secret-command" }, ts: 1 },
+      {
+        type: "permission_decision",
+        invocationId: "call_perm",
+        toolCallId: "call_perm",
+        tool: "bash",
+        decision: "deny",
+        source: "user",
+        scope: "once",
+        reason: "user deny",
+        cause: { kind: "mode" },
+        policyVersion: 3,
+        inputHash: "sha256:abc123",
+        ts: 2,
+      },
+      {
+        type: "tool_invocation",
+        invocationId: "call_perm",
+        name: "bash",
+        phase: "finished",
+        ok: false,
+        error: { code: "permission_denied", retryable: false, origin: "permission" },
+        ts: 3,
+      },
+    ] as Event[]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.permission).toMatchObject({
+      invocationId: "call_perm",
+      decision: "deny",
+      source: "user",
+      scope: "once",
+      cause: { kind: "mode" },
+      policyVersion: 3,
+    });
+    expect(JSON.stringify(rows[0]?.permission)).not.toContain("secret-command");
+  });
+
+  it("nested permission decision follows parentToolCallId correlation", () => {
+    const rows = buildToolInvocationLedger([
+      {
+        type: "permission_decision",
+        invocationId: "nested_perm",
+        parentToolCallId: "outer_code",
+        tool: "write_file",
+        decision: "deny",
+        source: "headless",
+        scope: "once",
+        cause: { kind: "mode" },
+        policyVersion: 1,
+        inputHash: "sha256:abc123",
+        ts: 1,
+      },
+      {
+        type: "tool_invocation",
+        invocationId: "nested_perm",
+        parentToolCallId: "outer_code",
+        name: "write_file",
+        phase: "finished",
+        ok: false,
+        error: { code: "permission_denied", retryable: false, origin: "permission" },
+        ts: 2,
+      },
+    ] as Event[]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      invocationId: "nested_perm",
+      parentToolCallId: "outer_code",
+      permission: { decision: "deny", parentToolCallId: "outer_code" },
+    });
+  });
+
   it("rebuilds legacy rows from call/start/result events", () => {
     const rows = buildToolInvocationLedger([
       { type: "tool_call", id: "call_legacy", name: "read_file", input: {}, ts: 1 },

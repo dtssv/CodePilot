@@ -8,8 +8,8 @@
 // system + history caching.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AnthropicProvider } from "../src/providers/anthropic.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { AnthropicProvider } from "@codepilot/providers/anthropic.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function sseResponse(frames: string[]): Response {
   const enc = new TextEncoder();

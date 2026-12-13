@@ -9,7 +9,7 @@
 // control. Link hrefs are scheme-allowlisted (http/https) — javascript: URLs
 // must never survive rendering.
 
-import type { Event } from "../types.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 /** Strip ANSI escape sequences — terminal colors mean nothing in static HTML
  * Scope decision: strip rather than colour-convert, documented. */

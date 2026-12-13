@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { bootHarness } from "./harness.js";
-import { applyCodeModeStoreWrites, readCodeModeStore } from "../../src/tools/codeModeStore.js";
+import { applyCodeModeStoreWrites, readCodeModeStore } from "@codepilot/tools/codeModeStore.js";
 
 describe("session fork behavior", () => {
   it("forked child inherits events before the cutoff only", async () => {
@@ -12,10 +12,10 @@ describe("session fork behavior", () => {
     try {
       await h.prompt("first question");
       await h.prompt("second question");
-      const total = h.session.getEvents().length;
+      const total = h.session.history.getEvents().length;
       expect(total).toBeGreaterThan(0);
       // Fork before the second user message: find its index.
-      const events = h.session.getEvents();
+      const events = h.session.history.getEvents();
       let secondUserIdx = -1;
       let seen = 0;
       for (let i = 0; i < events.length; i++) {
@@ -29,9 +29,9 @@ describe("session fork behavior", () => {
         }
       }
       expect(secondUserIdx).toBeGreaterThan(0);
-      const forked = await h.session.fork(secondUserIdx);
+      const forked = await h.session.history.fork(secondUserIdx);
       try {
-        const childUsers = forked.getEvents()
+        const childUsers = forked.history.getEvents()
           .filter((e) => e.type === "message" && (e as { role?: string }).role === "user")
           .map((e) => {
             const content = (e as { content?: unknown }).content;
@@ -45,7 +45,7 @@ describe("session fork behavior", () => {
         expect(h.userTexts()).toContain("first question");
         expect(h.userTexts()).toContain("second question");
       } finally {
-        await forked.dispose().catch(() => undefined);
+        await forked.lifecycle.dispose().catch(() => undefined);
       }
     } finally {
       await h.dispose();
@@ -59,7 +59,7 @@ describe("session fork behavior", () => {
       // The parent session's script store carries values written by codemode
       // executions; a fork must start the child from those values.
       await applyCodeModeStoreWrites(h.session.cwd, h.session.id, { analysis: { rows: 7 } }, []);
-      const forked = await h.session.fork();
+      const forked = await h.session.history.fork();
       try {
         const childStore = await readCodeModeStore(forked.cwd, forked.id);
         expect(childStore).toEqual({ analysis: { rows: 7 } });
@@ -69,7 +69,7 @@ describe("session fork behavior", () => {
         const parentStore = await readCodeModeStore(h.session.cwd, h.session.id);
         expect(parentStore.childOnly).toBeUndefined();
       } finally {
-        await forked.dispose().catch(() => undefined);
+        await forked.lifecycle.dispose().catch(() => undefined);
       }
     } finally {
       await h.dispose();

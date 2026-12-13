@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { applyPatchTool } from "../src/tools/apply_patch.js";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { applyPatchTool } from "@codepilot/tools/apply_patch.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function makeCtx(cwd: string): ToolContext {
   const store = new FileObservationStore();

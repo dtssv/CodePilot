@@ -9,8 +9,8 @@ import {
   buildBranchSummaryEventForNavigation,
   BRANCH_SUMMARY_PREAMBLE,
 } from "../src/session/branchSummary.js";
-import type { Event } from "../src/types/events.js";
-import type { ChatProvider, ProviderStreamEvent, StreamChatOptions } from "../src/providers/types.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { ChatProvider, ProviderStreamEvent, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -234,16 +234,7 @@ describe("buildBranchSummaryEventForNavigation", () => {
 // --- end-to-end through the navigation implementation ------------------------
 
 import { branchFromImpl, type BranchNavHost } from "../src/session/branchSummary.js";
-import { branchPathIds } from "../src/session/session-tree-path.js";
-import { leafSidecarPath } from "../src/session/sessionPaths.js";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { beforeAll } from "vitest";
-
-beforeAll(() => {
-  mkdirSync(dirname(leafSidecarPath("test-session-bs")), { recursive: true });
-});
-
+import { branchPathIds } from "@codepilot/session-store/treePath.js";
 function memoryHost(events: Event[], leaf: string, provider: ChatProvider): BranchNavHost & {
   persistedEvents: Event[];
   reloaded: number;
@@ -255,19 +246,24 @@ function memoryHost(events: Event[], leaf: string, provider: ChatProvider): Bran
     persisted: events.slice(),
     allPersisted: events.slice(),
     treeLeafNodeId: leaf,
+    lastPersistedLinkId: undefined,
     providerOverride: provider,
     persistedEvents: [] as Event[],
     reloaded: 0,
-    getBranchTree() {
-      const nodes = new Map<string, unknown>();
-      for (const e of events) if (typeof e.nodeId === "string") nodes.set(e.nodeId, e);
-      return { nodes };
+    history: {
+      getBranchTree() {
+        const nodes = new Map<string, unknown>();
+        for (const e of events) if (typeof e.nodeId === "string") nodes.set(e.nodeId, e);
+        return { nodes };
+      },
     },
-    async reloadFromDisk() {
-      host.reloaded++;
-      // Mirror the real reload: the working set becomes the destination path.
-      const ids = new Set(branchPathIds(host.allPersisted, host.treeLeafNodeId));
-      host.persisted = host.allPersisted.filter((e) => typeof e.nodeId === "string" && ids.has(e.nodeId));
+    lifecycle: {
+      async reloadFromDisk() {
+        host.reloaded++;
+        // Mirror the real reload: the working set becomes the destination path.
+        const ids = new Set(branchPathIds(host.allPersisted, host.treeLeafNodeId));
+        host.persisted = host.allPersisted.filter((e) => typeof e.nodeId === "string" && ids.has(e.nodeId));
+      },
     },
     async persistEvent(e: Event) {
       host.persistedEvents.push(e);
@@ -287,8 +283,11 @@ describe("branchFromImpl end-to-end", () => {
     const host = memoryHost(events, "n6", provider);
     await branchFromImpl(host, "n4");
     expect(host.reloaded).toBe(1);
-    expect(host.persistedEvents).toHaveLength(1);
-    const bs = host.persistedEvents[0]!;
+    expect(host.persistedEvents).toHaveLength(2);
+    const branch = host.persistedEvents[0]!;
+    expect(branch.type).toBe("branch");
+    expect(branch).toMatchObject({ fromNodeId: "n6", toNodeId: "n4", treeParent: "n4" });
+    const bs = host.persistedEvents[1]!;
     expect(bs.type).toBe("branch_summary");
     expect((bs as { fromNodeId: string }).fromNodeId).toBe("n6");
     // The serialized transcript carries the abandoned branch's content, not the trunk's.
@@ -302,7 +301,8 @@ describe("branchFromImpl end-to-end", () => {
     const provider = fauxProvider("unused", () => { called = true; });
     const host = memoryHost(events, "n2", provider);
     await branchFromImpl(host, "n4");
-    expect(host.persistedEvents).toHaveLength(0);
+    expect(host.persistedEvents).toHaveLength(1);
+    expect(host.persistedEvents[0]).toMatchObject({ type: "branch", toNodeId: "n4", treeParent: "n4" });
     expect(called).toBe(false);
   });
 
@@ -317,7 +317,8 @@ describe("branchFromImpl end-to-end", () => {
     const host = memoryHost(events, "n6", erring);
     await branchFromImpl(host, "n4"); // must not throw
     expect(host.reloaded).toBe(1);
-    expect(host.persistedEvents).toHaveLength(0);
+    expect(host.persistedEvents).toHaveLength(1);
+    expect(host.persistedEvents[0]?.type).toBe("branch");
   });
 
   it("rejects unknown nodes and read-only sessions before touching anything", async () => {

@@ -6,12 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { McpToolDescriptor } from "../src/mcp/mcp-types.js";
+import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
 import {
   diffToolSurface,
   formatToolDriftNotice,
   mcpToolFingerprint,
-} from "../src/mcp/mcpToolSurface.js";
+} from "@codepilot/mcp/mcpToolSurface.js";
 
 const { acquireMock } = vi.hoisted(() => ({
   acquireMock: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock("../src/mcp/mcp-pool.js", () => ({
 }));
 
 import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function readTool(name = "read_thing"): McpToolDescriptor {

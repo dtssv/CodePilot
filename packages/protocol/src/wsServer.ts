@@ -1,0 +1,267 @@
+/**
+ * WebSocket server lifecycle: startWebSocketServer with heartbeat, connection caps
+ * and upgrade plumbing. Split from ws.ts.
+ */
+
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { WebSocketServer, type WebSocket } from "ws";
+import { killAllJobs, loadConfig, type CodepilotConfig, type RemoteGrant } from "@codepilot/core";
+import { createGatewayHandler } from "./gateway/server.js";
+import { Peer } from "./rpc.js";
+import { registerServer, type ServerHandle, type ServerOptions } from "./server.js";
+import { serveArtifact, serveRemotePair, serveStatic } from "./wsStatic.js";
+import { WebSocketTransport } from "./wsTransport.js";
+import { authorizeUpgrade, rejectUpgrade } from "./wsUpgrade.js";
+
+// ---------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------
+
+export interface WebSocketServerOptions extends ServerOptions {
+ /** Port to listen on. 0 picks a free one (read it back from the handle). */
+  port?: number;
+ /** Interface to bind. Default `127.0.0.1` — see the security notes above. */
+  host?: string;
+ /**
+  * Host to ADVERTISE in the handle's `host`/`url` when it must differ from the
+  * bind `host` (e.g. bind `0.0.0.0` for LAN but advertise `127.0.0.1` so
+  * loopback-only discovery keeps working). Defaults to `host`.
+  */
+  advertiseHost?: string;
+ /**
+ * Shared secret every upgrade must present, as `?token=<t>` or
+ * `Authorization: Bearer <t>`. Generated randomly when omitted. Set
+ * `auth: "none"` to disable the check entirely (tests / trusted networks).
+ */
+  token?: string;
+  auth?: "token" | "none";
+ /**
+ * Extra browser origins allowed (localhost + 127.0.0.1 are always allowed).
+ * `"*"` accepts any origin — that removes the only defence against a
+ * malicious page, so pair it with `auth: "token"` and a guarded token.
+ */
+  allowedOrigins?: string[];
+ /** Ping interval in ms for dropping dead sockets. Default 30_000; 0 disables. */
+  heartbeatMs?: number;
+ /**
+ * Refuse connections beyond this many concurrent clients. Each client can
+ * start its own agent loops, so this is a resource bound, not politeness.
+ * Default 16.
+ */
+  maxConnections?: number;
+ /** Called whenever a client connects or disconnects (for CLI logging). */
+  onConnection?: (info: { count: number; remote?: string }) => void;
+ /**
+  * Optional static asset dir for the web SPA. Served with SPA fallback
+  * (extensionless → `index.html`); traversal outside root rejected. Static
+  * GETs aren't token-gated (the token gates the WS handshake).
+  */
+  staticRoot?: string;
+}
+
+export interface WebSocketServerHandle {
+ /** The bound port (useful when `port: 0` was requested). */
+  readonly port: number;
+  readonly host: string;
+ /** The token clients must present, or undefined when auth is disabled. */
+  readonly token?: string;
+ /** `ws://host:port` plus the token query when auth is enabled. */
+  readonly url: string;
+ /** Number of live client connections. */
+  connectionCount(): number;
+ /** Stop listening and tear down every connection's sessions. */
+  close(): Promise<void>;
+}
+
+export const DEFAULT_HOST = "127.0.0.1";
+
+const DEFAULT_HEARTBEAT_MS = 30_000;
+
+const DEFAULT_MAX_CONNECTIONS = 16;
+
+const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Start an HTTP server that accepts WebSocket upgrades and (when `staticRoot`
+ * is set) serves the web SPA over plain GET. What gates a connection is the
+ * origin + token check in {@link checkUpgrade}.
+ */
+export async function startWebSocketServer(
+  opts: WebSocketServerOptions = {},
+): Promise<WebSocketServerHandle> {
+  const host = opts.host ?? DEFAULT_HOST;
+  const authMode = opts.auth ?? "token";
+  const token =
+    authMode === "none" ? undefined : opts.token ?? randomBytes(24).toString("hex");
+  const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+  const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
+
+  const staticRoot = opts.staticRoot ? resolve(opts.staticRoot) : undefined;
+
+  // The model gateway rides on this listener: one port, one token story. Config
+  // is re-read per request inside the handler so provider edits apply live.
+  const gateway = createGatewayHandler({
+    getConfig: async (): Promise<CodepilotConfig | undefined> => {
+      try {
+        return await loadConfig(opts.defaultCwd ?? process.cwd());
+      } catch {
+        return undefined;
+      }
+    },
+  });
+
+  const http = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      url.pathname === "/remote/pair"
+    ) {
+      void serveRemotePair(req, res, url, () => boundPort(http));
+      return;
+    }
+    // Published artifacts serve verbatim over plain GET, ahead of the SPA:
+    // `/artifacts/<id>/` resolves the entry file, deeper paths map into the
+    // bundle. The store normalizes and containment-checks every subpath.
+    if ((req.method === "GET" || req.method === "HEAD") && url.pathname.startsWith("/artifacts/")) {
+      void serveArtifact(req, res, url);
+      return;
+    }
+    // Before the static branch and the 426 fallback: a POST to the gateway path
+    // must never be answered with "requires a WebSocket upgrade". When the
+    // handler declines the path, fall through to the normal serving rules —
+    // which is why this branch cannot end the response on its own.
+    const fallThrough = (): void => {
+      if (staticRoot && (req.method === "GET" || req.method === "HEAD")) {
+        void serveStatic(staticRoot, req, res);
+        return;
+      }
+      // This server speaks WebSocket only; a plain GET is a misconfigured
+      // client (or someone poking the port) and gets told so.
+      res.writeHead(426, { "content-type": "text/plain; charset=utf-8" });
+      res.end("This endpoint requires a WebSocket upgrade (CodePilot protocol).\n");
+    };
+    void gateway(req, res).then((handled) => {
+      if (!handled) fallThrough();
+    }).catch(() => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+        res.end("gateway error\n");
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
+
+  const connections = new Set<{ socket: WebSocket; handle: ServerHandle; alive: boolean }>();
+
+  http.on("upgrade", (req, socket, head) => {
+    const port = boundPort(http);
+    void authorizeUpgrade(req, {
+      token,
+      allowedOrigins: opts.allowedOrigins,
+      port,
+      atCapacity: connections.size >= maxConnections,
+    }).then((verdict) => {
+      if (!verdict.ok) {
+        rejectUpgrade(socket, verdict.status, verdict.reason);
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        acceptConnection(ws, req, verdict.remoteGrant);
+      });
+    });
+  });
+
+  function acceptConnection(
+    ws: WebSocket,
+    req: IncomingMessage,
+    remoteGrant?: RemoteGrant,
+  ): void {
+    const transport = new WebSocketTransport(ws);
+    const peer = new Peer({ transport, debug: false });
+    const handle = registerServer(peer, { ...opts, remoteGrant });
+    void peer.loopDone.catch(() => {});
+    const entry = { socket: ws, handle, alive: true };
+    connections.add(entry);
+    opts.onConnection?.({ count: connections.size, remote: req.socket.remoteAddress ?? undefined });
+
+    ws.on("pong", () => {
+      entry.alive = true;
+    });
+    const cleanup = (): void => {
+      if (!connections.delete(entry)) return;
+ // Detach this connection's UI subscriptions. Busy sessions keep running
+ // in the process-wide live registry so a refresh can resume them; idle
+ // sessions are disposed inside handle.dispose → releaseSession.
+      void handle.dispose().catch(() => {});
+      void peer.close().catch(() => {});
+      opts.onConnection?.({ count: connections.size, remote: req.socket.remoteAddress ?? undefined });
+    };
+    ws.on("close", cleanup);
+    ws.on("error", cleanup);
+  }
+
+  const heartbeat =
+    heartbeatMs > 0
+      ? setInterval(() => {
+          for (const entry of connections) {
+            if (!entry.alive) {
+ // Missed the previous round trip: terminate (not close) so a
+ // half-open socket cannot hold sessions open indefinitely.
+              entry.socket.terminate();
+              continue;
+            }
+            entry.alive = false;
+            try {
+              entry.socket.ping();
+            } catch {
+              entry.socket.terminate();
+            }
+          }
+        }, heartbeatMs)
+      : null;
+  heartbeat?.unref();
+
+  await new Promise<void>((resolve, reject) => {
+    http.once("error", reject);
+    http.listen(opts.port ?? 0, host, () => {
+      http.removeListener("error", reject);
+      resolve();
+    });
+  });
+
+  const port = boundPort(http);
+  const advertiseHost = opts.advertiseHost ?? host;
+  const url = `ws://${advertiseHost}:${port}/rpc${token ? `?token=${token}` : ""}`;
+
+  return {
+    port,
+    host: advertiseHost,
+    token,
+    url,
+    connectionCount: () => connections.size,
+    close: async () => {
+      if (heartbeat) clearInterval(heartbeat);
+      // Engine teardown: stop every background bash job (dev servers, etc.).
+      // Session dispose / cancel deliberately leave jobs alone for reconnect.
+      await killAllJobs().catch(() => {});
+      const entries = [...connections];
+      connections.clear();
+      for (const e of entries) {
+        await e.handle.dispose().catch(() => {});
+        await e.handle.close().catch(() => {});
+        e.socket.terminate();
+      }
+      wss.close();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+    },
+  };
+}
+
+function boundPort(server: Server): number {
+  const addr = server.address();
+  return typeof addr === "object" && addr !== null ? addr.port : 0;
+}

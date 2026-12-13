@@ -83,6 +83,18 @@ async function main() {
   }
   const pkgShim = `var __cp_pkg = ${JSON.stringify({ name: "@codepilot/core", version: coreVersion })};`;
 
+  // Build identity for daemon freshness voting — same injection as the Bun
+  // binary so `node codepilot-cli.cjs --build-info` can advertise freshness.
+  const buildTime = process.env.CODEPILOT_BUILD_TIME || String(Date.now());
+  let buildSha = process.env.CODEPILOT_BUILD_SHA || "";
+  if (!buildSha) {
+    const sha = spawnSync("git", ["rev-parse", "--short", "HEAD"], {
+      encoding: "utf8",
+      cwd: REPO_ROOT,
+    });
+    if (sha.status === 0) buildSha = sha.stdout.trim();
+  }
+
   log(`esbuild ${entry} → ${outfile}`);
   await esbuild.build({
     entryPoints: [entry],
@@ -94,6 +106,8 @@ async function main() {
     sourcemap: false,
     define: {
       "import.meta.url": "__cp_import_meta_url",
+      __CODEPILOT_BUILD_TIME__: buildTime,
+      __CODEPILOT_BUILD_SHA__: JSON.stringify(buildSha),
     },
     external: ["electron", "fsevents"],
     banner: { js: `${importMetaShim}\n${pkgShim}` },

@@ -7,11 +7,10 @@ import {
   compileGrepPattern,
   grepTool,
   parseRipgrep,
-  resetRgBinaryCache,
-  resolveRgBinary,
-} from "../src/tools/grep.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+} from "@codepilot/tools/grep.js";
+import { resetRgBinaryCache, resolveRgBinary } from "@codepilot/tools/grepRipgrep.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("grep tool large-output spill", () => {
   let dir: string;
@@ -366,7 +365,7 @@ describe("grep output_mode", () => {
 
 describe("windowGrepLine", () => {
   it("centers the window on a match deep in a long line", async () => {
-    const { windowGrepLine } = await import("../src/tools/grep.js");
+    const { windowGrepLine } = await import("@codepilot/tools/grepWindow.js");
     const pad = "y".repeat(35 * 1024);
     const line = `${pad}needle${pad}`;
     const out = windowGrepLine(line, pad.length);
@@ -379,7 +378,7 @@ describe("windowGrepLine", () => {
   });
 
   it("keeps the head when the match sits inside the first window", async () => {
-    const { windowGrepLine } = await import("../src/tools/grep.js");
+    const { windowGrepLine } = await import("@codepilot/tools/grepWindow.js");
     const line = `needle${"x".repeat(70 * 1024)}`;
     const out = windowGrepLine(line, 0);
     expect(out.startsWith("needle")).toBe(true);
@@ -387,7 +386,7 @@ describe("windowGrepLine", () => {
   });
 
   it("head-clamps context lines without a match index", async () => {
-    const { windowGrepLine } = await import("../src/tools/grep.js");
+    const { windowGrepLine } = await import("@codepilot/tools/grepWindow.js");
     const line = `ctx${"z".repeat(70 * 1024)}needle`;
     const out = windowGrepLine(line, undefined);
     expect(out.startsWith("ctx")).toBe(true);
@@ -395,7 +394,7 @@ describe("windowGrepLine", () => {
   });
 
   it("never splits a surrogate pair at the window edge", async () => {
-    const { windowGrepLine, byteColumnToCharIndex } = await import("../src/tools/grep.js");
+    const { windowGrepLine, byteColumnToCharIndex } = await import("@codepilot/tools/grepWindow.js");
     void byteColumnToCharIndex;
     // fill with BMP chars, then place an astral pair straddling the boundary
     const head = "a".repeat(999);
@@ -409,12 +408,12 @@ describe("windowGrepLine", () => {
 
 describe("byteColumnToCharIndex", () => {
   it("maps ASCII byte columns one-to-one", async () => {
-    const { byteColumnToCharIndex } = await import("../src/tools/grep.js");
+    const { byteColumnToCharIndex } = await import("@codepilot/tools/grepWindow.js");
     expect(byteColumnToCharIndex("hello world", 7)).toBe(6);
   });
 
   it("accounts for multi-byte characters before the column", async () => {
-    const { byteColumnToCharIndex } = await import("../src/tools/grep.js");
+    const { byteColumnToCharIndex } = await import("@codepilot/tools/grepWindow.js");
     // 'é' is 2 bytes in UTF-8; 'needle' after it starts at byte 3 (1-based), char 1
     expect(byteColumnToCharIndex("éneedle", 3)).toBe(1);
     // astral pair: 4 bytes, 2 UTF-16 units — 'x' after it is byte 5, char 2
@@ -424,7 +423,7 @@ describe("byteColumnToCharIndex", () => {
 
 describe("parseRipgrep long lines", () => {
   it("windows the hit text around the match column", async () => {
-    const { parseRipgrep } = await import("../src/tools/grep.js");
+    const { parseRipgrep } = await import("@codepilot/tools/grepRipgrep.js");
     const pad = "y".repeat(35 * 1024);
     const longLine = `${pad}needle${pad}`;
     // byte column of 'needle' = pad.length + 1 (ASCII so byte == char)

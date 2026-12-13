@@ -6,13 +6,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readImageTool } from "../src/tools/read_image.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
-import { buildOpenAIMessages, buildResponsesInput } from "../src/providers/openai.js";
-import { toGeminiContents } from "../src/providers/gemini.js";
-import { toAnthropicMessage } from "../src/providers/anthropic.js";
-import type { ProviderMessage } from "../src/providers/types.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { readImageTool } from "@codepilot/tools/read_image.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { buildOpenAIMessages, buildResponsesInput } from "@codepilot/providers/openai.js";
+import { toGeminiContents } from "@codepilot/providers/gemini.js";
+import { toAnthropicMessage } from "@codepilot/providers/anthropicWire.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 
 const dirs: string[] = [];
@@ -141,7 +141,7 @@ describe("provider translation", () => {
 
 describe("read_file PDF pass-through", () => {
   it("attaches pdfs as documents instead of refusing binary content", async () => {
-    const { readFileTool } = await import("../src/tools/read_file.js");
+    const { readFileTool } = await import("@codepilot/tools/read_file.js");
     const root = workspace();
     writeFileSync(join(root, "paper.pdf"), PDF_BYTES);
     const result = await readFileTool.execute({ path: "paper.pdf" }, toolCtx(root));
@@ -150,7 +150,7 @@ describe("read_file PDF pass-through", () => {
   });
 
   it("keeps non-pdf binary files on the honest refusal path", async () => {
-    const { readFileTool } = await import("../src/tools/read_file.js");
+    const { readFileTool } = await import("@codepilot/tools/read_file.js");
     const root = workspace();
     writeFileSync(join(root, "blob.bin"), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]), Buffer.alloc(2048, 1)]));
     const result = await readFileTool.execute({ path: "blob.bin" }, toolCtx(root));

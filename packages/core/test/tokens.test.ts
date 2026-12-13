@@ -14,8 +14,8 @@ import {
   capabilitiesForModel,
   lookupContextWindow,
   resolveCompactionThreshold,
-} from "../src/compaction/tokens.js";
-import { estimateEventTokens } from "../src/compaction/compaction.js";
+} from "@codepilot/context/tokens.js";
+import { estimateEventTokens } from "@codepilot/context/compaction.js";
 import type { Event } from "../src/types.js";
 
 describe("estimateTokens", () => {

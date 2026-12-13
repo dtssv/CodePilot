@@ -4,159 +4,67 @@
 // an added scope-bounding block (focused worker, returns a structured conclusion).
 
 import { randomUUID } from "node:crypto";
-import { defaultAgentFactory, type AgentDeps, type AgentFactory, isTransientError } from "../agent/agent.js";
-import { INTERRUPTED_RESULT, INTERRUPTED_SAFE_RESULT } from "../agent/agent-messages.js";
-import { STREAM_INTERRUPTED_CALL } from "../agent/agent-resume.js";
-import { buildForkPrefix } from "./forkSeed.js";
-import { sumUsageFromEvents } from "./usage.js";
-import { estimateCostUSD } from "../compaction/tokens.js";
-import type { CodepilotConfig, Event, UsageInfo } from "../types.js";
-import { effectiveReplayPolicy, ToolRegistry, type ToolReplayPolicy } from "../tools/types.js";
-import { ArtifactStore } from "../tools/artifacts.js";
-import { narrowSubagentTools } from "../tools/subagentTools.js";
-import { PermissionEngine } from "../permissions/permissions.js";
-import { buildProvider } from "../session/session-utils.js";
-import { buildSystemPrompt } from "../systemPrompt/index.js";
-import { type MemoryContents, readMemory, readProjectInstructions, summariseMemory } from "../memory/memory.js";
-import { resolveSandbox, cloneSandbox, addWritableRoot } from "../sandbox/sandbox.js";
-import type { SubagentRunner } from "../tools/task.js";
-import { createWorktree, removeWorktree, snapshotWorktreeChanges, attachWorktree, type WorktreeSnapshotResult } from "../workspace/worktree.js";
-import { projectStatePath } from "../paths/projectState.js";
-import type { HookEngine } from "../hooks/hooks.js";
-import { SubagentStore } from "./subagentStore.js";
+import { defaultAgentFactory, type AgentDeps, type AgentFactory, isTransientError } from "@codepilot/agentloop/agent.js";
+import { INTERRUPTED_RESULT, INTERRUPTED_SAFE_RESULT } from "@codepilot/agentloop/agent-messages.js";
+import { STREAM_INTERRUPTED_CALL } from "@codepilot/agentloop/agent-resume.js";
+import { buildForkPrefix } from "@codepilot/subagent/forkSeed.js";
+import { sumUsageFromEvents } from "@codepilot/subagent/usage.js";
+import { createCostLedger, subagentCostBudget, unpricedCeilingEvent, type TreeCostLedger } from "@codepilot/subagent/subagentCostLedger.js";
+import type { UsageInfo } from "@codepilot/contracts/blocks.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import { effectiveReplayPolicy, ToolRegistry, type ToolReplayPolicy } from "@codepilot/toolkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { narrowSubagentTools } from "@codepilot/toolkernel/narrowRegistry.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { buildProvider } from "@codepilot/providers/sessionProviders.js";
+import { buildSystemPrompt } from "@codepilot/system-prompt/index.js";
+import { type MemoryContents, readMemory, readProjectInstructions, summariseMemory } from "@codepilot/memory/memory.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { SubagentRunner } from "@codepilot/subagent/subagentPrimitives.js";
+import { removeWorktree, snapshotWorktreeChanges, type WorktreeSnapshotResult } from "@codepilot/gitops/worktree.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
+import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
 import {
   assessSubagentOutcome,
   extractStructuredJson,
   structuredOutputBlock,
+  validateAgainstJsonSchema,
   STRUCTURED_OUTPUT_FOOTER,
-} from "./outcome.js";
+} from "@codepilot/subagent/outcome.js";
 import {
   SUBAGENT_OBJECTIVE_FOOTER,
   SUBAGENT_PLAN_FOOTER,
-} from "./prompts.js";
+} from "@codepilot/subagent/prompts.js";
+import {
+  resolveSubagentPermissions,
+  resolveWorktreeRoots,
+} from "@codepilot/subagent/subagentAdmission.js";
+import { setupSubagentIsolation, type SubagentIsolationResult } from "@codepilot/subagent/subagentIsolation.js";
+import { finalizeSubagentReport, type SubagentFinalizeResult } from "@codepilot/subagent/subagentFinalize.js";
+import { sealUnansweredToolCallsDetailed } from "./subagentSeal.js";
+import {
+  createReportResultCapture,
+  createReportResultTool,
+} from "./reportResultTool.js";
 
-/**
- * Decide the PermissionEngine a sub-agent runs under: a fresh independent
- * engine when the custom agent declares its own permissionMode, there is no
- * parent, or config `subagentPermissions: "independent"`; "inherit" shares the
- * parent engine.
- */
-/** Seal tool_use calls left unanswered by a failed attempt so a retry can
- * reuse the partial transcript without a provider "tool_use without
- * tool_result" rejection. Calls that had started are outcome-unknown and
- * require state inspection; calls that never started are safe to re-issue. */
-export function sealUnansweredToolCallsDetailed(
-  events: Event[],
-  resolveReplayPolicy?: (toolName: string) => ToolReplayPolicy | undefined,
-): { events: Event[]; added: Event[] } {
-  const calls = new Map<string, string>();
-  const answered = new Set<string>();
-  const started = new Set<string>();
-  for (const e of events) {
-    if (e.type === "message" && e.role === "assistant") {
-      for (const b of e.content) {
-        if (b.type === "tool_use") calls.set(b.id, b.name);
-      }
-    } else if (e.type === "tool_result") {
-      answered.add(e.toolCallId);
-    } else if (e.type === "tool_started") {
-      started.add(e.toolCallId);
-    } else if (e.type === "tool_invocation" && e.parentToolCallId === undefined) {
-      started.add(e.invocationId);
-    }
-  }
-  if (calls.size === 0) return { events, added: [] };
-  const missing = [...calls].filter(([id]) => !answered.has(id));
-  if (missing.length === 0) return { events, added: [] };
-  const added: Event[] = [];
-  for (const [id, name] of missing) {
-    const began = started.has(id);
-    const replaySafe = began && resolveReplayPolicy?.(name) === "safe";
-    added.push({
-      type: "tool_result",
-      toolCallId: id,
-      name,
-      content: began
-        ? replaySafe
-          ? INTERRUPTED_SAFE_RESULT
-          : INTERRUPTED_RESULT
-        : STREAM_INTERRUPTED_CALL,
-      isError: true,
-      error: began
-        ? replaySafe
-          ? { code: "interrupted", retryable: true, origin: "runtime" }
-          : { code: "outcome_unknown", retryable: false, origin: "runtime" }
-        : { code: "interrupted", retryable: true, origin: "runtime" },
-    });
-  }
-  return { events: [...events, ...added], added };
-}
-
-export function sealUnansweredToolCalls(events: Event[]): Event[] {
-  return sealUnansweredToolCallsDetailed(events).events;
-}
-
-export function resolveSubagentPermissions(args: {
-  parent?: PermissionEngine;
-  customPermissionMode?: import("../types.js").PermissionMode;
-  policy?: "inherit" | "independent";
-  autoApprove?: string[];
-}): PermissionEngine {
-  const { parent, customPermissionMode, policy, autoApprove } = args;
-  if (customPermissionMode || !parent || policy === "independent") {
-    return new PermissionEngine({
-      permissionMode: clampModeToParent(customPermissionMode ?? "auto-edit", parent),
-      autoApprove,
-    });
-  }
-  return parent;
-}
-
-// How much each mode runs unattended. A fresh sub-agent engine is clamped to
-// the parent's rank so declaring independence never widens what may run
-// without asking: "dont-ask" auto-denies (never prompts), "ask" prompts,
-// "auto-edit" auto-approves edits, "auto" lets a classifier approve more,
-// "yolo" approves everything.
-const MODE_RANK: Record<import("../types.js").PermissionMode, number> = {
-  "dont-ask": 0,
-  ask: 1,
-  "auto-edit": 2,
-  auto: 3,
-  yolo: 4,
-};
-
-function clampModeToParent(
-  mode: import("../types.js").PermissionMode,
-  parent?: PermissionEngine,
-): import("../types.js").PermissionMode {
-  if (!parent) return mode;
-  const parentMode = parent.getMode();
-  return MODE_RANK[mode] <= MODE_RANK[parentMode] ? mode : parentMode;
-}
-
-/**
- * Re-anchor a worktree sub-agent's sandbox and delivery roots to the worktree
- * path (it lives outside the parent cwd). The sandbox is CLONED so the parent's
- * policy is never widened; the worktree is prepended to delivery roots.
- */
-export function resolveWorktreeRoots(args: {
-  worktreePath: string;
-  baseSandbox: import("../sandbox/sandbox.js").ResolvedSandbox;
-  parentDeliveryRoots: readonly string[];
-}): { sandbox: import("../sandbox/sandbox.js").ResolvedSandbox; deliveryRoots: string[] } {
-  const { worktreePath, baseSandbox, parentDeliveryRoots } = args;
-  const sandbox = cloneSandbox(baseSandbox);
-  addWritableRoot(sandbox, worktreePath);
-  const deliveryRoots = parentDeliveryRoots.includes(worktreePath)
-    ? [...parentDeliveryRoots]
-    : [worktreePath, ...parentDeliveryRoots];
-  return { sandbox, deliveryRoots };
-}
+export {
+  resolveSubagentPermissions,
+  resolveWorktreeRoots,
+} from "@codepilot/subagent/subagentAdmission.js";
+export {
+  sealUnansweredToolCalls,
+  sealUnansweredToolCallsDetailed,
+} from "./subagentSeal.js";
 
 export interface SubagentFactoryOptions {
   cwd: string;
   config: CodepilotConfig;
   model: string;
+ /** Tree-wide cost accumulator shared by every run this factory spawns,
+  * nested or not — one instance per delegation tree. */
+  treeCostLedger?: TreeCostLedger;
  /** Live view of the parent's endpoint. The parent can switch provider /
  * model after the runner is built; sub-agents must follow it. */
   getEndpoint?: () => { config: CodepilotConfig; model: string };
@@ -169,8 +77,14 @@ export interface SubagentFactoryOptions {
   * Turn-budget extension is not user-asked — the parent resumes via
   * continue_session_id when more work is needed. */
   onAskUser?: AgentDeps["onAskUser"];
+ /** Small-model classifier resolving soft permission asks in `auto` mode.
+  * Detached children build their own across the process boundary; in-process
+  * sub-agents may share the parent's so delegated calls inherit its auto
+  * posture instead of falling through to a prompt. */
+  permissionClassifier?: AgentDeps["permissionClassifier"];
+  escalationClassifier?: AgentDeps["escalationClassifier"];
  /** Live parent sandbox (so expand-dir grants apply to sub-agents too). */
-  getSandbox?: () => import("../sandbox/sandbox.js").ResolvedSandbox;
+  getSandbox?: () => import("@codepilot/sandbox/sandbox.js").ResolvedSandbox;
   expandSandboxWritable?: AgentDeps["expandSandboxWritable"];
  /** Inherit parent's delivery roots / scratch so worker writes stay on-task. */
   getDeliveryRoots?: () => string[];
@@ -194,7 +108,7 @@ export interface SubagentFactoryOptions {
  * an `agentType` that isn't a built-in; returns undefined for unknown names
  * (runner falls back to "explore").
  */
-  resolveCustomAgent?: (name: string) => Promise<import("../skills/customAgents.js").CustomAgent | undefined>;
+  resolveCustomAgent?: (name: string) => Promise<import("@codepilot/skills/customAgents.js").CustomAgent | undefined>;
   /** Post-write formatting + diagnostics, shared with the parent session. */
   postWrite?: AgentDeps["postWrite"];
   /** Kernel-internal loop factory; undefined keeps the byte-identical default. */
@@ -205,11 +119,24 @@ export function createSubagentRunner(
   factoryOpts: SubagentFactoryOptions
 ): SubagentRunner {
   return {
-    async run({ objective, cwd, agentType, tools, model, maxSteps, onEvent, onLiveEvent, depth, outputSchema, isolation, resumeSessionId, continueText, ownerId, sharedWorktreePath, context, forkMaxTokens, omitMemory, signal, mailbox }) {
+    async run({ objective, cwd, agentType, tools, model, maxSteps, onEvent, onLiveEvent, depth, outputSchema, isolation, resumeSessionId, continueText, ownerId, sharedWorktreePath, context, forkMaxTokens, omitMemory, signal, mailbox, parentSpan }) {
       const live = factoryOpts.getEndpoint?.();
       const opts: SubagentFactoryOptions = live
         ? { ...factoryOpts, config: live.config, model: live.model }
         : factoryOpts;
+ // An already-exhausted tree pool refuses the run before a single provider
+ // roundtrip is spent: crossing runs trip mid-flight at their checkpoints,
+ // but a fresh spawn can be stopped at the gate.
+      if (opts.treeCostLedger?.exceeded) {
+        return {
+          conclusion:
+            `Refused: the delegation tree already exhausted its $${opts.treeCostLedger.budgetUsd} ` +
+            `subagentTreeMaxCostUSD ceiling (tree-wide spend $${opts.treeCostLedger.usd.toFixed(4)}). ` +
+            `Complete the remaining work directly or raise the tree budget.`,
+          steps: 0,
+          ok: false,
+        };
+      }
  // Resolve a custom agent definition when the type isn't a built-in.
       const isBuiltin =
         agentType === "explore" ||
@@ -246,135 +173,31 @@ export function createSubagentRunner(
       // `task`-assigned id; a resume reuses the prior; otherwise mint one.
       const subagentOwnerId = ownerId ?? resumeSessionId ?? `sub_${randomUUID()}`;
       const isResume = Boolean(resumeSessionId);
-      let worktreeHandle: import("../workspace/worktree.js").WorktreeHandle | null = null;
       let worktreeSnapshot: WorktreeSnapshotResult | undefined;
-      let effectiveCwd = cwd;
-      let isolationNote = "";
-      let isolationFellBack = false;
-      // When worktree isolation succeeds, the sub-agent's cwd moves outside the
-      // parent cwd, so its sandbox/delivery roots must be re-anchored there
-      // explicitly (the parent's roots don't cover it). Undefined unless a
-      // worktree is actually created.
-      let worktreeSandbox: import("../sandbox/sandbox.js").ResolvedSandbox | undefined;
-      let worktreeDeliveryRoots: string[] | undefined;
       // Durable transcript store: persists this sub-agent's replayable events
       // (so it can be CONTINUED) and a small meta sidecar (e.g. which worktree it
       // ran in, so a continue re-attaches to that checkout).
       const stateDir = opts.projectStateDir?.();
       const store = stateDir ? new SubagentStore(stateDir) : null;
-      // A worktree we re-attached to on a continue; its working tree must NOT be
-      // torn down in the finally block (we want to continue in it again).
-      let reusedWorktree = false;
-      if (isolation === "worktree") {
-        // On a continue, try to re-attach to the sub-agent's prior worktree so it
-        // resumes on its own branch (with earlier commits) rather than branching
-        // from a fresh HEAD. Falls through to a fresh worktree if unavailable.
-        let reattached = false;
-        if (isResume && store) {
-          const meta = await store.loadMeta(subagentOwnerId);
-          if (meta.worktree) {
-            const att = await attachWorktree(meta.worktree);
-            if (att.ok) {
-              worktreeHandle = att.worktree;
-              effectiveCwd = att.worktree.path;
-              reusedWorktree = att.reused;
-              reattached = true;
-              const reanchored = resolveWorktreeRoots({
-                worktreePath: effectiveCwd,
-                baseSandbox: opts.getSandbox?.() ?? resolveSandbox(opts.config.sandbox, cwd),
-                parentDeliveryRoots: opts.getDeliveryRoots?.() ?? [],
-              });
-              worktreeSandbox = reanchored.sandbox;
-              worktreeDeliveryRoots = reanchored.deliveryRoots;
-              isolationNote =
-                `\n\n[worktree isolation] You are continuing in your prior git worktree.\n` +
-                `  path: ${att.worktree.path}\n  branch: ${att.worktree.branch}\n` +
-                `  base: ${att.worktree.baseRef}\n` +
-                `Your earlier changes on this branch are present. Edits land in this isolated ` +
-                `checkout and do NOT affect the parent's working tree. Before cleanup the harness ` +
-                `snapshots remaining uncommitted work onto this branch; do not commit solely to preserve it.`;
-            }
-          }
-        }
-        if (!reattached) {
-          const wt = await createWorktree({
-            cwd,
-            label: custom?.name ?? agentType ?? "subagent",
-          });
-          if (wt.ok) {
-            worktreeHandle = wt.worktree;
-            effectiveCwd = wt.worktree.path;
-            if (opts.hooks?.hasHooks("WorktreeCreate")) {
-              await opts.hooks
-                .runWorktreeCreate({
-                  path: wt.worktree.path,
-                  branch: wt.worktree.branch,
-                  baseRef: wt.worktree.baseRef,
-                  repoRoot: wt.worktree.repoRoot,
-                  label: custom?.name ?? agentType ?? "subagent",
-                })
-                .catch(() => undefined);
-            }
-            const reanchored = resolveWorktreeRoots({
-              worktreePath: effectiveCwd,
-              baseSandbox: opts.getSandbox?.() ?? resolveSandbox(opts.config.sandbox, cwd),
-              parentDeliveryRoots: opts.getDeliveryRoots?.() ?? [],
-            });
-            worktreeSandbox = reanchored.sandbox;
-            worktreeDeliveryRoots = reanchored.deliveryRoots;
-            isolationNote =
-              `\n\n[worktree isolation] You are running in a linked git worktree.\n` +
-              `  path: ${wt.worktree.path}\n  branch: ${wt.worktree.branch}\n` +
-              `  base: ${wt.worktree.baseRef}\n` +
-              `Your edits land in this isolated checkout and do NOT affect the parent's working tree. ` +
-              `The worktree is removed automatically when you finish; before removal the harness snapshots ` +
-              `remaining uncommitted work onto the branch for the parent to review or merge. Do not commit solely to preserve your work.`;
-          } else {
- // Fall back to the parent cwd. Surface the reason prominently — a parallel
- // fan-out that silently got no isolation can have two workers writing the
- // SAME files in the parent tree.
-            isolationFellBack = true;
-            isolationNote =
-              `\n\n⚠️ [worktree isolation UNAVAILABLE] requested isolation could not be set up ` +
-              `(${wt.reason} — ${wt.message}). You are running directly in the parent's working ` +
-              `tree (${cwd}). If other sub-agents are running in parallel, DO NOT assume your ` +
-              `file writes are isolated — coordinate or avoid editing the same files, and report ` +
-              `exactly which files you changed in your conclusion.`;
-          }
-        }
-        // Record the worktree so a later continue can re-attach to it.
-        if (worktreeHandle && store) {
-          await store.saveMeta(subagentOwnerId, {
-            worktree: {
-              path: worktreeHandle.path,
-              branch: worktreeHandle.branch,
-              baseRef: worktreeHandle.baseRef,
-              ...(worktreeHandle.baseSha ? { baseSha: worktreeHandle.baseSha } : {}),
-              repoRoot: worktreeHandle.repoRoot,
-            },
-          });
-        }
-      }
-
-      // A shared worktree supplied by the caller (team `shared_worktree`): run
-      // inside it, re-anchoring sandbox/delivery roots (same as the
-      // `isolation: "worktree"` path). Skipped when the isolation path already
-      // created a worktree.
-      if (!worktreeHandle && sharedWorktreePath && sharedWorktreePath.trim().length > 0) {
-        effectiveCwd = sharedWorktreePath;
-        const reanchored = resolveWorktreeRoots({
-          worktreePath: effectiveCwd,
-          baseSandbox: opts.getSandbox?.() ?? resolveSandbox(opts.config.sandbox, cwd),
-          parentDeliveryRoots: opts.getDeliveryRoots?.() ?? [],
-        });
-        worktreeSandbox = reanchored.sandbox;
-        worktreeDeliveryRoots = reanchored.deliveryRoots;
-        isolationNote =
-          `\n\n[shared team worktree] You are running in a git worktree shared with other team members.\n` +
-          `  path: ${sharedWorktreePath}\n` +
-          `Edits here do NOT affect the parent's working tree, but they are visible to teammates; avoid overwriting files outside your assignment. ` +
-          `When the team finishes, the harness snapshots remaining uncommitted work onto the team branch before removing the checkout.`;
-      }
+      const iso: SubagentIsolationResult = await setupSubagentIsolation({
+        isolation,
+        sharedWorktreePath,
+        isResume,
+        store,
+        ownerId: subagentOwnerId,
+        cwd,
+        label: custom?.name ?? agentType ?? "subagent",
+        hooks: opts.hooks,
+        resolveBaseSandbox: () => opts.getSandbox?.() ?? resolveSandbox(opts.config.sandbox, cwd),
+        parentDeliveryRoots: () => opts.getDeliveryRoots?.() ?? [],
+      });
+      const worktreeHandle = iso.worktreeHandle;
+      const effectiveCwd = iso.effectiveCwd;
+      const isolationNote = iso.isolationNote;
+      const isolationFellBack = iso.isolationFellBack;
+      const worktreeSandbox = iso.worktreeSandbox;
+      const worktreeDeliveryRoots = iso.worktreeDeliveryRoots;
+      const reusedWorktree = iso.reusedWorktree;
 
       try {
       let toolRegistry = opts.buildToolRegistry(effectiveType);
@@ -399,8 +222,19 @@ export function createSubagentRunner(
       // are dropped (not thrown) so a parent model that lists `bash` on explore
       // still runs with the in-pool subset instead of failing the whole fan-out.
       const narrowed = narrowSubagentTools(toolRegistry, tools);
-      const restricted = narrowed.registry;
       const droppedTools = narrowed.dropped;
+      // Structured-output runs get the one-shot report_result guard tool. The
+      // narrowed registry ALIASES the shared pool when no narrowing was
+      // requested, so the injection must copy first — registering on the
+      // shared pool would leak a run-scoped capture channel into the parent
+      // and every sibling.
+      const reportCapture = outputSchema ? createReportResultCapture() : null;
+      const restricted = reportCapture
+        ? narrowed.registry.snapshot()
+        : narrowed.registry;
+      if (reportCapture && outputSchema) {
+        restricted.register(createReportResultTool(outputSchema, reportCapture));
+      }
       // Prefer the parent's store so worktree sub-agents' art_* refs stay
       // readable after the child ends. Fall back to a cwd-local store when the
       // host did not wire one (tests / standalone runners).
@@ -538,31 +372,29 @@ export function createSubagentRunner(
  // genuine blocker) are returned on the first attempt — retrying them
  // would just burn tokens.
       const maxSubAttempts = Math.max(1, opts.config.turnRetries ?? 2);
-      // Cost ceiling for the whole run (retries included): the loop aborts at
-      // the next checkpoint once cumulative spend crosses the budget. Uses
-      // provider-reported costUSD when present, per-event pricing estimation
-      // otherwise; unpriced models make enforcement a no-op rather than a guess.
-      const costBudget =
-        typeof opts.config.subagentMaxCostUSD === "number" && opts.config.subagentMaxCostUSD > 0
-          ? opts.config.subagentMaxCostUSD
-          : undefined;
+      // Cost ceiling for the whole run (retries included): the ledger trips
+      // the shared abort once cumulative spend crosses it; unpriced models
+      // surface degraded enforcement instead of a silent no-op.
+      const costBudget = subagentCostBudget(opts.config.subagentMaxCostUSD);
       const runAbort = new AbortController();
       const forwardExternalAbort = (): void => runAbort.abort();
       if (signal) {
         if (signal.aborted) runAbort.abort();
         else signal.addEventListener("abort", forwardExternalAbort, { once: true });
       }
-      const costSpent = { usd: 0, input: 0, output: 0 };
-      let budgetExceeded = false;
-      const trackUsageCost = (u: { input: number; output: number; cacheRead?: number; cacheWrite?: number; costUSD?: number }): void => {
-        costSpent.input += u.input;
-        costSpent.output += u.output;
-        costSpent.usd += u.costUSD ?? estimateCostUSD(effectiveModel ?? opts.config.smallModel ?? opts.model, u) ?? 0;
-        if (costBudget !== undefined && costSpent.usd >= costBudget && !budgetExceeded) {
-          budgetExceeded = true;
-          runAbort.abort();
-        }
-      };
+      const costLedger = createCostLedger({
+        budgetUsd: costBudget,
+        tree: opts.treeCostLedger,
+        model: effectiveModel ?? opts.config.smallModel ?? opts.model,
+        onExceeded: () => runAbort.abort(),
+        onDegraded: () => {
+          const ev = unpricedCeilingEvent(costBudget ?? 0, effectiveModel ?? opts.config.smallModel ?? opts.model) as Event;
+          events.push(ev);
+          void Promise.resolve(store?.append(subagentOwnerId, ev)).catch(() => undefined);
+          try { onLiveEvent?.(ev); } catch { /* listener must not break the run */ }
+        },
+      });
+
       let events: Event[] = [];
       const degenerationEnabled = opts.config.degeneration?.enabled !== false;
       let outcome = assessSubagentOutcome(events, { degenerationEnabled });
@@ -582,10 +414,10 @@ export function createSubagentRunner(
         config: { ...opts.config, model: effectiveModel ?? opts.config.smallModel },
         cwd: effectiveCwd,
         sessionId: subagentOwnerId,
-        // Same affinity key the parent session sets — without it, OpenAI /
-        // CCR-compatible providers keep cache_read=0 across the child's own
-        // multi-turn requests even when the system+tools prefix is stable.
-        promptCacheKey: subagentOwnerId,
+        // Profile-scoped affinity key: same-profile siblings share one byte-
+        // identical specialist prefix, so later children ride the cache the first
+        // warmed; constant across turns+resume keeps within-child affinity.
+        promptCacheKey: `cp-sub:${subagentProfile ?? agentType ?? "agent"}`,
         systemPrompt: sys,
         // 0 = unlimited; must set explicitly so parent config.maxTurns is not inherited.
         maxTurns,
@@ -595,7 +427,10 @@ export function createSubagentRunner(
         // Abort wire for the run: external interruption and the cost ceiling
         // share one signal, honoured at every agent-loop checkpoint.
         signal: runAbort.signal,
-        ...(costBudget !== undefined ? { onUsage: trackUsageCost } : {}),
+        parentSpan,
+        ...(costBudget !== undefined || opts.treeCostLedger !== undefined
+          ? { onUsage: (u) => costLedger.track(u) }
+          : {}),
         // When a structured result is requested on an OpenAI-dialect provider,
         // additionally constrain output with native json_schema. The prompt+parse
         // path still runs, so this is a strict upgrade (native where available,
@@ -621,6 +456,8 @@ export function createSubagentRunner(
           if (e.type !== "activity") events.push(e);
           try { onLiveEvent?.(e); } catch { /* a UI listener must not break the run */ }
         },
+        permissionClassifier: opts.permissionClassifier,
+        escalationClassifier: opts.escalationClassifier,
         onPermissionRequest: opts.onPermissionRequest,
         onAskUser: opts.onAskUser,
         postWrite: opts.postWrite,
@@ -723,14 +560,31 @@ export function createSubagentRunner(
  // so the parent receives a clean fenced block (or a clear error).
  // Skip schema validation on hard failures — the blocker text is not JSON.
       if (outputSchema && outcome.ok) {
-        const parsed = extractStructuredJson(finalText);
-        if (parsed.ok) {
-          finalText = "```json\n" + JSON.stringify(parsed.value, null, 2) + "\n```";
+        // Preference order: the guarded report_result capture (validated at
+        // the tool boundary, corrective feedback on violation) — then, demoted
+        // to fallback, best-effort JSON extraction from the final prose, now
+        // validated against the same contract instead of trusted blindly.
+        if (reportCapture?.captured) {
+          finalText = "```json\n" + JSON.stringify(reportCapture.payload, null, 2) + "\n```";
         } else {
-          finalText =
-            `(sub-agent did not return valid JSON matching the schema: ${parsed.error})\n\n` +
-            `Raw conclusion:\n${finalText}`;
-          outcome = { ...outcome, ok: false, conclusion: finalText };
+          const parsed = extractStructuredJson(finalText);
+          if (parsed.ok) {
+            const verdict = validateAgainstJsonSchema(parsed.value, outputSchema);
+            if (verdict.ok) {
+              finalText = "```json\n" + JSON.stringify(parsed.value, null, 2) + "\n```";
+            } else {
+              const listed = verdict.errors.slice(0, 8).join("; ");
+              finalText =
+                `(sub-agent returned JSON that violates the output schema: ${listed})\n\n` +
+                `Raw conclusion:\n${finalText}`;
+              outcome = { ...outcome, ok: false, conclusion: finalText };
+            }
+          } else {
+            finalText =
+              `(sub-agent did not return valid JSON matching the schema: ${parsed.error})\n\n` +
+              `Raw conclusion:\n${finalText}`;
+            outcome = { ...outcome, ok: false, conclusion: finalText };
+          }
         }
       }
  // SubagentStop: can block like Stop; continue the sub-agent with feedback.
@@ -794,67 +648,24 @@ export function createSubagentRunner(
           }
         }
       }
-      // Snapshot and annotate worktree results only after SubagentStop
-      // continuations finish: those continuations can still edit files.
-      if (worktreeHandle) {
-        worktreeSnapshot = await snapshotWorktreeChanges(worktreeHandle, {
-          message: "codepilot: snapshot subagent worktree",
-        });
-        if (worktreeSnapshot.error) {
-          finalText +=
-            `\n\n[worktree preservation warning] snapshotting failed: ${worktreeSnapshot.error}. ` +
-            `The checkout was left at ${worktreeHandle.path} rather than deleting the only copy.`;
-        } else if (worktreeSnapshot.changed) {
-          finalText +=
-            `\n\n[worktree changes — branch ${worktreeHandle.branch}` +
-            (worktreeSnapshot.commitSha ? `, snapshot ${worktreeSnapshot.commitSha.slice(0, 12)}` : "") +
-            `]\n` +
-            `${worktreeSnapshot.diffStat || "(changes preserved)"}\n` +
-            (reusedWorktree
-              ? `The worktree checkout was left in place for continuation; the branch is kept for review or merge.`
-              : `The worktree directory was removed; the branch is kept for review or merge.`);
-        } else {
-          finalText +=
-            reusedWorktree
-              ? `\n\n[worktree: no changes; checkout left in place for continuation]`
-              : `\n\n[worktree: no changes; temporary branch removed]`;
-        }
-      } else if (isolationFellBack) {
-        // Worktree isolation was requested but could not be provided. Keep this
-        // warning after continuations too, because parallel edits are unsafe.
-        finalText +=
-          `\n\n⚠️ [isolation fell back to parent cwd] worktree isolation was requested but ` +
-          `unavailable, so this sub-agent ran in ${effectiveCwd}. Any file edits are NOT ` +
-          `isolated — if this was part of a parallel fan-out, verify no two sub-agents wrote ` +
-          `the same files.`;
-      }
-      // Annotate after schema / worktree / SubagentStop so the parent always
-      // sees the budget signal on the final handoff text.
-      if (budgetExceeded && costBudget !== undefined) {
-        finalText +=
-          `\n\n[cost budget exceeded: spent $${costSpent.usd.toFixed(4)} of the $${costBudget} subagentMaxCostUSD ceiling — ` +
-          `the run stopped at an agent-loop checkpoint. Parent: dispatch a narrower objective or raise the budget; ` +
-          `resuming with continue_session_id resumes under the same ceiling.]`;
-        outcome = { ...outcome, ok: false };
-      }
-      if (
-        reachedTurnBudget &&
-        typeof effectiveMaxSteps === "number" &&
-        effectiveMaxSteps > 0
-      ) {
-        finalText +=
-          `\n\n[turn budget reached: ${effectiveMaxSteps}` +
-          (outcome.steps > 0 ? `, ${outcome.steps} tool step(s)` : "") +
-          `. Parent: resume with continue_session_id if more work is needed; do not re-dispatch the same objective.]`;
-      }
-      if (droppedTools.length > 0) {
-        const poolHint =
-          effectiveType === "worker"
-            ? "not in this agent_type pool"
-            : "not in explore/plan pool (read-only; use agent_type:worker for bash/writes)";
-        finalText =
-          `Note: dropped tools ${poolHint}: ${droppedTools.join(", ")}.\n\n` + finalText;
-      }
+      const finalized: SubagentFinalizeResult = await finalizeSubagentReport({
+        finalText,
+        outcome,
+        worktreeHandle,
+        reusedWorktree,
+        isolationFellBack,
+        effectiveCwd,
+        costLedger,
+        costBudget,
+        treeCostLedger: opts.treeCostLedger,
+        reachedTurnBudget,
+        effectiveMaxSteps,
+        droppedTools,
+        effectiveType,
+      });
+      finalText = finalized.finalText;
+      outcome = finalized.outcome;
+      worktreeSnapshot = finalized.worktreeSnapshot;
       return {
         conclusion: finalText,
         steps: outcome.steps,
@@ -862,6 +673,8 @@ export function createSubagentRunner(
         usage: sumUsageFromEvents(events, effectiveModel ?? opts.config.smallModel ?? opts.model),
         sessionId: subagentOwnerId,
         reachedTurnBudget,
+        agentType: agentType ?? effectiveType,
+        model: effectiveModel ?? opts.config.smallModel ?? opts.model,
       };
       } finally {
         // Never delete unsnapshotted work. The normal path snapshots after

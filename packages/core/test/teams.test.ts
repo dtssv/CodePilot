@@ -20,7 +20,7 @@ import {
   renderTeamResult,
   type TeamMemberResult,
   type TeamSpec,
-} from "../src/subagent/teams.js";
+} from "@codepilot/subagent/teams.js";
 import { Semaphore, type SubagentRunner, type SubagentRunSpec } from "../src/tools/task.js";
 import type { Event, TeamMessageEvent } from "../src/types.js";
 
@@ -325,7 +325,7 @@ describe("runTeam", () => {
 
  // Leader decomposition + 2 members + leader summary = 4 runs.
     expect(runner.calls).toHaveLength(4);
-    expect(result.members.map((m) => m.objective)).toEqual([
+    expect(result.members.map((m) => m.objective.split("\n")[0])).toEqual([
       "build the form",
       "add the endpoint",
     ]);
@@ -374,7 +374,7 @@ describe("runTeam", () => {
       },
       { runner, cwd: "/repo" },
     );
-    expect(result.members.map((m) => m.objective)).toEqual([
+    expect(result.members.map((m) => m.objective.split("\n")[0])).toEqual([
       "my own work",
       "assigned work",
     ]);
@@ -395,7 +395,7 @@ describe("runTeam", () => {
       },
       { runner, cwd: "/repo" },
     );
-    expect(result.members[0]?.objective).toBe("the shared goal");
+    expect(result.members[0]?.objective.split("\n")[0]).toBe("the shared goal");
     expect(result.notes.join(" ")).toMatch(/leader did not produce an assignment for w/);
   });
 
@@ -860,7 +860,7 @@ describe("runTeam", () => {
   it("seeds the task board from assignments only when team_board is on", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "team-board-"));
     try {
-      const { TaskBoard } = await import("../src/subagent/taskBoard.js");
+      const { TaskBoard } = await import("@codepilot/subagent/taskBoard.js");
 
       // team_board OFF (default): no board file / no tasks.
       const offRunner = fakeRunner({ fallback: "done" });
@@ -891,11 +891,17 @@ describe("runTeam", () => {
       );
       const tasks = await new TaskBoard(stateDir).list();
       expect(tasks).toHaveLength(2);
-      // Each task is pre-claimed by its member.
-      const byOwner = new Map(tasks.map((t) => [t.owner, t]));
-      expect(byOwner.get("a")?.status).toBe("claimed");
-      expect(byOwner.get("b")?.status).toBe("claimed");
-      expect(byOwner.get("a")?.title).toMatch(/^a: /);
+      // Tasks are seeded OPEN, not pre-claimed: the tool stamps ownership by
+      // session id, so members must claim their own task — each objective
+      // carries its task id in the coordination hint.
+      expect(tasks.every((t) => t.status === "open")).toBe(true);
+      expect(tasks.some((t) => t.title.startsWith("a: "))).toBe(true);
+      expect(tasks.some((t) => t.title.startsWith("b: "))).toBe(true);
+      const hinted = onRunner.calls.map((c) => c.objective).join("\n");
+      for (const t of tasks) {
+        expect(hinted).toContain(t.id);
+      }
+      expect(hinted).toContain("Coordination:");
     } finally {
       rmSync(stateDir, { recursive: true, force: true });
     }

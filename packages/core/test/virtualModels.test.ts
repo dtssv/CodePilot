@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { streamOnce } from "../src/agent/agent-messages.js";
-import type { ChatProvider, StreamChatOptions } from "../src/providers/types.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+import { streamOnce } from "@codepilot/agentloop/streamOnce.js";
+import type { ChatProvider, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import {
   assertVirtualModelConfig,
   isVirtualModelId,
@@ -9,7 +9,7 @@ import {
   resolveWireModel,
   validateVirtualModel,
   type VirtualModelDef,
-} from "../src/config/virtualModels.js";
+} from "@codepilot/providers/virtualModels.js";
 
 const AUTO: VirtualModelDef = {
   name: "Auto",

@@ -65,20 +65,20 @@ describe("clearWorkingContext (task boundary)", () => {
 
   it("is a no-op when there is no prior task work", async () => {
     const session = await newSession("taskb-empty");
-    const cleared = await session.clearWorkingContext();
+    const cleared = await session.compaction.clearWorkingContext();
     expect(cleared).toBe(false);
   });
 
   it("archives prior context and leaves a clean slate with a boundary marker", async () => {
     const session = await newSession("taskb-clear");
-    await session.prompt("do task A");
-    const before = session.getEvents();
+    await session.turns.prompt("do task A");
+    const before = session.history.getEvents();
     expect(before.some((e) => e.type === "message" && e.role === "assistant")).toBe(true);
 
-    const cleared = await session.clearWorkingContext("finished A; next is unrelated");
+    const cleared = await session.compaction.clearWorkingContext("finished A; next is unrelated");
     expect(cleared).toBe(true);
 
-    const after = session.getEvents();
+    const after = session.history.getEvents();
     // Live context no longer contains task A's assistant turn verbatim.
     const hasOldAssistant = after.some(
       (e) =>
@@ -96,7 +96,7 @@ describe("clearWorkingContext (task boundary)", () => {
     expect(hasBoundary).toBe(true);
 
     // Full history is still retained for the UI / resume (not lost).
-    const history = session.getHistory();
+    const history = session.history.getHistory();
     const keptOld = history.some(
       (e: Event) =>
         e.type === "message" &&

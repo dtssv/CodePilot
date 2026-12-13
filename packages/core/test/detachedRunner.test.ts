@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { runDetachedSubagent } from "../src/subagent/detachedRunner.js";
-import { DetachedSubagentResultSchema } from "../src/subagent/detachedSpec.js";
+import { runDetachedSubagent } from "../src/session/detachedRunner.js";
+import { DetachedSubagentResultSchema } from "@codepilot/subagent/detachedSpec.js";
 
 function sse(payload: object): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
@@ -19,19 +19,42 @@ function sse(payload: object): string {
 
 async function fakeOpenAiFinal(answer: string): Promise<{ server: Server; url: string; bodies: string[] }> {
   const bodies: string[] = [];
+  // Two-round choreography: the first response issues a tool call so the run
+  // records a real step — a 0-tool-step run is a failure by the runner's own
+  // outcome classification (text without work is an announcement, not a
+  // result), which the detached result contract now propagates faithfully.
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       bodies.push(body);
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      res.end(
-        sse({
-          id: "final",
-          object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
-        }) + "data: [DONE]\n\n",
-      );
+      if (bodies.length === 1) {
+        res.end(
+          sse({
+            id: "tool",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [{ index: 0, id: "tc_1", type: "function", function: { name: "ls", arguments: "{}" } }],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          }) + "data: [DONE]\n\n",
+        );
+      } else {
+        res.end(
+          sse({
+            id: "final",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
+          }) + "data: [DONE]\n\n",
+        );
+      }
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -202,8 +225,8 @@ describe("runDetachedSubagent end-to-end", () => {
       }),
     );
     // Trust is enforced in the child: pre-approve exactly this hook subject.
-    const { hashCommand } = await import("../src/hooks/hooks-trust.js");
-    const { projectStatePath } = await import("../src/paths/projectState.js");
+    const { hashCommand } = await import("@codepilot/hooks/hooks-trust.js");
+    const { projectStatePath } = await import("@codepilot/paths/projectState.js");
     const stateDir = projectStatePath(dir);
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(join(stateDir, "hook_trust.json"), JSON.stringify({ approved: [hashCommand(`echo fired >> ${marker}`)] }));

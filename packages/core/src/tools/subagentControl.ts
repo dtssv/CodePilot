@@ -1,8 +1,8 @@
 // Background sub-agent control helpers (list / wait / interrupt). Prefer calling
 // these via `task` with `action: "list"|"wait"|"interrupt"`.
 
-import type { ToolResult } from "./types.js";
-import type { BackgroundSubagentRegistry, BackgroundSubagentMeta } from "./subagentJobs.js";
+import type { ToolResult } from "@codepilot/toolkernel/types.js";
+import type { BackgroundSubagentRegistry, BackgroundSubagentMeta } from "@codepilot/subagent/subagentJobs.js";
 
 function fmtAge(meta: BackgroundSubagentMeta): string {
   const end = meta.finishedAt ?? Date.now();

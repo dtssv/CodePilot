@@ -6,9 +6,11 @@
 
 import { z } from "zod";
 import { spawn } from "node:child_process";
-import type { ToolDef } from "./types.js";
-import { wrapCommand, resolveSandbox, refreshGitProtectedSubpaths } from "../sandbox/sandbox.js";
-import { runCodexAppServerTurn } from "./harnessCodexProto.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import { wrapCommand, resolveSandbox, refreshGitProtectedSubpaths } from "@codepilot/sandbox/sandbox.js";
+import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
+import { runCodexAppServerTurn } from "@codepilot/tools/harnessCodexProto.js";
+import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "@codepilot/subagent/subagentPrimitives.js";
 
 /** Hard cap on combined stdout+stderr returned to the model. */
 const MAX_OUTPUT_CHARS = 100 * 1024; // 100 KB
@@ -17,7 +19,7 @@ const SOFT_CAP_BYTES = 5 * 1024 * 1024; // 5 MB
 const DEFAULT_TIMEOUT_MS = 120_000; // 2 min
 const MAX_TIMEOUT_MS = 600_000; // 10 min
 
-export const HARNESS_KINDS = ["claude-code", "codex", "custom"] as const;
+const HARNESS_KINDS = ["claude-code", "codex", "custom"] as const;
 export type HarnessKind = (typeof HARNESS_KINDS)[number];
 
 /** Env key-name substrings that mark a value as secret-looking. Matched
@@ -40,7 +42,7 @@ const SECRET_KEY_PATTERNS = [
   "ACCESS_KEY",
 ] as const;
 
-export interface ChildEnvScrubOptions {
+interface ChildEnvScrubOptions {
   /** Master switch. Default true → secret-looking keys are removed. */
   scrubSecrets?: boolean;
   /** Exact key names to keep despite matching a secret pattern. */
@@ -213,7 +215,7 @@ function runHarnessCommand(
       // Process-group kill is Unix-only (`-pid`); Windows falls back to child.kill.
       if (process.platform !== "win32" && child.pid) {
         try {
-          process.kill(-child.pid, sig);
+          terminateTree(child.pid, sig);
         } catch {
  /* ignore — group may already be gone */
         }
@@ -305,21 +307,17 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
     "Optional `backend:\"protocol\"` with `harness:\"codex\"` when enabled in config; otherwise CLI scrape.",
   inputSchema: schema,
   permission: "execute",
+  interrupt: { behavior: "cancel", termination: "terminating", graceMs: 10_000 },
   async execute(input, ctx) {
-    // Recursion guard, shared with `task`: invoking an external harness is
-    // still delegation, and that harness may fan out again. Without this, a
-    // sub-agent at the max nesting depth could sidestep the fork-bomb brake by
-    // shelling out to a harness. Refuse past the same `subagentMaxDepth`.
-    const currentDepth = ctx.subagentDepth ?? 0;
-    const maxDepth = ctx.config?.subagentMaxDepth ?? 3;
-    if (currentDepth >= maxDepth) {
-      return {
-        content:
-          `Refused: harness_bridge at sub-agent depth ${currentDepth} would exceed the ` +
-          `max delegation depth ${maxDepth}. A sub-agent this deep must do the work ` +
-          `itself rather than delegate to an external harness.`,
-        isError: true,
-      };
+    // Invoking an external harness is still delegation, and that harness may
+    // fan out again — the same fork-bomb brake as `task`, single-sourced.
+    const depthRefusal = delegationDepthRefusal(
+      ctx.subagentDepth ?? 0,
+      ctx.config?.subagentMaxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH,
+      "harness_bridge",
+    );
+    if (depthRefusal) {
+      return { content: depthRefusal, isError: true };
     }
     const cwd = input.cwd ?? ctx.cwd;
     const timeout = Math.min(input.timeout_ms ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);

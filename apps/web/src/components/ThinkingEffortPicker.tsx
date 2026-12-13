@@ -12,7 +12,7 @@
  * told the new effort through `session/setReasoningEffort`.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { Codepilot } from "../state/useCodepilot.js";
@@ -31,23 +31,19 @@ import {
 import { capsKey, effortChoices, effortLabel } from "./thinkingEffortChoices.js";
 import { t } from "../i18n.js";
 import { ChevronIcon } from "./Icons.js";
-
-type MenuPos = { left: number; bottom: number; width: number };
+import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
 /** `providerId::model` → tiers that model accepts, from `config/get`. */
 type CapsByKey = Record<string, ReasoningEffortCaps>;
 
 export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElement | null {
   const { state, client } = cp;
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<MenuPos | null>(null);
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ minWidth: 260 });
   const [models, setModels] = useState<SelectableModelInfo[]>([]);
   const [capsByKey, setCapsByKey] = useState<CapsByKey>({});
   // Bumped after a save so the values read from prefs below are re-read; an
   // intensity edit leaves `state.model` untouched, so nothing else re-renders.
   const [revision, setRevision] = useState(0);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   const model = state.model;
   const providerId = state.providerId ?? "";
@@ -79,60 +75,6 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
   useEffect(() => {
     if (open) void refresh();
   }, [open, refresh]);
-
-  const updatePos = useCallback((): void => {
-    const el = btnRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const bounds = el.closest("[data-cp-composer]")?.getBoundingClientRect();
-    const leftEdge = bounds ? bounds.left : 8;
-    const rightEdge = bounds ? bounds.right : window.innerWidth - 8;
-    const avail = Math.max(200, rightEdge - leftEdge);
-    const width = Math.min(Math.max(r.width, 260), avail);
-    const left = Math.min(Math.max(r.left, leftEdge), rightEdge - width);
-    setPos({ left, bottom: window.innerHeight - r.top + 6, width });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    updatePos();
-    window.addEventListener("resize", updatePos);
-    window.addEventListener("scroll", updatePos, true);
-    const composer = btnRef.current?.closest("[data-cp-composer]") ?? null;
-    const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updatePos()) : null;
-    if (ro) {
-      if (composer) ro.observe(composer);
-      if (btnRef.current) ro.observe(btnRef.current);
-    }
-    return () => {
-      window.removeEventListener("resize", updatePos);
-      window.removeEventListener("scroll", updatePos, true);
-      ro?.disconnect();
-    };
-  }, [open, updatePos]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent): void => {
-      const target = e.target as Node;
-      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDoc), 0);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   if (state.connection !== "connected") return null;
 

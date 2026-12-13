@@ -88,7 +88,7 @@ export function getDeviceAuthSnapshot(providerId: string): DeviceAuthSnapshot {
   return { state, providerId, userCode, verificationUri, expiresIn, error };
 }
 
-export interface StartDeviceAuthOptions {
+interface StartDeviceAuthOptions {
   providerId: string;
   /** Persists the minted access token as the provider preset's apiKey. */
   onToken: (providerId: string, accessToken: string) => Promise<void>;

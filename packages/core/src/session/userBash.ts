@@ -13,15 +13,16 @@
 // sees is driven entirely by the ephemeral stream.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import type { CodepilotConfig, Event } from "../types.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 export interface UserBashSessionHost {
+  turns: Pick<import("./sessionDomains.js").SessionTurnsDomain, "isBusy">;
   cwd: string;
   config: CodepilotConfig;
   events: Event[];
   persistEvent(e: Event): Promise<void>;
   notify(e: Event): void;
-  isBusy(): boolean;
   subscribe?(listener: (e: Event) => void): () => void;
 }
 
@@ -36,7 +37,7 @@ function defaultShell(): string {
   return "/bin/sh";
 }
 
-export interface UserBashResult {
+interface UserBashResult {
   output: string;
   exitCode: number | null;
   cancelled: boolean;
@@ -150,7 +151,7 @@ export async function sessionRunUserBash(
     ...(opts?.excludeFromContext ? { excludeFromContext: true } : {}),
     ts: Date.now(),
   } as Event;
-  if (host.isBusy()) {
+  if (host.turns.isBusy()) {
     const queue = deferredByHost.get(host) ?? [];
     queue.push(ev);
     deferredByHost.set(host, queue);
@@ -212,7 +213,7 @@ export function abortUserBash(host: UserBashSessionHost): number {
 }
 
 /** True while any user shell command is running for this session. */
-export function userBashRunning(host: UserBashSessionHost): boolean {
+function userBashRunning(host: UserBashSessionHost): boolean {
   const running = runningByHost.get(host);
   return running !== undefined && running.size > 0;
 }

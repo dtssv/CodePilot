@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { projectStateRoot } from "../src/paths/projectState.js";
+import { projectStateRoot } from "@codepilot/paths/projectState.js";
 import {
   readPersistedEvents,
   textTurn,
@@ -20,14 +20,14 @@ import {
   ScriptedChatProvider,
 } from "./helpers/sessionTestkit.js";
 import { transcriptViolations, formatViolations } from "./helpers/transcriptInvariants.js";
-import { compareWithGolden } from "./helpers/goldenReplay.js";
+import { compareWithGolden, compareFingerprintsWithGolden } from "./helpers/goldenReplay.js";
 
 describe("golden transcript replay", () => {
   let dir = "";
   let session: Session | undefined;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
       rmSync(projectStateRoot(dir), { recursive: true, force: true });
@@ -62,8 +62,8 @@ describe("golden transcript replay", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    expect(await session.prompt(opts.prompt ?? "go")).toBe("started");
+    await session.lifecycle.init();
+    expect(await session.turns.prompt(opts.prompt ?? "go")).toBe("started");
     // Wait for the run to settle: idle status or no more activity.
     for (let i = 0; i < 200; i++) {
       await new Promise((r) => setTimeout(r, 50));
@@ -84,6 +84,9 @@ describe("golden transcript replay", () => {
     // Then the semantic comparison.
     const cmp = compareWithGolden(name, events, dir);
     expect(cmp.diff ?? "golden matches").toBe("golden matches");
+    // Input-side oracle: what the loop SENT the provider, fingerprinted.
+    const fp = compareFingerprintsWithGolden(name, provider.calls, dir);
+    expect(fp.diff ?? "golden matches").toBe("golden matches");
     rmSync(sessionPath(session.id), { force: true });
   }
 

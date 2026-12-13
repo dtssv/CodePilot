@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
 import { existsSync, statSync } from "node:fs";
-import type { ToolDef } from "../src/tools/types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 function makeTool(name: string, permission: "read" | "write" | "execute"): ToolDef {
   return {

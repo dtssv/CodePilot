@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-
 import type { PermissionResolution } from "@codepilot/core";
-import type { PendingPermission } from "../../protocol/client.js";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n.js";
 import { localizePermissionReason } from "../../permissionReason.js";
+import type { PendingPermission } from "../../protocol/client.js";
 import { CheckIcon, ShieldIcon } from "../Icons.js";
 import { CategoryIcon } from "./icons.js";
 import { formatInput } from "./Steps.js";
@@ -19,6 +18,18 @@ function isModeSwitchRequest(req: PendingPermission): boolean {
   if (req.toolName !== "plan") return false;
   const action = (req.input as { action?: unknown } | null)?.action;
   return action === "done";
+}
+
+/** Display form of a stored rule: `bash(npm test *)` → `npm test *`. */
+function ruleDisplay(rule: string): string {
+  const m = /^bash\((.*)\)$/.exec(rule);
+  return m ? m[1]! : rule;
+}
+
+function grantSummary(proposal: NonNullable<PendingPermission["alwaysProposal"]>): string {
+  const shown = proposal.rules.map(ruleDisplay);
+  const list = shown.length <= 2 ? shown.join(" + ") : `${shown.slice(0, 2).join(" + ")} ${t("+$1 more").replace("$1", String(shown.length - 2))}`;
+  return proposal.exact ? t("this exact command line") : list;
 }
 
 export function PermissionCard({
@@ -38,6 +49,26 @@ export function PermissionCard({
   // Domain-gated web_fetch / web_search: the three choices are "once",
   // "this domain for the session" and "save this domain to the project".
   const net = req.networkDomain;
+  // The always buttons exist only when a grant can actually settle future
+  // asks: server-computed proposal, or a flow whose always has its own working
+  // semantics (domain, mode switch, sandbox folder, escalation). Hard floors
+  // and invisible-payload commands render no always button at all.
+  const alwaysAvailable =
+    Boolean(net) ||
+    modeSwitch ||
+    Boolean(req.sandboxExpand) ||
+    req.sandboxEscalation === true ||
+    Boolean(req.alwaysProposal && req.alwaysProposal.rules.length > 0);
+  const grantText = req.alwaysProposal ? grantSummary(req.alwaysProposal) : undefined;
+  // "Which command triggered this" — only its own line when the trigger is not
+  // literally the whole displayed command (compound commands).
+  const triggers = req.alwaysProposal?.triggers;
+  const wholeCommand =
+    typeof (req.input as { command?: unknown } | null)?.command === "string"
+      ? (req.input as { command: string }).command.trim()
+      : "";
+  const showTriggers =
+    triggers && triggers.length > 0 && !(triggers.length === 1 && triggers[0]!.trim() === wholeCommand);
   useEffect(() => allowRef.current?.focus(), [req.requestId]);
   useEffect(() => {
     if (feedbackMode) feedbackRef.current?.focus();
@@ -61,6 +92,17 @@ export function PermissionCard({
             {localizePermissionReason(req.reason)}
           </div>
         )}
+        {showTriggers ? (
+          <div className="mb-2 font-mono text-[11px] text-[var(--color-ink-dim)]">
+            {t("triggered by")}: {triggers!.join("  ·  ")}
+          </div>
+        ) : null}
+        {req.alwaysProposal && req.alwaysProposal.rules.length > 0 ? (
+          <div className="mb-2 font-mono text-[11px] text-[var(--color-ink-dim)]">
+            {t("always grants")}: {req.alwaysProposal.rules.map(ruleDisplay).join("  ·  ")}
+            {req.alwaysProposal.exact ? ` (${t("exact line only")})` : ""}
+          </div>
+        ) : null}
         {req.preview ? (
           <pre className="mb-2 max-h-72 overflow-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-2.5 font-mono text-[11.5px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">
             {req.preview}
@@ -134,20 +176,23 @@ export function PermissionCard({
             <button type="button" onClick={() => onDecide("deny")} className="cp-btn-danger">
               {t("Deny")}
             </button>
-            {!req.sandboxExpand && !req.sandboxEscalation ? (
+            {alwaysAvailable && !req.sandboxExpand && !req.sandboxEscalation ? (
               <button
                 type="button"
                 onClick={() => onDecide("always-project")}
                 title={
                   net
                     ? t("Save $RULE to this project's permissions.allow").replaceAll("$RULE", net.rule)
-                    : t("Save this rule to the project config so it applies in future sessions")
+                    : grantText
+                      ? t("Save $RULE to the project config for future sessions").replaceAll("$RULE", grantText)
+                      : t("Save this rule to the project config so it applies in future sessions")
                 }
                 className="cp-btn-ghost"
               >
                 {net ? t("Always allow $HOST (project)").replaceAll("$HOST", net.host) : t("Always (project)")}
               </button>
             ) : null}
+            {alwaysAvailable ? (
             <button
               type="button"
               onClick={() => onDecide("always")}
@@ -163,7 +208,10 @@ export function PermissionCard({
                             "$HOST",
                             net.host,
                           )
-                        : "Remember this command pattern for this session — other commands still ask"
+                        : grantText
+                          ? t("Don't ask again for $RULE — this session").replaceAll("$RULE", grantText) +
+                            (req.alwaysProposal?.exact && req.alwaysProposal.why ? ` (${req.alwaysProposal.why})` : "")
+                          : "Remember this command pattern for this session — other commands still ask"
               }
               className="cp-btn-ghost"
             >
@@ -177,6 +225,7 @@ export function PermissionCard({
                       ? t("Allow $HOST this session").replaceAll("$HOST", net.host)
                       : t("Always allow")}
             </button>
+            ) : null}
             <button ref={allowRef} type="button" onClick={() => onDecide("allow")} className="cp-btn-primary">
               <CheckIcon className="h-3 w-3" />
               {req.sandboxExpand

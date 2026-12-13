@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { readFileTool } from "../src/tools/read_file.js";
-import { grepTool } from "../src/tools/grep.js";
-import { sliceWithinCap } from "../src/tools/_shared.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import { grepTool } from "@codepilot/tools/grep.js";
+import { sliceWithinCap } from "@codepilot/tools/_shared.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function makeCtx(cwd: string): ToolContext {
   return {

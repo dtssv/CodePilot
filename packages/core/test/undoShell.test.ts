@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession } from "../src/session/session.js";
-import { WorkspaceTracker } from "../src/workspace/workspaceTracker.js";
-import { projectStatePath } from "../src/paths/projectState.js";
+import { WorkspaceTracker } from "@codepilot/workspace/workspaceTracker.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -77,13 +77,13 @@ describe("undo covers bash-made workspace changes", () => {
         providers: { fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] } },
       } as never,
     });
-    await session.prompt("rework the files");
+    await session.turns.prompt("rework the files");
     const p = (f: string) => join(workDir, f);
     expect(readFileSync(p("a.txt"), "utf-8")).toBe("changed\n");
     expect(existsSync(p("c.txt"))).toBe(false);
-    expect(session.undoDepth()).toBe(1);
+    expect(session.history.undoDepth()).toBe(1);
 
-    const undone = await session.undo();
+    const undone = await session.history.undo();
     expect(readFileSync(p("a.txt"), "utf-8")).toBe("original\n");
     expect(existsSync(p("b.txt"))).toBe(false);
     expect(readFileSync(p("c.txt"), "utf-8")).toBe("to be deleted\n");
@@ -92,13 +92,13 @@ describe("undo covers bash-made workspace changes", () => {
     // Gitignored output is outside the tracker's scope and left alone.
     expect(existsSync(p("build/out.txt"))).toBe(true);
 
-    const notice = [...session.getEvents()]
+    const notice = [...session.history.getEvents()]
       .reverse()
       .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
     const text = notice?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
     expect(text).toContain("made by shell/MCP commands in that turn were reverted");
 
-    await session.redo();
+    await session.history.redo();
     expect(readFileSync(p("a.txt"), "utf-8")).toBe("changed\n");
     expect(readFileSync(p("b.txt"), "utf-8")).toBe("new\n");
     expect(existsSync(p("c.txt"))).toBe(false);
@@ -124,10 +124,10 @@ describe("undo covers bash-made workspace changes", () => {
           providers: { fake: { provider: "openai", baseURL: readUrl, apiKey: "x", model: "fake", models: ["fake"] } },
         } as never,
       });
-      await session.prompt("look at a.txt");
-      expect(session.undoDepth()).toBe(0);
+      await session.turns.prompt("look at a.txt");
+      expect(session.history.undoDepth()).toBe(0);
       expect(existsSync(projectStatePath(dir, "shadow-git"))).toBe(false);
-      expect(await session.listSnapshots()).toEqual([]);
+      expect(await session.history.listSnapshots()).toEqual([]);
     } finally {
       server.close();
       rmSync(dir, { recursive: true, force: true });

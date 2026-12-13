@@ -3,10 +3,10 @@
  * messages: fenced and inline code, bold, italic, headings, lists, blockquotes,
  * links, tables. Pure (no I/O); colors from theme.ts.
  */
+import { parseMarkdownBlocks, splitThinking, type ThinkingSegment } from "@codepilot/ui-kit";
 import React from "react";
 import { Box } from "ink";
 import { Text } from "./safeText.js";
-import { splitThinking, type ThinkingSegment } from "@codepilot/core";
 import { color as palette, syntax } from "./theme.js";
 import { isHighlightable, tokenizeLine, type TokenKind } from "./highlight.js";
 
@@ -152,113 +152,46 @@ export interface Block {
   rows?: string[][];
 }
 
-const TABLE_ROW = /^\s*\|.*\|\s*$/;
-const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
-function tableCells(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-}
 
 export function parseBlocks(md: string): Block[] {
-  const lines = md.split(/\r?\n/);
+  const canonical = parseMarkdownBlocks(md);
   const blocks: Block[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
- // Fenced code — per CommonMark the block ends at the FIRST *bare* closing
- // fence (backticks >= the opener, NO info string). A ```lang line inside the
- // body is content, not a nested open: fences do not nest at the same length.
- // Models routinely emit a code block whose body contains ```lang lines, and
- // treating those as nested opens made the real closer never match, swallowing
- // every following heading/table/paragraph into one giant code block.
-    if (line.trimStart().startsWith("```")) {
-      const open = line.trim().match(/^(`{3,})([^\n`]*)$/);
-      const tick = open?.[1]?.length ?? 3;
-      const lang = (open?.[2] ?? "").trim();
-      const buf: string[] = [];
-      i++;
-      while (i < lines.length) {
-        const raw = lines[i]!;
-        const fence = raw.trim().match(/^(`{3,})([^\n`]*)$/);
-        if (fence && fence[1]!.length >= tick && fence[2]!.trim() === "") break;
-        buf.push(raw);
-        i++;
+  for (const b of canonical) {
+    switch (b.kind) {
+      case "code":
+        blocks.push({ kind: "code", lang: b.lang ?? "", text: b.lines.join("\n") });
+        break;
+      case "heading":
+        blocks.push({ kind: "heading", level: b.level, text: b.text });
+        break;
+      case "table":
+        // Legacy shape folds the header into rows[0]; alignment is terminal-
+        // meaningless and dropped.
+        blocks.push({ kind: "table", rows: [b.header, ...b.rows] });
+        break;
+      case "quote":
+        blocks.push({ kind: "quote", text: b.text });
+        break;
+      case "list": {
+        // Re-attach task markers the canonical model strips into metadata —
+        // the legacy renderer draws items verbatim.
+        const items = b.items.map((it) => (it.task ? `[${it.done ? "x" : " "}] ${it.text}` : it.text));
+        blocks.push(b.ordered ? { kind: "ol", items } : { kind: "ul", items });
+        break;
       }
-      i++;
-      blocks.push({ kind: "code", lang, text: buf.join("\n") });
-      continue;
+      case "rule":
+        // The TUI never had a rule block: horizontal rules rendered as
+        // paragraph text. Preserve that.
+        blocks.push({ kind: "paragraph", text: b.text });
+        break;
+      case "blank":
+        blocks.push({ kind: "blank" });
+        break;
+      case "para":
+        blocks.push({ kind: "paragraph", text: b.lines.join(" ") });
+        break;
     }
- // Heading
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (h) {
-      blocks.push({ kind: "heading", level: h[1]!.length, text: h[2]! });
-      i++;
-      continue;
-    }
- // Table: header row, rule, body rows
-    if (TABLE_ROW.test(line) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1]!)) {
-      const rows = [tableCells(line)];
-      i += 2;
-      while (i < lines.length && TABLE_ROW.test(lines[i]!)) {
-        rows.push(tableCells(lines[i]!));
-        i++;
-      }
-      blocks.push({ kind: "table", rows });
-      continue;
-    }
- // Quote
-    if (line.startsWith("> ")) {
-      const buf: string[] = [];
-      while (i < lines.length && lines[i]!.startsWith("> ")) {
-        buf.push(lines[i]!.slice(2));
-        i++;
-      }
-      blocks.push({ kind: "quote", text: buf.join("\n") });
-      continue;
-    }
- // Unordered list
-    if (/^(\s*)[-*]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^(\s*)[-*]\s+/.test(lines[i]!)) {
-        items.push(lines[i]!.replace(/^(\s*)[-*]\s+/, ""));
-        i++;
-      }
-      blocks.push({ kind: "ul", items });
-      continue;
-    }
- // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i]!)) {
-        items.push(lines[i]!.replace(/^\s*\d+\.\s+/, ""));
-        i++;
-      }
-      blocks.push({ kind: "ol", items });
-      continue;
-    }
- // Blank
-    if (line.trim() === "") {
-      blocks.push({ kind: "blank" });
-      i++;
-      continue;
-    }
- // Paragraph (consume until blank)
-    const buf = [line];
-    i++;
-    while (
-      i < lines.length &&
-      lines[i]!.trim() !== "" &&
-      !lines[i]!.trimStart().startsWith("```") &&
-      !/^#{1,6}\s/.test(lines[i]!) &&
-      !/^(\s*)[-*]\s+/.test(lines[i]!) &&
-      !/^\s*\d+\.\s+/.test(lines[i]!) &&
-      !lines[i]!.startsWith("> ") &&
-      !TABLE_ROW.test(lines[i]!)
-    ) {
-      buf.push(lines[i]!);
-      i++;
-    }
-    blocks.push({ kind: "paragraph", text: buf.join(" ") });
   }
   return normalizeSectionNumbers(blocks);
 }

@@ -27,6 +27,17 @@ export interface PermissionPromptProps {
   preview?: string;
   /** Domain-gated network call: relabels options 2/3 as "this domain". */
   networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
+  /** Server-computed "always" grant shape. When absent AND the ask is not a
+   * special flow (domain / mode-switch / sandbox folder / escalation), no
+   * always-grant can ever settle this prompt — the buttons are hidden rather
+   * than offered as a no-op. When present, the hint names exactly the rules
+   * the grant records. */
+  alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
+  /** Sandbox-folder expansion / jail-drop escalation flows: their "always"
+   * has its own meaning (persist folder / session escalation rule) and stays
+   * available regardless of alwaysProposal. */
+  sandboxExpand?: { path: string };
+  sandboxEscalation?: true;
   onDecide: (resolution: PermissionResolution) => void;
   /** `e` — one-shot model explanation of what this call does and its risk.
    * Absent when the session cannot explain (no provider); the key is hidden
@@ -42,10 +53,24 @@ function isModeSwitch(toolName: string, input: unknown): boolean {
   return (input as { action?: unknown } | null)?.action === "done";
 }
 
+/** Display form of a stored rule: `bash(npm test *)` → `npm test *`. */
+function ruleDisplay(rule: string): string {
+  const m = /^bash\((.*)\)$/.exec(rule);
+  return m ? m[1]! : rule;
+}
+
+function grantSummary(proposal: NonNullable<PermissionPromptProps["alwaysProposal"]>): string {
+  const shown = proposal.rules.map(ruleDisplay);
+  const list = shown.length <= 2 ? shown.join(" + ") : `${shown.slice(0, 2).join(" + ")} +${shown.length - 2} more`;
+  return proposal.exact ? `this exact command line` : list;
+}
+
 function optionsFor(
   toolName: string,
   input: unknown,
   net?: PermissionPromptProps["networkDomain"],
+  alwaysAvailable?: boolean,
+  proposal?: PermissionPromptProps["alwaysProposal"],
 ): { label: string; keyHint: string; action: OptionAction; hint: string }[] {
   const mode = isModeSwitch(toolName, input);
   if (net && !mode) {
@@ -68,49 +93,83 @@ function optionsFor(
       { label: "Deny & stop", keyHint: "6/s", action: "abort", hint: "Reject this call and end the whole turn." },
     ];
   }
-  return [
+  const alwaysHint = mode
+    ? "Auto-accept future mode suggestions for this session."
+    : proposal
+      ? `Don't ask again for ${grantSummary(proposal)} — this session.${proposal.exact && proposal.why ? ` (${proposal.why})` : ""}`
+      : "Approve matching calls for this session.";
+  const projectHint = mode
+    ? "Also save auto-accept mode suggestions to your user config."
+    : proposal
+      ? `Also save ${grantSummary(proposal)} to this project's config for future sessions.`
+      : "Also save the rule to this project's config for future sessions.";
+  const opts: { label: string; keyHint: string; action: OptionAction; hint: string }[] = [
     {
       label: mode ? "Switch once" : "Allow once",
       keyHint: "1/y",
       action: "allow",
       hint: mode ? "Approve this mode switch only." : "Approve this invocation only.",
     },
-    {
-      label: mode ? "Always switch" : "Always allow",
-      keyHint: "2/a",
-      action: "always",
-      hint: mode
-        ? "Auto-accept future mode suggestions for this session."
-        : "Approve matching calls (e.g. same command prefix) for this session.",
-    },
-    {
-      label: "Always (project)",
-      keyHint: "3/p",
-      action: "always-project",
-      hint: mode
-        ? "Also save auto-accept mode suggestions to your user config."
-        : "Also save the rule to this project's config for future sessions.",
-    },
+  ];
+  // The always buttons exist only when the grant can actually settle future
+  // asks — hard floors and invisible-payload commands omit them entirely.
+  if (alwaysAvailable !== false) {
+    opts.push(
+      {
+        label: mode ? "Always switch" : "Always allow",
+        keyHint: "2/a",
+        action: "always",
+        hint: alwaysHint,
+      },
+      {
+        label: "Always (project)",
+        keyHint: "3/p",
+        action: "always-project",
+        hint: projectHint,
+      },
+    );
+  }
+  opts.push(
     { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this invocation." },
     { label: "Deny w/ feedback", keyHint: "5/f", action: "deny-feedback", hint: "Reject and tell the model what to do instead." },
     { label: "Deny & stop", keyHint: "6/s", action: "abort", hint: "Reject this call and end the whole turn." },
-  ];
+  );
+  return opts;
 }
 
 /**
- * optionsFor returns six actions; only three are primary decisions. The rest
- * (project rule, feedback, stop) stay one keystroke away via the hint line.
- * `idx` in the component indexes PRIMARY, not OPTIONS.
+ * Only three actions are primary decisions (allow / always / deny). The rest
+ * stay one keystroke away via the hint line. Indices are computed from the
+ * dynamic option list — when no always-grant can settle the ask the always
+ * options are absent and the primary row shrinks to allow / deny.
  */
-const PRIMARY = [0, 1, 3] as const; // allow, always(-domain), deny
-const SECONDARY = [2, 4, 5] as const; // always-project, deny-feedback, abort
+function primaryIndices(opts: { action: OptionAction }[]): number[] {
+  const want: OptionAction[] = ["allow", "always", "deny"];
+  return opts.map((o, i) => (want.includes(o.action) ? i : -1)).filter((i) => i >= 0);
+}
+function secondaryIndices(opts: { action: OptionAction }[]): number[] {
+  const want: OptionAction[] = ["always-project", "deny-feedback", "abort"];
+  return opts.map((o, i) => (want.includes(o.action) ? i : -1)).filter((i) => i >= 0);
+}
 
 export function PermissionPrompt(props: PermissionPromptProps): React.ReactElement {
   const { toolName, input, reason, preview, networkDomain, onDecide } = props;
+  const mode = isModeSwitch(toolName, input);
+  // "always" exists when the server says a grant can settle this ask, or the
+  // flow carries its own working always semantics (domain, mode switch,
+  // sandbox folder, escalation).
+  const alwaysAvailable =
+    Boolean(networkDomain) ||
+    mode ||
+    Boolean(props.sandboxExpand) ||
+    props.sandboxEscalation === true ||
+    Boolean(props.alwaysProposal && props.alwaysProposal.rules.length > 0);
   const OPTIONS = React.useMemo(
-    () => optionsFor(toolName, input, networkDomain),
-    [toolName, input, networkDomain],
+    () => optionsFor(toolName, input, networkDomain, alwaysAvailable, props.alwaysProposal),
+    [toolName, input, networkDomain, alwaysAvailable, props.alwaysProposal],
   );
+  const PRIMARY = React.useMemo(() => primaryIndices(OPTIONS), [OPTIONS]);
+  const SECONDARY = React.useMemo(() => secondaryIndices(OPTIONS), [OPTIONS]);
   const [idx, setIdx] = React.useState(0);
   // When true, the prompt switches to a one-line feedback editor; Enter submits
   // the typed correction as a decline-with-feedback, Esc cancels back to the
@@ -154,11 +213,11 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
       }
       if (key.upArrow || key.leftArrow) setIdx((i) => (i - 1 + PRIMARY.length) % PRIMARY.length);
       else if (key.downArrow || key.rightArrow) setIdx((i) => (i + 1) % PRIMARY.length);
-      else if (key.return) act(OPTIONS[PRIMARY[idx]!]!.action);
+      else if (key.return) act(OPTIONS[PRIMARY[idx % PRIMARY.length]!]!.action);
       else if (isEscape(ch, key)) onDecide("deny");
       else if (ch === "1" || ch === "y" || ch === "Y") onDecide("allow");
-      else if (ch === "2" || ch === "a" || ch === "A") onDecide("always");
-      else if (ch === "3" || ch === "p" || ch === "P") onDecide("always-project");
+      else if ((ch === "2" || ch === "a" || ch === "A") && OPTIONS.some((o) => o.action === "always")) onDecide("always");
+      else if ((ch === "3" || ch === "p" || ch === "P") && OPTIONS.some((o) => o.action === "always-project")) onDecide("always-project");
       else if (ch === "4" || ch === "n" || ch === "N") onDecide("deny");
       else if ((ch === "e" || ch === "E") && props.onExplain && explanation === null) {
         setExplanation({ status: "loading" });
@@ -190,6 +249,29 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
         {counts?.removed ? <Text color={color.remove}> −{counts.removed}</Text> : null}
       </Box>
       {reason ? <Text color={color.faint}>{reason}</Text> : null}
+      {(() => {
+        // "Which command triggered this" — only worth a line of its own when
+        // the trigger is not literally the whole displayed command (compound
+        // commands: one segment forced the ask, the rest were along for the ride).
+        const triggers = props.alwaysProposal?.triggers;
+        if (!triggers || triggers.length === 0) return null;
+        const whole = typeof (input as { command?: unknown } | null)?.command === "string"
+          ? ((input as { command: string }).command.trim())
+          : "";
+        if (triggers.length === 1 && triggers[0]!.trim() === whole) return null;
+        return (
+          <Text color={color.faint}>
+            triggered by: {triggers.map((t) => oneLine(t, 80)).join("  ·  ")}
+          </Text>
+        );
+      })()}
+
+      {props.alwaysProposal && props.alwaysProposal.rules.length > 0 ? (
+        <Text color={color.faint}>
+          always grants: {props.alwaysProposal.rules.map((r) => oneLine(ruleDisplay(r), 60)).join("  ·  ")}
+          {props.alwaysProposal.exact ? " (exact line only)" : ""}
+        </Text>
+      ) : null}
 
       {preview ? <LivePreview text={preview} /> : <DetailPreview toolName={toolName} input={input} />}
 
@@ -239,7 +321,7 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
             })}
           </Box>
           <Box marginTop={1}>
-            <Text color={color.faint}>{OPTIONS[PRIMARY[idx]!]!.hint}</Text>
+            <Text color={color.faint}>{OPTIONS[PRIMARY[idx % PRIMARY.length]!]!.hint}</Text>
           </Box>
           <Box>
             <Text color={color.faint}>

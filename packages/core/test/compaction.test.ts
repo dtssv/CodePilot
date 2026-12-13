@@ -19,10 +19,10 @@ import {
   ESTIMATOR_CALIBRATION_RATIO,
   DEFAULT_CHECKPOINT_TOKEN_THRESHOLD,
   HARD_TRIM_RATIO,
-} from "../src/compaction/compaction.js";
+} from "@codepilot/context/compaction.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
-import type { ChatProvider } from "../src/providers/types.js";
-import { buildProviderMessages } from "../src/agent/agent-messages.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import { buildProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 
 function makeEvents(): Event[] {
   const events: Event[] = [];
@@ -72,6 +72,22 @@ describe("shouldCompact", () => {
     const decision = shouldCompact(events, { contextWindow: 10 });
     expect(decision.shouldCompact).toBe(true);
     expect(decision.estimatedTokens).toBeGreaterThan(0);
+  });
+
+  it("compacts at the exactly-full window — the boundary is inclusive", () => {
+    const events = makeEvents();
+    const measure = shouldCompact(events, {
+      contextWindow: Number.MAX_SAFE_INTEGER,
+      estimateTokens: () => 100,
+    });
+    expect(measure.shouldCompact).toBe(false);
+    const decision = shouldCompact(events, {
+      contextWindow: measure.estimatedTokens,
+      estimateTokens: () => 100,
+    });
+    expect(decision.estimatedTokens).toBe(measure.estimatedTokens);
+    expect(decision.shouldCompact).toBe(true);
+    expect(decision.reason).toContain(">= window");
   });
 });
 
@@ -356,6 +372,101 @@ describe("compact (without summariser)", () => {
     const after = estimateEventTokens(r.events, est);
     expect(after).toBeLessThan(before);
     expect(r.events).not.toBe(events);
+  });
+});
+
+describe("compact (summary failure attribution)", () => {
+  const structured = (text: string): string =>
+    `${text}\n\n## Goals\n- x\n\n## Concepts\n- (none)\n\n## Key files\n- (none)\n\n## Errors\n- (none)\n\n## Done\n- (none)\n\n## Pending\n- (none)\n\n## Current\n- (none)\n\n## Up next\n- (none)\n\n## Critical\n- (none)`;
+
+  function throwingSummariser(message: string): ChatProvider {
+    return {
+      name: "throwing",
+      defaultModel: "m",
+      smallModel: "s",
+      async *stream() {
+        yield { kind: "error", message };
+        throw new Error(message);
+      },
+    } as unknown as ChatProvider;
+  }
+
+  function fakeSummariser(text: string): ChatProvider {
+    return {
+      name: "fake",
+      defaultModel: "m",
+      smallModel: "s",
+      async *stream() {
+        yield { kind: "text_delta", messageId: "m", text };
+        yield { kind: "done", finishReason: "stop" };
+      },
+    } as ChatProvider;
+  }
+
+  it("proactive compaction aborts entirely on a summariser error, preserving the original history", async () => {
+    const events = makeEvents();
+    const est = (s: string) => Math.ceil(s.length / 4);
+    const r = await compact(events, {
+      contextWindow: 2_000,
+      keepRecentMessages: 2,
+      estimateTokens: est,
+      summariser: throwingSummariser("small model 500"),
+      summaryModel: "s",
+    });
+    expect(r.summaryFailure).toEqual({
+      cause: "error",
+      detail: "small model 500",
+      outcome: "aborted",
+    });
+    // Nothing applied: the transcript is byte-identical, no hard trim, no fold.
+    expect(r.events).toEqual(events);
+    expect(r.foldedCount).toBe(0);
+    expect(r.droppedRange).toBeUndefined();
+  });
+
+  it("forced compaction falls through to hard trim with error evidence", async () => {
+    const events = makeEvents();
+    const est = (s: string) => Math.ceil(s.length / 4);
+    const before = estimateEventTokens(events, est);
+    const r = await compact(events, {
+      contextWindow: 2_000,
+      keepRecentMessages: 2,
+      estimateTokens: est,
+      summariser: throwingSummariser("small model 500"),
+      summaryModel: "s",
+      force: true,
+    });
+    expect(r.summaryFailure?.cause).toBe("error");
+    expect(r.summaryFailure?.outcome).toBe("hard-trim-fallback");
+    // Degraded but unstuck: hard trim still guarantees the shrink.
+    expect(estimateEventTokens(r.events, est)).toBeLessThan(before);
+  });
+
+  it("degenerate non-shrinking summary carries degenerate evidence", async () => {
+    const events = makeEvents();
+    const est = (s: string) => Math.ceil(s.length / 4);
+    const r = await compact(events, {
+      contextWindow: 2_000,
+      keepRecentMessages: 2,
+      estimateTokens: est,
+      summariser: fakeSummariser(structured("bloat ".repeat(5000))),
+      summaryModel: "s",
+    });
+    expect(r.summaryFailure?.cause).toBe("degenerate");
+    expect(r.summaryFailure?.outcome).toBe("hard-trim-fallback");
+  });
+
+  it("a clean summarisation carries no failure evidence", async () => {
+    const events = makeEvents();
+    const est = (s: string) => Math.ceil(s.length / 4);
+    const r = await compact(events, {
+      contextWindow: 2_000,
+      keepRecentMessages: 2,
+      estimateTokens: est,
+      summariser: fakeSummariser(structured("tiny handoff")),
+      summaryModel: "s",
+    });
+    expect(r.summaryFailure).toBeUndefined();
   });
 });
 
@@ -742,8 +853,22 @@ describe("compactionGeometry", () => {
     expect(g.hardUsable).toBe(200_000 - 8_192);
     // hardTrigger = min(hardUsable, floor(window * fraction))
     expect(g.hardTrigger).toBe(Math.min(200_000 - 8_192, Math.floor(200_000 * DEFAULT_COMPACTION_FRACTION)));
-    expect(g.softTrigger).toBe(Math.floor(g.hardTrigger * SOFT_COMPACTION_RATIO));
+    // 200k window: lead = min(60k, 200k × 0.3) = 60k exactly.
+    expect(g.softTrigger).toBe(Math.max(Math.floor(g.hardTrigger / 2), g.hardTrigger - 60_000));
     expect(g.softTrigger).toBeLessThan(g.hardTrigger);
+  });
+
+  it("precompute lead is window-independent on large windows and share-capped on small ones", () => {
+    const big = compactionGeometry({ window: 1_000_000, maxOutputTokens: 8_192 });
+    // 1M window: lead pinned at the fixed 60k, not a window fraction.
+    expect(big.hardTrigger - big.softTrigger).toBe(60_000);
+    const mid = compactionGeometry({ window: 100_000, maxOutputTokens: 8_192 });
+    // 100k window: lead = 100k × 0.3 = 30k.
+    expect(mid.hardTrigger - mid.softTrigger).toBe(30_000);
+    const tiny = compactionGeometry({ window: 16_000, maxOutputTokens: 8_192 });
+    // Tiny window degenerate case: the soft trigger never drops below half the hard one.
+    expect(tiny.softTrigger).toBeGreaterThanOrEqual(Math.floor(tiny.hardTrigger / 2));
+    expect(tiny.softTrigger).toBeLessThan(tiny.hardTrigger);
   });
 
   it("honours a config threshold override and reserves maxTokens over the model default", () => {

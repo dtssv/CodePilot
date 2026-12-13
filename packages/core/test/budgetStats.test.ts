@@ -3,7 +3,7 @@
 // ordering, and the empty-log shape.
 
 import { describe, expect, it } from "vitest";
-import { analyzeBudgetUsage } from "../src/compaction/budgetStats.js";
+import { analyzeBudgetUsage } from "@codepilot/context/budgetStats.js";
 import type { Event } from "../src/types.js";
 
 const offload = (

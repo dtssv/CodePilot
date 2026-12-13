@@ -33,7 +33,7 @@ export async function handlePromptSend(
   // background; it must not duplicate busy/queue/steer policy here.
   return await new Promise<PromptSendResult>((resolve, reject) => {
     let accepted = false;
-    void session.prompt(params.text, params.images, params.files, {
+    void session.turns.prompt(params.text, params.images, params.files, {
       delivery,
       onAccepted: (result: PromptSendResult["delivery"]) => {
         accepted = true;
@@ -70,11 +70,11 @@ export async function handlePromptResume(
   // Crash recovery takes precedence: resume from the sealed interrupted claim
   // without adding a new user bubble.
   if (
-    typeof session.canResumeInterrupted === "function" &&
-    typeof session.resumeInterrupted === "function" &&
-    session.canResumeInterrupted()
+    typeof session.lifecycle.canResumeInterrupted === "function" &&
+    typeof session.lifecycle.resumeInterrupted === "function" &&
+    session.lifecycle.canResumeInterrupted()
   ) {
-    void session.resumeInterrupted().catch((err: unknown) => {
+    void session.lifecycle.resumeInterrupted().catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       void ctx.peer
         .notify<EventParams>("event", {
@@ -87,12 +87,12 @@ export async function handlePromptResume(
   }
   // Nothing to resume (no prior user turn, or the last turn ended cleanly):
   // report `noop` so the client can fall back to a normal send.
-  if (!session.canResumeLastTurn()) {
+  if (!session.lifecycle.canResumeLastTurn()) {
     return { delivery: "noop" };
   }
   // Fire-and-forget: the resumed turn's events stream back as `event`
   // notifications, exactly like a normal prompt.
-  void session.resumeLastTurn().catch((err: unknown) => {
+  void session.lifecycle.resumeLastTurn().catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
     void ctx.peer
       .notify<EventParams>("event", {
@@ -116,7 +116,7 @@ export async function handlePromptFollowupRemove(
       `session not found: ${params.sessionId}`,
     );
   }
-  session.removeFollowUp(params.id);
+  session.followups.removeFollowUp(params.id);
   return {};
 }
 
@@ -132,8 +132,8 @@ export async function handlePromptFollowupUpdate(
       `session not found: ${params.sessionId}`,
     );
   }
-  if (typeof session.updateFollowUp === "function") {
-    session.updateFollowUp(params.id, params.text);
+  if (typeof session.followups.updateFollowUp === "function") {
+    session.followups.updateFollowUp(params.id, params.text);
   }
   return {};
 }
@@ -150,10 +150,10 @@ export async function handlePromptFollowupSendNow(
       `session not found: ${params.sessionId}`,
     );
   }
-  if (typeof session.sendFollowUpNow !== "function") {
+  if (typeof session.followups.sendFollowUpNow !== "function") {
     return { delivery: "missing" };
   }
-  const result = await session.sendFollowUpNow(params.id);
+  const result = await session.followups.sendFollowUpNow(params.id);
   if (result === false) return { delivery: "missing" };
   return { delivery: result };
 }
@@ -170,7 +170,7 @@ export async function handlePromptCancel(
       `session not found: ${params.sessionId}`,
     );
   }
-  session.cancel();
+  session.lifecycle.cancel();
   return {};
 }
 /**
@@ -193,9 +193,9 @@ export async function handlePermissionExplain(
   let provider: ReturnType<typeof buildSingleProvider>;
   let model: string;
   try {
-    const cfg = { ...session.getConfig(), ...patientRetry };
+    const cfg = { ...session.meta.getConfig(), ...patientRetry };
     provider = buildSingleProvider(cfg);
-    model = provider.smallModel || session.getModel() || provider.defaultModel;
+    model = provider.smallModel || session.models.getModel() || provider.defaultModel;
   } catch (err) {
     throw new RpcError(
       ErrorCode.InternalError,

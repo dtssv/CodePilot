@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restoreUtf8Bom, stripUtf8Bom, UTF8_BOM } from "../src/tools/utf8Bom.js";
+import { restoreUtf8Bom, stripUtf8Bom, UTF8_BOM } from "@codepilot/tools/utf8Bom.js";
 
 describe("utf8Bom helpers", () => {
   it("stripUtf8Bom detects and removes a leading BOM", () => {

@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 type Listener = (e: unknown) => void;
 
@@ -54,7 +55,11 @@ class FakeSession {
   async fork(): Promise<FakeSession> {
     return new FakeSession({ cwd: this.cwd });
   }
-  async setAgentMode(mode: string): Promise<void> {
+  readonly modes = {
+    getAgentMode: () => this.currentMode,
+    setAgentMode: (mode: string) => this.setAgentModeImpl(mode),
+  };
+  async setAgentModeImpl(mode: string): Promise<void> {
     this.setModeCalls.push(mode);
     if (this.currentMode === mode) return;
     this.currentMode = mode;
@@ -73,10 +78,21 @@ class FakeSession {
 const sessionsById = new Map<string, FakeSession>();
 
 vi.mock("@codepilot/core", () => ({
+  GoalLoopDriver: class {
+    record(): boolean { return true; }
+    queue(): { accepted: true; running: boolean } { return { accepted: true, running: false }; }
+    maybeStart(): void {}
+    discard(): void {}
+    isActive(): boolean { return false; }
+    hasPending(): boolean { return false; }
+  },
   // The real core exports this runtime constant; defaultCapabilities() spreads
   // it for the advertised providers list, so the mock must provide it too.
   PROVIDER_NAMES: ["anthropic", "openai", "copilot", "gemini", "azure"],
   SESSION_ID_PATTERN: /^[A-Za-z0-9._-]{1,128}$/,
+  // Full-replacement mock cannot reach the real schema; preset validation is
+  // not under test here, so a permissive stand-in keeps the wire layer happy.
+  ProviderPresetSchema: z.object({}).passthrough(),
   createSession: vi.fn(async (opts: any) => {
     const id = opts.sessionId;
     let s = id ? sessionsById.get(id) : undefined;
@@ -293,7 +309,7 @@ describe("server — collaboration modes (AgentMode)", () => {
     });
 
     await client.request<SessionSetModeParams, Record<string, never>>(
-      "session/setMode",
+      "session/modes/set",
       { sessionId, mode: "chat" },
     );
     await settled();
@@ -315,7 +331,7 @@ describe("server — collaboration modes (AgentMode)", () => {
     });
     try {
       await client.request<SessionSetModeParams, Record<string, never>>(
-        "session/setMode",
+        "session/modes/set",
         { sessionId: "missing", mode: "plan" },
       );
       throw new Error("should reject");
@@ -339,7 +355,7 @@ describe("server — collaboration modes (AgentMode)", () => {
     );
     try {
       await client.request<SessionSetModeParams, Record<string, never>>(
-        "session/setMode",
+        "session/modes/set",
         { sessionId, mode: "totale" as unknown as "agent" },
       );
       throw new Error("should reject");

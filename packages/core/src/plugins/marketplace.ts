@@ -1,4 +1,5 @@
-import type { MarketplaceEntry } from "./types.js";
+import { INLINE_PLUGINS_SEED } from "./pluginsSeed.js";
+import type { MarketplaceEntry } from "@codepilot/plugins/types.js";
 
 /**
  * Fetch a marketplace index from a URL (JSON array or `{ plugins: [...] }`).
@@ -53,10 +54,15 @@ export async function listPluginMarket(opts?: { force?: boolean }): Promise<Mark
   try {
     const { loadCatalogDocument } = await import("../config/remoteCatalog.js");
     const { data } = await loadCatalogDocument<{ plugins?: unknown }>("plugins", opts);
-    return coercePluginIndex(data);
+    const entries = coercePluginIndex(data);
+    // A compiled binary has no catalog/ directory: when neither cache nor
+    // remote produced entries, the inlined seed is the marketplace of last
+    // resort rather than an empty list.
+    if (entries.length > 0) return entries;
   } catch {
-    return [];
+    // fall through to the inlined seed
   }
+  return coercePluginIndex(INLINE_PLUGINS_SEED);
 }
 
 /**

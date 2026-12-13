@@ -58,15 +58,15 @@ export function createLogReplaySessionHostRunner(opts: LogReplayRunnerOptions): 
     return {
       async runPrompt(prompt: string) {
         const started = Date.now();
-        await session.prompt(prompt);
-        const events = session.getEvents();
+        await session.turns.prompt(prompt);
+        const events = session.history.getEvents();
         return {
           transcript: mapSessionEvents(events),
           usage: { ...usageFromEvents(events), durationMs: Date.now() - started },
         };
       },
       async dispose() {
-        await session.dispose();
+        await session.lifecycle.dispose();
       },
     };
   });

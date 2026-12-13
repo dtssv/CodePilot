@@ -3,10 +3,10 @@ import {
   assertConsistency,
   ConsistencyError,
   consistencyAssertEnabled,
-} from "../src/agent/consistency.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
+} from "@codepilot/agentloop/consistency.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import type { Event } from "../src/types.js";
-import type { ProviderMessage } from "../src/providers/types.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
 // ---------------------------------------------------------------------------
 // Helpers

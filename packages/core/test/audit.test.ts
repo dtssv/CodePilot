@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AuditLogger, readAuditLog, type AuditRecord } from "../src/telemetry/audit.js";
+import { AuditLogger, readAuditLog, type AuditRecord } from "@codepilot/telemetry/audit.js";
 import type { Event } from "../src/types.js";
 
 let dir: string;
@@ -55,6 +55,37 @@ describe("AuditLogger", () => {
     const result = recs.find((r) => r.type === "tool_result");
     // tool name is carried over from the matching call id.
     expect(result).toMatchObject({ tool: "bash", toolCallId: "t1", isError: false, resultChars: 5 });
+  });
+
+  it("records permission decision provenance without raw input", async () => {
+    const log = new AuditLogger("sess-permission", { dir });
+    log.onEvent({
+      type: "permission_decision",
+      invocationId: "tc_secret",
+      toolCallId: "tc_secret",
+      tool: "bash",
+      decision: "allow",
+      source: "user",
+      scope: "session",
+      reason: "user always (session) grant",
+      cause: { kind: "mode" },
+      policyVersion: 4,
+      inputHash: "sha256:abc123",
+    });
+    await flush();
+    const rec = readRecords().find((r) => r.type === "permission_decision");
+    expect(rec).toMatchObject({
+      tool: "bash",
+      invocationId: "tc_secret",
+      toolCallId: "tc_secret",
+      decision: "allow",
+      decisionSource: "user",
+      decisionScope: "session",
+      cause: { kind: "mode" },
+      policyVersion: 4,
+      inputHash: "sha256:abc123",
+    });
+    expect(JSON.stringify(rec)).not.toContain("secret-command");
   });
 
   it("records invocation provenance and structured tool errors", async () => {

@@ -128,6 +128,9 @@ install_from_dist() {
   cp "$cli_src" "$BIN_DIR/codepilot${EXE}"
   chmod +x "$BIN_DIR/codepilot${EXE}" 2>/dev/null || true
   resign_macos
+  if [[ "$OS_FAMILY" == "win" && -f "$DIST_DIR/cli/codepilot-jobobject-win-${CPU_ARCH}.exe" ]]; then
+    cp "$DIST_DIR/cli/codepilot-jobobject-win-${CPU_ARCH}.exe" "$BIN_DIR/codepilot-jobobject.exe"
+  fi
 }
 
 # A copied binary loses its embedded ad-hoc (linker-linked) signature's path
@@ -139,6 +142,21 @@ resign_macos() {
   command -v codesign >/dev/null 2>&1 || return 0
   codesign --remove-signature "$BIN_DIR/codepilot${EXE}" >/dev/null 2>&1 || true
   codesign -s - --force "$BIN_DIR/codepilot${EXE}" >/dev/null 2>&1 || true
+}
+
+# The jobobject helper ships only for Windows targets; everywhere else the
+# file does not exist and neither does the backend — absence is correct, not
+# an install failure.
+install_jobobject_helper() {
+  [[ "$OS_FAMILY" == "win" ]] || return 0
+  local url=$1 tmpfile=$2
+  if [[ -n "$url" ]]; then
+    download "$url" "$tmpfile" 2>/dev/null || return 0
+  fi
+  if [[ -f "$tmpfile" ]]; then
+    mkdir -p "$BIN_DIR"
+    cp "$tmpfile" "$BIN_DIR/codepilot-jobobject.exe"
+  fi
 }
 
 # Download the unified binary from a GitHub release.
@@ -158,6 +176,7 @@ install_from_release() {
   cp "$tmp/codepilot${EXE}" "$BIN_DIR/codepilot${EXE}"
   chmod +x "$BIN_DIR/codepilot${EXE}" 2>/dev/null || true
   resign_macos
+  install_jobobject_helper "${base}/codepilot-jobobject-win-${CPU_ARCH}.exe" "$tmp/codepilot-jobobject.exe"
 }
 
 verify_install() {

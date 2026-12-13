@@ -7,14 +7,14 @@
 import { access, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export interface InitProjectOptions {
+interface InitProjectOptions {
   /** Prefer AGENTS.md (default) or CODEPILOT.md. */
   filename?: "AGENTS.md" | "CODEPILOT.md";
   /** Overwrite if the file already exists. */
   force?: boolean;
 }
 
-export interface InitProjectResult {
+interface InitProjectResult {
   path: string;
   created: boolean;
   /** True when file already existed and force was false. */

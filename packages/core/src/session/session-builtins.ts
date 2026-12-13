@@ -1,19 +1,21 @@
 // Session built-in tool registration. Extracted from Session so the wiring
 // table stays testable and session.ts does not own every tool import.
 
-import { extractPlan } from "../compaction/compaction.js";
-import { FileMemorySink } from "../memory/memory.js";
-import type { RedactionPattern } from "../permissions/redact.js";
-import type { PermissionEngine } from "../permissions/permissions.js";
+import { extractPlan } from "@codepilot/context/compaction.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import { FileMemorySink } from "@codepilot/memory/memory.js";
+import type { RedactionPattern } from "@codepilot/trust/redact.js";
+import type { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { createSubagentRunner } from "../subagent/subagent.js";
-import { snapshotDetachedEndpoint } from "../subagent/detachedSpec.js";
-import { writePlanFile } from "../subagent/plans.js";
-import type { CustomAgent } from "../skills/customAgents.js";
-import { createSkillTool, type SkillToolHandle } from "../tools/skill.js";
+import { createTreeCostLedger } from "@codepilot/subagent/subagentCostLedger.js";
+import { snapshotDetachedEndpoint } from "@codepilot/subagent/detachedSpec.js";
+import { writePlanFile } from "@codepilot/subagent/plans.js";
+import type { CustomAgent } from "@codepilot/skills/customAgents.js";
+import { createSkillTool, type SkillToolHandle } from "@codepilot/tools/skill.js";
 import { buildSubagentToolRegistry } from "../tools/subagentTools.js";
-import { makeLspNavigateTool } from "../tools/lsp_navigate.js";
-import type { ArtifactStore } from "../tools/artifacts.js";
-import { apiRequestTool } from "../tools/api_request.js";
+import { makeLspNavigateTool } from "@codepilot/tools/lsp_navigate.js";
+import type { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { apiRequestTool } from "@codepilot/tools/api_request.js";
 import {
   bashTool,
   bashOutputTool,
@@ -57,25 +59,30 @@ import {
   type BackgroundSubagentMeta,
   type BackgroundSubagentRegistry,
 } from "../tools/index.js";
-import type { ToolRegistry } from "../tools/types.js";
-import type { HookEngine } from "../hooks/hooks.js";
-import type { ResolvedSandbox } from "../sandbox/sandbox.js";
+import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
+import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
 import type { McpManager } from "../mcp/mcp.js";
-import type {
-  AgentMode,
-  CodepilotConfig,
-  Event,
-  PermissionRequest,
-  PermissionResolution,
-  SessionOptions,
-} from "../types.js";
-import { LspManager } from "../workspace/lsp.js";
-import type { PostWrite } from "../workspace/postWrite.js";
-import { projectStatePath, scratchDir } from "../paths/projectState.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { ImageGenConfig } from "@codepilot/contracts/web.js";
+import { loadConfig } from "../config/load.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
+import type { SessionOptions } from "@codepilot/contracts/session.js";
+import { LspManager } from "@codepilot/workspace/lsp.js";
+import type { PostWrite } from "@codepilot/workspace/postWrite.js";
+import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
 
 export type BuiltinHost = {
+  sandbox: Pick<import("./sessionDomains.js").SessionSandboxDomain, "expandWritablePath" | "addDeliveryRoot">;
+  history: Pick<import("./sessionDomains.js").SessionHistoryDomain, "getEvents">;
   toolRegistry: ToolRegistry;
   config: CodepilotConfig;
+  /** Active provider preset id when the session switched via useProvider —
+   * detached endpoint snapshots carry it so the child re-flattens the same
+   * preset (apiKey/headers) after reloading config. */
+  activeProviderId?: string;
   cwd: string;
   id: string;
   mode: AgentMode;
@@ -85,8 +92,8 @@ export type BuiltinHost = {
   onGoalRequest?: SessionOptions["onGoalRequest"];
   onPermissionRequest?: (req: PermissionRequest) => Promise<PermissionResolution>;
   onAskUser?: SessionOptions["onAskUser"];
-  permissions: PermissionEngine;
-  sandbox: ResolvedSandbox;
+  permissionEngine: PermissionEngine;
+  sandboxResolution: ResolvedSandbox;
   deliveryRoots: string[];
   artifacts: ArtifactStore;
   customAgents: Map<string, CustomAgent>;
@@ -97,11 +104,10 @@ export type BuiltinHost = {
   skillToolHandle: SkillToolHandle | null;
   lspManager: LspManager | null;
   lastPlanSlug: string | null;
+  treeCostLedger?: import("@codepilot/subagent/subagentCostLedger.js").TreeCostLedger;
   /** Live MCP manager (null until startup finishes / when none configured). */
-  getMcpManager?: () => McpManager | null;
-  clearWorkingContext(reason?: string): Promise<boolean>;
-  expandWritablePath(dir: string, opts?: { persist?: boolean }): Promise<string>;
-  addDeliveryRoot(dir: string): void;
+  introspection: Pick<import("./sessionDomains.js").SessionIntrospectionDomain, "getMcpManager">;
+  compaction: { clearWorkingContext(reason?: string): Promise<boolean> };
   getEvents(): Event[];
   deliverBackgroundCompletion(meta: BackgroundSubagentMeta): void;
   wireHookResolvers(subagentRunner: ReturnType<typeof createSubagentRunner> | undefined): void;
@@ -115,19 +121,14 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(notebookEditTool);
   host.toolRegistry.register(webFetchTool);
   host.toolRegistry.register(webSearchTool);
-  // image_gen is opt-in: only register when an image endpoint is configured
-  // (baseURL + apiKey), since not every provider can generate images. Each
-  // session gets its own copy carrying its own endpoint/key: writing `config`
-  // onto the shared module object let the newest session's image endpoint
-  // serve every session in a multi-session (serve) process.
-  if (resolveImageEndpoint(host.config.imageGen)) {
-    const sessionImageGenTool = { ...imageGenTool, config: host.config.imageGen };
-    host.toolRegistry.register(sessionImageGenTool);
-  }
-  if (resolveVideoEndpoint(host.config.videoGen)) {
-    const sessionVideoGenTool = { ...videoGenTool, config: host.config.videoGen };
-    host.toolRegistry.register(sessionVideoGenTool);
-  }
+  // image_gen / video_gen are opt-in: only register when an endpoint is
+  // configured (baseURL + apiKey), since not every provider can generate
+  // images. Each session gets its own copy carrying its own endpoint/key:
+  // writing `config` onto the shared module object let the newest session's
+  // image endpoint serve every session in a multi-session (serve) process.
+  // Construction is just the first sync — the same helper re-syncs on
+  // reload / prompt admission when the endpoint config changes mid-session.
+  syncMediaGenTools(host);
   host.toolRegistry.register(readFileTool);
   host.toolRegistry.register(readImageTool);
   host.toolRegistry.register(writeFileTool);
@@ -141,7 +142,10 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   let codeModeRunner: ReturnType<typeof createSubagentRunner> | undefined;
   if (host.config.codeMode?.enabled !== false) {
     host.toolRegistry.register(
-      makeCodeModeTool(() => host.toolRegistry, { getRunner: () => codeModeRunner }),
+      makeCodeModeTool(() => host.toolRegistry, {
+        getRunner: () => codeModeRunner,
+        sandboxActive: host.sandboxResolution.mode !== "off",
+      }),
     );
   }
   // harness_bridge invokes an external agent CLI as a
@@ -168,7 +172,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   const task = { ...taskTool };
   // start_new_task: model-triggered task boundary → clearWorkingContext.
   const startNewTask = { ...startNewTaskTool };
-  startNewTask.onStartNewTask = (reason) => host.clearWorkingContext(reason);
+  startNewTask.onStartNewTask = (reason) => host.compaction.clearWorkingContext(reason);
   host.toolRegistry.register(startNewTask);
   // suggest_mode: model proposes a collaboration-mode switch; the user
   // approves via PermissionCard (Allow once / Always / Deny).
@@ -215,7 +219,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
     host.toolRegistry.register(
       makeMcpMetaTool(
         () => host.toolRegistry,
-        () => host.getMcpManager?.() ?? null,
+        () => host.introspection.getMcpManager?.() ?? null,
       ),
     );
   }
@@ -252,25 +256,32 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
 
  // Wire the subagent runner so `task` works. "explore" agents are
  // read-only; "worker" agents additionally get write + bash tools.
+  const treeCostBudget = host.config.subagentTreeMaxCostUSD;
+  const treeCostLedger =
+    typeof treeCostBudget === "number" && treeCostBudget > 0
+      ? createTreeCostLedger(treeCostBudget)
+      : undefined;
+  if (treeCostLedger) host.treeCostLedger = treeCostLedger;
   task.runner = codeModeRunner = createSubagentRunner({
     cwd: host.cwd,
     config: host.config,
     model: host.model,
+    ...(treeCostLedger ? { treeCostLedger } : {}),
     getEndpoint: () => ({ config: host.config, model: host.model }),
-    permissions: host.permissions,
+    permissions: host.permissionEngine,
     onPermissionRequest: host.onPermissionRequest,
     onAskUser: host.onAskUser,
-    getSandbox: () => host.sandbox,
+    getSandbox: () => host.sandboxResolution,
     expandSandboxWritable: (dir, opts) =>
-      host.expandWritablePath(dir, opts).then(() => undefined),
+      host.sandbox.expandWritablePath(dir, opts).then(() => undefined),
     getDeliveryRoots: () => host.deliveryRoots,
-    addDeliveryRoot: (dir) => host.addDeliveryRoot(dir),
+    addDeliveryRoot: (dir) => host.sandbox.addDeliveryRoot(dir),
     scratchDir: () => scratchDir(host.cwd, host.id),
     projectStateDir: () => projectStatePath(host.cwd),
     getArtifacts: () => host.artifacts,
     // Model-visible history for a `context: "fork"` sub-agent — the same
     // post-compaction working set the model itself sees.
-    getParentEvents: () => host.getEvents(),
+    getParentEvents: () => host.history.getEvents(),
     buildToolRegistry: (agentType) =>
       buildSubagentToolRegistry(agentType, {
         getManager: () => host.lspManager,
@@ -284,17 +295,30 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
  // shared semaphore so a stuck worker can't starve a parallel fan-out.
   task.detachedContext = {
     enabled: true,
+    treeCostLedger: host.treeCostLedger,
     stateDir: projectStatePath(host.cwd),
-    endpoint: snapshotDetachedEndpoint(host.config),
-    permissionMode: (host.config.permissionMode as "ask" | "auto" | "yolo" | undefined) ?? "ask",
+    endpoint: () =>
+      // Frozen at SPAWN time, not construction: setEndpoint/setModel replace
+      // host.config wholesale on every switch, so this read is byte-identical
+      // to the resolution the parent's own provider is using — preset
+      // re-flattening would diverge from runtime endpoint edits.
+      snapshotDetachedEndpoint(host.config, host.activeProviderId),
+    permissionMode: () => (host.config.permissionMode as "ask" | "auto" | "yolo" | undefined) ?? "ask",
     permissionRules: [],
-    permissionRuleBuckets: host.permissions.sessionRuleSnapshot(),
-    sandboxSnapshot: host.sandbox as unknown as Record<string, unknown>,
+    permissionRuleBuckets: () => {
+      const snap = host.permissionEngine.sessionRuleSnapshot();
+      // Unattended-scoped grants: deterministic approvals a
+      // user saves for background agents only — never widen the interactive
+      // surface. Frozen into the spec at spawn like every other session rule.
+      const extra = host.config.permissions?.unattendedAllow ?? [];
+      return extra.length ? { ...snap, allow: [...snap.allow, ...extra] } : snap;
+    },
+    sandboxSnapshot: { ...host.sandboxResolution },
     deliveryRoots: () => host.deliveryRoots,
     artifactStoreDir: host.artifacts?.rootDir,
     scratchDir: scratchDir(host.cwd, host.id),
     projectStateDir: projectStatePath(host.cwd),
-    forkEvents: () => host.getEvents() as unknown[],
+    forkEvents: () => host.history.getEvents(),
     timeoutMs: host.config.subagentTimeoutMs,
     maxCostUSD: host.config.subagentMaxCostUSD,
   };
@@ -314,4 +338,92 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   });
 
   host.wireHookResolvers(task.runner);
+}
+// ---------------------------------------------------------------------------
+// Endpoint-gated media tools: mid-session hot sync
+// ---------------------------------------------------------------------------
+
+type MediaGenToolDef = ToolDef & { config?: ImageGenConfig };
+
+/** Shallow equality on the endpoint-relevant fields — a re-register with an
+ * identical config must not churn the registry (stable wire, stable cache). */
+function sameMediaGenConfig(a: ImageGenConfig | undefined, b: ImageGenConfig | undefined): boolean {
+  if (!a || !b) return false;
+  return (
+    a.baseURL === b.baseURL &&
+    a.apiKey === b.apiKey &&
+    a.model === b.model &&
+    a.enabled === b.enabled
+  );
+}
+
+function syncOneMediaGenTool(
+  host: { config: CodepilotConfig; toolRegistry: ToolRegistry },
+  tool: MediaGenToolDef,
+  cfg: ImageGenConfig | undefined,
+  endpointPresent: boolean,
+): boolean {
+  const name = tool.name;
+  const existing = host.toolRegistry.get(name) as MediaGenToolDef | undefined;
+  if (!endpointPresent) {
+    // The endpoint went away (key removed, `enabled: false`): the schema
+    // leaves the wire on the next turn — keeping a dead schema visible is how
+    // the model ends up calling a tool that can only fail.
+    if (existing) {
+      host.toolRegistry.unregister(name);
+      return true;
+    }
+    return false;
+  }
+  if (existing && sameMediaGenConfig(existing.config, cfg)) return false;
+  const copy: MediaGenToolDef = Object.assign({}, tool, { config: cfg });
+  host.toolRegistry.register(copy);
+  return true;
+}
+
+/**
+ * Reconcile the image_gen / video_gen registrations with the CURRENT config
+ * snapshot. Registration used to happen once at construction: a user who
+ * configured the endpoint mid-session (settings RPC or a direct config.json
+ * edit) never gained the tool in the running session — the model then went
+ * hunting for the key in config files instead (2026-12-10 incident). The
+ * re-sync is idempotent, cheap, and must only run while no turn is executing
+ * (prompt admission / reload): the per-turn registry snapshot isolates any
+ * in-flight run either way. Returns true when the surface changed.
+ */
+export function syncMediaGenTools(host: {
+  config: CodepilotConfig;
+  toolRegistry: ToolRegistry;
+}): boolean {
+  const image = syncOneMediaGenTool(
+    host,
+    imageGenTool as MediaGenToolDef,
+    host.config.imageGen,
+    resolveImageEndpoint(host.config.imageGen) !== null,
+  );
+  const video = syncOneMediaGenTool(
+    host,
+    videoGenTool,
+    host.config.videoGen,
+    resolveVideoEndpoint(host.config.videoGen) !== null,
+  );
+  return image || video;
+}
+
+/**
+ * Re-read the file-backed config and reconcile the endpoint-gated media
+ * tools against it — the prompt-admission hot path. Only the two media keys
+ * are copied onto the live config: endpoint/provider keys are session-owned
+ * (setEndpoint replaces them wholesale) and everything else hot-reloads
+ * through `/reload`, while imageGen/videoGen have no other live channel.
+ * Throws when the config file is unparseable — callers fail-soft.
+ */
+export async function reloadMediaGenTools(host: {
+  cwd: string;
+  config: CodepilotConfig;
+  toolRegistry: ToolRegistry;
+}): Promise<boolean> {
+  const fresh = await loadConfig(host.cwd);
+  host.config = { ...host.config, imageGen: fresh.imageGen, videoGen: fresh.videoGen };
+  return syncMediaGenTools(host);
 }

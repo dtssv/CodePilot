@@ -3,8 +3,7 @@ import { z } from "zod";
 import {
   buildProviderToolDefs,
   listAdvertisedToolNames,
-  rememberAdvertisedToolNames,
-} from "../src/agent/agent-messages.js";
+  rememberAdvertisedToolNames} from "@codepilot/agentloop/toolSelection.js";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
 import {
   isCodeModeCallableTool,
@@ -12,30 +11,30 @@ import {
   isDirectWireTool,
   resolveDeferredWire,
   toolExposure,
-} from "../src/tools/wirePolicy.js";
-import { clearProviderToolDefMemo } from "../src/tools/schemaCache.js";
-import { ToolRegistry, type ToolDef, type ToolContext } from "../src/tools/types.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import { readFileTool } from "../src/tools/read_file.js";
-import { writeFileTool } from "../src/tools/write_file.js";
-import { editFileTool } from "../src/tools/edit_file.js";
-import { applyPatchTool } from "../src/tools/apply_patch.js";
-import { readArtifactTool } from "../src/tools/read_artifact.js";
-import { bashTool } from "../src/tools/bash.js";
-import { bashOutputTool } from "../src/tools/bash_output.js";
-import { bashKillTool } from "../src/tools/bash_kill.js";
-import { writeStdinTool } from "../src/tools/write_stdin.js";
-import { grepTool } from "../src/tools/grep.js";
-import { globTool } from "../src/tools/glob.js";
+} from "@codepilot/toolkernel/wirePolicy.js";
+import { clearProviderToolDefMemo } from "@codepilot/toolkernel/schemaCache.js";
+import { ToolRegistry, type ToolDef, type ToolContext } from "@codepilot/toolkernel/types.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import { writeFileTool } from "@codepilot/tools/write_file.js";
+import { editFileTool } from "@codepilot/tools/edit_file.js";
+import { applyPatchTool } from "@codepilot/tools/apply_patch.js";
+import { readArtifactTool } from "@codepilot/tools/read_artifact.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import { bashOutputTool } from "@codepilot/tools/bash_output.js";
+import { bashKillTool } from "@codepilot/tools/bash_kill.js";
+import { writeStdinTool } from "@codepilot/tools/write_stdin.js";
+import { grepTool } from "@codepilot/tools/grep.js";
+import { globTool } from "@codepilot/tools/glob.js";
 import { taskTool } from "../src/tools/task.js";
-import { askUserQuestionTool } from "../src/tools/ask_user.js";
-import { planTool } from "../src/tools/plan.js";
+import { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
+import { planTool } from "@codepilot/tools/plan.js";
 import { goalTool } from "../src/tools/goal.js";
 import { makeCodeModeTool as makeCm } from "../src/tools/code_mode.js";
 import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
-import { webFetchTool } from "../src/tools/web_fetch.js";
-import { lsTool } from "../src/tools/ls.js";
-import { diagnosticsTool } from "../src/tools/diagnostics.js";
+import { webFetchTool } from "@codepilot/tools/web_fetch.js";
+import { lsTool } from "@codepilot/tools/ls.js";
+import { diagnosticsTool } from "@codepilot/tools/diagnostics.js";
 import { realpathSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

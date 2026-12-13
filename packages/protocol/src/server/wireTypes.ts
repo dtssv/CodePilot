@@ -8,6 +8,9 @@
 // defined in core (or the oauth handler) rather than the zod schemas, but
 // clients need them to type those payloads — the barrel is incomplete without
 // them.
+import type { ReasoningEffort, RedactedProviderPreset, SelectableModel, ProviderTemplate, CustomSearchTemplate, SearchEngineTemplate, McpSummary } from "@codepilot/core";
+import type { SandboxStatusWire } from "./sandboxWire.js";
+
 export type {
   PermissionMode,
   ProviderName,
@@ -18,8 +21,35 @@ export type {
   CatalogListTab,
   SkillListTab,
   Session,
+  CacheWasteReport,
+  ConnectorListPage,
+  InspectMcpServerResult,
+  InstallMcpJsonResult,
+  InstallSkillArchiveResult,
+  InstalledMcpServer,
+  MarketplaceEntry,
+  McpMarketLink,
+  PluginCapabilityReport,
+  ProjectMcpServer,
+  SaveSkillResult,
+  ScheduledTask,
+  SkillContent,
+  SkillFileContent,
+  SkillListPage,
+  BranchNodeSummary,
+  BudgetReport,
+  SessionUsageSummary,
+  SessionContextReport,
+  SearchEngineTemplate,
+  RedactedProviderPreset,
+  SelectableModel,
+  ProviderTemplate,
 } from "@codepilot/core";
 export type { McpOauthState } from "./mcpOpenAuth.js";
+export type { DeviceAuthSnapshot } from "./deviceOauth.js";
+export type { GatewayGetResult } from "./handlers/gateway.js";
+export type { GatewayStatsSummary } from "../gateway/stats.js";
+export type { TerminalShellsResult } from "../terminalHost.js";
 
 export type {
   CommandInfoRpc,
@@ -213,3 +243,21 @@ export {
   WorkspaceWriteParamsSchema,
   WorkspaceWriteResultSchema,
 } from "./wireSchemas.js";
+
+/** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
+export type SessionGetEndpointWireResult = { model: string; providerId?: string | undefined; provider?: string | undefined; baseURL?: string | undefined; reasoningEffort?: ReasoningEffort | undefined; };
+
+/** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
+export type ConfigGetWireResult = { active: { provider?: string | undefined; model?: string | undefined; smallModel?: string | undefined; baseURL?: string | undefined; providerId?: string | undefined; hasApiKey: boolean; apiKeyHint?: string | undefined; onboardedAt?: string | undefined; }; providers: Record<string, RedactedProviderPreset>; selectableModels: SelectableModel[]; templates: ProviderTemplate[]; imageGen: { baseURL?: string | undefined; model?: string | undefined; enabled: boolean; hasApiKey: boolean; }; webSearch: { provider?: string | undefined; hasApiKey: boolean; customUrl?: string | undefined; engineId?: string | undefined; custom?: CustomSearchTemplate | undefined; env?: Record<string, string> | undefined; engines: SearchEngineTemplate[]; }; sandbox: SandboxStatusWire; };
+
+/** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
+export type CopilotAuthStartWireResult = { state: "idle" | "pending" | "authorized" | "error"; error?: string | undefined; userCode?: string | undefined; verificationUri?: string | undefined; expiresIn?: number | undefined; };
+
+/** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
+export type CopilotAuthStatusWireResult = { state: "idle" | "pending" | "authorized" | "error"; error?: string | undefined; userCode?: string | undefined; verificationUri?: string | undefined; expiresIn?: number | undefined; };
+
+/** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
+export type CopilotAuthCancelWireResult = { state: "idle" | "pending" | "authorized" | "error"; error?: string | undefined; userCode?: string | undefined; verificationUri?: string | undefined; expiresIn?: number | undefined; };
+
+/** Wire result shape pinned for the contract — handler conformance is enforced at registration. */
+export type McpRuntimeWireResult = { summary: McpSummary; disabled: string[]; configured: string[]; exposure: Record<string, string>; toolExposure: Record<string, Record<string, string>>; };

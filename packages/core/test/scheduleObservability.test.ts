@@ -9,9 +9,9 @@ import {
   addScheduledTask,
   listScheduledTasks,
   schedulerTick,
-} from "../src/agent/scheduledTasks.js";
+} from "../src/scheduler/scheduledTasks.js";
 import { scheduleTool } from "../src/tools/schedule.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 const STORE = join(homedir(), ".codepilot", "scheduled-tasks.json");
 beforeEach(() => rmSync(STORE, { force: true }));

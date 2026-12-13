@@ -733,3 +733,54 @@ describe("follow-up queue events", () => {
     expect(s.usage).toEqual({ input: 300, output: 30, cacheRead: 130 });
   });
 });
+
+describe("permission_decision annotation", () => {
+  const permEvent = (
+    over: Record<string, unknown> = {},
+  ): Extract<Event, { type: "permission_decision" }> => ({
+    type: "permission_decision",
+    invocationId: "inv1",
+    toolCallId: "t1",
+    tool: "bash",
+    decision: "allow",
+    source: "rule",
+    scope: "session",
+    reason: "user always (session) grant",
+    policyVersion: 3,
+    ...over,
+  }) as Extract<Event, { type: "permission_decision" }>;
+
+  it("attaches the adjudication to the matching tool row", () => {
+    const state = drive([
+      { type: "tool_call", id: "t1", name: "bash", input: { command: "git fetch" } },
+      permEvent(),
+      { type: "tool_result", toolCallId: "t1", name: "bash", content: "ok" },
+    ]);
+    const row = tools(state).find((r) => r.tool.id === "t1");
+    expect(row?.tool.permission).toMatchObject({
+      decision: "allow",
+      source: "rule",
+      scope: "session",
+      reason: "user always (session) grant",
+    });
+  });
+
+  it("ignores decisions for unknown or absent tool call ids", () => {
+    const state = drive([
+      { type: "tool_call", id: "t1", name: "bash", input: { command: "ls" } },
+      permEvent({ toolCallId: "other" }),
+      permEvent({ toolCallId: undefined }),
+    ]);
+    expect(tools(state).find((r) => r.tool.id === "t1")?.tool.permission).toBeUndefined();
+  });
+
+  it("survives replay ordering (decision before result)", () => {
+    const events = [
+      { type: "tool_call", id: "t1", name: "bash", input: { command: "git fetch" } },
+      permEvent({ source: "classifier", scope: "auto" }),
+      { type: "tool_result", toolCallId: "t1", name: "bash", content: "ok" },
+    ] as Event[];
+    const state = drive(events);
+    expect(tools(state)[0]?.tool.permission?.source).toBe("classifier");
+  });
+});

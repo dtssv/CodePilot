@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { AgentMode } from "@codepilot/core";
@@ -6,6 +6,7 @@ import type { AgentMode } from "@codepilot/core";
 import { t } from "../../i18n.js";
 import { ChevronIcon } from "../Icons.js";
 import { modeHint, modeLabel } from "./mode.js";
+import { useAnchoredMenu } from "../useAnchoredMenu.js";
 
 /**
  * Mode picker. In compact (IDE sidebar) use the same dropdown pattern as
@@ -25,64 +26,7 @@ export function ModeSwitch({
   /** Narrow IDE sidebar: dropdown like ModelPicker (pick the mode explicitly). */
   compact?: boolean;
 }): React.ReactElement {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  const updatePos = useCallback((): void => {
-    const el = btnRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const bounds = el.closest("[data-cp-composer]")?.getBoundingClientRect();
-    const leftEdge = bounds ? bounds.left : 8;
-    const rightEdge = bounds ? bounds.right : window.innerWidth - 8;
-    const avail = Math.max(160, rightEdge - leftEdge);
-    const width = Math.min(Math.max(r.width, 200), avail);
-    const left = Math.min(Math.max(r.left, leftEdge), rightEdge - width);
-    setPos({ left, bottom: window.innerHeight - r.top + 6, width });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!compact || !open) {
-      setPos(null);
-      return;
-    }
-    updatePos();
-    window.addEventListener("resize", updatePos);
-    window.addEventListener("scroll", updatePos, true);
-    const composer = btnRef.current?.closest("[data-cp-composer]") ?? null;
-    const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updatePos()) : null;
-    if (ro) {
-      if (composer) ro.observe(composer);
-      if (btnRef.current) ro.observe(btnRef.current);
-    }
-    return () => {
-      window.removeEventListener("resize", updatePos);
-      window.removeEventListener("scroll", updatePos, true);
-      ro?.disconnect();
-    };
-  }, [compact, open, updatePos]);
-
-  useEffect(() => {
-    if (!compact || !open) return;
-    const onDoc = (e: MouseEvent): void => {
-      const t = e.target as Node;
-      if (btnRef.current?.contains(t) || menuRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDoc), 0);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [compact, open]);
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ minWidth: 200, availFloor: 160 });
 
   if (!compact) {
     return (

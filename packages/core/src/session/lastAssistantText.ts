@@ -4,7 +4,7 @@
 // the user still gets the previous complete answer, which is the answer they
 // almost certainly meant to copy.
 
-import type { Event } from "../types/events.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 /** Concatenated text of the newest assistant message that has any non-empty
  * text block, or undefined when the transcript has none. */

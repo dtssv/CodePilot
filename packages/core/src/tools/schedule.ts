@@ -4,7 +4,7 @@
 // arrives as a follow-up in this session (default) or opens a fresh session.
 
 import { z } from "zod";
-import type { ToolDef } from "./types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import {
   addScheduledTask,
   listScheduledTasks,
@@ -12,7 +12,7 @@ import {
   removeScheduledTask,
   updateScheduledTask,
   type ScheduledTask,
-} from "../agent/scheduledTasks.js";
+} from "../scheduler/scheduledTasks.js";
 
 /** Parse a duration string such as "90 seconds", "5 minutes", "2 hours",
  * "1 day", or composites ("1 hour 30 minutes") into milliseconds.
@@ -150,6 +150,7 @@ export const scheduleTool: ToolDef<typeof schema> = {
   // Write tier: a created task causes future agent runs — a real side effect
   // the permission engine should gate once. Never replayed on resume.
   permission: "write",
+  interrupt: { behavior: "block" },
   replay: "never",
   async execute(input, ctx) {
     if (input.action === "list") {

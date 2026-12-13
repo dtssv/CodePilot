@@ -9,7 +9,7 @@ import {
   applyCodeModeStoreWrites,
   codeModeStorePath,
   readCodeModeStore,
-} from "../src/tools/codeModeStore.js";
+} from "@codepilot/tools/codeModeStore.js";
 
 function realTmpdir(): string {
   return realpathSync(tmpdir());
@@ -66,7 +66,9 @@ describe("codeModeStore backing", () => {
     const dir = mkdtempSync(join(realTmpdir(), "cms-"));
     await applyCodeModeStoreWrites(dir, "s2", { x: [1, 2, 3] }, []);
     const raw = readFileSync(codeModeStorePath(dir, "s2"), "utf-8");
-    expect(JSON.parse(raw)).toEqual({ x: [1, 2, 3] });
+    const parsed = JSON.parse(raw);
+    expect(parsed.entries.x.v).toEqual([1, 2, 3]);
+    expect(typeof parsed.seq).toBe("number");
     rmSync(dir, { recursive: true, force: true });
   });
 });

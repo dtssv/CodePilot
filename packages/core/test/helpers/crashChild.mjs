@@ -181,7 +181,7 @@ const session = new Session(sessionId, {
   onPermissionRequest: scenario === "before-tool-started" ? () => new Promise(() => {}) : undefined,
 });
 
-await session.init();
+await session.lifecycle.init();
 
 // Controlled chaos tool. Registered directly into the live registry by the
 // harness (plain JS can reach the TS-private field) so crash timing is exact:
@@ -220,7 +220,7 @@ if (cfg.killAfterMs) {
   setTimeout(() => { void die(); }, cfg.killAfterMs);
 }
 
-session.prompt(cfg.prompt ?? "do the work").then(
+session.turns.prompt(cfg.prompt ?? "do the work").then(
   () => console.log("PROMPT_ACCEPTED"),
   (err) => console.error("PROMPT_REJECTED", err?.message ?? String(err)),
 );

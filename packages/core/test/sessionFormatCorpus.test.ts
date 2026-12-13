@@ -3,15 +3,16 @@ import {
   SESSION_FORMAT_VERSION,
   UnsupportedSessionVersionError,
   migrateSessionEvents,
-} from "../src/session/session-migrate.js";
+} from "@codepilot/session-store/migrate.js";
 import {
   formatSessionHeaderLine,
   parseSessionFormatHeader,
   parseSessionForkOrigin,
-} from "../src/session/session-format.js";
+} from "@codepilot/session-store/format.js";
 import type { Event } from "../src/types.js";
-import { buildProviderMessages, projectContextEdits } from "../src/agent/agent-messages.js";
-import { rewoundIndices, visibleHistory } from "../src/compaction/transcriptView.js";
+import { buildProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { projectContextEdits } from "@codepilot/context/contextTransform.js";
+import { rewoundIndices, visibleHistory } from "@codepilot/context/transcriptView.js";
 
 const v0LegacyPlan = {
   type: "plan",

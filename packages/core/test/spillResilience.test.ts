@@ -3,8 +3,8 @@
 // dropped on the floor as a tool error.
 
 import { describe, expect, it } from "vitest";
-import { spillHeadTail } from "../src/tools/_shared.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctxWithArtifact(impl: (blob: string, hint?: string) => Promise<string>): ToolContext {
   return {

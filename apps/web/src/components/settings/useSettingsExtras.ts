@@ -11,7 +11,8 @@ import type { SearchEngineInfo } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
 import { loadPermissionMode } from "../../prefs.js";
 import { sandboxStatusWarning } from "../../sandboxStatus.js";
-import { parseHeaderLines, resolveServeUrl } from "./helpers.js";
+import { parseHeaderLines } from "./helpers.js";
+import { useEngineOps } from "./useEngineOps.js";
 import {
   PAGE_SIZE,
   type Connector,
@@ -58,7 +59,6 @@ export function useSettingsExtras({
   const [values, setValues] = useState<Record<string, string>>({});
   const [editCredentials, setEditCredentials] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
-  const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; available: boolean; canAutoApply: boolean } | null>(null);
   const [imgGen, setImgGen] = useState<{ baseURL: string; apiKey: string; model: string; enabled: boolean; hasApiKey: boolean }>({
     baseURL: "",
     apiKey: "",
@@ -103,13 +103,6 @@ export function useSettingsExtras({
       snippetField: "snippet",
     },
   });
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [qr, setQr] = useState<{
-    url: string;
-    code: string;
-    expiresAt: number;
-    qrDataUrl: string;
-  } | null>(null);
   // Desktop-only: whether the shared engine binds the LAN so a phone can reach
   // it. `null` = unknown / not the desktop surface (hides the toggle).
   const [lanAccess, setLanAccess] = useState<boolean | null>(null);
@@ -120,23 +113,17 @@ export function useSettingsExtras({
   const [sandboxMode, setSandboxMode] = useState<"off" | "workspace-write" | "read-only" | null>(null);
   const [sandboxStatus, setSandboxStatus] = useState<import("../../protocol/clientTypes.js").SandboxStatusInfo | null>(null);
   const [sandboxBusy, setSandboxBusy] = useState(false);
-  // Workspaces to authorize for the next QR (the phone lists exactly these).
-  // Defaults to the active workspace; the user can tick more before minting.
-  const [pairCwds, setPairCwds] = useState<string[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [idlePrompt, setIdlePrompt] = useState("");
-  const [idleTitle, setIdleTitle] = useState("闲时任务");
-  const [taskKind, setTaskKind] = useState<"idle" | "once" | "daily" | "weekly" | "interval" | "cron">("idle");
-  const [taskAt, setTaskAt] = useState("09:00");
-  const [taskOnceAt, setTaskOnceAt] = useState(""); // datetime-local value for one-time tasks
-  const [taskEvery, setTaskEvery] = useState(60);
-  const [taskCron, setTaskCron] = useState("0 9 * * *");
-  const [taskTimezone, setTaskTimezone] = useState("");
-  const [taskWeekdays, setTaskWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
-  const [idleModelKey, setIdleModelKey] = useState(""); // "" = default; else providerId::model
-  const [idleAgentMode, setIdleAgentMode] = useState<"chat" | "plan" | "agent">("agent");
-  const [scheduleModels, setScheduleModels] = useState<ScheduleModelOpt[]>([]);
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const {
+    updateInfo, updateBusy, applyUpdate, checkUpdate,
+    pairCwds, togglePairCwd, mintQr, qr, revokeAllRemote,
+    idleTitle, setIdleTitle, idlePrompt, setIdlePrompt,
+    taskKind, setTaskKind, taskOnceAt, setTaskOnceAt, taskAt, setTaskAt,
+    taskEvery, setTaskEvery, taskCron, setTaskCron, taskWeekdays, setTaskWeekdays,
+    taskTimezone, setTaskTimezone, idleModelKey, setIdleModelKey,
+    idleAgentMode, setIdleAgentMode, scheduleModels, editingTaskId,
+    saveEditIdle, cancelEditIdle, addIdle, tasks, beginEditIdle, removeTask, reloadSchedule,
+  } = useEngineOps({ cp, section, setBusy, setError, setNotice });
+
   const skillFileRef = useRef<HTMLInputElement>(null);
   const [permissionMode, setPermissionModeState] = useState<PermissionMode>(() => loadPermissionMode());
 
@@ -191,29 +178,13 @@ export function useSettingsExtras({
       } else if (section === "skills") {
         await loadSkills();
       } else if (section === "schedule") {
-        const [s, cfg] = await Promise.all([
-          client.listScheduledTasks(),
-          client.getConfig().catch(() => null),
-        ]);
-        setTasks(s.tasks as Task[]);
-        if (cfg) {
-          setScheduleModels(
-            cfg.selectableModels
-              .filter((m) => m.kind === "chat")
-              .map((m) => ({
-                id: m.id,
-                providerId: m.providerId,
-                providerLabel: m.providerLabel,
-                model: m.model,
-              })),
-          );
-        }
+        await reloadSchedule();
       }
       setError(undefined);
     } catch (err) {
       setError(describeError(err));
     }
-  }, [client, state.connection, section, loadConnectors, loadSkills]);
+  }, [client, state.connection, section, loadConnectors, loadSkills, reloadSchedule]);
 
   useEffect(() => {
     if (section === "connectors") void loadConnectors();
@@ -600,234 +571,6 @@ export function useSettingsExtras({
       setError(describeError(err));
     } finally {
       setBusy(false);
-    }
-  };
-
-  // Entering the Remote tab: default the authorize list to the active cwd.
-  useEffect(() => {
-    if (section !== "remote") return;
-    setPairCwds(state.cwd ? [state.cwd] : []);
-  }, [section, state.cwd]);
-
-  const togglePairCwd = (cwd: string): void => {
-    setPairCwds((prev) =>
-      prev.includes(cwd) ? prev.filter((c) => c !== cwd) : [...prev, cwd],
-    );
-  };
-
-  const mintQr = async (): Promise<void> => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const serveUrl = resolveServeUrl();
-      // Active workspace is always authorized; the ticked extras ride along.
-      const active = state.cwd || undefined;
-      const extras = pairCwds.filter((c) => c && c !== state.cwd);
-      const r = await client.mintRemotePairing({
-        serveUrl,
-        cwd: active,
-        cwds: extras.length ? [...(active ? [active] : []), ...extras] : undefined,
-        sessionId: state.sessionId || undefined,
-      });
-      setQr({
-        url: r.qrPayload,
-        code: r.code,
-        expiresAt: r.expiresAt,
-        qrDataUrl: r.qrDataUrl,
-      });
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const parseIdleModel = (): { model?: string; providerId?: string } => {
-    if (!idleModelKey.trim()) return {};
-    if (!idleModelKey.includes("::")) return { model: idleModelKey.trim() };
-    const [providerId, ...rest] = idleModelKey.split("::");
-    const model = rest.join("::").trim();
-    if (!model) return {};
-    return providerId ? { model, providerId } : { model };
-  };
-
-  const addIdle = async (): Promise<boolean> => {
-    if (!idlePrompt.trim()) return false;
-    setBusy(true);
-    try {
-      const { model, providerId } = parseIdleModel();
-      await client.addScheduledTask({
-        title: idleTitle.trim() || t("Scheduled task"),
-        prompt: idlePrompt.trim(),
-        cwd: state.cwd || undefined,
-        kind: taskKind,
-        ...(taskKind === "idle" ? { idleAfterMs: 10 * 60 * 1000 } : {}),
-        ...(taskKind === "once" ? { runAt: taskOnceAt ? new Date(taskOnceAt).getTime() : Date.now() } : {}),
-        ...(taskKind === "daily" ? { at: taskAt } : {}),
-        ...(taskKind === "weekly" ? { at: taskAt, daysOfWeek: taskWeekdays } : {}),
-        ...(taskKind === "interval" ? { everyMinutes: Math.max(1, taskEvery) } : {}),
-        ...(taskKind === "cron" ? { cron: taskCron.trim() } : {}),
-        ...((taskKind === "daily" || taskKind === "weekly" || taskKind === "cron") && taskTimezone.trim()
-          ? { timezone: taskTimezone.trim() }
-          : {}),
-        model,
-        providerId,
-        agentMode: idleAgentMode,
-      });
-      setIdlePrompt("");
-      setEditingTaskId(null);
-      await reload();
-      setNotice(
-        taskKind === "idle"
-          ? t("Idle task queued — runs when the engine is free.")
-          : t("Scheduled task saved."),
-      );
-      return true;
-    } catch (err) {
-      setError(describeError(err));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const beginEditIdle = (task: Task): void => {
-    if (task.lastRunAt) return;
-    setEditingTaskId(task.id);
-    setIdleTitle(task.title);
-    setIdlePrompt(task.prompt ?? "");
-    setIdleAgentMode(task.agentMode ?? "agent");
-    if (
-      task.kind === "idle" || task.kind === "once" || task.kind === "daily" ||
-      task.kind === "weekly" || task.kind === "interval" || task.kind === "cron"
-    ) {
-      setTaskKind(task.kind);
-    }
-    if (task.at) setTaskAt(task.at);
-    if (task.cron) setTaskCron(task.cron);
-    if (task.timezone) setTaskTimezone(task.timezone);
-    if (Array.isArray(task.daysOfWeek)) setTaskWeekdays(task.daysOfWeek);
-    if (task.runAt) {
-      // Convert epoch ms → local datetime-local string (YYYY-MM-DDTHH:mm).
-      const d = new Date(task.runAt);
-      const pad = (n: number) => String(n).padStart(2, "0");
-      setTaskOnceAt(
-        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`,
-      );
-    }
-    if (task.everyMinutes) setTaskEvery(task.everyMinutes);
-    setIdleModelKey(
-      task.model && task.providerId
-        ? `${task.providerId}::${task.model}`
-        : task.model
-          ? task.model
-          : "",
-    );
-  };
-
-  const cancelEditIdle = (): void => {
-    setEditingTaskId(null);
-    setIdleTitle("闲时任务");
-    setIdlePrompt("");
-    setIdleModelKey("");
-    setIdleAgentMode("agent");
-    setTaskKind("idle");
-    setTaskOnceAt("");
-  };
-
-  const saveEditIdle = async (): Promise<boolean> => {
-    if (!editingTaskId || !idlePrompt.trim()) return false;
-    setBusy(true);
-    try {
-      const { model, providerId } = parseIdleModel();
-      await client.updateScheduledTask(editingTaskId, {
-        title: idleTitle.trim() || "闲时任务",
-        prompt: idlePrompt.trim(),
-        ...(taskKind === "idle" ? { idleAfterMs: 10 * 60 * 1000 } : {}),
-        ...(taskKind === "once" ? { runAt: taskOnceAt ? new Date(taskOnceAt).getTime() : Date.now() } : {}),
-        ...(taskKind === "daily" ? { at: taskAt } : {}),
-        ...(taskKind === "weekly" ? { at: taskAt, daysOfWeek: taskWeekdays } : {}),
-        ...(taskKind === "interval" ? { everyMinutes: Math.max(1, taskEvery) } : {}),
-        ...(taskKind === "cron" ? { cron: taskCron.trim() } : {}),
-        ...((taskKind === "daily" || taskKind === "weekly" || taskKind === "cron") && taskTimezone.trim()
-          ? { timezone: taskTimezone.trim() }
-          : {}),
-        model,
-        providerId,
-        agentMode: idleAgentMode,
-      });
-      cancelEditIdle();
-      await reload();
-      setNotice(t("Idle task updated."));
-      return true;
-    } catch (err) {
-      setError(describeError(err));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const revokeAllRemote = async (): Promise<void> => {
-    if (!window.confirm(t("Revoke all remote access? Paired devices will need to scan a new code."))) return;
-    setBusy(true);
-    try {
-      await client.revokeAllRemote();
-      setNotice(t("All remote grants revoked."));
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const removeTask = async (id: string): Promise<void> => {
-    if (!window.confirm(t("Remove this scheduled task?"))) return;
-    setBusy(true);
-    try {
-      await client.removeScheduledTask(id);
-      if (editingTaskId === id) cancelEditIdle();
-      await reload();
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const checkUpdate = async (): Promise<void> => {
-    setUpdateBusy(true);
-    setError(undefined);
-    try {
-      const { engine } = await client.checkEngineUpdate();
-      setUpdateInfo({
-        current: engine.current,
-        latest: engine.latest,
-        available: engine.available,
-        canAutoApply: engine.canAutoApply,
-      });
-      if (!engine.available) setNotice(`${t("You’re up to date")} (${engine.current})`);
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setUpdateBusy(false);
-    }
-  };
-
-  const applyUpdate = async (): Promise<void> => {
-    setUpdateBusy(true);
-    setError(undefined);
-    try {
-      const r = await client.applyEngineUpdate();
-      setNotice(
-        r.applied
-          ? `${t("Updated to")} ${r.version}. ${t("Restart to use the new engine.")}`
-          : r.message || t("Update could not be applied"),
-      );
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setUpdateBusy(false);
     }
   };
 

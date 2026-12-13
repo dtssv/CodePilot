@@ -2,15 +2,17 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { CodepilotConfig, McpServerConfig, ProviderName } from "../types.js";
-import { hasTrustRequiringResources, openTrustStore, resolveProjectTrust } from "../trust/projectTrust.js";
+import type { CodepilotConfig, McpServerConfig } from "@codepilot/contracts/config.js";
+import type { ProviderName } from "@codepilot/contracts/provider.js";
+import { hasTrustRequiringResources, openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
 import { annotateHookProvenance, enforceManagedHooks, enforceManagedPermissions, type HookProvenanceValue, mergeOne } from "./internal.js";
 import { applyConfigPatch, resolveProfile, validateConfig } from "./merge.js";
 import { getManagedConfigPath, getRepoConfigPath, getUserConfigPath, MANAGED_LOCK_KEYS } from "./paths.js";
-import { refreshProviderCredentials } from "./providerPorts.js";
+import { refreshProviderCredentials } from "@codepilot/providers/providerPorts.js";
 import type { GatewayConfig, LoggingConfig, ModelsConfig, ProvidersConfig, SkillsConfig, TelemetryConfig, UsageConfig } from "./schema.js";
 import { DEFAULT_MODEL_CONTEXT_WINDOW } from "./schema.js";
 import { decryptSecretFields, encryptSecretFields, isEncryptedSecret } from "./secretCrypto.js";
+import { loadClaudeCompatHooks } from "./claudeCompatHooks.js";
 
 const ENV_INTERPOLATION = /\$\{([A-Z_][A-Z0-9_]*)(?::-(.*?))?\}/g;
 
@@ -30,7 +32,7 @@ export type ResolvedCodepilotConfig = CodepilotConfig & {
 };
 
 /** One layer of the merge, kept around for `loadConfigWithSources`. */
-export interface ConfigLayer {
+interface ConfigLayer {
  /** Stable id of the layer for debugging. */
   name:
     | "defaults"
@@ -49,7 +51,7 @@ export interface ConfigLayer {
   value: ResolvedCodepilotConfig;
 }
 
-export interface LoadConfigResult {
+interface LoadConfigResult {
  /** The fully-merged, validated, interpolated config. */
   config: ResolvedCodepilotConfig;
  /** Per-layer information, in merge order (lowest priority first). */
@@ -77,7 +79,7 @@ export const DEFAULT_CONFIG: ResolvedCodepilotConfig = {
   smallModel: undefined,
   apiKey: undefined,
   baseURL: undefined,
-  permissionMode: "ask",
+  permissionMode: "auto",
   agentMode: "agent",
   // `network` deliberately unset: the default ("proxy" with an empty
   // allowlist; "full" on Landlock) lives in sandbox/policy.ts
@@ -138,7 +140,7 @@ function expandString(input: string, seen: Set<string>): string {
 // ---------------------------------------------------------------------------
 
 /** Read env vars that should be applied on top of file-based layers. */
-export function readEnvOverrides(): Partial<CodepilotConfig> {
+function readEnvOverrides(): Partial<CodepilotConfig> {
   const out: Partial<CodepilotConfig> = {};
   const provider = process.env.CODEPILOT_PROVIDER;
   if (
@@ -384,7 +386,36 @@ export async function loadConfigWithSources(
   // ChatGPT OAuth bundles carry short-lived access tokens; refresh expiring
   // ones here so every consumer of this config sees a usable key.
   const refreshed = await refreshProviderCredentials(validated);
-  return { config: refreshed, sources, ...(readFiles ? { projectTrust } : {}) };
+
+  // Ecosystem compat: .claude/settings.json hooks ride onto the validated
+  // config as an append-only overlay — never through the layer merge, so CP
+  // native hooks always keep their authored order and the adapter's rewrites
+  // stay visible. Project file only for trusted projects (executable content).
+  let finalConfig = refreshed;
+  if (readFiles) {
+    const compat = loadClaudeCompatHooks(cwd, {
+      projectTrusted,
+      ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+    });
+    if (compat.mapped > 0) {
+      const hooks = { ...(finalConfig.hooks as Record<string, unknown[]> ?? {}) };
+      for (const [event, entries] of Object.entries(compat.hooks)) {
+        hooks[event] = [
+          ...(hooks[event] ?? []),
+          ...entries.map((e) => ({
+            ...e,
+            provenance: { kind: "config", layer: "claude-compat" },
+          })),
+        ];
+      }
+      finalConfig = { ...finalConfig, hooks } as ResolvedCodepilotConfig;
+    }
+    for (const w of compat.warnings) {
+      process.stderr.write(`[claude-compat] ${w}
+`);
+    }
+  }
+  return { config: finalConfig, sources, ...(readFiles ? { projectTrust } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -512,4 +543,4 @@ async function readAndParse(
 }
 
 // Re-export for index.ts convenience.
-export type { CodepilotConfig, McpServerConfig } from "../types.js";
+export type { CodepilotConfig, McpServerConfig } from "@codepilot/contracts/config.js";

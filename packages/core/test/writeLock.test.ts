@@ -1,12 +1,12 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
-import { withPathLock, withWriteLocks, __resetWriteLocksForTests } from "../src/tools/writeLock.js";
-import { editFileTool } from "../src/tools/edit_file.js";
-import { readFileTool } from "../src/tools/read_file.js";
-import type { ToolContext } from "../src/tools/types.js";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
+import { withPathLock, withWriteLocks, __resetWriteLocksForTests } from "@codepilot/tools/writeLock.js";
+import { editFileTool } from "@codepilot/tools/edit_file.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
 
 beforeEach(() => {
   __resetWriteLocksForTests();
@@ -83,4 +83,5 @@ describe("writeLock", () => {
     expect(results.every((r) => !r.isError)).toBe(true);
     expect(readFileSync(p, "utf-8")).toBe("ALPHA\nBETA\n");
   });
+
 });

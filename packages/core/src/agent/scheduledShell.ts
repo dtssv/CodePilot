@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 
 import {
   modelShellEnv,
@@ -7,8 +8,8 @@ import {
   wrapCommand,
   type ResolvedSandbox,
   type SandboxBackend,
-} from "../sandbox/sandbox.js";
-import { shellTaskDefinitionApproved, type ScheduledTask } from "./scheduledTasks.js";
+} from "@codepilot/sandbox/sandbox.js";
+import { shellTaskDefinitionApproved, type ScheduledTask } from "../scheduler/scheduledTasks.js";
 
 export interface ScheduledShellRunResult {
   ok: boolean;
@@ -86,6 +87,11 @@ export async function runScheduledShellCommand(
       cwd: task.cwd,
       env: schedulerShellEnv(),
       stdio: ["ignore", "pipe", "pipe"],
+      // Own process group so the timeout signals the shell wrapper and its
+      // grandchildren together — the direct child is often a sandbox shim
+      // whose death alone leaves the real command orphaned and holding the
+      // output pipes open.
+      detached: true,
     });
     let out = "";
     const append = (chunk: Buffer): void => {
@@ -94,7 +100,14 @@ export async function runScheduledShellCommand(
     };
     child.stdout.on("data", append);
     child.stderr.on("data", append);
-    const killer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    const killer = setTimeout(() => {
+      try {
+        if (child.pid && process.platform !== "win32") terminateTree(child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+    }, timeoutMs);
     child.on("error", (err) => {
       clearTimeout(killer);
       resolveRun({

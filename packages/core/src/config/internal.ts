@@ -1,5 +1,5 @@
 // config/internal.ts — shared merge/managed-enforcement internals (not in the public barrel).
-import type { HookProvenance } from "../types.js";
+import type { HookProvenance } from "@codepilot/contracts/hooks.js";
 
 export type HookProvenanceValue = HookProvenance;
 
@@ -26,7 +26,7 @@ export function annotateHookProvenance(
   return { ...obj, hooks: outHooks };
 }
 
-export function mergeHooks(
+function mergeHooks(
   base: Record<string, unknown>,
   override: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -110,23 +110,23 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-export const WORKSPACE_BOUNDARY_RANK: Record<string, number> = {
+const WORKSPACE_BOUNDARY_RANK: Record<string, number> = {
   ask: 0,
   "deny-write": 1,
   "deny-read-write": 2,
 };
 
-export const WORKSPACE_BOUNDARY_READ_RANK: Record<string, number> = {
+const WORKSPACE_BOUNDARY_READ_RANK: Record<string, number> = {
   allow: 0,
   ask: 1,
 };
 
-export const NETWORK_APPROVAL_RANK: Record<string, number> = {
+const NETWORK_APPROVAL_RANK: Record<string, number> = {
   full: 0,
   ask: 1,
 };
 
-export function deepEqualUnknown(a: unknown, b: unknown): boolean {
+function deepEqualUnknown(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) &&
@@ -159,7 +159,7 @@ export function enforceManagedHooks(
 
   for (const [event, managedEntries] of Object.entries(managedHooks)) {
     if (!Array.isArray(managedEntries) || managedEntries.length === 0) continue;
-    const current = Array.isArray(existing[event]) ? (existing[event] as unknown[]) : [];
+    const current = Array.isArray(existing[event]) ? existing[event] : [];
     const rest: unknown[] = [];
     for (const entry of current) {
       if (!managedEntries.some((managedEntry) => deepEqualUnknown(managedEntry, entry))) {
@@ -186,7 +186,7 @@ export function enforceManagedPermissions(
   for (const bucket of ["deny", "ask"] as const) {
     const managedList = managedPerms[bucket];
     if (!Array.isArray(managedList) || managedList.length === 0) continue;
-    const current = Array.isArray(existing[bucket]) ? (existing[bucket] as unknown[]) : [];
+    const current = Array.isArray(existing[bucket]) ? existing[bucket] : [];
     const seen = new Set<unknown>();
     const merged: unknown[] = [];
     for (const item of [...managedList, ...current]) {

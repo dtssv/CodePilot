@@ -66,10 +66,10 @@ export async function bootHarness(
     provider,
     pluginRuntimes: false,
   });
-  await session.init();
+  await session.lifecycle.init();
   // Pre-seed a title: generation would otherwise consume an aux call inside
   // the first prompt. Hermetic either way, but deterministic beats quiet.
-  await session.setTitle("suite");
+  await session.meta.setTitle("suite");
   const collected: Event[] = [];
   session.subscribe((e) => void collected.push(e));
   let disposed = false;
@@ -89,7 +89,7 @@ export async function bootHarness(
         .map(messageText)
         .filter(Boolean),
     prompt: async (text, opts) => {
-      await session.prompt(text, undefined, undefined, opts ? { delivery: opts.delivery } : undefined);
+      await session.turns.prompt(text, undefined, undefined, opts ? { delivery: opts.delivery } : undefined);
     },
     waitFor: async (pred, timeoutMs = 5000) => {
       const deadline = Date.now() + timeoutMs;
@@ -101,7 +101,7 @@ export async function bootHarness(
     dispose: async () => {
       if (disposed) return;
       disposed = true;
-      await session.dispose().catch(() => undefined);
+      await session.lifecycle.dispose().catch(() => undefined);
       rmSync(dir, { recursive: true, force: true });
     },
   };

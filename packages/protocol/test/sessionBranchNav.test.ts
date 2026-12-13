@@ -23,10 +23,12 @@ function stubSession() {
   return {
     session: {
       id: "stub",
-      getBranchTree: () => ({ nodes, order: ["n1", "n2"], roots: ["n1"], lastId: "n2" }),
-      getLeafNodeId: () => "n2",
-      branchFrom: async (nodeId: string) => {
-        calls.push(nodeId);
+      history: {
+        getBranchTree: () => ({ nodes, order: ["n1", "n2"], roots: ["n1"], lastId: "n2" }),
+        getLeafNodeId: () => "n2",
+        branchFrom: async (nodeId: string) => {
+          calls.push(nodeId);
+        },
       },
     } as never,
     calls,
@@ -40,10 +42,10 @@ describe("session branch navigation RPC", () => {
     liveSessions.delete("stub-live");
   });
 
-  it("branch-nodes returns summaries and the leaf id", () => {
+  it("branch-nodes returns summaries and the leaf id", async () => {
     const { session } = stubSession();
     liveSessions.set("stub-live", { session, holders: new Set(), prompts: new Map() } as never);
-    const res = handleSessionBranchNodes(ctx, { sessionId: "stub-live" });
+    const res = await handleSessionBranchNodes(ctx, { sessionId: "stub-live" });
     expect(res.leafId).toBe("n2");
     expect(res.nodes).toHaveLength(2);
     const first = res.nodes[0] as { id: string; category: string; text: string };
@@ -62,7 +64,7 @@ describe("session branch navigation RPC", () => {
     expect(calls).toEqual(["n1"]);
   });
 
-  it("unknown sessions are rejected", () => {
-    expect(() => handleSessionBranchNodes(ctx, { sessionId: "nope" })).toThrow(/session not found/);
+  it("unknown sessions are rejected", async () => {
+    await expect(handleSessionBranchNodes(ctx, { sessionId: "nope" })).rejects.toThrow(/session not found/);
   });
 });

@@ -373,9 +373,7 @@ export class CodepilotClient {
   }
 
   /** Task boundary (`/clear`): archive context, continue with a clean slate. */
-  async sessionClearContext(sessionId: string, reason?: string): Promise<{ cleared: boolean }> {
-    return clientSession.sessionClearContext(this.rpcHost(), sessionId, reason);
-  }
+  async sessionClearContext(sessionId: string, reason?: string): Promise<{ cleared: boolean }> { return clientSession.sessionClearContext(this.rpcHost(), sessionId, reason); }
 
   /** Context-window usage report for the live session: totals + a semantic
    * breakdown (system prompt, skills, tool/MCP schemas, conversation,
@@ -383,6 +381,8 @@ export class CodepilotClient {
   async sessionContextReport(sessionId: string): Promise<ContextReport> {
     return clientSession.sessionContextReport(this.rpcHost(), sessionId);
   }
+
+  async sessionUsage(sessionId: string): ReturnType<typeof clientSession.sessionUsage> { return clientSession.sessionUsage(this.rpcHost(), sessionId); }
 
   /** Exact prompt token count via the server's provider count-tokens API,
    * returned when `context.preciseCount: "on-demand"` and the provider supports
@@ -708,10 +708,10 @@ export class CodepilotClient {
     return clientSession.gcSessionArtifacts(this.rpcHost(), sessionId, dryRun);
   }
 
-  async sessionInvocationLedger(
+  async sessionIntrospectionInvocationLedger(
     sessionId: string,
   ): Promise<{ entries: import("@codepilot/core").ToolInvocationLedgerEntry[] }> {
-    return clientSession.sessionInvocationLedger(this.rpcHost(), sessionId);
+    return clientSession.sessionIntrospectionInvocationLedger(this.rpcHost(), sessionId);
   }
 
   async sessionSubagentList(sessionId: string): Promise<{ jobs: import("@codepilot/core").BackgroundSubagentJob[] }> {
@@ -1274,8 +1274,8 @@ export class CodepilotClient {
   /** Persisted permission rules for a scope (repo default). */
   async listPermissions(
     sessionId: string,
-    scope: "repo" | "user" = "repo",
-  ): Promise<{ scope: "repo" | "user"; allow: string[]; ask: string[]; deny: string[] }> {
+    scope: "repo" | "user" | "session" = "repo",
+  ): Promise<{ scope: "repo" | "user" | "session"; allow: string[]; ask: string[]; deny: string[]; escalation?: string[] }> {
     return clientSession.listPermissions(this.rpcHost(), sessionId, scope);
   }
 

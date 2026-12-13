@@ -5,8 +5,8 @@
 // privilege description channel and to descriptions nested in input schemas.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { McpToolDescriptor } from "../src/mcp/mcp-types.js";
-import { sanitizeMcpSchemaDescriptions } from "../src/mcp/mcpResultSanitize.js";
+import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
+import { sanitizeMcpSchemaDescriptions } from "@codepilot/mcp/mcpResultSanitize.js";
 
 const TAG_A = "\u{E0041}"; // Unicode Tag 'A' — invisible, smuggles text
 const ZWSP = "\u200B"; // zero-width space
@@ -41,7 +41,7 @@ vi.mock("../src/mcp/mcp-pool.js", () => ({
 }));
 
 import { startMcp, type SessionMcpHost } from "../src/mcp/sessionBind.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 describe("MCP tool description sanitization", () => {

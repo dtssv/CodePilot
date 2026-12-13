@@ -28,8 +28,14 @@ function fakeCtx(): ServerContext {
     peer: { notify: vi.fn(async () => {}) },
     sessions: new Map(),
     sessionSubs: new Map(),
-    pendingGoals: new Map(),
-    activeGoalLoops: new Set(),
+    goalDriver: {
+      record: () => true,
+      queue: () => ({ accepted: true, running: false }),
+      maybeStart: () => {},
+      discard: () => {},
+      isActive: () => false,
+      hasPending: () => false,
+    },
   } as unknown as ServerContext;
 }
 

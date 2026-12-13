@@ -10,8 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { buildSeatbeltProfile, sbplString } from "../src/sandbox/wrap.js";
-import { resolveSandbox } from "../src/sandbox/policyResolve.js";
+import { buildSeatbeltProfile, sbplString } from "@codepilot/sandbox/wrap.js";
+import { resolveSandbox } from "@codepilot/sandbox/policyResolve.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {

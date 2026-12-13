@@ -39,11 +39,19 @@ function cooperativeNetworkWarning(status: SandboxStatus): string | null {
   return null;
 }
 
+function legacyReadModelWarning(status: SandboxStatus): string | null {
+  if (status.readModel !== "legacy") return null;
+  return "Read model is legacy: file reads outside the sensitive-path blacklist are not confined.";
+}
+
 /** One-line user notice for incomplete OS sandbox enforcement. */
 export function sandboxStatusNotice(status: SandboxStatus): string | null {
   if (status.mode === "off") return null;
   const networkWarning = cooperativeNetworkWarning(status);
-  if (status.enforcement === "full") return networkWarning;
+  const readWarning = legacyReadModelWarning(status);
+  if (status.enforcement === "full") {
+    return [readWarning, networkWarning].filter(Boolean).join(" ") || null;
+  }
   if (status.enforcement === "unavailable") {
     const consequence = status.unavailable
       ? "bash commands will be refused (fail-closed)"
@@ -55,5 +63,6 @@ export function sandboxStatusNotice(status: SandboxStatus): string | null {
     ? " Network egress is not restricted by the OS sandbox."
     : "";
   const net = networkLabel(status) ? ` Network: ${networkLabel(status)}.` : "";
-  return `OS sandbox enforcement is partial (backend ${status.backend}).${missing}${network}${net}${networkWarning ? ` ${networkWarning}` : ""}`;
+  const read = readWarning ? ` ${readWarning}` : "";
+  return `OS sandbox enforcement is partial (backend ${status.backend}).${missing}${network}${net}${read}${networkWarning ? ` ${networkWarning}` : ""}`;
 }

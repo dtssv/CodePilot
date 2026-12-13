@@ -15,11 +15,11 @@ import type {
   McpStartError,
   McpToolDescriptor,
   McpTransportContext,
-} from "./mcp-types.js";
-import { isMcpHttpConfig, isMcpSseConfig } from "./mcp-types.js";
-import { McpStdioClient } from "./mcp-stdio.js";
-import { McpSseClient } from "./mcp-sse.js";
-import { McpHttpClient } from "./mcp-http.js";
+} from "@codepilot/mcp/mcp-types.js";
+import { isMcpHttpConfig, isMcpSseConfig } from "@codepilot/mcp/mcp-types.js";
+import { McpStdioClient } from "@codepilot/mcp/mcp-stdio.js";
+import { McpSseClient } from "@codepilot/mcp/mcp-sse.js";
+import { McpHttpClient } from "@codepilot/mcp/mcp-http.js";
 
 // ---------------------------------------------------------------------------
 // Re-exports for back-compat callers importing from `mcp.ts`.
@@ -43,10 +43,10 @@ export type {
   McpElicitationResult,
   McpSamplingResult,
   McpTransportContext,
-} from "./mcp-types.js";
+} from "@codepilot/mcp/mcp-types.js";
 
 // Config type guards
-export { isMcpSseConfig, isMcpHttpConfig } from "./mcp-types.js";
+export { isMcpSseConfig, isMcpHttpConfig } from "@codepilot/mcp/mcp-types.js";
 
 // Names + normalization + @mcp: references
 export {
@@ -61,7 +61,7 @@ export {
   MCP_REF_REGEX,
   parseMcpReference,
   resolveMcpReferences,
-} from "./mcp-names.js";
+} from "@codepilot/mcp/mcp-names.js";
 export {
   listMcpPromptSlashCommands,
   expandMcpPromptCommand,
@@ -71,19 +71,19 @@ export {
 } from "./mcpPromptCommands.js";
 // The constant lives in mcp-types (alongside the type surface); re-export
 // from there rather than from mcp-names.
-export { MCP_TOOL_NAME_MAX_LENGTH } from "./mcp-types.js";
+export { MCP_TOOL_NAME_MAX_LENGTH } from "@codepilot/mcp/mcp-types.js";
 
 import { pathToFileURL } from "node:url";
 import { basename } from "node:path";
 
 // Transports
-export { McpStdioClient } from "./mcp-stdio.js";
-export { McpSseClient, parseSseResponse, parseSseStream } from "./mcp-sse.js";
-export { McpHttpClient } from "./mcp-http.js";
+export { McpStdioClient } from "@codepilot/mcp/mcp-stdio.js";
+export { McpSseClient, parseSseResponse, parseSseStream } from "@codepilot/mcp/mcp-sse.js";
+export { McpHttpClient } from "@codepilot/mcp/mcp-http.js";
 
 // JSON-RPC base (rarely needed externally).
-export { BaseJsonRpcClient } from "./mcp-jsonrpc.js";
-export type { JsonRpcRequest, JsonRpcResponse } from "./mcp-jsonrpc.js";
+export { BaseJsonRpcClient } from "@codepilot/mcp/mcp-jsonrpc.js";
+export type { JsonRpcRequest, JsonRpcResponse } from "@codepilot/mcp/mcp-jsonrpc.js";
 
 // ---------------------------------------------------------------------------
 // Client factory
@@ -130,8 +130,27 @@ export interface McpManagerOptions {
  * misconfigured server doesn't stop the others; per-server errors surface via
  * `startErrors` and the `onError` listener.
  */
+/** Heartbeat probe cadence per server. Generous on purpose: the probe exists
+ * to surface silent death early, not to keep anyone warm. */
+const MCP_HEARTBEAT_INTERVAL_MS = 30_000;
+/** Backoff ladder for reconnecting a server that fails its probe: 1s doubling
+ * to a 60s cap. A crash-looping server costs bounded effort instead of a
+ * respawn per probe tick. */
+const MCP_HEARTBEAT_MAX_BACKOFF_MS = 60_000;
+
+interface HeartbeatState {
+  consecutiveFailures: number;
+  /** Earliest time the next probe/reconnect may run (backoff gate). */
+  nextAttemptAt: number;
+  /** A probe or reconnect is in flight — ticks never overlap per server. */
+  busy: boolean;
+}
+
 export class McpManager {
   private readonly clients = new Map<string, McpClient>();
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly heartbeat = new Map<string, HeartbeatState>();
+  private heartbeatIntervalMs = MCP_HEARTBEAT_INTERVAL_MS;
   private startErrs: McpStartError[] = [];
   private readonly errorListeners = new Set<(e: McpStartError) => void>();
  /** Reverse-request handlers, newest last. A single `McpManager` can be
@@ -264,11 +283,7 @@ export class McpManager {
     let c: McpClient | null = null;
     try {
       c = buildClient(name, cfg, this.ctx);
-      const tunable = c as unknown as {
-        setRequestTimeoutMs?: (ms: number) => void;
-        setStartupTimeoutMs?: (ms: number) => void;
-        setClientReverseRequests?: (v: boolean) => void;
-      };
+      const tunable = c;
       // Per-server tool timeout overrides the global tool timeout.
       const perServer =
         cfg && typeof cfg === "object" && "timeoutMs" in cfg
@@ -290,9 +305,7 @@ export class McpManager {
       this.clients.set(name, c);
     } catch (err) {
       let message = (err as Error).message ?? String(err);
-      const tail = (
-        c as unknown as { getStderrTail?: () => string } | null
-      )?.getStderrTail?.()?.trim() ?? "";
+      const tail = c?.getStderrTail?.().trim() ?? "";
       if (tail) message = `${message}\n--- stderr (tail) ---\n${tail}`;
       const se: McpStartError = { server: name, message };
       this.startErrs.push(se);
@@ -317,6 +330,7 @@ export class McpManager {
         this.startOne(name, cfg as McpServerConfigEntry),
       )
     );
+    if (Object.keys(this.configs).length > 0) this.startHeartbeat();
   }
 
  /** Stop and start one server again — the manual recovery path when a server
@@ -324,6 +338,79 @@ export class McpManager {
  * startup error for the server is cleared first so a successful reconnect
  * lifts it out of the failed list. Errors are collected, not thrown: the
  * caller reads the outcome back through startErrors()/getClient(). */
+  /** Start the heartbeat loop (idempotent). One shared timer probes every
+   * live client; per-server backoff means a dying server is reconnected with
+   * exponentially growing patience rather than hammered. The timer is
+   * unref'd — heartbeat never keeps a process alive by itself. */
+  startHeartbeat(intervalMs?: number): void {
+    if (intervalMs !== undefined) this.heartbeatIntervalMs = intervalMs;
+    if (this.heartbeatTimer) return;
+    this.heartbeatTimer = setInterval(() => {
+      void this.heartbeatTick();
+    }, this.heartbeatIntervalMs);
+    this.heartbeatTimer.unref();
+  }
+
+  /** Stop the heartbeat loop (idempotent). */
+  stopHeartbeat(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
+  /** One probe round across all live clients. Public for tests; the loop
+   * normally drives it. */
+  async heartbeatTick(now = Date.now()): Promise<void> {
+    await Promise.all(
+      [...this.clients.keys()].map(async (name) => {
+        const state = this.heartbeat.get(name) ?? {
+          consecutiveFailures: 0,
+          nextAttemptAt: 0,
+          busy: false,
+        };
+        this.heartbeat.set(name, state);
+        if (state.busy || now < state.nextAttemptAt) return;
+        state.busy = true;
+        try {
+          const client = this.clients.get(name);
+          if (!client) return;
+          await client.ping();
+          state.consecutiveFailures = 0;
+          state.nextAttemptAt = 0;
+        } catch {
+          // Probe failed despite any transport-level self-healing: the server
+          // is genuinely unresponsive. Reconnect with exponential backoff —
+          // the backoff gate is set BEFORE the attempt so overlapping ticks
+          // never double-reconnect even if the attempt itself fails fast.
+          state.consecutiveFailures += 1;
+          const backoff = Math.min(
+            1_000 * 2 ** (state.consecutiveFailures - 1),
+            MCP_HEARTBEAT_MAX_BACKOFF_MS,
+          );
+          state.nextAttemptAt = now + backoff;
+          // Health is defined as answering the probe, not as process startup:
+          // a server that boots but never answers ping is still unhealthy, so
+          // a successful reconnect does NOT clear the streak — only the next
+          // successful ping does. The gate also doubles as boot grace for the
+          // fresh instance.
+          try {
+            await this.reconnectServer(name);
+          } catch {
+            /* startOne collects errors; the backoff gate paces the retry */
+          }
+        } finally {
+          state.busy = false;
+        }
+      }),
+    );
+  }
+
+  /** Read-only snapshot of per-server heartbeat health: consecutive failed
+   * probes and the backoff gate. Surfaced so status UIs can distinguish
+   * "silent" from "silent because it keeps dying". */
+  heartbeatState(): ReadonlyMap<string, { consecutiveFailures: number; nextAttemptAt: number }> {
+    return this.heartbeat;
+  }
+
   async reconnectServer(name: string): Promise<void> {
     const cfg = this.configs[name];
     if (!cfg) throw new Error(`unknown MCP server: ${name}`);
@@ -407,7 +494,7 @@ export class McpManager {
   listAllInstructions(): Array<{ server: string; instructions: string }> {
     const out: Array<{ server: string; instructions: string }> = [];
     for (const c of this.clients.values()) {
-      const get = (c as unknown as { getInstructions?: () => string | null }).getInstructions;
+      const get = c.getInstructions;
       const text = typeof get === "function" ? get.call(c) : null;
       if (typeof text === "string" && text.trim()) {
         out.push({ server: c.serverName, instructions: text.trim() });
@@ -488,6 +575,8 @@ export class McpManager {
   }
 
   async stopAll(): Promise<void> {
+    this.stopHeartbeat();
+    this.heartbeat.clear();
     await Promise.all([...this.clients.values()].map((c) => c.stop()));
     this.clients.clear();
   }

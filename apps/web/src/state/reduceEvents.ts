@@ -1,0 +1,170 @@
+/**
+ * Event application logic: wire events mutate UI state through the shared
+ * transcript projection, with this module retaining only DOM-host state and
+ * notice policy.
+ */
+
+import type { Event } from "@codepilot/core";
+import {
+  clearTransientProjectionRows,
+  projectTranscriptIntoState,
+  upsertSubagentRun,
+  type ProjectionNoticeCopy,
+} from "@codepilot/ui-kit";
+import type { PendingPermission, PendingQuestion } from "../protocol/client.js";
+import { t } from "../i18n.js";
+import { initialState } from "./reduceCore.js";
+import type { AppState, SubagentRun } from "./reduceCore.js";
+import type { Row } from "./rows.js";
+import { webTranscriptProjection } from "./transcriptProjection.js";
+
+export interface PendingPrompts {
+  permissions: PendingPermission[];
+  questions: PendingQuestion[];
+}
+
+export function pendingOf(state: AppState): PendingPrompts {
+  return state.pending ?? { permissions: [], questions: [] };
+}
+
+/** Point `permission` / `question` at the oldest prompt of the session on
+ * screen and derive the waiting status from them. `live` is false while a
+ * session is being opened: its status then comes from the replayed history.
+ * With no session open, never surface a parked prompt (switching workspace
+ * mid-run must not pop the previous session's approval dialog). */
+export function showPrompts(state: AppState, pending: PendingPrompts | undefined, live = true): AppState {
+  const q = pending ?? { permissions: [], questions: [] };
+  const mine = (sessionId: string): boolean =>
+    Boolean(state.sessionId) && sessionId === state.sessionId;
+  const permission = q.permissions.find((p) => mine(p.sessionId));
+  const question = q.questions.find((x) => mine(x.sessionId));
+  const waiting = state.status === "waiting_permission" || state.status === "waiting_question";
+  const status = permission
+    ? "waiting_permission"
+    : question
+      ? "waiting_question"
+      : live && waiting
+        ? "thinking"
+        : state.status;
+  return { ...state, pending: q, permission, question, status };
+}
+
+function applySubagent(state: AppState, e: Extract<Event, { type: "subagent" }>): AppState {
+  const runs = upsertSubagentRun(state.subagents?.[e.parentToolCallId] ?? [], e, {
+    createRun: () => ({
+      index: e.index,
+      objective: e.objective,
+      state: "running",
+      view: initialState(state.cwd),
+    }),
+    projectInnerEvent: (run, inner) => ({ ...run, view: applyEvent(run.view, inner) }),
+  });
+  return { ...state, subagents: { ...state.subagents, [e.parentToolCallId]: runs } };
+}
+
+const webNoticeCopy: ProjectionNoticeCopy = {
+  transientError: t("Connection hiccup, retrying"),
+  providerCapabilityDegraded: t("Provider capability degraded"),
+  switchedProvider: t("Switched provider"),
+  verifyingContinuing: t("Verifying… continuing"),
+  previousRunInterrupted: t("Previous run was interrupted — you can continue"),
+  backgroundSubagentUpdated: t("Background sub-agent updated"),
+  systemNotice: t("System notice"),
+  mode: (mode) => `mode → ${mode}`,
+  model: (model) => `model → ${model}`,
+  goalRequest: (objective) => `goal loop requested: ${objective}`,
+  goalPrefix: "goal",
+  editPrefix: "editing",
+  interruptedToolNoun: "interrupted tool call",
+  stopReasonMax: 160,
+};
+
+function closeSubagentsForToolResult(
+  state: AppState,
+  e: Extract<Event, { type: "tool_result" }>,
+): AppState["subagents"] {
+  const runsForCall = state.subagents?.[e.toolCallId];
+  if (!runsForCall?.some((r) => r.state === "running")) return state.subagents;
+  return {
+    ...state.subagents,
+    [e.toolCallId]: runsForCall.map((r) =>
+      r.state === "running" ? { ...r, state: (e.isError ? "failed" : "ok") as SubagentRun["state"] } : r,
+    ),
+  };
+}
+
+export function applyEvent(state: AppState, e: Event, replay = false): AppState {
+  if (e.type === "subagent") return applySubagent(state, e);
+
+  if (e.type === "request") {
+    return {
+      ...state,
+      lastRequest: {
+        durationMs: e.durationMs,
+        ttftMs: e.ttftMs,
+        inputTokens: e.inputTokens,
+        outputTokens: e.outputTokens,
+      },
+      pendingRequest: { ttftMs: e.ttftMs, durationMs: e.durationMs },
+    };
+  }
+
+  const hostProjection = projectTranscriptIntoState(state, e, webTranscriptProjection, webNoticeCopy, {
+    replay,
+    platform: {
+      requestStartedAt: state.requestStartedAt,
+      pendingRequest: state.pendingRequest,
+    },
+  });
+  if (!hostProjection) return state;
+
+  const projected = hostProjection.projection;
+  let next = hostProjection.state;
+
+  switch (e.type) {
+    case "message": {
+      const text = projected.message?.text ?? "";
+      let pendingSteers = state.pendingSteers;
+      if (e.role === "user" && e.steer) {
+        if (pendingSteers && pendingSteers.length > 0) {
+          const idx = pendingSteers.findIndex((item) => item === text);
+          if (idx >= 0) {
+            pendingSteers = [...pendingSteers.slice(0, idx), ...pendingSteers.slice(idx + 1)];
+            if (pendingSteers.length === 0) pendingSteers = undefined;
+          }
+        }
+        next.notice = undefined;
+      }
+      next.pendingSteers = pendingSteers;
+      if (e.role === "assistant") next.pendingRequest = undefined;
+      break;
+    }
+
+    case "tool_result":
+      next.subagents = closeSubagentsForToolResult(state, e);
+      break;
+
+    case "error":
+      if (projected.error?.transient) {
+        next.status = state.status === "idle" ? "thinking" : state.status;
+      } else {
+        next.status = e.recoverable ? state.status : "idle";
+      }
+      break;
+
+    case "status":
+      if (e.status === "running") {
+        next.status =
+          state.status === "waiting_permission" || state.status === "waiting_question"
+            ? state.status
+            : "thinking";
+      }
+      break;
+  }
+  return next;
+}
+
+/** Drop retry banners and recoverable rate-limit errors once the turn resumes or finishes. */
+export function clearTransientRetryRows(rows: Row[]): Row[] {
+  return clearTransientProjectionRows(rows, webTranscriptProjection);
+}

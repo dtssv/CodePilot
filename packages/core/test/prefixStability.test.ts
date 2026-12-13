@@ -1,0 +1,134 @@
+// Byte-level cache-prefix proof: varying ONLY volatile inputs (permission
+// tier, session notes, plan, delivery roots, collaboration mode) must leave
+// `staticPrefix` and `stableContext` byte-identical, with every visible
+// difference confined to `volatileSuffix`. This is the property implicit-cache
+// providers bill on: a stable prefix re-bills nothing.
+
+import { describe, expect, it } from "vitest";
+import {
+  buildSubagentSystemPrompt,
+  buildSystemPrompt,
+  buildVolatileSections,
+  refreshVolatileSystemPrompt,
+} from "@codepilot/system-prompt/index.js";
+import type { EnvironmentProvider, EnvironmentSnapshot } from "@codepilot/environment/env.js";
+import type { SystemPromptContext } from "@codepilot/system-prompt/types.js";
+
+const fakeEnv: EnvironmentProvider = {
+  async snapshot(cwd: string): Promise<EnvironmentSnapshot> {
+    return {
+      os: "linux 6.0.0 x64",
+      platform: "linux",
+      arch: "x64",
+      release: "6.0.0",
+      hostname: "ci-runner",
+      user: "ci",
+      shell: "/bin/bash",
+      node: "v20.10.0",
+      cwd,
+      now: "2025-01-01T00:00:00Z",
+      timezone: "UTC",
+      git: { inRepo: false },
+    };
+  },
+};
+
+function ctx(overrides: Partial<SystemPromptContext> = {}): SystemPromptContext {
+  return {
+    cwd: "/work",
+    memory: {},
+    toolNames: ["bash", "read_file", "edit_file"],
+    model: "m",
+    provider: "anthropic",
+    hostSurface: "cli",
+    environmentProvider: fakeEnv,
+    contextWindow: 200_000,
+    ...overrides,
+  } as SystemPromptContext;
+}
+
+describe("byte-level prefix stability", () => {
+  it("static+stable are byte-identical across volatile input variations", async () => {
+    const baseline = await buildSystemPrompt(ctx());
+    const variations = await Promise.all([
+      buildSystemPrompt(ctx({ permissionMode: "yolo" })),
+      buildSystemPrompt(ctx({ permissionMode: "ask" })),
+      buildSystemPrompt(ctx({ sessionNotes: "sandbox widened to /tmp after user grant" })),
+      buildSystemPrompt(ctx({ plan: [{ text: "ship it", status: "pending" }] as never })),
+      buildSystemPrompt(ctx({ deliveryRoots: ["/work", "/tmp/out"] })),
+      buildSystemPrompt(ctx({ mode: "plan" })),
+      buildSystemPrompt(ctx({ outputStyle: "verbose" as never })),
+    ]);
+    for (const out of variations) {
+      expect(out.staticPrefix).toBe(baseline.staticPrefix);
+      expect(out.stableContext).toBe(baseline.stableContext);
+    }
+  });
+
+  it("volatile-only refresh reproduces the same static+stable bytes as a full rebuild", async () => {
+    const full = await buildSystemPrompt(ctx({ permissionMode: "auto-edit" }));
+    const refreshed = await refreshVolatileSystemPrompt(full, ctx({ permissionMode: "yolo" }));
+    expect(refreshed.staticPrefix).toBe(full.staticPrefix);
+    expect(refreshed.stableContext).toBe(full.stableContext);
+    // …while the volatile tail genuinely reflects the new permission tier.
+    expect(refreshed.volatileSuffix).not.toBe(full.volatileSuffix);
+  });
+
+  it("every volatile section declares the mutable input that forces it volatile", async () => {
+    const sections = await buildVolatileSections(ctx({ plan: [{ text: "x", status: "pending" }] as never }), {
+      mode: "parent",
+    });
+    expect(sections.length).toBeGreaterThan(0);
+    for (const section of sections) {
+      // A missing or empty reason is exactly the un-audited cache risk this
+      // catalog exists to prevent.
+      expect(section.reason.trim().length).toBeGreaterThan(0);
+      expect(section.text.trim().length).toBeGreaterThan(0);
+    }
+    // The clock must be one of the declared volatile inputs — it is the most
+    // common accidental cache-buster in agent harnesses.
+    const runtime = sections.find((s) => s.text.includes("<runtime>"));
+    expect(runtime?.reason).toMatch(/clock|now|time/i);
+  });
+
+  it("subagent prompts hold the same byte-level stability across volatile variation", async () => {
+    const sub = (overrides: Partial<SystemPromptContext> = {}) =>
+      buildSubagentSystemPrompt(
+        ctx({
+          subagent: true,
+          subagentProfile: "explore",
+          ...overrides,
+        } as never),
+      );
+    const baseline = await sub();
+    const variations = await Promise.all([
+      sub({ permissionMode: "yolo" }),
+      sub({ sessionNotes: "resumed after crash" }),
+      sub({ deliveryRoots: ["/work", "/tmp"] }),
+      sub({ mcpInstructions: [{ server: "x", instructions: "use wisely" }] }),
+    ]);
+    for (const out of variations) {
+      expect(out.staticPrefix).toBe(baseline.staticPrefix);
+      expect(out.stableContext).toBe(baseline.stableContext);
+    }
+  });
+
+  it("time-of-day never leaks into static or stable — it rides the volatile tail", async () => {
+    const morning: EnvironmentProvider = {
+      async snapshot(cwd: string) {
+        const snap = await fakeEnv.snapshot(cwd);
+        return { ...snap, now: "2025-01-01T08:00:00Z" };
+      },
+    };
+    const evening: EnvironmentProvider = {
+      async snapshot(cwd: string) {
+        const snap = await fakeEnv.snapshot(cwd);
+        return { ...snap, now: "2025-01-01T20:00:00Z" };
+      },
+    };
+    const a = await buildSystemPrompt(ctx({ environmentProvider: morning }));
+    const b = await buildSystemPrompt(ctx({ environmentProvider: evening }));
+    expect(a.staticPrefix).toBe(b.staticPrefix);
+    expect(a.stableContext).toBe(b.stableContext);
+  });
+});

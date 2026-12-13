@@ -7,7 +7,7 @@
  * can never drift from what the web picker offers. An explicit per-model
  * `modelCapabilities.reasoningEffortChoices` still wins over the id heuristic.
  */
-import type { Session } from "@codepilot/core";
+import type { SessionPublic } from "@codepilot/core";
 import {
   reasoningEffortChoicesForModel,
   reasoningEffortFromChoice,
@@ -16,8 +16,8 @@ import {
 } from "@codepilot/core";
 
 /** Providers whose wire dialect the heuristic keys off (mirrors the web UI). */
-function providerKind(session: Session, providerId: string | undefined): string | undefined {
-  const cfg = session.getConfig() as {
+function providerKind(session: SessionPublic, providerId: string | undefined): string | undefined {
+  const cfg = session.meta.getConfig() as {
     provider?: string;
     providers?: Record<string, { provider?: string; displayName?: string }>;
   };
@@ -33,12 +33,12 @@ function providerKind(session: Session, providerId: string | undefined): string 
 
 /** Per-model override from the provider preset, when the user set one. */
 function capsFor(
-  session: Session,
+  session: SessionPublic,
   providerId: string | undefined,
   model: string,
 ): ReasoningEffortCaps | undefined {
   if (!providerId) return undefined;
-  const cfg = session.getConfig() as {
+  const cfg = session.meta.getConfig() as {
     providers?: Record<string, { modelCapabilities?: Record<string, ReasoningEffortCaps> }>;
   };
   const caps = cfg.providers?.[providerId]?.modelCapabilities?.[model];
@@ -47,7 +47,7 @@ function capsFor(
 
 /** Tiers this model exposes; empty means the model has no effort knob. */
 export function effortChoicesForModel(
-  session: Session,
+  session: SessionPublic,
   providerId: string | undefined,
   model: string,
 ): ReasoningEffortChoice[] {
@@ -59,13 +59,9 @@ export function effortChoicesForModel(
  * its own default rather than an explicit low tier.
  */
 export async function applyReasoningEffort(
-  session: Session,
+  session: SessionPublic,
   choice: ReasoningEffortChoice,
 ): Promise<void> {
   const effort = reasoningEffortFromChoice(choice);
-  const target = session as unknown as {
-    setReasoningEffort?: (e: typeof effort) => Promise<void> | void;
-  };
-  if (typeof target.setReasoningEffort !== "function") return;
-  await target.setReasoningEffort(effort);
+  await session.models.setReasoningEffort(effort);
 }

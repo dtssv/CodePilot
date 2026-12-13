@@ -3,9 +3,9 @@ import { z } from "zod";
 import {
   deriveToolResultReplayFixture,
   ToolResultReplayFixture,
-} from "../src/agent/toolResultReplay.js";
+} from "@codepilot/agentkernel/toolResultReplay.js";
 import type { Event } from "../src/types.js";
-import type { ToolDef } from "../src/tools/types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 const tool: ToolDef = {
   name: "write_file",

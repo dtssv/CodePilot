@@ -1,17 +1,12 @@
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import {
-  brotliCompressSync,
-  brotliDecompressSync,
-  constants as zlibConstants,
-} from "node:zlib";
-import type { Event } from "../types.js";
+import type { Event } from "@codepilot/contracts/events.js";
 import { buildToolInvocationLedger } from "./invocationLedger.js";
 import {
   formatSessionHeaderLine,
   parseSessionForkOrigin,
   parseSessionFormatHeader,
-} from "./session-format.js";
-import { buildBranchPath } from "./session-tree-path.js";
+} from "@codepilot/session-store/format.js";
+import { buildBranchPath } from "@codepilot/session-store/treePath.js";
 import {
   compressedSessionPath,
   cwdSidecarPath,
@@ -21,7 +16,9 @@ import {
   SESSIONS_DIR,
   sessionPath,
   stateSidecarPath,
-  titleSidecarPath,} from "./sessionPaths.js";
+  titleSidecarPath,} from "@codepilot/session-store/paths.js";
+import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
+import { readSessionEventsWithFork } from "@codepilot/session-store/readEvents.js";
 
 /** Per-session UI state persisted in a `<id>.state` sidecar (JSON). Separate
  * from the JSONL event log so toggling pin/archive is a cheap single-file
@@ -35,39 +32,9 @@ export interface SessionState {
  * canonical invocation ledger JSONL (`invocations`). */
 export type SessionExportFormat = "markdown" | "jsonl" | "invocations" | "html";
 
-/** Compress UTF-8 JSONL text with brotli (quality tuned for text). The codec
- * lives here, in the low-level persistence module, so every read/write path
- * (including sessionCompression.ts) shares one implementation. */
-export function compressSessionText(text: string): Buffer {
-  return brotliCompressSync(Buffer.from(text, "utf-8"), {
-    params: {
-      [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
-      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(text),
-    },
-  });
-}
+export { compressSessionText, decompressSessionBuffer } from "@codepilot/session-store/compression.js";
 
-/** Decompress a brotli-compressed session buffer back to UTF-8 JSONL text. */
-export function decompressSessionBuffer(buf: Buffer): string {
-  return brotliDecompressSync(buf).toString("utf-8");
-}
-
-/**
- * Read a session's JSONL text whether live (`.jsonl`) or cold (`.jsonl.br`).
- * Returns "" when neither exists; never materializes plaintext for cold sessions.
- */
-export async function readSessionJsonlText(id: string): Promise<string> {
-  try {
-    return await readFile(sessionPath(id), "utf-8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") return "";
-  }
-  try {
-    return decompressSessionBuffer(await readFile(compressedSessionPath(id)));
-  } catch {
-    return "";
-  }
-}
+export { readSessionEventsWithFork, readSessionJsonlText } from "@codepilot/session-store/readEvents.js";
 
 export async function readSessionSearchCorpus(id: string): Promise<string> {
   try {
@@ -163,6 +130,9 @@ export function renderMarkdownTranscript(events: Event[], id: string): string {
       const outcome = e.phase === "finished" ? ` · ${e.ok === false ? "error" : "ok"}` : "";
       const duration = e.durationMs !== undefined ? ` · ${e.durationMs}ms` : "";
       out.push(`_invocation \`${e.name}\` ${e.phase}${src}${parent}${outcome}${duration}_`, "");
+    } else if (e.type === "permission_decision") {
+      const cause = e.cause ? ` · ${e.cause.kind}${e.cause.detail ? `:${e.cause.detail}` : ""}` : "";
+      out.push(`_permission \`${e.tool}\` → ${e.decision} · ${e.source}/${e.scope}${cause}_`, "");
     } else if (e.type === "hook_execution") {
       const subject = e.subjectHash ? ` · subject sha256:${e.subjectHash.slice(0, 12)}…` : "";
       out.push(`_hook ${e.hookEvent} (${e.handlerType}) → ${e.outcome} · ${e.durationMs}ms${subject}_`, "");
@@ -218,22 +188,6 @@ export async function loadSessionState(id: string): Promise<SessionState> {
   return {};
 }
 
-/** Persist the workspace cwd for a session (used by listSessions filtering). */
-export async function persistSessionCwd(id: string, cwd: string): Promise<void> {
-  await mkdir(SESSIONS_DIR, { recursive: true });
-  await writeFile(cwdSidecarPath(id), normalizeCwd(cwd), "utf-8");
-}
-
-export async function loadCwdFromDisk(id: string): Promise<string | undefined> {
-  try {
-    const t = await readFile(cwdSidecarPath(id), "utf-8");
-    const v = t.trim();
-    return v || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Delete a session's persisted file + sidecars. Refuses while a live process
  * holds the single-writer lease unless `force` is set; runs an artifact
  * mark-and-sweep for the project (pass `skipGc` to suppress). */
@@ -247,6 +201,16 @@ export async function deleteSession(
     if (owner) {
       throw new Error(
         `cannot delete session ${id}: owned by live pid ${owner.pid}`,
+      );
+    }
+    // Fork children merge their inherited prefix out of this file at load
+    // time — deleting it silently truncates their history. Refuse and name
+    // them; force is the explicit data-loss acknowledgment.
+    const { forkChildrenIdsSync } = await import("@codepilot/session-store/forkChain.js");
+    const children = forkChildrenIdsSync(id);
+    if (children.length > 0) {
+      throw new Error(
+        `cannot delete session ${id}: forked child session(s) ${children.join(", ")} inherit from it`,
       );
     }
   }
@@ -276,41 +240,12 @@ export async function deleteSession(
   // the project store) or when the caller opts out.
   if (!opts?.skipGc && sessionCwd) {
     try {
-      const { gcProjectArtifacts } = await import("../workspace/artifactGc.js");
+      const { gcProjectArtifacts } = await import("@codepilot/workspace/artifactGc.js");
       await gcProjectArtifacts(sessionCwd);
     } catch {
  /* ignore — GC is best-effort */
     }
   }
-}
-
-/** Events for a session, with a forked child's inherited prefix merged in. */
-export async function readSessionEventsWithFork(
-  id: string,
-  seen: Set<string> = new Set(),
-): Promise<Event[]> {
-  if (seen.has(id) || seen.size > 32) return [];
-  seen.add(id);
-  const events: Event[] = [];
-  let parentId: string | undefined;
-  for (const line of (await readSessionJsonlText(id)).split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = JSON.parse(line) as Event;
-      if (parseSessionFormatHeader(parsed) !== null) {
-        parentId = parseSessionForkOrigin(parsed)?.sessionId;
-        continue;
-      }
-      events.push(parsed);
-    } catch {
-      /* skip malformed */
-    }
-  }
-  const base = parentId
-    ? [...(await readSessionEventsWithFork(parentId, seen)), ...events]
-    : events;
-  const leaf = await readFile(leafSidecarPath(id), "utf-8").catch(() => "");
-  return buildBranchPath(base, leaf.trim() || undefined);
 }
 
 /**

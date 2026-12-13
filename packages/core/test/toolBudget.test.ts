@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   enforceToolResultBudget,
   MAX_TOOL_RESULT_CHARS_PER_MESSAGE,
-} from "../src/agent/agent-toolBudget.js";
+} from "@codepilot/agentloop/agent-toolBudget.js";
 
 describe("enforceToolResultBudget", () => {
   it("leaves small results alone", async () => {

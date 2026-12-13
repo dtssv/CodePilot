@@ -1,0 +1,115 @@
+{
+  "name": "@codepilot/sandbox",
+  "version": "1.0.0",
+  "description": "OS sandbox backend selection, policy resolution, command wrapping, and sandbox session binding.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./backend.js": {
+      "source": "./src/backend.ts",
+      "types": "./dist/backend.d.ts",
+      "import": "./dist/backend.js"
+    },
+    "./capabilityMatrix.js": {
+      "source": "./src/capabilityMatrix.ts",
+      "types": "./dist/capabilityMatrix.d.ts",
+      "import": "./dist/capabilityMatrix.js"
+    },
+    "./commandChecks.js": {
+      "source": "./src/commandChecks.ts",
+      "types": "./dist/commandChecks.d.ts",
+      "import": "./dist/commandChecks.js"
+    },
+    "./denialDetection.js": {
+      "source": "./src/denialDetection.ts",
+      "types": "./dist/denialDetection.d.ts",
+      "import": "./dist/denialDetection.js"
+    },
+    "./pathEnforcement.js": {
+      "source": "./src/pathEnforcement.ts",
+      "types": "./dist/pathEnforcement.d.ts",
+      "import": "./dist/pathEnforcement.js"
+    },
+    "./pathUtils.js": {
+      "source": "./src/pathUtils.ts",
+      "types": "./dist/pathUtils.d.ts",
+      "import": "./dist/pathUtils.js"
+    },
+    "./persistentShell.js": {
+      "source": "./src/persistentShell.ts",
+      "types": "./dist/persistentShell.d.ts",
+      "import": "./dist/persistentShell.js"
+    },
+    "./policy.js": {
+      "source": "./src/policy.ts",
+      "types": "./dist/policy.d.ts",
+      "import": "./dist/policy.js"
+    },
+    "./policyGeometry.js": {
+      "source": "./src/policyGeometry.ts",
+      "types": "./dist/policyGeometry.d.ts",
+      "import": "./dist/policyGeometry.js"
+    },
+    "./policyResolve.js": {
+      "source": "./src/policyResolve.ts",
+      "types": "./dist/policyResolve.d.ts",
+      "import": "./dist/policyResolve.js"
+    },
+    "./sandbox.js": {
+      "source": "./src/sandbox.ts",
+      "types": "./dist/sandbox.d.ts",
+      "import": "./dist/sandbox.js"
+    },
+    "./seatbeltProfile.js": {
+      "source": "./src/seatbeltProfile.ts",
+      "types": "./dist/seatbeltProfile.d.ts",
+      "import": "./dist/seatbeltProfile.js"
+    },
+    "./sensitivePaths.js": {
+      "source": "./src/sensitivePaths.ts",
+      "types": "./dist/sensitivePaths.d.ts",
+      "import": "./dist/sensitivePaths.js"
+    },
+    "./sessionBind.js": {
+      "source": "./src/sessionBind.ts",
+      "types": "./dist/sessionBind.d.ts",
+      "import": "./dist/sessionBind.js"
+    },
+    "./shellParse.js": {
+      "source": "./src/shellParse.ts",
+      "types": "./dist/shellParse.d.ts",
+      "import": "./dist/shellParse.js"
+    },
+    "./wrap.js": {
+      "source": "./src/wrap.ts",
+      "types": "./dist/wrap.d.ts",
+      "import": "./dist/wrap.js"
+    },
+    "./package.json": "./package.json",
+    "./terminateTree.js": {
+      "source": "./src/terminateTree.ts",
+      "types": "./dist/terminateTree.d.ts",
+      "import": "./dist/terminateTree.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/trust": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

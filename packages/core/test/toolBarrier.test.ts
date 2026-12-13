@@ -8,8 +8,8 @@
 // unknown permission is fail-closed (serial).
 
 import { describe, expect, it } from "vitest";
-import { runToolsWithBarrier, isParallelSafeTool } from "../src/agent/agent.js";
-import type { ToolExecResult } from "../src/agent/agent-tools.js";
+import { runToolsWithBarrier, isParallelSafeTool } from "@codepilot/agentloop/agent.js";
+import type { ToolExecResult } from "@codepilot/agentloop/agent-tools.js";
 
 type Call = { id: string; parallel: boolean };
 
@@ -50,7 +50,7 @@ describe("isParallelSafeTool", () => {
 
 describe("bash concurrencySafe", () => {
   it("treats read-only git status as parallel-safe", async () => {
-    const { bashTool } = await import("../src/tools/bash.js");
+    const { bashTool } = await import("@codepilot/tools/bash.js");
     expect(bashTool.concurrencySafe?.({ command: "git status" })).toBe(true);
     expect(bashTool.concurrencySafe?.({ command: "git diff --stat" })).toBe(true);
     expect(bashTool.concurrencySafe?.({ command: "rm -rf /" })).toBe(false);
@@ -135,5 +135,74 @@ describe("runToolsWithBarrier", () => {
     });
     expect(r.maxInFlight).toBe(3);
     expect(out.map((o) => o.content)).toEqual(calls.map((c) => c.id));
+  });
+});
+
+describe("first-failure semantics", () => {
+  it("a throwing parallel tool is isolated: siblings complete and the batch resolves", async () => {
+    const order: string[] = [];
+    const results = await runToolsWithBarrier(
+      ["r1", "boom", "r3"],
+      () => true,
+      async (name) => {
+        await new Promise((r) => setTimeout(r, name === "boom" ? 1 : 5));
+        if (name === "boom") throw new Error("tool bug: zod exploded");
+        order.push(name);
+        return { content: name, isError: false };
+      },
+    );
+    // The batch RESOLVES (no rejection) with every index populated.
+    expect(results).toHaveLength(3);
+    expect(results[0].content).toBe("r1");
+    expect(results[2].content).toBe("r3");
+    expect(results[1].isError).toBe(true);
+    expect(results[1].content).toContain("tool execution crashed");
+    expect(results[1].content).toContain("zod exploded");
+    // Siblings ran to completion — the throw did not abandon them.
+    expect(order).toContain("r1");
+    expect(order).toContain("r3");
+  });
+
+  it("a throwing exclusive tool is isolated to its own error result", async () => {
+    const results = await runToolsWithBarrier(
+      ["w1", "w2"],
+      () => false,
+      async (name) => {
+        if (name === "w1") throw new Error("write tool bug");
+        return { content: name, isError: false };
+      },
+    );
+    expect(results[0].isError).toBe(true);
+    expect(results[0].content).toContain("tool execution crashed");
+    expect(results[1].content).toBe("w2");
+  });
+
+  it("an abort throw is NOT isolated — cancellation propagates and rejects the batch", async () => {
+    const abort = new Error("this operation was aborted");
+    abort.name = "AbortError";
+    await expect(
+      runToolsWithBarrier(
+        ["r1"],
+        () => true,
+        async () => { throw abort; },
+      ),
+    ).rejects.toThrow(/aborted/i);
+  });
+
+  it("failure-as-value: an isError result never disturbs siblings (no abort semantics)", async () => {
+    let siblingRan = false;
+    const results = await runToolsWithBarrier(
+      ["fail", "peer"],
+      () => true,
+      async (name) => {
+        if (name === "fail") return { content: "command not found", isError: true };
+        await new Promise((r) => setTimeout(r, 5));
+        siblingRan = true;
+        return { content: "peer-ok", isError: false };
+      },
+    );
+    expect(results[0].isError).toBe(true);
+    expect(siblingRan).toBe(true);
+    expect(results[1].content).toBe("peer-ok");
   });
 });

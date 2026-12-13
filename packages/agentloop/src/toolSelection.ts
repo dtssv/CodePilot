@@ -1,0 +1,156 @@
+// Tool-table construction for a turn: lazy-MCP deferral, cache-stable
+// ordering, per-turn filtering, and the session-monotonic advertised-name set
+// that keeps tool ordering stable for prompt-cache prefix reuse.
+
+import { type ToolDef, type ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
+import { toProviderToolDef } from "@codepilot/toolkernel/schemaCache.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { applyModelToolPolicy, filterToolsByMode, type ToolExposureRule, type EditToolPreference } from "@codepilot/toolkernel/modes.js";
+import { isDirectWireTool } from "@codepilot/toolkernel/wirePolicy.js";
+
+// Tool-table construction
+// ---------------------------------------------------------------------------
+
+/** Decide whether a turn lazily surfaces MCP tools (hide individual schemas,
+ * expose only the `mcp` meta-tool). "lazy" always defers, "eager" never,
+ * "auto" (default) defers once MCP tool count exceeds the threshold (default 2). */
+export function decideLazyMcp(
+  mcpToolCount: number,
+  discovery: "auto" | "lazy" | "eager" | undefined,
+  lazyThreshold: number | undefined,
+): boolean {
+  if (mcpToolCount <= 0) return false;
+  const mode = discovery ?? "auto";
+  if (mode === "lazy") return true;
+  if (mode === "eager") return false;
+  // Default threshold 2 — align with progressive MCP disclosure: defer schemas
+  // early so the tools block stays small (override via mcpLazyThreshold).
+  return mcpToolCount > (lazyThreshold ?? 2);
+}
+
+/** Provider-facing tool definitions for a turn (mode + exposure filtered).
+ * With `previouslyAdvertised` the wire set is session-monotonic: names already
+ * sent stay even if mode/lazy would drop them (execute-time deny still
+ * enforces mode). Stable order: builtin → plugin → mcp, then name. */
+export function buildProviderToolDefs(
+  tools: ToolRegistry,
+  mode: AgentMode,
+  opts: TurnToolFilterOptions = {},
+): ProviderToolDef[] {
+  return selectToolsForTurn(tools, mode, opts).map(toProviderToolDef);
+}
+
+/** Options for the per-turn tool filter chain. `lazyMcp` / `lazyPlugin` hide
+ * the individual schemas of that source (reached on demand through the `mcp` /
+ * `tool_catalog` meta-tool, which are themselves built-ins and stay visible). */
+interface TurnToolFilterOptions {
+  lazyMcp?: boolean;
+  lazyPlugin?: boolean;
+  model?: string;
+  toolExposure?: ToolExposureRule[];
+  /** Edit-primitive policy (`CodepilotConfig.editTool`); default `auto` =
+   * one of `edit_file` / `apply_patch` by model family. Needs `model`. */
+  editTool?: EditToolPreference;
+  /** Names already advertised this session; re-included so mode/lazy flips
+   * never shrink the tools prefix. Under `deferredWire` only direct-allowlist
+   * names may sticky. */
+  previouslyAdvertised?: ReadonlySet<string>;
+  /** Keep only the direct-wire allowlist on `tools[]`; deferred tools are
+   * reached via `code_mode.tools.*`. */
+  deferredWire?: boolean;
+}
+
+/** Source rank for contiguous cache prefix: builtins first. */
+function sourceRank(source: ToolDef["source"]): number {
+  if (source === "plugin") return 1;
+  if (source === "mcp") return 2;
+  return 0; // builtin / undefined
+}
+
+/** Stable sort: builtin → plugin → mcp, then name. */
+export function sortToolsForCache(tools: readonly ToolDef[]): ToolDef[] {
+  return tools.slice().sort((a, b) => {
+    const d = sourceRank(a.source) - sourceRank(b.source);
+    if (d !== 0) return d;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+/** Mode → lazy → exposure + edit primitive → deferred-wire allowlist →
+ * session-monotonic union (direct-only when `deferredWire`) → stable sort. */
+export function selectToolsForTurn(
+  tools: ToolRegistry,
+  mode: AgentMode,
+  opts: TurnToolFilterOptions = {},
+): ToolDef[] {
+  let visible = filterToolsByMode(tools.all(), mode);
+  // Deferred discovery depends on code_mode being callable. Restricted modes
+  // deny that meta-tool, so shrinking their wire would remove the tools with
+  // no replacement path.
+  const deferredWire = opts.deferredWire === true && mode === "agent";
+  // deferredWire implies MCP/plugin schemas never ride the wire (even if
+  // discovery is "eager"); otherwise honour explicit lazy flags.
+  if (deferredWire || opts.lazyMcp) {
+    // Direct-exposure MCP tools ride the wire like builtins — the source
+    // filter must not swallow them before the evaluator is consulted below.
+    visible = visible.filter((t) => t.source !== "mcp" || isDirectWireTool(t));
+  }
+  if (deferredWire || opts.lazyPlugin) {
+    visible = visible.filter((t) => t.source !== "plugin");
+  }
+  // Per-model downgrade + single edit primitive (see tools/modes).
+  visible = applyModelToolPolicy(visible, opts.model, {
+    toolExposure: opts.toolExposure,
+    editTool: opts.editTool,
+  });
+  if (deferredWire) {
+    visible = visible.filter(isDirectWireTool);
+  }
+
+  const prev = opts.previouslyAdvertised;
+  if (prev && prev.size > 0) {
+    const byName = new Map(visible.map((t) => [t.name, t]));
+    for (const name of prev) {
+      if (byName.has(name)) continue;
+      const kept = tools.get(name);
+      if (!kept) continue;
+      // Never sticky-advertise deferred tools under deferredWire.
+      if (deferredWire && !isDirectWireTool(kept)) continue;
+      byName.set(name, kept);
+    }
+    visible = [...byName.values()];
+  }
+
+  return sortToolsForCache(visible);
+}
+
+/** Names the model is told it can call this turn — the same filter chain as
+ * `buildProviderToolDefs`, so the system-prompt ad never lists an omitted tool. */
+export function listAdvertisedToolNames(
+  tools: ToolRegistry,
+  mode: AgentMode,
+  opts: TurnToolFilterOptions = {},
+): string[] {
+  return selectToolsForTurn(tools, mode, opts).map((t) => t.name);
+}
+
+/** Record the final wire names into a session set (monotonic growth). */
+export function rememberAdvertisedToolNames(
+  advertised: Set<string>,
+  names: readonly string[],
+): void {
+  for (const n of names) advertised.add(n);
+}
+
+/** Reseed the monotonic union from persisted `tool_surface` control events so a
+ * reload continues the same wire surface the pre-restart session advertised. */
+export function seedAdvertisedToolNames(
+  advertised: Set<string>,
+  events: readonly { type: string; names?: string[] }[],
+): void {
+  for (const e of events) {
+    if (e.type !== "tool_surface" || !Array.isArray(e.names)) continue;
+    for (const n of e.names) advertised.add(n);
+  }
+}

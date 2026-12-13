@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { loadMitmCa, type MitmCa } from "../src/workspace/mitmCa.js";
-import { startNetProxy, type RunningNetProxy } from "../src/workspace/netProxy.js";
-import { resolveSandbox } from "../src/sandbox/policyResolve.js";
-import { buildSeatbeltProfile, wrapCommand } from "../src/sandbox/wrap.js";
+import { loadMitmCa, type MitmCa } from "@codepilot/workspace/mitmCa.js";
+import { startNetProxy, type RunningNetProxy } from "@codepilot/workspace/netProxy.js";
+import { resolveSandbox } from "@codepilot/sandbox/policyResolve.js";
+import { buildSeatbeltProfile, wrapCommand } from "@codepilot/sandbox/wrap.js";
 
 const SECRET = "machine-integration-secret-xyz";
 const haveSandboxExec = existsSync("/usr/bin/sandbox-exec");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runToolsWithBarrier } from "../src/agent/agent-barrier.js";
+import { runToolsWithBarrier } from "@codepilot/agentloop/agent-barrier.js";
 
 describe("runToolsWithBarrier steer pause", () => {
   it("runs the first batch even when shouldPause is already true", async () => {

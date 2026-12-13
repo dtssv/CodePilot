@@ -1,17 +1,12 @@
 // Session fork and list/search summaries. Extracted from Session (move-only split).
 
-import { copyFile, mkdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { codeModeStorePath } from "../tools/codeModeStore.js";
-import type {
-  CodepilotConfig,
-  Event,
-  ForkOrigin,
-  PermissionRequest,
-  PermissionResolution,
-  SessionOptions,
-  SessionSummary,
-} from "../types.js";
+import { codeModeStorePath, projectStoreAtCutoff, readCausalStore } from "@codepilot/tools/codeModeStore.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
+import type { ForkOrigin, SessionOptions, SessionSummary } from "@codepilot/contracts/session.js";
 import {
   countMessages,
   generateSessionId,
@@ -89,9 +84,21 @@ export async function forkSession(
 ): Promise<import("./session.js").Session> {
   const newId = generateSessionId();
   const { Session } = await import("./session.js");
+  // Frozen by construction: an omitted cutoff freezes at the parent's current
+  // length. Without the recorded index the load-time merge falls back to the
+  // parent's LIVE length (read.ts), so every reload would silently re-absorb
+  // whatever the parent did after the fork — the child's inherited prefix
+  // would drift under its feet and two loads of the same child could disagree.
+  // A fork is a point-in-time copy semantics-wise; nothing consumes
+  // live-tracking. Explicit point-fork cutoffs are unaffected.
+  // The cutoff indexes the same space the loader slices: the projected live
+  // view for default forks, the full branch log for fullHistory forks (the
+  // live view of a compacted parent is SHORTER than its raw log — freezing a
+  // full-history fork at the live length would truncate the inheritance).
+  const frozenIndex = atEventIndex ?? (opts?.fullHistory ? host.persisted.length : host.events.length);
   const forkedFrom: ForkOrigin = {
     sessionId: host.id,
-    ...(atEventIndex !== undefined ? { atEventIndex } : {}),
+    atEventIndex: frozenIndex,
     ...(opts?.fullHistory ? { fullHistory: true } : {}),
   };
   const forked = new Session(newId, {
@@ -103,11 +110,11 @@ export async function forkSession(
     onPermissionRequest: host.onPermissionRequest,
     forkedFrom,
   });
-  await forked.init();
+  await forked.lifecycle.init();
   // A fork with no events yet must still persist its parent reference; the
   // reload then merges the inherited prefix into the new child's view.
   await forked.ensureFormatHeader();
-  await forked.reloadFromDisk();
+  await forked.lifecycle.reloadFromDisk();
   await host.seedForkChild(forked);
   // The codemode store is per-session state, not transcript: the child starts
   // from the parent's values as they stand at fork time. A point-fork below
@@ -116,11 +123,60 @@ export async function forkSession(
   // few executions since that message. Fail-soft: a missing or unreadable
   // parent store must never fail the fork.
   try {
+    const causal = await readCausalStore(host.cwd, host.id);
+    // Count the code_mode executions the child inherits: causally younger
+    // writes must not leak across the cutoff. Tool events carry the tool
+    // name in `tool`/`toolName`/`name` depending on envelope version — match
+    // structurally; code_mode is distinctive enough that nothing else can
+    // over-count. Executions without surviving events (compacted away) are a
+    // bounded under-count — the divergence documented below shrinks, never
+    // grows.
+    const cutoffIndex = forkedFrom.atEventIndex ?? host.events.length;
+    const isPointFork = cutoffIndex < host.events.length;
+    // Tail forks inherit the store as it stands — no divergence exists.
+    // Point forks project at the count of inherited executions; counting is a
+    // lower bound when compaction removed execution events, so projection can
+    // only ever under-restore within the bounded chain — never invent state.
+    let projected: Record<string, unknown>;
+    if (isPointFork) {
+      let executions = 0;
+      for (const e of host.events.slice(0, cutoffIndex)) {
+        const rec = e as unknown as Record<string, unknown>;
+        if (rec.tool === "code_mode" || rec.toolName === "code_mode" || rec.name === "code_mode") {
+          executions += 1;
+        }
+      }
+      projected = projectStoreAtCutoff(causal, executions);
+    } else {
+      projected = {};
+      for (const [k, entry] of Object.entries(causal.entries)) {
+        if (!entry.del) projected[k] = entry.v;
+      }
+    }
     const childStore = codeModeStorePath(host.cwd, newId);
     await mkdir(dirname(childStore), { recursive: true });
-    await copyFile(codeModeStorePath(host.cwd, host.id), childStore);
+    const entries: Record<string, { v: unknown; w: number }> = {};
+    for (const [k, v] of Object.entries(projected)) entries[k] = { v, w: 0 };
+    await writeFile(childStore, JSON.stringify({ seq: 0, entries }), "utf-8");
   } catch {
     /* no parent store to inherit — the child starts empty */
   }
   return forked;
+}
+
+export type ForkSeedHost = {
+  deliveryRoots: string[];
+  title: string | null;
+  rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" }): Promise<void>;
+  meta: { setTitle(title: string): Promise<void> };
+};
+
+/** Seed a fresh fork child with the parent's delivery roots, rebuilt prompt,
+ * and title so the child opens as a faithful continuation context. */
+export async function seedForkChildImpl(host: ForkSeedHost, child: ForkSeedHost): Promise<void> {
+  child.deliveryRoots = [...host.deliveryRoots];
+  await child.rebuildSystemPrompt();
+  if (host.title) {
+    await child.meta.setTitle(host.title);
+  }
 }

@@ -1,0 +1,651 @@
+// Single-tool execution for the agent loop: runOneTool covers permission
+// checks, PreToolUse/PostToolUse hooks, doom-loop detection, Zod validation,
+// and telemetry spans.
+
+import type { ToolExecResult } from "@codepilot/agentkernel/types.js";
+import { collectInstructionLayers } from "@codepilot/memory/memory.js";
+import { randomUUID } from "node:crypto";
+import { boundProviderCall, boundWireModel } from "./providerCall.js";
+import { stat } from "node:fs/promises";
+import { resolve } from "node:path";
+import { invalidInputContent, validateToolOutput, type ToolContext } from "@codepilot/toolkernel/types.js";
+import { backstopToolOutput } from "@codepilot/toolkernel/backstop.js";
+import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
+import { resolveToolPermission } from "./agent-toolPermission.js";
+import { finalizeToolResultText } from "./toolResultFinalize.js";
+import type {
+  AgentDeps,
+  AgentRunInput,
+} from "@codepilot/agentkernel/types.js";
+import type { ToolUseBlock, ToolErrorInfo } from "@codepilot/contracts/blocks.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
+import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";
+import { effectiveToolInterrupt } from "@codepilot/toolkernel/types.js";
+import { PermissionEngine, permissionDenialContent } from "@codepilot/permissions/permissions.js";
+import { stripPreemptiveEscalation } from "@codepilot/permissions/bashEscalation.js";
+import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/trust/permissionResolution.js";
+import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
+import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
+import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
+import { estimateEventTokens } from "@codepilot/context/compaction.js";
+import { getTracer } from "@codepilot/telemetry/telemetry.js";
+export type { ToolExecResult } from "@codepilot/agentkernel/types.js";
+
+// --- Token estimate helper --------------------------------------------------
+
+/** Compute a running session-level token estimate and notify the host.
+ * Called after every assistant turn so the session layer can decide
+ * whether to compact or write a checkpoint. */
+export function emitTokenEstimateIfNeeded(
+  deps: AgentDeps,
+  history: readonly Event[],
+  produced: readonly Event[],
+  turn: number,
+): void {
+  if (!deps.onTokenEstimate) return;
+  const all = [...history, ...produced];
+  // Use the canonical estimator (compaction.ts) so the session-level estimate
+  // matches the compaction and checkpoint gates.
+  const tokens = estimateEventTokens(all, estimateTokens);
+  let turns = 0;
+  for (const e of all) {
+    if (e.type === "message" && e.role === "user") turns++;
+  }
+  const preparedCall = boundProviderCall(deps, deps.provider);
+  const wireModel = boundWireModel(deps, deps.provider);
+  const window =
+    deps.config.contextWindow ??
+    preparedCall?.contextWindow ??
+    lookupContextWindow(wireModel, undefined, capabilitiesForModel(deps.config, wireModel)).contextWindow;
+  try {
+    deps.onTokenEstimate({ tokens, turns, window });
+  } catch {
+ /* never let a listener throw */
+  }
+ // Touch `turn` to keep the parameter used when we add per-turn thresholds.
+  void turn;
+}
+
+// ---------------------------------------------------------------------------
+// Tool execution
+// ---------------------------------------------------------------------------
+
+/** Best-effort size of a tool input for telemetry attributes. */
+function safeInputSize(input: unknown): number {
+  try {
+    return JSON.stringify(input ?? null)?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Backstop for the model-visible tool result text. Tools spill their own
+ * large output at tighter thresholds; this ceiling exists so a tool that does
+ * not cannot push unbounded text into the context. Over the limit the full
+ * body spills to the artifact store (secret-redacting path) and the inline
+ * view keeps a bounded head+tail. */
+
+
+/** Combine run-level and scheduler-level abort signals into one signal. */
+function mergeAbortSignals(
+  a: AbortSignal | undefined,
+  b: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (a && b) return AbortSignal.any([a, b]);
+  return a ?? b;
+}
+
+/** Validate a cached read_file replay against the file metadata recorded when
+ * the original read ran. */
+async function readFileCacheFresh(input: unknown, deps: AgentDeps): Promise<boolean> {
+  try {
+    if (!input || typeof input !== "object") return false;
+    const path = (input as { path?: unknown }).path;
+    if (typeof path !== "string" || path.length === 0 || !deps.fileObservations) return false;
+    const abs = resolve(deps.cwd, path);
+    const observed = deps.fileObservations.get(abs);
+    if (!observed) return false;
+    const current = await stat(abs);
+    return Math.abs(current.mtimeMs - observed.mtimeMs) <= 1 && current.size === observed.size;
+  } catch {
+    return false;
+  }
+}
+
+/** Execute a single tool call: permission → PreToolUse hooks → Zod validation
+ * → execution → PostToolUse hooks → doom-loop warning. Returns result content
+ * plus metadata the caller merges into the transcript. */
+export async function runOneTool(
+  tc: ToolUseBlock,
+  deps: AgentDeps,
+  emit: (e: Event) => Promise<void>,
+  mode: AgentMode = "agent",
+  doomLoop?: DoomLoopDetector,
+  toolSignal?: AbortSignal,
+  reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence,
+): Promise<ToolExecResult> {
+  const beganAt = Date.now();
+  const invocation = invocationForTool(deps.tools.get(tc.name));
+  const emitLifecycle = async (
+    phase: "started" | "finished",
+    outcome?: { ok: boolean; error?: ToolErrorInfo },
+  ): Promise<void> => {
+    try {
+      await emit({
+        type: "tool_invocation",
+        invocationId: tc.id,
+        name: tc.name,
+        phase,
+        invocation,
+        ...(outcome?.ok !== undefined ? { ok: outcome.ok } : {}),
+        ...(outcome?.error ? { error: outcome.error } : {}),
+        ...(phase === "finished" ? { durationMs: Date.now() - beganAt } : {}),
+      });
+    } catch {
+      // Invocation audit must never change tool execution semantics.
+    }
+  };
+  const auditingEmit = async (e: Event): Promise<void> => {
+    await emit(e);
+    if (e.type === "tool_started" && e.toolCallId === tc.id) {
+      await emitLifecycle("started");
+    }
+  };
+  try {
+    const result = await runOneToolImpl(
+      tc,
+      deps,
+      auditingEmit,
+      mode,
+      doomLoop,
+      toolSignal,
+      reviewEvidence,
+    );
+    await emitLifecycle("finished", { ok: result.isError !== true, error: result.error });
+    return result;
+  } catch (err) {
+    await emitLifecycle("finished", {
+      ok: false,
+      error: { code: "tool_crash", retryable: false, origin: "runtime" },
+    });
+    throw err;
+  }
+}
+
+/** Repetition gate and idempotent-replay short-circuit for one tool call.
+ * `short` carries the refusal or replayed result when the call must not
+ * execute; otherwise the model-visible warning prefix rides along. */
+/** Build the per-call ToolContext. Constructed fresh for every tool call:
+ * the instruction-injection closure carries per-call dedupe state, and the
+ * escalation bridge closes over this call's signal and review evidence. */
+function buildToolContext(
+  deps: AgentDeps,
+  tc: ToolUseBlock,
+  mode: AgentMode,
+  effectiveSignal: ToolContext["signal"],
+  toolSpan: ToolContext["span"],
+  reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence,
+): ToolContext {
+  return {
+    cwd: deps.cwd,
+    sessionId: deps.sessionId,
+    signal: effectiveSignal,
+    span: toolSpan,
+    artifact: async (blob, hint) =>
+      // Redact secrets before anything reaches disk. Text blobs spilled by
+      // tools (spillHeadTail and friends) would otherwise persist raw
+      // credentials into `.codepilot/artifacts`, replayable via read_artifact.
+      // Binary blobs (Uint8Array) are passed through unchanged.
+      deps.artifacts.write(
+        typeof blob === "string" ? redactSecrets(blob, deps.redactPatterns) : blob,
+        hint,
+      ),
+    readArtifact: async (ref) => deps.artifacts.read(ref),
+    sandbox: deps.sandbox,
+    askUser: deps.onAskUser,
+    diagnosticsProvider: deps.diagnosticsProvider,
+    config: deps.config,
+    subagentDepth: deps.subagentDepth ?? 0,
+ // Auxiliary events go to the host directly rather than through the
+ // loop's `emit`: they must not land in the run's `produced` array,
+ // which the loop indexes positionally when attaching tool_result
+ // blocks to the assistant message.
+    emitEvent: deps.onEvent ? (e) => deps.onEvent!(e) : undefined,
+    toolCallId: tc.id,
+    recordSandboxedBashAttempt: (command) => deps.permissions.recordSandboxedBashAttempt(command),
+    evaluateSandboxEscalation: async (escReq) => {
+      const { evaluateSandboxEscalation } = await import("@codepilot/permissions/bashEscalation.js");
+      const bashTool = deps.tools.get("bash");
+      const requestHuman =
+        deps.onPermissionRequest && bashTool
+          ? async (command: string, justification: string): Promise<"allow" | "always" | "deny"> => {
+              const reqId = `perm_esc_${randomUUID()}`;
+              const synthetic = {
+                command,
+                escalate_sandbox: true,
+                justification,
+              };
+              const permReq = deps.permissions.buildRequest(reqId, bashTool, synthetic);
+              await deps.permissions.enrichForDisplay(permReq, deps.cwd).catch(() => undefined);
+              try {
+                const resolution = await deps.onPermissionRequest!(permReq);
+                const answer = normalizePermissionResolution(resolution);
+                if (answer.decision === "always" || answer.decision === "always-project") return "always";
+                if (answer.decision === "allow") return "allow";
+                return "deny";
+              } catch {
+                return "deny";
+              }
+            }
+          : undefined;
+      const verdict = await evaluateSandboxEscalation({
+        command: escReq.command,
+        denialKind: escReq.denialKind,
+        outputEvidence: escReq.outputEvidence,
+        cwd: deps.cwd,
+        deps: {
+          permissions: deps.permissions,
+          escalationClassifier: deps.escalationClassifier,
+          requestHuman,
+          evidence: reviewEvidence?.(),
+          signal: effectiveSignal,
+        },
+      });
+      void deps.onEvent?.({
+        type: "system_notice",
+        id: `esc_${randomUUID()}`,
+        kind: "sandbox_escalation_verdict",
+        text:
+          `sandbox escalation ${verdict.approved ? "approved" : "denied"} ` +
+          `(${verdict.source}${verdict.reason ? `: ${verdict.reason}` : ""}) — ${escReq.command.slice(0, 120)}`,
+      } as Event);
+      return verdict;
+    },
+    deliveryRoots: deps.deliveryRoots,
+    scratchDir: deps.scratchDir,
+    projectStateDir: deps.projectStateDir,
+    addDeliveryRoot: deps.addDeliveryRoot,
+    expandSandboxWritable: deps.expandSandboxWritable,
+    observeFile: deps.fileObservations
+      ? (p, s, h, w) => {
+          deps.compactedDroppedPaths?.delete(p);
+          deps.fileObservations!.observe(p, s, h, w);
+        }
+      : undefined,
+    isCompactedDroppedPath: deps.compactedDroppedPaths
+      ? (p) => deps.compactedDroppedPaths!.has(p)
+      : undefined,
+    isUnchangedRead: deps.fileObservations
+      ? (p, w, s) => deps.fileObservations!.isUnchangedRead(p, w, s)
+      : undefined,
+    checkFileFresh: deps.fileObservations
+      ? (p, s, h, opts) => deps.fileObservations!.checkFresh(p, s, h, opts)
+      : undefined,
+    reobserveFile: deps.fileObservations
+      ? (p, s, h) => deps.fileObservations!.reobserveAfterWrite(p, s, h)
+      : undefined,
+    // Edit-triggered deeper-subtree instruction injection: candidates are the
+    // edited path's ancestor-chain instruction files; the unsurfaced subset is
+    // the chain MINUS the startup chain (same walk from cwd — layer-identical
+    // dedupe, no path-normalisation guessing) minus everything already injected.
+    consumeUnsurfacedInstructions: (() => {
+      let startupSources: Promise<Set<string>> | null = null;
+      const injected = new Set<string>();
+      return async (paths: string[]): Promise<string[]> => {
+        if (!startupSources) {
+          startupSources = collectInstructionLayers(deps.cwd).then(
+            (ls) => new Set(ls.map((l) => l.source)),
+          );
+        }
+        const startup = await startupSources;
+        const fresh: string[] = [];
+        for (const p of paths) {
+          if (startup.has(p) || injected.has(p)) continue;
+          injected.add(p);
+          fresh.push(p);
+        }
+        return fresh;
+      };
+    })(),
+    postWrite: deps.postWrite,
+    agentMode: mode,
+  };
+}
+
+async function gateRepetitionAndReplay(
+  doomLoop: DoomLoopDetector,
+  tc: ToolUseBlock,
+  effectiveInput: unknown,
+  deps: AgentDeps,
+  emit: (e: Event) => Promise<void>,
+  endToolSpan: (err?: Error) => void,
+): Promise<{ short?: ToolExecResult; preWarn: string }> {
+  let doomLoopPreWarn = "";
+  const dl = doomLoop.check(tc.name, effectiveInput);
+  // Telemetry: record which layer fired (if any) with the tool name and the
+  // exact-repetition count, so operators can audit false positives and tune
+  // thresholds. A zero-context control event — never shown to the model.
+  if (dl.kind) {
+    await emit({ type: "doom_loop", kind: dl.kind, tool: tc.name, count: dl.count });
+  }
+  if (dl.refuse) {
+    endToolSpan(new Error(dl.message));
+    return {
+      short: {
+        content: dl.message,
+        isError: true,
+        error: { code: "repetition_refused", retryable: false, origin: "runtime" },
+      },
+      preWarn: "",
+    };
+  }
+  if (dl.warn && dl.message) doomLoopPreWarn = dl.message;
+ // Idempotent-call de-duplication: if this exact (tool, input) already
+// succeeded earlier in the run, replay the cached result. A short prefix
+// tells the model this is a replay so it doesn't keep asking.
+  // Keyed on the permission policy version: any rule / mode / boundary /
+  // sandbox / model change since the result was cached is a miss, so the call
+  // goes through preflight again instead of replaying a stale allow.
+  const policyVersion = deps.permissions.policyVersion;
+  const cached = doomLoop.cachedResult(tc.name, effectiveInput, policyVersion);
+  if (cached && (tc.name !== "read_file" || (await readFileCacheFresh(effectiveInput, deps)))) {
+    endToolSpan();
+    const kind = doomLoop.cachedResultKind(tc.name, effectiveInput, policyVersion);
+ // State facts, not commands. The window slice (when path-keyed) is already
+ // applied by cachedResult.
+    const prefix =
+      kind === "path"
+        ? `[dedup: served from cache — read_file(same path) ran earlier in this run ` +
+          `and its mtime/size still match. The body below is the requested window. ` +
+          `Full text: read_artifact${cached.artifactRef ? ` ${cached.artifactRef}` : ""}.]\n\n`
+        : `[dedup: served from cache — an identical ${tc.name} call ran earlier in this ` +
+          `run and its mtime/size still match. The result below is reused.]\n\n`;
+    return {
+      short: {
+        content: prefix + cached.content,
+        isError: false,
+ // Deliberately no artifactRef: the replay text is derived, and letting
+ // it flow into artifact stores would persist the dedup banner into
+ // supposedly-pristine file bodies (observed as read_artifact poison).
+        artifactRef: undefined,
+      },
+      preWarn: "",
+    };
+  }
+  return { preWarn: doomLoopPreWarn };
+}
+
+async function runOneToolImpl(
+  tc: ToolUseBlock,
+  deps: AgentDeps,
+  emit: (e: Event) => Promise<void>,
+  mode: AgentMode = "agent",
+  doomLoop?: DoomLoopDetector,
+  toolSignal?: AbortSignal,
+  reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence,
+): Promise<ToolExecResult> {
+  let effectiveSignal = mergeAbortSignals(deps.signal, toolSignal);
+ // Telemetry: one child span per tool call (no-op when disabled).
+  const tracer = getTracer();
+  const toolSpan = tracer.enabled
+    ? tracer.startSpan("codepilot.tool_call", {
+        parentSpanId: deps.parentSpan?.spanId,
+        attributes: {
+          "gen_ai.tool.name": tc.name,
+          "gen_ai.tool.call.id": tc.id,
+          ...(deps.sessionId ? { "gen_ai.conversation.id": deps.sessionId } : {}),
+          "gen_ai.agent.name": deps.isSubagent ? (deps.subagentProfile ?? "subagent") : "codepilot",
+          "codepilot.tool_input_size": safeInputSize(tc.input),
+        },
+      })
+    : undefined;
+  const endToolSpan = (err?: Error): void => {
+    if (!toolSpan) return;
+    if (err) tracer.recordError(toolSpan, err);
+    tracer.end(toolSpan);
+  };
+
+  const tool = deps.tools.get(tc.name);
+  if (tool && effectiveToolInterrupt(tool).behavior === "block") {
+    effectiveSignal = toolSignal;
+  }
+  if (!tool) {
+    endToolSpan(new Error(`unknown tool: ${tc.name}`));
+    return {
+      content: `unknown tool: ${tc.name}`,
+      isError: true,
+      error: { code: "unknown_tool", retryable: false, origin: "runtime" },
+    };
+  }
+
+ // Mode gating: the tools array is session-monotonic, so chat/plan may still
+ // *see* schemas from an earlier agent turn — this deny is the real boundary.
+ // Also covers in-flight calls after a mid-run mode switch.
+  const visible = filterToolsByMode([tool], mode);
+  if (visible.length === 0) {
+    endToolSpan(new Error(`tool ${tc.name} is not allowed in ${mode} mode`));
+    return {
+      content: `tool ${tc.name} is not allowed in ${mode} mode`,
+      isError: true,
+      error: { code: "permission_denied", retryable: false, origin: "permission" },
+    };
+  }
+
+ // Tool-authored normalization runs before repetition checks and permission
+ // preflight so every later decision sees the same effective arguments.
+  let preparedInput: unknown = tc.input;
+  if (tool.prepareArguments) {
+    try {
+      const next = tool.prepareArguments(tc.input);
+      if (next !== undefined) preparedInput = next;
+    } catch {
+      preparedInput = tc.input;
+    }
+  }
+
+ // Try-first escalation gate: a preemptive `escalate_sandbox` — no prior
+ // sandboxed attempt of this exact command and no covering escalation-scoped
+ // Always grant — is stripped before preflight so the command runs inside the
+ // jail first. Genuine jail failures re-enter through the failure-driven
+ // retry loop inside bash, which adjudicates the widening itself; stripping
+ // only ever makes a command more confined, never less.
+  if (tc.name === "bash") {
+    const rec = preparedInput as Record<string, unknown> | null;
+    if (rec && rec.escalate_sandbox === true && typeof rec.command === "string") {
+      preparedInput = stripPreemptiveEscalation(preparedInput, {
+        covered: deps.permissions.escalationCovers(rec.command),
+        evidenced: deps.permissions.hasSandboxedBashAttempt(rec.command),
+      }).input;
+    }
+  }
+
+ // Doom-loop detection: refuse after repeated identical calls.
+  let effectiveInput: unknown = preparedInput;
+  let doomLoopPreWarn = "";
+  if (doomLoop) {
+    const gate = await gateRepetitionAndReplay(doomLoop, tc, effectiveInput, deps, emit, endToolSpan);
+    if (gate.short) return gate.short;
+    doomLoopPreWarn = gate.preWarn;
+  }
+
+  const permOutcome = await resolveToolPermission({
+    tc,
+    deps,
+    tool,
+    effectiveInput,
+    emit,
+    endToolSpan,
+    tracer,
+    toolSpan,
+    reviewEvidence,
+  });
+  if (permOutcome.kind === "short") return permOutcome.result;
+  const { decidedPolicyVersion, modeSwitchAlways } = permOutcome;
+
+ // PreToolUse hooks: user-configured blockers (exit 2 = block) + input
+ // rewriting (JSON `{"updatedInput": {...}}` replaces the tool input).
+  if (deps.hooks?.hasHooks("PreToolUse")) {
+    const pre = await deps.hooks.runPreToolUse(tc.name, effectiveInput);
+    if (pre.action === "block") {
+      endToolSpan(new Error(`blocked by PreToolUse hook: ${pre.reason}`));
+      return {
+        content: `blocked by PreToolUse hook: ${pre.reason}`,
+        isError: true,
+        error: { code: "hook_blocked", retryable: false, origin: "hook" },
+      };
+    }
+ // Input rewriting: a hook may return updatedInput to modify the
+ // arguments before execution. The replacement must be a
+ // valid object; we re-validate below.
+    if (pre.updatedInput !== undefined) {
+      effectiveInput = pre.updatedInput;
+    }
+  }
+
+  // Validate input via Zod. A validation failure is returned as a tool error
+  // so the model can self-correct.
+  let parsed: unknown = effectiveInput;
+  const safe = tool.inputSchema.safeParse(effectiveInput);
+  if (!safe.success) {
+    endToolSpan(new Error(`invalid arguments for tool ${tc.name}`));
+    return {
+      content: invalidInputContent(tc.name, safe.error.issues, effectiveInput),
+      isError: true,
+      error: { code: "validation_failed", retryable: true, origin: "runtime" },
+    };
+  }
+  parsed = safe.data;
+
+  const ctx = buildToolContext(deps, tc, mode, effectiveSignal, toolSpan, reviewEvidence);
+  // Nested code_mode helpers + tools.call — full permission path, no separate
+  // tool_started transcript entries (outer code_mode owns the turn).
+  const leafExecutor = deps.executeLeaf;
+  ctx.callDeferredTool = async (name, args) => {
+    if (!leafExecutor) throw new Error("nested tool execution unavailable: executeLeaf not injected");
+    return leafExecutor(name, args, {
+      tools: deps.tools,
+      mode,
+      permissions: deps.permissions,
+      hooks: deps.hooks,
+      onPermissionRequest: deps.onPermissionRequest,
+      ctx,
+      signal: effectiveSignal,
+    });
+  };
+
+  // Mark the call as started: permission is granted, PreToolUse hooks passed,
+  // and input validated — execution is now imminent. If the process is killed
+  // from here on, crash recovery sees this marker and seals the orphan as
+  // "outcome unknown" rather than "never started" (a call killed while still
+  // waiting on permission has no marker and is safe to retry).
+  await emit({ type: "tool_started", toolCallId: tc.id, name: tc.name, invocation: invocationForTool(tool) });
+
+  try {
+    const result = validateToolOutput(
+      tool,
+      deps.toolResultReplay
+        ? await deps.toolResultReplay.execute({ id: tc.id, name: tc.name, input: parsed }, tool)
+        : await tool.execute(parsed as never, ctx),
+    );
+    let content = result.content;
+    let artifactRef = result.artifactRef;
+    ({ content, artifactRef } = await finalizeToolResultText(
+      { hooks: deps.hooks, doomLoop, doomLoopPreWarn, ctx },
+      tc,
+      effectiveInput,
+      result,
+      content,
+      artifactRef,
+    ));
+    if (result.isError === true)
+      endToolSpan(new Error(`tool ${tc.name} returned an error`));
+    else endToolSpan();
+    if (doomLoop && didMutateWorkspace(tc.name, tool.permission, effectiveInput, result.isError === true)) {
+      doomLoop.noteMutation();
+    }
+ // Cache successful idempotent reads so a later identical call can replay.
+    if (doomLoop && result.isError !== true) {
+      doomLoop.recordResult(
+        tc.name,
+        effectiveInput,
+        {
+          content,
+          artifactRef,
+          isError: false,
+        },
+        decidedPolicyVersion,
+      );
+ // Remember which questions were answered, so re-asking the same question
+ // (even reworded) is refused next time — the info is already in hand.
+      if (tc.name === "ask_user_question") {
+        doomLoop.markQuestionsAnswered(tc.input);
+      }
+    }
+    let blocks = result.blocks;
+    if (modeSwitchAlways && tc.name === "suggest_mode" && blocks) {
+      blocks = blocks.map((b) => {
+        if (b.type !== "text") return b;
+        try {
+          const parsed = JSON.parse(b.text) as Record<string, unknown>;
+          if (parsed.type === "mode_request") {
+            return {
+              type: "text" as const,
+              text: JSON.stringify({ ...parsed, rememberAuto: true }),
+            };
+          }
+        } catch {
+          /* leave as-is */
+        }
+        return b;
+      });
+    }
+    return {
+      content,
+      isError: result.isError === true,
+      artifactRef,
+      blocks,
+      images: result.images,
+    };
+  } catch (err) {
+    endToolSpan(err as Error);
+    let content = `tool ${tc.name} threw: ${(err as Error).message}`;
+    if (deps.hooks?.hasHooks("PostToolUseFailure")) {
+      const fail = await deps.hooks
+        .runPostToolUseFailure(tc.name, effectiveInput, content)
+        .catch(() => null);
+      if (fail) {
+        if (fail.updatedResult !== undefined) content = fail.updatedResult;
+        if (fail.feedback) content += `\n\n[hook feedback]\n${fail.feedback}`;
+      }
+    }
+    return {
+      content,
+      isError: true,
+      error: { code: "tool_crash", retryable: false, origin: "tool" },
+    };
+  }
+}
+
+const ATOMIC_WRITE_TOOLS = new Set(["write_file", "edit_file", "apply_patch", "notebook_edit"]);
+
+export function didMutateWorkspace(
+  toolName: string,
+  permission: string,
+  input: unknown,
+  isError: boolean,
+): boolean {
+  if (permission === "read") return false;
+  if (isError && ATOMIC_WRITE_TOOLS.has(toolName)) return false;
+  if (toolName === "bash") {
+    const cmd = input && typeof input === "object" ? (input as { command?: unknown }).command : undefined;
+    if (typeof cmd === "string" && isReadOnlyCommand(cmd)) return false;
+  }
+  return true;
+}
+
+export { redactSecrets };
+export type { HookEngine };

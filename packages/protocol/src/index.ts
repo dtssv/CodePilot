@@ -8,29 +8,16 @@ export * from "./rpc.js";
 export * from "./server.js";
 export * from "./toolMeta.js";
 export {
-  startAcpServer,
-  registerAcpServer,
-  ACP_PROTOCOL_VERSION,
-  type AcpServerOptions,
-  type AcpServerHandle,
-  type AcpSessionFactory,
-} from "./acp.js";
-export {
-  writeServeInfo,
   clearServeInfo,
   readLiveServeInfo,
   serveInfoWsUrl,
+  shouldReplaceDaemonByBuildTime,
   type ServeInfo,
 } from "./serve-info.js";
+export { buildInfoPayload } from "./buildInfo.js";
 export {
-  waitForLiveServeInfo,
   discoverOrSpawnDaemon,
   spawnOrphanDaemon,
-  buildOrphanLaunch,
-  shellQuoteUnix,
-  shellQuoteWin,
-  type DiscoverOrSpawnOptions,
-  type DiscoverOrSpawnResult,
-  type OrphanSpawnOptions,
-  type Spawner as DaemonSpawner,
+  splitDaemonArgs,
+  probeBinaryBuildTime,
 } from "./engineConnect.js";

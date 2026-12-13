@@ -1,0 +1,3 @@
+{"type": "message", "role": "user", "content": "scaffold the repo"}
+{"type": "plan", "steps": [{"text": "read the codebase", "status": "done"}, {"text": "write tests", "status": "in_progress"}, {"text": "ship it", "status": "todo"}]}
+{"type": "message", "role": "assistant", "content": "starting"}

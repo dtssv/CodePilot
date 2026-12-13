@@ -4,8 +4,8 @@ import {
   applyUsageSnapshot,
   buildRequestEvent,
   emptyRequestUsage,
-} from "../src/agent/agent-run/streamAccounting.js";
-import { dropDiscardedPartialEvents } from "../src/agent/agent-run/attemptSealing.js";
+} from "@codepilot/agentloop/agent-run/streamAccounting.js";
+import { dropDiscardedPartialEvents } from "@codepilot/agentloop/agent-run/attemptSealing.js";
 import type { Event } from "../src/types.js";
 
 describe("stream usage accounting", () => {
@@ -29,6 +29,25 @@ describe("stream usage accounting", () => {
     expect(deltas[1]).toEqual({ input: 30, output: 2, cacheRead: 10, cacheWrite: 0 });
     expect(state.totalUsage).toEqual({ input: 130, output: 9, cacheRead: 50, cacheWrite: 5 });
     expect(state.lastInputTokens).toBe(130);
+  });
+
+  it("preserves provider-reported cost as cumulative request evidence", () => {
+    const state = {
+      totalUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      lastInputTokens: 0,
+    };
+    const request = emptyRequestUsage();
+    const deltas: Array<{ input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number }> = [];
+
+    applyUsageSnapshot(state, request, { input: 100, output: 7, costUSD: 0.01 }, (d) => deltas.push(d));
+    const second = applyUsageSnapshot(state, request, { input: 100, output: 7, costUSD: 0.02 }, (d) => deltas.push(d));
+
+    expect(second?.costUSD).toBe(0.02);
+    expect(request.costUSD).toBe(0.02);
+    expect(deltas).toEqual([
+      { input: 100, output: 7, cacheRead: 0, cacheWrite: 0, costUSD: 0.01 },
+      { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0.01 },
+    ]);
   });
 
   it("builds durable request rows with optional failure/cache/system-notice evidence", () => {

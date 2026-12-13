@@ -48,7 +48,9 @@ jobs:
             ${{ runner.os }}-node20-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       - name: Lint (errors only — CI gate)
         # --diagnostic-level=error makes warnings non-fatal; only emitted
@@ -60,6 +62,12 @@ jobs:
         # WS12: provider/config/types layering rules and ratcheted size budgets.
         # Cheap and OS-independent — runs next to biome.
         run: node scripts/check-gates.mjs
+
+      - name: Mutation check (curated security-critical semantics)
+        # Applies curated mutations in a disposable copy of the source tree and
+        # requires the named tests to notice. A surviving mutant means coverage
+        # without assertion — the run fails and the survivor is a work item.
+        run: node scripts/mutation-check.mjs
 
   # ---------------------------------------------------------------------
   # Wire-contract gates: generated-schema drift, MCP conformance baseline,
@@ -95,7 +103,9 @@ jobs:
             ${{ runner.os }}-node20-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       # gen:schema reads the compiled wire schemas from protocol/dist.
       - name: Build protocol
@@ -157,7 +167,9 @@ jobs:
             ${{ runner.os }}-node${{ matrix.node }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       # Workspace packages export types from dist/; typecheck needs a prior build
       # on a clean runner (local trees often already have dist/ from `pnpm build`).
@@ -268,7 +280,9 @@ jobs:
             ${{ runner.os }}-node20-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       - name: Build
         run: pnpm build
@@ -309,17 +323,27 @@ jobs:
             ${{ runner.os }}-node20-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node scripts/rebuild-whitelisted.mjs
 
       - name: Build
         run: pnpm build
 
       - name: Run tests with coverage
-        # Gate on core only — other packages still sit below their historical
-        # 60% thresholds (CLI/UI surface area). Raise the filter as coverage grows.
+        # Core carries the dependency-closure measurement (root vitest config
+        # measuring core + leaf packages from source); protocol/sdk/evals carry
+        # their own suites. The per-file ratchet below merges every summary.
         run: |
           set -o pipefail
           pnpm --filter @codepilot/core test:coverage 2>&1 | tee coverage-output.log
+          pnpm --filter @codepilot/protocol test:coverage 2>&1 | tee -a coverage-output.log
+          pnpm --filter @codepilot/sdk test:coverage 2>&1 | tee -a coverage-output.log
+          pnpm --filter @codepilot/evals test:coverage 2>&1 | tee -a coverage-output.log
+          pnpm --filter @codepilot/tui test:coverage 2>&1 | tee -a coverage-output.log
+          pnpm --filter @codepilot/web test:coverage 2>&1 | tee -a coverage-output.log
+          pnpm --filter codepilot-vscode test:coverage 2>&1 | tee -a coverage-output.log
+          pnpm --filter @codepilot/desktop test:coverage 2>&1 | tee -a coverage-output.log
 
       - name: Per-file coverage ratchet
         # WS12: the global 60% threshold stops average drift but lets single

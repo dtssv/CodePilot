@@ -11,7 +11,7 @@ import type {
   QuestionAnswers,
   QuestionRequest,
   RichSessionSummary,
-  Session,
+  SessionPublic,
   SessionSummary,
 } from "@codepilot/core";
 
@@ -37,7 +37,7 @@ export interface RemoteSessionController {
  /** Every session the server knows (the whole ~/.codepilot/sessions). */
   listSessions(): Promise<RichSessionSummary[]>;
  /** Follow another server session; resolves to its session handle. */
-  openSession(id: string): Promise<Session>;
+  openSession(id: string): Promise<SessionPublic>;
  /** Rename/delete round-trip to the server hosting the transcripts. */
   renameSession(id: string, name: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
@@ -73,6 +73,13 @@ export interface PendingPermission {
   /** Domain-gated network call (web_fetch / web_search): option 2 allows this
    * host for the session, option 3 also saves `rule` to the project config. */
   networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
+  /** Out-of-sandbox write: the always buttons mean "grant this folder". */
+  sandboxExpand?: { path: string };
+  /** Jail-drop escalation: always means a session-scoped unsandboxed rule. */
+  sandboxEscalation?: true;
+  /** Server-computed always-grant shape: exactly the rules it records, or
+   * absent when no grant can settle this ask — buttons hidden, not no-op. */
+  alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
 }
 
 /**
@@ -184,7 +191,7 @@ export function createQuestionBridge(): QuestionBridge {
 }
 
 export interface ActiveSession {
-  session: Session;
+  session: SessionPublic;
   model: string | undefined;
   permissionMode: PermissionMode;
   reset(opts: {

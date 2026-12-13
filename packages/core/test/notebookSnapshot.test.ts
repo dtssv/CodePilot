@@ -99,17 +99,17 @@ describe("notebook_edit is tracked for snapshot / rewind", () => {
     // Snapshot BEFORE the edit turn — captures the original on-disk notebook.
     // (touchedFiles persists across turns within a session, but here we take the
     // baseline first, then edit, then rewind back to it.)
-    await session.prompt("edit the notebook");
+    await session.turns.prompt("edit the notebook");
     // The edit landed.
     expect(readFileSync(nbPath, "utf-8")).toContain("print('edited')");
 
     // The notebook is in the touched set → snapshot includes it.
-    const snapId = await session.snapshot("after-edit");
+    const snapId = await session.history.snapshot("after-edit");
     expect(typeof snapId).toBe("string");
 
     // Mutate again on disk, then rewind to the post-edit snapshot restores it.
     writeFileSync(nbPath, notebook("print('garbage')"));
-    await session.rewind(snapId);
+    await session.history.rewind(snapId);
     expect(readFileSync(nbPath, "utf-8")).toContain("print('edited')");
     expect(readFileSync(nbPath, "utf-8")).not.toContain("garbage");
   });

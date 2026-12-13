@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { zodToJsonSchema } from "../src/tools/types.js";
+import { zodToJsonSchema } from "@codepilot/toolkernel/types.js";
 
 /**
  * Regression: zod stores an array's element schema under `_def.type`, not

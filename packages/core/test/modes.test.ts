@@ -5,7 +5,7 @@ import {
   filterToolsByModeFromRegistry,
   filterToolNames,
   filterToolsByModel,
-} from "../src/tools/modes.js";
+} from "@codepilot/toolkernel/modes.js";
 import {
   ToolRegistry,
   bashTool,
@@ -37,7 +37,7 @@ import {
   harnessBridgeTool,
 } from "../src/tools/index.js";
 import type { AgentMode } from "../src/types.js";
-import type { ToolDef } from "../src/tools/types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 describe("filterToolsByMode", () => {
   it("agent mode returns every tool unchanged (in order)", () => {

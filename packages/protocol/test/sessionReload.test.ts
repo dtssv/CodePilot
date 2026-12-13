@@ -13,7 +13,7 @@ describe("session reload RPC", () => {
   });
 
   function stub(reloadImpl: () => Promise<unknown>) {
-    return { id: "stub", reload: reloadImpl } as never;
+    return { id: "stub", lifecycle: { reload: reloadImpl } } as never;
   }
 
   it("forwards the reload report from the live session", async () => {

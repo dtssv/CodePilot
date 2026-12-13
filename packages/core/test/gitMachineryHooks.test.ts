@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { createWorktree } from "../src/workspace/worktree.js";
+import { createWorktree } from "@codepilot/gitops/worktree.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {

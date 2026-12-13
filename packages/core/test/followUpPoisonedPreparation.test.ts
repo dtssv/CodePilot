@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 // Upload writes are forced to fail for files named "poison*" a controllable
@@ -11,8 +11,8 @@ import type { Event } from "../src/types.js";
 // failure without platform-dependent permission tricks.
 const poison = vi.hoisted(() => ({ failuresRemaining: 0 }));
 
-vi.mock("../src/workspace/promptFiles.js", async (importActual) => {
-  const actual = await importActual<typeof import("../src/workspace/promptFiles.js")>();
+vi.mock("@codepilot/workspace/promptFiles.js", async (importActual) => {
+  const actual = await importActual<typeof import("@codepilot/workspace/promptFiles.js")>();
   return {
     ...actual,
     materializeUploads: async (cwd: string, files: Array<{ name: string; base64: string; mediaType?: string }>) => {
@@ -56,7 +56,7 @@ describe("poisoned preparation input", () => {
 
   afterEach(async () => {
     poison.failuresRemaining = 0;
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -77,18 +77,18 @@ describe("poisoned preparation input", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     return session;
   }
 
   function userTexts(s: Session): string[] {
-    return s.getEvents()
+    return s.history.getEvents()
       .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user")
       .map((e) => e.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
   }
 
   function errorMessages(s: Session): string[] {
-    return s.getEvents()
+    return s.history.getEvents()
       .filter((e): e is Extract<Event, { type: "error" }> => e.type === "error")
       .map((e) => e.message);
   }
@@ -100,7 +100,7 @@ describe("poisoned preparation input", () => {
     internals.cancelController = new AbortController();
     poison.failuresRemaining = 100;
 
-    expect(await s.prompt(
+    expect(await s.turns.prompt(
       "poison input",
       undefined,
       [{ name: "poison.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
@@ -108,22 +108,22 @@ describe("poisoned preparation input", () => {
     )).toBe("queued");
     // The admission-time preparation failure parked the raw input with its
     // retry budget half spent.
-    expect(s.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([[
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([[
       "poison input",
       true,
     ]]);
-    expect(await s.prompt("behind poison", undefined, undefined, { delivery: "queue" })).toBe("queued");
-    expect(s.listFollowUps()).toHaveLength(2);
+    expect(await s.turns.prompt("behind poison", undefined, undefined, { delivery: "queue" })).toBe("queued");
+    expect(s.followups.listFollowUps()).toHaveLength(2);
 
     internals.cancelController = null;
-    await s.setTitle("test");
+    await s.meta.setTitle("test");
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     // The second preparation failure consumed the poisoned input with a
     // durable transcript error — and, critically, the queued input behind it
     // still executed. Before bounded retry it would have starved forever.
-    expect(s.listFollowUps()).toEqual([]);
+    expect(s.followups.listFollowUps()).toEqual([]);
     expect(errorMessages(s).some((m) => m.includes("input dropped after repeated preparation failure"))).toBe(true);
     expect(userTexts(s)).toEqual(["behind poison"]);
     expect(harness.calls()).toBe(1);
@@ -138,23 +138,23 @@ describe("poisoned preparation input", () => {
     // retry succeeds, so the input must survive and run normally.
     poison.failuresRemaining = 1;
 
-    expect(await s.prompt(
+    expect(await s.turns.prompt(
       "flaky input",
       undefined,
       [{ name: "poison-flaky.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
       { delivery: "queue" },
     )).toBe("queued");
-    expect(s.listFollowUps()[0]?.preparationFailed).toBe(true);
+    expect(s.followups.listFollowUps()[0]?.preparationFailed).toBe(true);
 
     internals.cancelController = null;
-    await s.setTitle("test");
+    await s.meta.setTitle("test");
     await (s as unknown as { drainFollowUps(): Promise<void> }).drainFollowUps();
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(userTexts(s)).toEqual(["flaky input"]);
     expect(errorMessages(s)).toEqual([]);
     expect(harness.calls()).toBe(1);
-    const userEvent = s.getEvents().find((e): e is Extract<Event, { type: "message" }> =>
+    const userEvent = s.history.getEvents().find((e): e is Extract<Event, { type: "message" }> =>
       e.type === "message" && e.role === "user",
     );
     expect(userEvent?.files?.length).toBe(1);
@@ -163,26 +163,26 @@ describe("poisoned preparation input", () => {
   it("a direct input bounded-retries once, then is consumed so the wake can proceed", async () => {
     const harness = countingProvider();
     const s = await makeSession(harness.provider);
-    await s.setTitle("test");
+    await s.meta.setTitle("test");
     poison.failuresRemaining = 100;
 
     // Idle direct input: preparation runs inside the execution path. The first
     // failure parks the input with budget remaining (unlike admission-failed
     // items, a direct input has not used any attempt yet).
-    expect(await s.prompt(
+    expect(await s.turns.prompt(
       "direct poison",
       undefined,
       [{ name: "poison-direct.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
     )).toBe("started");
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(s.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([[
+    expect(s.followups.listFollowUps().map((x) => [x.text, x.preparationFailed === true])).toEqual([[
       "direct poison",
       true,
     ]]);
     expect(errorMessages(s).some((m) => m.includes("will retry once"))).toBe(true);
     expect(harness.calls()).toBe(0);
 
-    expect(await s.prompt("wake")).toBe("queued");
+    expect(await s.turns.prompt("wake")).toBe("queued");
     const start = Date.now();
     while (userTexts(s).length < 1 && Date.now() - start < 2000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -192,6 +192,6 @@ describe("poisoned preparation input", () => {
     // the waking input still ran.
     expect(errorMessages(s).some((m) => m.includes("input dropped after repeated preparation failure"))).toBe(true);
     expect(userTexts(s)).toEqual(["wake"]);
-    expect(s.listFollowUps()).toEqual([]);
+    expect(s.followups.listFollowUps()).toEqual([]);
   });
 });

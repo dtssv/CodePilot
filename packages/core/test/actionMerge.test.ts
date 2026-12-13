@@ -1,12 +1,12 @@
 // Unified plan / goal / task control actions.
 
 import { describe, it, expect, vi } from "vitest";
-import { planTool } from "../src/tools/plan.js";
+import { planTool } from "@codepilot/tools/plan.js";
 import { goalTool } from "../src/tools/goal.js";
 import { taskTool } from "../src/tools/task.js";
 import { BackgroundSubagentRegistry } from "../src/tools/index.js";
-import type { ToolContext } from "../src/tools/types.js";
-import { isDirectWireTool } from "../src/tools/wirePolicy.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import { isDirectWireTool } from "@codepilot/toolkernel/wirePolicy.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {
@@ -74,6 +74,65 @@ describe("plan", () => {
     expect(block?.type).toBe("exit_plan_mode");
     expect(block?.approved).toBe(true);
   });
+  it("rejects update without steps and blank or duplicate titles", () => {
+    const noSteps = planTool.inputSchema.safeParse({ action: "update" });
+    expect(noSteps.success).toBe(false);
+    if (!noSteps.success) expect(noSteps.error.message).toMatch(/requires a non-empty/);
+
+    const blank = planTool.inputSchema.safeParse({
+      action: "update",
+      steps: [{ title: "   ", status: "pending" }],
+    });
+    expect(blank.success).toBe(false);
+    if (!blank.success) expect(blank.error.message).toMatch(/non-empty string/);
+
+    const dup = planTool.inputSchema.safeParse({
+      action: "update",
+      steps: [
+        { title: "same", status: "pending" },
+        { title: "same", status: "completed" },
+      ],
+    });
+    expect(dup.success).toBe(false);
+    if (!dup.success) expect(dup.error.message).toMatch(/duplicates/);
+  });
+
+  it("action=done in agent mode archives the plan snapshot when possible", async () => {
+    const tool = {
+      ...planTool,
+      currentMode: () => "agent" as const,
+      currentPlan: () => [{ id: "s1", title: "t", status: "completed" as const }],
+      writePlan: async () => "/tmp/plan.md",
+    };
+    const r = await tool.execute({ action: "done", summary: "ship it" }, ctx());
+    expect(r.content).toContain("Snapshot written to /tmp/plan.md");
+  });
+
+  it("action=done in agent mode still answers when the snapshot write fails", async () => {
+    const tool = {
+      ...planTool,
+      currentMode: () => "agent" as const,
+      currentPlan: () => [],
+      writePlan: async () => { throw new Error("disk full"); },
+    };
+    const r = await tool.execute({ action: "done", summary: "ship it" }, ctx());
+    expect(r.content).toMatch(/ignored for mode switch/);
+    expect(r.content).not.toContain("Snapshot written");
+  });
+
+  it("action=done in plan mode still approves when the snapshot write fails", async () => {
+    const tool = {
+      ...planTool,
+      currentMode: () => "plan" as const,
+      currentPlan: () => [],
+      writePlan: async () => { throw new Error("disk full"); },
+    };
+    const r = await tool.execute({ action: "done", summary: "ship it" }, ctx());
+    const block = parseBlock(r.blocks);
+    expect(block?.type).toBe("exit_plan_mode");
+    expect(block?.approved).toBe(true);
+  });
+
 });
 
 describe("goal", () => {

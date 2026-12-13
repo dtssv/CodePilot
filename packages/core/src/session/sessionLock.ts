@@ -4,13 +4,13 @@
 // appending the same session at once. Holds owner pid (liveness) plus daemon
 // discovery info for attach redirect; stale locks reclaimed once the pid is dead.
 
-import { openSync, writeSync, closeSync, readFileSync, unlinkSync, mkdirSync } from "node:fs";
+import { openSync, writeSync, closeSync, readFileSync, unlinkSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { SESSIONS_DIR } from "./session-utils.js";
-import { assertValidSessionId } from "./sessionPaths.js";
+import { assertValidSessionId } from "@codepilot/session-store/paths.js";
 
 /** Identity recorded in a session lock file. */
-export interface SessionLockOwner {
+interface SessionLockOwner {
   /** Owning process id, checked for liveness on acquire. */
   pid: number;
   /** Unique id of this acquisition. A release only unlinks the file while the
@@ -19,6 +19,9 @@ export interface SessionLockOwner {
   leaseId?: string;
   /** When the lease was taken (epoch ms). */
   acquiredAt: number;
+  /** Last heartbeat (epoch ms). Written at creation and refreshed by the
+   * holder; its presence marks a heartbeat-aware lease. */
+  heartbeatAt?: number;
   /** Host surface that took the lease (daemon / cli / tui …), advisory. */
   host?: string;
   /** Daemon discovery url (ws://…, no token) so a second opener can attach to
@@ -84,6 +87,7 @@ export function readSessionLock(id: string): SessionLockOwner | null {
       pid: parsed.pid,
       acquiredAt: typeof parsed.acquiredAt === "number" ? parsed.acquiredAt : 0,
       ...(typeof parsed.leaseId === "string" ? { leaseId: parsed.leaseId } : {}),
+      ...(typeof parsed.heartbeatAt === "number" ? { heartbeatAt: parsed.heartbeatAt } : {}),
       ...(parsed.host ? { host: parsed.host } : {}),
       ...(parsed.url ? { url: parsed.url } : {}),
       ...(parsed.token ? { token: parsed.token } : {}),
@@ -96,10 +100,26 @@ export function readSessionLock(id: string): SessionLockOwner | null {
 /** The live owner of a session's write lease, or null when the session is free
  * (no lock, or the lock's owner is dead). Used by session/list to surface a
  * `liveWriter` flag and by destructive ops to refuse while a writer holds it. */
+/** Heartbeat cadence and lease time-to-live. Three missed beats mark the
+ * lease dead — a pid recycled by an unrelated process can no longer keep a
+ * stale lock looking alive, because the recycler never refreshes the file. */
+const LOCK_HEARTBEAT_INTERVAL_MS = 15_000;
+export const LOCK_HEARTBEAT_TTL_MS = 45_000;
+
+/** Liveness of a recorded owner. Heartbeat-aware leases (heartbeatAt present,
+ * which every new lease is from birth) require BOTH a live pid and a fresh
+ * heartbeat; legacy leases written before heartbeats existed fall back to
+ * pid-only liveness so a live old-version holder is never stolen mid-upgrade. */
+export function isLockOwnerLive(owner: SessionLockOwner, now = Date.now()): boolean {
+  if (!pidAlive(owner.pid)) return false;
+  if (owner.heartbeatAt === undefined) return true;
+  return now - owner.heartbeatAt <= LOCK_HEARTBEAT_TTL_MS;
+}
+
 export function liveSessionLockOwner(id: string): SessionLockOwner | null {
   const owner = readSessionLock(id);
   if (!owner) return null;
-  return pidAlive(owner.pid) ? owner : null;
+  return isLockOwnerLive(owner) ? owner : null;
 }
 
 function writeOwner(fd: number, owner: SessionLockOwner): void {
@@ -111,6 +131,44 @@ function writeOwner(fd: number, owner: SessionLockOwner): void {
  * unlinked when the last in-process holder releases, so an early dispose of
  * one Session can never drop the lease another live Session still relies on. */
 const inProcessHolders = new Map<string, { leaseId: string; refcount: number }>();
+
+/** One heartbeat timer per session per process. Rewrites the owner record
+ * atomically (tmp + rename) so a torn beat can never make the lock read as
+ * corrupt-and-reclaimable while the true owner is alive. unref'd: a lease
+ * must never hold the process open on its own. */
+const heartbeats = new Map<string, ReturnType<typeof setInterval>>();
+
+function heartbeatOnce(id: string, leaseId: string): void {
+  const current = readSessionLock(id);
+  if (!current || current.pid !== process.pid || current.leaseId !== leaseId) return;
+  const next = { ...current, heartbeatAt: Date.now() };
+  const path = sessionLockPath(id);
+  const tmp = `${path}.beat-${process.pid}`;
+  try {
+    writeFileSync(tmp, JSON.stringify(next));
+    renameSync(tmp, path);
+  } catch {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* best-effort cleanup */
+    }
+  }
+}
+
+function startHeartbeat(id: string, leaseId: string): void {
+  if (heartbeats.has(id)) return;
+  heartbeatOnce(id, leaseId);
+  const timer = setInterval(() => heartbeatOnce(id, leaseId), LOCK_HEARTBEAT_INTERVAL_MS);
+  timer.unref();
+  heartbeats.set(id, timer);
+}
+
+function stopHeartbeat(id: string): void {
+  const timer = heartbeats.get(id);
+  if (timer) clearInterval(timer);
+  heartbeats.delete(id);
+}
 
 function newLeaseId(): string {
   return `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -124,6 +182,7 @@ function releaseInProcess(id: string, path: string, leaseId: string, released: {
     entry.refcount -= 1;
     if (entry.refcount > 0) return;
     inProcessHolders.delete(id);
+    stopHeartbeat(id);
   } else if (entry) {
     return;
   }
@@ -165,10 +224,12 @@ export function acquireSessionLock(
   }
 
   const leaseId = newLeaseId();
+  const now = Date.now();
   const owner: SessionLockOwner = {
     pid: identity.pid ?? process.pid,
     leaseId,
-    acquiredAt: Date.now(),
+    acquiredAt: now,
+    heartbeatAt: now,
     ...(identity.host ? { host: identity.host } : {}),
     ...(identity.url ? { url: identity.url } : {}),
     ...(identity.token ? { token: identity.token } : {}),
@@ -197,6 +258,7 @@ export function acquireSessionLock(
       if (existing && existing.pid === owner.pid) {
         const sharedLeaseId = existing.leaseId ?? leaseId;
         inProcessHolders.set(id, { leaseId: sharedLeaseId, refcount: 1 });
+        startHeartbeat(id, sharedLeaseId);
         const released = { done: false };
         return {
           sessionId: id,
@@ -220,6 +282,7 @@ export function acquireSessionLock(
       closeSync(fd);
     }
     inProcessHolders.set(id, { leaseId, refcount: 1 });
+    startHeartbeat(id, leaseId);
     const released = { done: false };
     return {
       sessionId: id,

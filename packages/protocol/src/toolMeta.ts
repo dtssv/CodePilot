@@ -179,6 +179,12 @@ export function taskFamilyVerb(
         return { done: "Completed board task", active: "Completing board task" };
       case "update":
         return { done: "Updated board task", active: "Updating board task" };
+      case "release":
+        return { done: "Released board task", active: "Releasing board task" };
+      case "reopen":
+        return { done: "Reopened board task", active: "Reopening board task" };
+      case "delete":
+        return { done: "Deleted board task", active: "Deleting board task" };
       default:
         return undefined;
     }

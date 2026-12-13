@@ -4,7 +4,7 @@ import {
   buildMcpToolNameMap,
   MCP_TOOL_NAME_MAX_LENGTH,
 } from "../src/mcp/mcp.js";
-import type { McpToolDescriptor } from "../src/mcp/mcp-types.js";
+import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
 
 // normalizeMcpToolName exists solely to keep MCP tool names within the
 // provider function-name limit (64 chars) while staying unique. It had no

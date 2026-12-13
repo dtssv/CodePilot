@@ -1,7 +1,7 @@
 // Shared provider contract-test harness: SSE responses, stream collection,
 // and compact normalizations for comparing adapters without real networks.
 
-import type { StreamEvent } from "../../src/providers/types.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 export type SseFrame = { event?: string; data: string };
 

@@ -11,10 +11,10 @@ import {
   rgVcsExcludeArgs,
   rgRuntimeExcludeArgs,
   VCS_DIR_NAMES,
-} from "../src/tools/_shared.js";
-import { grepTool } from "../src/tools/grep.js";
-import { globTool } from "../src/tools/glob.js";
-import type { ToolContext } from "../src/tools/types.js";
+} from "@codepilot/tools/_shared.js";
+import { grepTool } from "@codepilot/tools/grep.js";
+import { globTool } from "@codepilot/tools/glob.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(cwd: string): ToolContext {
   return {

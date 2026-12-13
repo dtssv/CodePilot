@@ -1,14 +1,14 @@
 // Process-wide fail-soft guards so a plugin (or other) async rejection cannot
 // take down the daemon / TUI under Node ≥15's default unhandledRejection=throw.
 
-import { createLogger } from "./telemetry/logger.js";
+import { createLogger } from "@codepilot/telemetry/logger.js";
 import { writeExitReason } from "./session/exitReason.js";
 
 const log = createLogger("processGuards");
 
 let installed = false;
 
-function formatReason(reason: unknown): string {
+export function formatReason(reason: unknown): string {
   if (reason instanceof Error) return reason.stack ?? reason.message;
   try {
     return String(reason);
@@ -17,7 +17,7 @@ function formatReason(reason: unknown): string {
   }
 }
 
-function pluginAttributed(text: string): boolean {
+export function pluginAttributed(text: string): boolean {
   return /[/\\]plugins[/\\]|codepilot-plugin|plugin[_-]runtime/i.test(text);
 }
 

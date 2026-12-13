@@ -4,10 +4,10 @@
 // `branch_summary` event at the destination, so returning there keeps the
 // context of what was explored on the abandoned branch instead of losing it.
 
-import type { Event } from "../types/events.js";
-import type { ChatProvider } from "../providers/types.js";
-import { branchPathIds } from "./session-tree-path.js";
-import { estimateTokens } from "../compaction/tokens.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import { branchPathIds, buildBranchPath } from "@codepilot/session-store/treePath.js";
+import { estimateTokens } from "@codepilot/context/tokens.js";
 
 /** Events that carry conversation content worth summarizing. Tool traffic is
  * skipped: the assistant message's tool_use blocks already name the action,
@@ -88,7 +88,7 @@ export function collectBranchEvents(
   return out;
 }
 
-export interface BranchPreparation {
+interface BranchPreparation {
   /** Serialized transcript lines, oldest first. */
   transcript: string;
   readFiles: string[];
@@ -157,7 +157,7 @@ function inputPath(input: unknown): string | undefined {
 export const BRANCH_SUMMARY_PREAMBLE =
   "The user explored a different conversation branch before returning here.\nSummary of that exploration:\n\n";
 
-const BRANCH_SUMMARY_PROMPT = `Create a structured summary of this conversation branch for context when returning later.
+const BRANCH_SUMMARY_PROMPT = `Create a structured summary of this conversation branch for context when returning later. Write in the user's language (the dominant language of the conversation).
 
 Use this EXACT format:
 
@@ -189,7 +189,7 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 const SUMMARIZATION_SYSTEM =
   "You are a summarizer. Output only the requested structured summary. Never continue the conversation, never call tools, never add commentary outside the requested format.";
 
-export interface BranchSummaryResult {
+interface BranchSummaryResult {
   summary: string;
   readFiles: string[];
   modifiedFiles: string[];
@@ -232,14 +232,14 @@ export async function generateBranchSummary(
 
 /** Token budget for the serialized transcript: the small model's context
  * window minus reserve for prompt scaffold and the response itself. */
-export function branchTokenBudget(contextWindow: number | undefined, reserve = 16384): number {
+function branchTokenBudget(contextWindow: number | undefined, reserve = 16384): number {
   return Math.max(4096, (contextWindow ?? 128000) - reserve);
 }
 
 /** Full best-effort pipeline: collect the abandoned span, prepare within
  * budget, summarize. Returns undefined when there is nothing worth
  * summarizing; throws only on provider failure (caller degrades). */
-export async function summarizeAbandonedBranch(
+async function summarizeAbandonedBranch(
   events: readonly Event[],
   oldLeafId: string | undefined,
   newLeafId: string | undefined,
@@ -257,8 +257,8 @@ export async function summarizeAbandonedBranch(
 // Navigation orchestration
 // ---------------------------------------------------------------------------
 
-import type { CodepilotConfig } from "../types/config.js";
-import { buildSmallProvider } from "../providers/sessionProviders.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import { prepareCall } from "@codepilot/providers/sessionProviders.js";
 
 /** Build the `branch_summary` event for a leaf move, or null when there is
  * nothing worth summarizing / no way to summarize. Provider failure throws —
@@ -274,7 +274,7 @@ export async function buildBranchSummaryEventForNavigation(
   if (!oldLeafId || oldLeafId === newLeafId) return null;
   const collected = collectBranchEvents(events, oldLeafId, newLeafId);
   if (collected.length === 0) return null;
-  const provider = opts.providerOverride ?? buildSmallProvider(config);
+  const provider = opts.providerOverride ?? prepareCall(config, "small").adapter;
   const prep = prepareBranchEvents(collected, branchTokenBudget(undefined));
   if (!prep.transcript) return null;
   const result = await generateBranchSummary(provider, prep, {
@@ -294,37 +294,61 @@ export async function buildBranchSummaryEventForNavigation(
 // branchFrom implementation (session delegates here; capability-owned wiring)
 // ---------------------------------------------------------------------------
 
-import { writeFile } from "node:fs/promises";
-import { leafSidecarPath } from "./sessionPaths.js";
+import { linkIdForEvent } from "@codepilot/session-store/eventMeta.js";
 
 export interface BranchNavHost {
+  lifecycle: Pick<import("./sessionDomains.js").SessionLifecycleDomain, "reloadFromDisk">;
+  history: Pick<import("./sessionDomains.js").SessionHistoryDomain, "getBranchTree">;
   readOnly: boolean;
   id: string;
   config: CodepilotConfig;
   persisted: Event[];
   allPersisted: Event[];
   treeLeafNodeId: string | undefined;
+  lastPersistedLinkId: string | undefined;
   providerOverride?: ChatProvider;
-  getBranchTree(): { nodes: Map<string, unknown> };
-  reloadFromDisk(): Promise<void>;
   persistEvent(e: Event): Promise<void>;
 }
 
-/** Move the leaf to an existing tree node. Navigation best-effort-summarizes
- * the abandoned span: the summary persists as a child of the destination so
- * the branch being entered keeps what was explored where the user left. */
+function linkParentAtNode(events: readonly Event[], nodeId: string): string | undefined {
+  const path = buildBranchPath(events, nodeId);
+  for (let i = path.length - 1; i >= 0; i--) {
+    const link = linkIdForEvent(path[i]!);
+    if (link) return link;
+  }
+  return undefined;
+}
+
+/** Move the leaf to an existing tree node by appending a branch fact at that
+ * node. Navigation best-effort-summarizes the abandoned span: the summary
+ * persists behind the branch fact so the branch being entered keeps what was
+ * explored where the user left. */
 export async function branchFromImpl(host: BranchNavHost, nodeId: string): Promise<void> {
   if (host.readOnly) throw new Error("cannot branch a read-only session");
-  const tree = host.getBranchTree();
+  const tree = await host.history.getBranchTree();
   if (!tree.nodes.has(nodeId)) {
     throw new Error(`branch node not found: ${nodeId}`);
   }
   const oldLeaf = host.treeLeafNodeId;
+  if (oldLeaf === nodeId) return;
   // Capture the full log BEFORE the move: reload rebuilds the working set as
   // the destination path alone, dropping the abandoned span.
   const fullLog = (host.allPersisted.length > 0 ? host.allPersisted : host.persisted).slice();
-  await writeFile(leafSidecarPath(host.id), nodeId, { encoding: "utf-8", mode: 0o600 });
-  await host.reloadFromDisk();
+  const marker = {
+    type: "branch",
+    ...(oldLeaf ? { fromNodeId: oldLeaf } : {}),
+    toNodeId: nodeId,
+    treeParent: nodeId,
+  } as Event;
+  const previousLink = host.lastPersistedLinkId;
+  host.lastPersistedLinkId = linkParentAtNode(fullLog, nodeId);
+  try {
+    await host.persistEvent(marker);
+  } catch (err) {
+    host.lastPersistedLinkId = previousLink;
+    throw err;
+  }
+  await host.lifecycle.reloadFromDisk();
   try {
     const bs = await buildBranchSummaryEventForNavigation(fullLog, oldLeaf, nodeId, host.config, {
       providerOverride: host.providerOverride,

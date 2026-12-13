@@ -92,8 +92,8 @@ describe("sessionReload", () => {
       skillToolHandle: null,
       pluginSkillDirs: [],
       pluginAgentDirs: [],
-      isBusy: () => false,
-      getMcpManager: () => null,
+      turns: { isBusy: () => false },
+      introspection: { getMcpManager: () => null },
       rebuildSystemPrompt: async () => undefined,
       mcp: null,
       mcpReady: Promise.resolve(null),
@@ -102,7 +102,7 @@ describe("sessionReload", () => {
   }
 
   it("refuses while a turn is busy", async () => {
-    await expect(sessionReload(minimalHost({ isBusy: () => true }))).rejects.toThrow(/wait for the current turn/);
+    await expect(sessionReload(minimalHost({ turns: { isBusy: () => true } }))).rejects.toThrow(/wait for the current turn/);
   });
 
   it("returns a zero-MCP report when no servers are configured anywhere", async () => {

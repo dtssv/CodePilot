@@ -1,7 +1,7 @@
 import {
   clearProviderCredential,
   listProviderTemplates,
-  loadConfigWithSources,
+  readUserConfigFile,
   templateToPreset,
   upsertUserProvider,
   type ProviderPreset,
@@ -36,8 +36,8 @@ async function persistCopilotToken(
 ): Promise<void> {
   let preset: ProviderPreset | undefined;
   try {
-    const loaded = await loadConfigWithSources(ctx.defaultCwd);
-    preset = loaded.config.providers?.[providerId];
+    const { raw } = await readUserConfigFile();
+    preset = (raw.providers as Record<string, ProviderPreset> | undefined)?.[providerId];
   } catch {
     /* fall through to the catalog template */
   }

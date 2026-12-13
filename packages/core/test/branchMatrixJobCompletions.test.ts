@@ -1,0 +1,191 @@
+// Branch-matrix tests for job-completion notice wiring: status text mapping,
+// tail attachment arms, media kind/dims formatting, suppression, recovery
+// loops, and the completion-wake queue condition.
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { wireJobCompletionNoticeRecovery } from "../src/session/sessionJobCompletions.js";
+
+const bashListeners: Array<(meta: never) => void> = [];
+const imageListeners: Array<(meta: never) => void> = [];
+let recoverBash: unknown[] = [];
+let recoverImage: unknown[] = [];
+let suppressed = false;
+let logTail: string | null = "tail-output";
+
+vi.mock("@codepilot/tools/bashJobs.js", () => ({
+  onJobCompletion: (_cwd: string, l: never) => {
+    bashListeners.push(l);
+    return () => {};
+  },
+  isJobCompletionSteerSuppressed: () => suppressed,
+  recoverableJobCompletions: async () => recoverBash,
+}));
+vi.mock("@codepilot/tools/bashJobLogs.js", () => ({
+  readJobLog: async () => {
+    if (logTail === null) throw new Error("no log");
+    return logTail;
+  },
+}));
+vi.mock("@codepilot/tools/imageJobs.js", () => ({
+  onImageJobCompletion: (_cwd: string, l: never) => {
+    imageListeners.push(l);
+    return () => {};
+  },
+  recoverableImageJobCompletions: async () => recoverImage,
+}));
+
+interface Notice {
+  id: string;
+  kind: string;
+  text: string;
+}
+
+function makeHost(persisted: unknown[] = []) {
+  const notices: Notice[] = [];
+  let wakes = 0;
+  const host = {
+    cwd: "/tmp",
+    id: "sess1",
+    jobListeners: [] as Array<() => void>,
+    persisted: persisted as never[],
+    emitSystemNotice(n: Notice) {
+      notices.push(n);
+    },
+    turns: {
+      queueSystemCompletionWake() {
+        wakes += 1;
+      },
+    },
+  };
+  return { host, notices, wakes: () => wakes };
+}
+
+beforeEach(() => {
+  bashListeners.length = 0;
+  imageListeners.length = 0;
+  recoverBash = [];
+  recoverImage = [];
+  suppressed = false;
+  logTail = "tail-output";
+});
+
+describe("shell completion notice branch matrix", () => {
+  const meta = (over: Record<string, unknown>) => ({
+    id: "j1",
+    command: "npm run build  &&  test",
+    cwd: "/tmp",
+    status: "exited",
+    exitCode: 0,
+    ...over,
+  });
+
+  it("exited-zero attaches tail with paging hint and collapses whitespace", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (bashListeners[0] as (m: unknown) => void)(meta({}));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices.length).toBe(1);
+    expect(notices[0].text).toContain("exited with code 0");
+    expect(notices[0].text).toContain("Last output:\ntail-output");
+    expect(notices[0].text).toContain("next_offset: end");
+    expect(notices[0].text).toContain("(npm run build && test)");
+  });
+
+  it("exited-nonzero without log tail points at bash_output", async () => {
+    logTail = null;
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (bashListeners[0] as (m: unknown) => void)(meta({ exitCode: 3 }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices[0].text).toContain("exited with code 3");
+    expect(notices[0].text).toContain('bash_output({ job_id: "j1" }) to read its output');
+  });
+
+  it("killed and failed statuses map to their own wording", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (bashListeners[0] as (m: unknown) => void)(meta({ status: "killed", exitCode: undefined }));
+    (bashListeners[0] as (m: unknown) => void)(meta({ status: "failed", id: "j2" }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices[0].text).toContain("was killed");
+    expect(notices[1].text).toContain("failed");
+  });
+
+  it("suppressed completions emit nothing", async () => {
+    suppressed = true;
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (bashListeners[0] as (m: unknown) => void)(meta({}));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices).toEqual([]);
+  });
+
+  it("recovery loop emits for recoverable shell jobs", async () => {
+    recoverBash = [meta({ id: "rec1" })];
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices.some((n) => n.id === "bashjob_rec1")).toBe(true);
+  });
+});
+
+describe("media completion notice branch matrix", () => {
+  const meta = (over: Record<string, unknown>) => ({
+    id: "m1",
+    cwd: "/tmp",
+    kind: "image",
+    promptExcerpt: "a cat",
+    outputRel: "out/img.png",
+    status: "done",
+    ...over,
+  });
+
+  it("image done with dimensions formats preview hint", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(meta({ width: 512, height: 256, resultPath: "/abs/img.png" }));
+    expect(notices[0].text).toContain("Image job m1 finished");
+    expect(notices[0].text).toContain("(512x256)");
+    expect(notices[0].text).toContain("read_image");
+  });
+
+  it("video done formats playback hint; failure includes error and no-retry instruction", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(meta({ kind: "video", id: "v1" }));
+    (imageListeners[0] as (m: unknown) => void)(meta({ status: "failed", id: "f1", error: "boom" }));
+    expect(notices[0].text).toContain("Video job v1 finished");
+    expect(notices[0].text).toContain("play it in the workspace");
+    expect(notices[1].text).toContain("failed: boom");
+    expect(notices[1].text).toContain("do not retry on your own");
+  });
+
+  it("failure without error falls back to unknown error", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(meta({ status: "failed", id: "f2" }));
+    expect(notices[0].text).toContain("unknown error");
+  });
+});
+
+describe("completion-wake queue condition", () => {
+  it("pending completion notice in persisted history queues a wake", async () => {
+    const persisted = [
+      {
+        type: "system_notice",
+        id: "n1",
+        kind: "background_job_completion",
+        text: "x",
+      },
+    ];
+    const { host, wakes } = makeHost(persisted);
+    await wireJobCompletionNoticeRecovery(host);
+    expect(wakes()).toBe(1);
+  });
+
+  it("clean history queues nothing", async () => {
+    const { host, wakes } = makeHost([]);
+    await wireJobCompletionNoticeRecovery(host);
+    expect(wakes()).toBe(0);
+  });
+});

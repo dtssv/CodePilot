@@ -2,7 +2,7 @@
 // forever-parked session. Frame arrival resets the budget.
 
 import { describe, expect, it } from "vitest";
-import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamStallError } from "../src/providers/sse.js";
+import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamStallError } from "@codepilot/providers/sse.js";
 
 function controllableStream(): {
   stream: ReadableStream<Uint8Array>;

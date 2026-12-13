@@ -41,7 +41,7 @@ describe("sessionRunUserBash", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
-      isBusy: () => false,
+      turns: { isBusy: () => false },
       persistEvent: async (e: Event) => { persisted.push(e); },
       notify: (e: Event) => { notified.push(e); },
     };
@@ -64,7 +64,7 @@ describe("sessionRunUserBash", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
-      isBusy: () => false,
+      turns: { isBusy: () => false },
       persistEvent: async () => {},
       notify: () => {},
     };
@@ -81,7 +81,7 @@ describe("sessionRunUserBash deferral", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
-      isBusy: () => true,
+      turns: { isBusy: () => true },
       persistEvent: async (e: Event) => { persisted.push(e); },
       notify: (e: Event) => { notified.push(e); },
     };
@@ -134,7 +134,7 @@ describe("abortUserBash", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
-      isBusy: () => false,
+      turns: { isBusy: () => false },
       persistEvent: async () => {},
       notify: () => {},
     };
@@ -160,7 +160,7 @@ describe("deferral self-flush", () => {
       cwd: process.cwd(),
       config: {},
       events: [] as Event[],
-      isBusy: () => true,
+      turns: { isBusy: () => true },
       persistEvent: async (e: Event) => { persisted.push(e); },
       notify: () => {},
       subscribe: (listener: (e: Event) => void) => {

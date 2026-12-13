@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { loadMitmCa, type MitmCa } from "../src/workspace/mitmCa.js";
-import { startNetProxy, type RunningNetProxy } from "../src/workspace/netProxy.js";
+import { loadMitmCa, type MitmCa } from "@codepilot/workspace/mitmCa.js";
+import { startNetProxy, type RunningNetProxy } from "@codepilot/workspace/netProxy.js";
 
 const HOST = "localhost";
 const SECRET = "test-secret-value-12345";

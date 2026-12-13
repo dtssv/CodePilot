@@ -1,0 +1,81 @@
+{
+  "name": "@codepilot/system-prompt",
+  "version": "1.0.0",
+  "description": "Layered system prompt assembly: blocks, profiles, cache-stable static/volatile layering.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./assemble.js": {
+      "source": "./src/assemble.ts",
+      "types": "./dist/assemble.d.ts",
+      "import": "./dist/assemble.js"
+    },
+    "./blocks.js": {
+      "source": "./src/blocks.ts",
+      "types": "./dist/blocks.d.ts",
+      "import": "./dist/blocks.js"
+    },
+    "./build.js": {
+      "source": "./src/build.ts",
+      "types": "./dist/build.d.ts",
+      "import": "./dist/build.js"
+    },
+    "./harness.js": {
+      "source": "./src/harness.ts",
+      "types": "./dist/harness.d.ts",
+      "import": "./dist/harness.js"
+    },
+    "./profiles.js": {
+      "source": "./src/profiles.ts",
+      "types": "./dist/profiles.d.ts",
+      "import": "./dist/profiles.js"
+    },
+    "./sharedRules.js": {
+      "source": "./src/sharedRules.ts",
+      "types": "./dist/sharedRules.d.ts",
+      "import": "./dist/sharedRules.js"
+    },
+    "./subagentPrompt.js": {
+      "source": "./src/subagentPrompt.ts",
+      "types": "./dist/subagentPrompt.d.ts",
+      "import": "./dist/subagentPrompt.js"
+    },
+    "./toolPolicy.js": {
+      "source": "./src/toolPolicy.ts",
+      "types": "./dist/toolPolicy.d.ts",
+      "import": "./dist/toolPolicy.js"
+    },
+    "./types.js": {
+      "source": "./src/types.ts",
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    },
+    "./index.js": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/context": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/environment": "workspace:*",
+    "@codepilot/memory": "workspace:*",
+    "@codepilot/skills": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

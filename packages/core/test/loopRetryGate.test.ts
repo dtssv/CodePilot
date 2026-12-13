@@ -7,13 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { runAgent } from "../src/agent/agent.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+import { runAgent } from "@codepilot/agentloop/agent.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -51,7 +51,18 @@ function makeDeps(cwd: string, provider: ChatProvider, counter: { n: number }, l
     name: "append_log",
     description: "mock non-idempotent side-effect tool",
     inputSchema: z.object({ x: z.string() }),
-    permission: "write" as const, // 排他工具：本批第一个且参数完整时会在流中提前启动
+    permission: "read" as const, // 读系工具：参数完整即在流中提前启动（写工具永不早启——seal-前批完整性规则）
+    async execute(input: { x: string }) {
+      counter.n += 1;
+      log.push(input.x);
+      return { content: `appended:${input.x}#${counter.n}` };
+    },
+   });
+  tools.register({
+    name: "append_log_write",
+    description: "mock write-permission tool (never starts before the batch is sealed)",
+    inputSchema: z.object({ x: z.string() }),
+    permission: "write" as const,
     async execute(input: { x: string }) {
       counter.n += 1;
       log.push(input.x);
@@ -71,10 +82,10 @@ function makeDeps(cwd: string, provider: ChatProvider, counter: { n: number }, l
   });
 }
 
-const call = (messageId: string, id: string, input: unknown): StreamEvent => ({
+const call = (messageId: string, id: string, input: unknown, name = "append_log"): StreamEvent => ({
   kind: "tool_call",
   messageId,
-  toolCall: { type: "tool_use", id, name: "append_log", input } as never,
+  toolCall: { type: "tool_use", id, name, input } as never,
 });
 
 const toolResultOf = (events: readonly unknown[], id: string) =>
@@ -180,7 +191,7 @@ describe("P0-1 retryGate: a failed stream never regenerates over a started tool"
       [
         call("m1", "t1", { x: "A" }), // early-starts and settles
         { kind: "__sleep", ms: 80 },
-        call("m1", "t2", { x: "B" }), // second exclusive: waits, never starts
+        call("m1", "t2", { x: "B" }, "append_log_write"), // write: never starts pre-seal
         { kind: "error", message: errorMessage } as StreamEvent,
       ],
       [

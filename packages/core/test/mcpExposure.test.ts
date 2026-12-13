@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mcpReachability, resolveMcpToolExposure } from "../src/mcp/mcpExposure.js";
+import { mcpReachability, resolveMcpToolExposure } from "@codepilot/mcp/mcpExposure.js";
 
 describe("resolveMcpToolExposure", () => {
   it("defaults to codemode when nothing is configured", () => {

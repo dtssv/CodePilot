@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 
 import type { ToolRow } from "../../state/rows.js";
 import {
+  deriveUsageMetrics,
   formatDuration,
   formatTokens,
   toolCategory,
@@ -134,11 +135,25 @@ function SubagentChips({ toolCallId }: { toolCallId: string }): React.ReactEleme
             ? toolTarget(last.tool.input, last.tool.name) || toolVerb(last.tool.name, last.tool.input)
             : "";
         const statusLabel =
-          r.state === "running" ? t("Running") : r.state === "failed" ? t("failed") : t("done");
-        const tok =
-          r.view.usage.input > 0 || r.view.usage.output > 0
-            ? `${formatTokens(r.view.usage.input)} / ${formatTokens(r.view.usage.output)}`
-            : "";
+          r.state === "running"
+            ? t("Running")
+            : r.state === "failed"
+              ? t("failed")
+              : r.state === "interrupted"
+                ? t("interrupted")
+                : t("done");
+        // Same token semantics as the trajectory footers and usage rows:
+        // deriveUsageMetrics' total (cache-aware, provider-shape-corrected).
+        // Showing input/output only here underreported cache-heavy runs by
+        // ~10x next to the trajectory totals — one number, breakdown in the
+        // tooltip, keeps every surface consistent.
+        const usageMetrics = deriveUsageMetrics(r.view.usage);
+        const tok = usageMetrics.total > 0 ? formatTokens(usageMetrics.total) : "";
+        const tokTitle =
+          usageMetrics.total > 0
+            ? `${t("tokens")}: ${t("in")} ${formatTokens(usageMetrics.input)} · ${t("out")} ${formatTokens(usageMetrics.output)}` +
+              (usageMetrics.cache > 0 ? ` · ${t("cache")} ${formatTokens(usageMetrics.cache)}` : "")
+            : undefined;
         return (
           <button
             key={`${toolCallId}:${r.index}`}
@@ -156,7 +171,7 @@ function SubagentChips({ toolCallId }: { toolCallId: string }): React.ReactEleme
               </span>
             )}
             {tok && (
-              <span className="shrink-0 text-[10.5px] text-[var(--color-ink-faint)]" title={t("tokens")}>
+              <span className="shrink-0 text-[10.5px] text-[var(--color-ink-faint)]" {...(tokTitle ? { title: tokTitle } : {})}>
                 {tok}
               </span>
             )}
@@ -277,6 +292,21 @@ function StepItem({
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-2 text-[10.5px] text-[var(--color-ink-faint)]">
+          {tool.permission?.decision === "allow" &&
+            (tool.permission.source === "rule" || tool.permission.source === "classifier") && (
+            <span
+              className="rounded border border-[var(--color-edge-subtle)] px-1 py-px text-[9.5px] text-[var(--color-ink-faint)]"
+              title={
+                (tool.permission.source === "rule"
+                  ? `${t("Auto-allowed by rule")} · ${tool.permission.scope}`
+                  : `${t("Auto-allowed by review")} · ${tool.permission.scope}`) +
+                (tool.permission.reason ? `
+${tool.permission.reason}` : "")
+              }
+            >
+              {tool.permission.source === "rule" ? t("rule") : t("auto-review")}
+            </span>
+          )}
           {interrupted ? (
             <span className="text-[var(--color-ink-dim)]">{t("interrupted")}</span>
           ) : (

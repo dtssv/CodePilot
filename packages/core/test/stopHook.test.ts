@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HookEngine } from "../src/hooks/hooks.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 describe("HookEngine.runStop", () => {
@@ -67,7 +67,7 @@ describe("Session Stop continue loop", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -124,15 +124,15 @@ exit 0
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("stop-test"); // skip small-model title fetch
+    await session.lifecycle.init();
+    await session.meta.setTitle("stop-test"); // skip small-model title fetch
     // Trust the Stop script (init loads empty trust file).
     await session["hooks"].approveHook(script);
 
     const events: Event[] = [];
     session.subscribe((e) => events.push(e));
 
-    await session.prompt("do the thing");
+    await session.turns.prompt("do the thing");
 
     expect(streamCalls).toBe(2);
     // Dedupe by id: a fresh prompt notifies the same user id twice (instant
@@ -185,11 +185,11 @@ exit 0
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("stop-cap");
+    await session.lifecycle.init();
+    await session.meta.setTitle("stop-cap");
     await session["hooks"].approveHook(script);
 
-    await session.prompt("go");
+    await session.turns.prompt("go");
 
     // Initial run + 2 continues = 3 streams; then cap forces end.
     expect(streamCalls).toBe(3);

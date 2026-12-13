@@ -6,8 +6,8 @@ import { join } from "node:path";
 
 import { createSession, deleteSession, getSessionsDir } from "../src/session/session.js";
 import { historyArchivePath } from "../src/session/session-utils.js";
-import { estimateEventTokens, renderTranscriptArchive } from "../src/compaction/compaction.js";
-import { estimateTokens } from "../src/compaction/tokens.js";
+import { estimateEventTokens, renderTranscriptArchive } from "@codepilot/context/compaction.js";
+import { estimateTokens } from "@codepilot/context/tokens.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -94,7 +94,7 @@ describe("compaction keeps the dropped turns reachable", () => {
         providers: { fake: { provider: "openai", baseURL: url, apiKey: "x", model: "fake", models: ["fake"] } },
       } as never,
     });
-    await session.prompt("按最初的方案实现");
+    await session.turns.prompt("按最初的方案实现");
 
     const persisted = readFileSync(join(getSessionsDir(), `${id}.jsonl`), "utf-8")
       .trim()
@@ -111,14 +111,14 @@ describe("compaction keeps the dropped turns reachable", () => {
     expect(summary).toContain("<restored_files>");
     expect(summary).toContain(`- \`${join(workDir, "retry.ts")}\``);
     expect(summary).not.toContain("export const RETRIES = 5;");
-    const live = session.getEvents();
+    const live = session.history.getEvents();
     expect(live[0]?.type).toBe("compaction");
     expect(live.some((e) => e.type === "message" && e.id === "a0")).toBe(false);
 
  // getHistory() keeps the ORIGINAL messages for display even though the
  // model-facing getEvents() dropped them. This is the user-visible fix:
  // compaction must not make earlier turns disappear from the UI.
-    const history = session.getHistory();
+    const history = session.history.getHistory();
     expect(history.some((e) => e.type === "message" && e.id === "a0")).toBe(true);
     expect(history.some((e) => e.type === "message" && e.id === "u0")).toBe(true);
     expect(history.some((e) => e.type === "compaction")).toBe(true);
@@ -140,7 +140,8 @@ describe("compaction keeps the dropped turns reachable", () => {
       (r) => r.system?.includes("handoff checkpoint") || r.last.includes("handoff checkpoint"),
     );
     expect(summariserCall).toBeDefined();
-    expect(summariserCall!.system).toContain("## Goals");
+    expect(summariserCall!.system).toBeUndefined();
+    expect(summariserCall!.last).toContain("## Goals");
     expect(summariserCall!.last).toContain("USER:");
 
     // The retained tail must be written to the log exactly ONCE. compaction's
@@ -153,7 +154,7 @@ describe("compaction keeps the dropped turns reachable", () => {
     // Exactly one compaction summary was appended for this single run.
     expect(persisted.filter((e) => e.type === "compaction").length).toBe(1);
 
-    await session.dispose?.();
+    await session.lifecycle.dispose();
     await deleteSession(id);
   }, 30_000);
 });

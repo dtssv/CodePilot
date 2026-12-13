@@ -23,21 +23,40 @@
   "files": [
     "dist",
     "catalog",
-    "skills",
-    "commands",
     "README.md"
   ],
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "cd ../.. && vitest run --config vitest.coverage.config.ts --coverage"
   },
   "dependencies": {
+    "@codepilot/agentkernel": "workspace:*",
+    "@codepilot/agentloop": "workspace:*",
+    "@codepilot/context": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/environment": "workspace:*",
+    "@codepilot/gitops": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
+    "@codepilot/memory": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/plugins": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/session-store": "workspace:*",
+    "@codepilot/skills": "workspace:*",
+    "@codepilot/subagent": "workspace:*",
+    "@codepilot/system-prompt": "workspace:*",
+    "@codepilot/telemetry": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/tools": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "@codepilot/workspace": "workspace:*",
     "@joplin/turndown-plugin-gfm": "^1.0.71",
     "@vscode/ripgrep": "^1.18.0",
-    "better-sqlite3": "^12.4.1",
-    "gpt-tokenizer": "^4.1.2",
     "node-pty": "^1.1.0",
     "turndown": "^7.2.5",
     "undici": "7.16.0",
@@ -45,11 +64,11 @@
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.10.0",
     "@types/turndown": "^5.0.6",
     "@vitest/coverage-v8": "^2.1.8",
     "fast-check": "3.23.2",
+    "proper-lockfile": "4.1.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"
   }

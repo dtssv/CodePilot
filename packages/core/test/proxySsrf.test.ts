@@ -8,7 +8,7 @@ import { connect as netConnect } from "node:net";
 import type { lookup as dnsLookupCb } from "node:dns";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { startNetProxy, type RunningNetProxy } from "../src/workspace/netProxy.js";
+import { startNetProxy, type RunningNetProxy } from "@codepilot/workspace/netProxy.js";
 
 type Addr = { address: string; family: number };
 

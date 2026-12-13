@@ -8,8 +8,8 @@ import {
   lookupModelCost,
   resetModelCostCatalogForTests,
   setModelCostCatalog,
-} from "../src/config/modelCosts.js";
-import { estimateCostUSD } from "../src/compaction/tokens.js";
+} from "@codepilot/providers/modelCosts.js";
+import { estimateCostUSD } from "@codepilot/context/tokens.js";
 
 const catalogPath = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -98,5 +98,89 @@ describe("model-costs catalog (OpenRouter source)", () => {
     expect(lookupModelCost("x-model")?.output).toBe(2);
     expect(setModelCostCatalog({ models: [] })).toBe(false);
     expect(lookupModelCost("x-model")?.output).toBe(2);
+  });
+});
+
+describe("setModelCostCatalog validation branches", () => {
+  afterEach(() => resetModelCostCatalogForTests());
+  const valid = { match: "*x*", input: 1, output: 2 };
+
+  it("rejects non-object docs and docs without a models array", () => {
+    expect(setModelCostCatalog(null)).toBe(false);
+    expect(setModelCostCatalog("str")).toBe(false);
+    expect(setModelCostCatalog({ version: 1 })).toBe(false);
+    expect(setModelCostCatalog({ models: "nope" })).toBe(false);
+  });
+
+  it("skips malformed rows but accepts the doc when valid rows remain", () => {
+    const doc = {
+      models: [
+        null,
+        "garbage",
+        { match: "  ", input: 1, output: 2 }, // blank match
+        { match: "*a*" }, // missing prices
+        { match: "*a*", input: "x", output: 2 }, // non-number input
+        { match: "*a*", input: -1, output: 2 }, // negative input
+        { match: "*a*", input: Number.NaN, output: 2 }, // NaN input
+        { match: "*a*", input: 1, output: 2, cacheRead: -0.5 }, // bad cacheRead
+        { match: "*a*", input: 1, output: 2, cacheWrite: "x" }, // bad cacheWrite
+        valid,
+      ],
+    };
+    expect(setModelCostCatalog(doc)).toBe(true);
+    expect(lookupModelCost("x-model")?.input).toBe(1);
+  });
+
+  it("rejects the doc when every row is malformed", () => {
+    expect(setModelCostCatalog({ models: [{ match: "*a*" }] })).toBe(false);
+    expect(setModelCostCatalog({ models: [null, { match: "", input: 1, output: 2 }] })).toBe(false);
+  });
+
+  it("validates longContext shapes and keeps valid overrides", () => {
+    const base = { match: "*lc*", input: 1, output: 2 };
+    // longContext not an object → row skipped
+    expect(setModelCostCatalog({ models: [{ ...base, longContext: 5 }] })).toBe(false);
+    // longContext missing prices → row skipped
+    expect(setModelCostCatalog({ models: [{ ...base, longContext: { input: 3 } }] })).toBe(false);
+    // longContext bad cache prices → row skipped
+    expect(
+      setModelCostCatalog({ models: [{ ...base, longContext: { input: 3, output: 4, cacheRead: -1 } }] }),
+    ).toBe(false);
+    expect(
+      setModelCostCatalog({ models: [{ ...base, longContext: { input: 3, output: 4, cacheWrite: "x" } }] }),
+    ).toBe(false);
+    // fully valid longContext survives with its optional cache prices
+    expect(
+      setModelCostCatalog({
+        models: [{ ...base, longContext: { input: 3, output: 4, cacheRead: 0.3, cacheWrite: 0.5 } }],
+      }),
+    ).toBe(true);
+    expect(lookupModelCost("lc-model")?.longContext).toEqual({
+      input: 3,
+      output: 4,
+      cacheRead: 0.3,
+      cacheWrite: 0.5,
+    });
+  });
+
+  it("validates longContextThreshold and optional metadata", () => {
+    const base = { match: "*t*", input: 1, output: 2 };
+    expect(setModelCostCatalog({ models: [{ ...base, longContextThreshold: "big" }] })).toBe(false);
+    expect(
+      setModelCostCatalog({
+        version: 3,
+        updatedAt: "2026-12-09",
+        models: [{ ...base, longContextThreshold: 100000, cacheRead: 0.1, cacheWrite: 0.2 }],
+      }),
+    ).toBe(true);
+    const row = lookupModelCost("t-model");
+    expect(row?.longContextThreshold).toBe(100000);
+    expect(row?.cacheRead).toBe(0.1);
+    expect(row?.cacheWrite).toBe(0.2);
+  });
+
+  it("lookupModelCost returns undefined for blank model ids", () => {
+    expect(lookupModelCost("")).toBeUndefined();
+    expect(lookupModelCost("   ")).toBeUndefined();
   });
 });

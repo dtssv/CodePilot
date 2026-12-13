@@ -7,7 +7,7 @@ import {
   notebookEditTool,
   type Notebook,
   type NotebookCell,
-} from "../src/tools/notebook_edit.js";
+} from "@codepilot/tools/notebook_edit.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

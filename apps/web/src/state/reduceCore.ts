@@ -1,0 +1,318 @@
+/**
+ * Reducer core: state shape, action union, and the dispatch root. Split from
+ * state/reducer.ts.
+ */
+
+import type {
+  AgentMode,
+  Event,
+  FollowUpItem,
+  PlanStep,
+  UsageInfo,
+} from "@codepilot/core";
+import {
+  addUsageInfo,
+  isTransientRateLimitMessage,
+  type ActivitySnapshot,
+  type TurnBudgetSnapshot,
+} from "@codepilot/ui-kit";
+import type {
+  Row,
+} from "./rows.js";
+import type {
+  PendingPermission,
+  PendingQuestion,
+} from "../protocol/client.js";
+import { applyEvent, clearTransientRetryRows, pendingOf, showPrompts } from "./reduceEvents.js";
+import type { PendingPrompts } from "./reduceEvents.js";
+
+export type UiStatus = "idle" | "thinking" | "waiting_permission" | "waiting_question" | "compacting";
+
+export interface AppState {
+  connection: "disconnected" | "connecting" | "connected";
+ /** Attempt counter while automatic reconnect is underway. */
+  reconnectAttempt?: number;
+ /** Set while disconnected or after a failure. */
+  connectionError?: string;
+  sessionId?: string;
+  cwd: string;
+  model?: string;
+ /** Named provider preset id when known (cross-vendor picker). */
+  providerId?: string;
+  agentMode: AgentMode;
+  status: UiStatus;
+  rows: Row[];
+  plan: PlanStep[];
+  usage: UsageInfo;
+  permission?: PendingPermission;
+  question?: PendingQuestion;
+ /** Banner text for transient notices (mode switches, forks, errors). */
+  notice?: string;
+ /** Timing of the most recent LLM request (from the core `request` event),
+ * surfaced so the UI can show how long the last turn took. */
+  lastRequest?: { durationMs: number; ttftMs?: number; inputTokens?: number; outputTokens?: number };
+ /** Start of the in-flight provider request — the `since` of the last
+  * `activity` phase "model" notice. Live TTFT anchors HERE (this request),
+  * not at the turn's user prompt. */
+  requestStartedAt?: number;
+ /** Timing of the last finished request, held until the assistant message it
+  * belongs to lands; then moved onto that row so it survives replay. */
+  pendingRequest?: { ttftMs?: number; durationMs?: number };
+ /** What the running turn is waiting on right now (model vs tools). */
+  activity?: Activity;
+ /** Latest per-turn budget snapshot (from `turn_budget`). `windDownAt`/
+  * `maxTurns` are null when unlimited; `warning` marks an imminent wind-down.
+  * Cleared when a prompt settles. */
+  turnBudget?: TurnBudgetSnapshot;
+ /** Sub-agents spawned by `task` calls, keyed by the parent tool call id. */
+  subagents?: Record<string, SubagentRun[]>;
+ /** Every unanswered prompt, across sessions, oldest first. `permission`
+ * and `question` are the head of the queue for the session on screen —
+ * parallel tool calls raise several at once, and other sessions' prompts
+ * wait here until the user switches back to them. */
+  pending?: PendingPrompts;
+  sessions: { id: string; title: string; updatedAt: number; cwd: string; liveWriterPid?: number }[];
+ /** Follow-up prompts waiting while the current run is busy. */
+  followUps?: FollowUpItem[];
+ /** Injects queued via Inject, waiting for the current step to finish. */
+  pendingSteers?: string[];
+  /** Exclusive index for `session/history` backfill; absent when history is complete. */
+  historyBefore?: number;
+  /** True while this handle is a read-only snapshot of a lease held elsewhere. */
+  readOnly?: boolean;
+}
+
+export interface SubagentRun {
+  index: number;
+  objective: string;
+  state: "running" | "ok" | "failed" | "interrupted";
+ /** Session-global unique sequence for this dispatch (for a stable `#N`). */
+  runSeq?: number;
+ /** The sub-agent's stable id (`sub_…`); the handle for continuation. */
+  sessionId?: string;
+ /** True for a sub-agent dispatched with `run: "background"`. */
+  background?: boolean;
+ /** The sub-agent's own transcript, reduced like a session. */
+  view: AppState;
+}
+
+export type Activity = ActivitySnapshot;
+
+export type Action =
+  | { type: "connecting" }
+  | { type: "connected"; cwd: string; modes: AgentMode[] }
+  | { type: "disconnected"; error?: string }
+  | { type: "reconnecting"; attempt: number }
+  | { type: "reconnected" }
+  | {
+      type: "session-opened";
+      sessionId: string;
+      agentMode: AgentMode;
+      history?: Event[];
+      historyBefore?: number;
+      readOnly?: boolean;
+    }
+  | {
+      type: "history-prepend";
+      events: Event[];
+      historyBefore?: number;
+      historyTruncated: boolean;
+    }
+  | { type: "event"; event: Event }
+  | { type: "sending" }
+  | { type: "permission"; req: PendingPermission }
+  | { type: "permission-resolved"; requestId?: string }
+  | { type: "question"; req: PendingQuestion }
+  | { type: "question-resolved"; requestId?: string }
+  | { type: "sessions"; sessions: AppState["sessions"] }
+  | { type: "notice"; text?: string }
+  | { type: "pending-steer"; text: string }
+  | { type: "agent-mode"; mode: AgentMode }
+  | { type: "endpoint"; model: string; providerId?: string }
+  | { type: "set-cwd"; cwd: string }
+  | { type: "session-closed" };
+
+export function initialState(cwd = "", agentMode: AgentMode = "agent"): AppState {
+  return {
+    connection: "disconnected",
+    cwd,
+    agentMode,
+    status: "idle",
+    rows: [],
+    plan: [],
+    usage: { input: 0, output: 0 },
+    sessions: [],
+  };
+}
+
+export function reducer(state: AppState, action: Action): AppState {
+  switch (action.type) {
+    case "connecting":
+      return { ...state, connection: "connecting", connectionError: undefined, reconnectAttempt: undefined };
+    case "connected":
+      return {
+        ...state,
+        connection: "connected",
+        connectionError: undefined,
+        reconnectAttempt: undefined,
+        cwd: action.cwd,
+      };
+    case "disconnected":
+      return {
+        ...state,
+        connection: "disconnected",
+        connectionError: action.error,
+ // Keep rows: a dropped socket should not erase the transcript the
+ // user is reading. `session/resume` refills it on reconnect.
+        status: "idle",
+        permission: undefined,
+        question: undefined,
+        pending: undefined,
+      };
+    case "reconnecting":
+      return { ...state, connection: "connecting", reconnectAttempt: action.attempt };
+    case "reconnected":
+      return { ...state, connection: "connected", reconnectAttempt: undefined, connectionError: undefined };
+    case "session-opened": {
+      const base: AppState = {
+        ...state,
+        sessionId: action.sessionId,
+        agentMode: action.agentMode,
+        status: "idle",
+        activity: undefined,
+        turnBudget: undefined,
+        rows: [],
+        plan: [],
+        usage: { input: 0, output: 0 },
+        subagents: undefined,
+        // Per-session state lives in the single global AppState (not keyed by
+        // sessionId), so switching/resuming must clear it here or session A's
+        // queued follow-ups / last-request leak into session B's composer.
+        // Genuine follow-ups arrive via the replayed `followup` events below.
+        followUps: undefined,
+        pendingSteers: undefined,
+        lastRequest: undefined,
+        requestStartedAt: undefined,
+        pendingRequest: undefined,
+        permission: undefined,
+        question: undefined,
+        historyBefore: action.historyBefore,
+        readOnly: action.readOnly === true,
+      };
+ // Replay runs the same per-event logic (`applyEvent`) with `replay=true`,
+ // folding each event into one private `rows` accumulator in place instead of
+ // re-copying the whole growing array — O(N) not O(N²). The accumulator is
+ // never shared, so in-place mutation is safe; retry-banner cleanup runs once
+ // at the end.
+      let replayed = base;
+      for (const event of action.history ?? []) {
+        replayed = applyEvent(replayed, event, true);
+      }
+      replayed = { ...replayed, rows: clearTransientRetryRows(replayed.rows) };
+      return showPrompts(replayed, state.pending, false);
+    }
+    case "history-prepend": {
+      // Fold older events into a fresh prefix, then put them ahead of the
+      // already-painted tail without replaying the whole transcript.
+      // Usage (and similar accumulators) from the prefix MUST be merged —
+      // otherwise the footer totals stay stuck on the resume-tail sum.
+      let prefix: AppState = {
+        ...state,
+        rows: [],
+        plan: [],
+        usage: { input: 0, output: 0 },
+        subagents: undefined,
+        followUps: undefined,
+      };
+      for (const event of action.events) {
+        prefix = applyEvent(prefix, event, true);
+      }
+      return {
+        ...state,
+        rows: [...clearTransientRetryRows(prefix.rows), ...state.rows],
+        usage: addUsageInfo(prefix.usage, state.usage),
+        historyBefore: action.historyTruncated ? action.historyBefore : undefined,
+      };
+    }
+ // The prompt is not added here: `agent.ts` appends the user message as an
+ // `event` like everything else, so an optimistic row would double it.
+    case "sending":
+      return { ...state, status: "thinking", notice: undefined };
+    case "permission": {
+      const q = pendingOf(state);
+      const permissions = [...q.permissions.filter((p) => p.requestId !== action.req.requestId), action.req];
+      return showPrompts(state, { ...q, permissions });
+    }
+    case "permission-resolved": {
+      const id = action.requestId ?? state.permission?.requestId;
+      const q = pendingOf(state);
+      return showPrompts(state, { ...q, permissions: q.permissions.filter((p) => p.requestId !== id) });
+    }
+    case "question": {
+      const q = pendingOf(state);
+      const questions = [...q.questions.filter((x) => x.requestId !== action.req.requestId), action.req];
+      return showPrompts(state, { ...q, questions });
+    }
+    case "question-resolved": {
+      const id = action.requestId ?? state.question?.requestId;
+      const q = pendingOf(state);
+      return showPrompts(state, { ...q, questions: q.questions.filter((x) => x.requestId !== id) });
+    }
+    case "sessions":
+      return { ...state, sessions: action.sessions };
+    case "notice":
+      return { ...state, notice: action.text };
+    case "pending-steer": {
+      const text = action.text.trim();
+      if (!text) return state;
+      return { ...state, pendingSteers: [...(state.pendingSteers ?? []), text] };
+    }
+    case "agent-mode":
+      return { ...state, agentMode: action.mode };
+    case "endpoint":
+      return {
+        ...state,
+        model: action.model,
+        providerId: action.providerId ?? state.providerId,
+      };
+    case "set-cwd":
+      return { ...state, cwd: action.cwd };
+    case "session-closed": {
+ // Drop prompts that belonged to the session we just left; keep any
+ // parked prompts from other sessions for when the user returns.
+      const closedId = state.sessionId;
+      const pending = state.pending
+        ? {
+            permissions: state.pending.permissions.filter((p) => p.sessionId !== closedId),
+            questions: state.pending.questions.filter((x) => x.sessionId !== closedId),
+          }
+        : undefined;
+      return {
+        ...state,
+        sessionId: undefined,
+        model: undefined,
+        providerId: undefined,
+        status: "idle",
+        rows: [],
+        plan: [],
+        usage: { input: 0, output: 0 },
+        activity: undefined,
+        turnBudget: undefined,
+        subagents: undefined,
+        followUps: undefined,
+        pendingSteers: undefined,
+        lastRequest: undefined,
+        requestStartedAt: undefined,
+        pendingRequest: undefined,
+        permission: undefined,
+        question: undefined,
+        historyBefore: undefined,
+        pending,
+      };
+    }
+    case "event":
+      return applyEvent(state, action.event);
+  }
+}
+
+export { addUsageInfo as addUsage, isTransientRateLimitMessage };

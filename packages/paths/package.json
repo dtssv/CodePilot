@@ -1,0 +1,45 @@
+{
+  "name": "@codepilot/paths",
+  "version": "1.0.0",
+  "description": "CodePilot project-state and workspace path primitives.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./atomicWrite.js": {
+      "source": "./src/atomicWrite.ts",
+      "types": "./dist/atomicWrite.d.ts",
+      "import": "./dist/atomicWrite.js"
+    },
+    "./deliveryRoots.js": {
+      "source": "./src/deliveryRoots.ts",
+      "types": "./dist/deliveryRoots.d.ts",
+      "import": "./dist/deliveryRoots.js"
+    },
+    "./patchPaths.js": {
+      "source": "./src/patchPaths.ts",
+      "types": "./dist/patchPaths.d.ts",
+      "import": "./dist/patchPaths.js"
+    },
+    "./projectState.js": {
+      "source": "./src/projectState.ts",
+      "types": "./dist/projectState.d.ts",
+      "import": "./dist/projectState.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { DetachedSubagentSpecSchema, DetachedSubagentResultSchema } from "../src/subagent/detachedSpec.js";
-import { applyDetachedPermissionSnapshot } from "../src/subagent/detachedRunner.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
+import { DetachedSubagentSpecSchema, DetachedSubagentResultSchema } from "@codepilot/subagent/detachedSpec.js";
+import { applyDetachedPermissionSnapshot } from "../src/session/detachedRunner.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 
 describe("DetachedSubagentSpec schema", () => {
   const valid = {
@@ -27,6 +27,12 @@ describe("DetachedSubagentSpec schema", () => {
     expect(() => DetachedSubagentSpecSchema.parse({ ...valid, version: 2 })).toThrow();
     expect(() => DetachedSubagentSpecSchema.parse({ ...valid, sessionId: undefined })).toThrow();
     expect(() => DetachedSubagentSpecSchema.parse({ ...valid, apiKey: "leak-attempt" })).toThrow();
+  });
+
+  it("accepts a W3C traceparent carrier and rejects malformed ones", () => {
+    const carrier = "00-11111111111111111111111111111111-2222222222222222-01";
+    expect(DetachedSubagentSpecSchema.parse({ ...valid, traceparent: carrier }).traceparent).toBe(carrier);
+    expect(() => DetachedSubagentSpecSchema.parse({ ...valid, traceparent: "sess-1:turn3" })).toThrow();
   });
 
   it("strict surface is the secret-safety property: no credential fields can smuggle through", () => {

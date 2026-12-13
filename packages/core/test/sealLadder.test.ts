@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { shrinkStepsFor } from "../src/agent/agent-resume.js";
-import { SealLadder } from "../src/agent/agent-run/sealLadder.js";
+import { shrinkStepsFor } from "@codepilot/agentloop/agent-resume.js";
+import { SealLadder } from "@codepilot/agentloop/agent-run/sealLadder.js";
 
 describe("SealLadder", () => {
   it("backs off transient seals exponentially and clears the wait once taken", () => {

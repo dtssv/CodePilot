@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bashTool } from "../src/tools/index.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { getJob } from "@codepilot/tools/bashJobs.js";
+import { readJobLog } from "@codepilot/tools/bashJobLogs.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("bash output retention", () => {
   it("keeps the head and tail of long interleaved output", async () => {
@@ -32,5 +34,31 @@ describe("bash output retention", () => {
     expect(artifactBody).toContain("bytes omitted");
     expect(artifactBody).toContain("HEAD_MARKER");
     expect(artifactBody).toContain("TAIL_MARKER");
+  }, 15_000);
+
+  it("retains output from jobs that exit immediately after backgrounding", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "cp-bash-fast-job-"));
+    const ctx: ToolContext = {
+      cwd,
+      artifact: async () => "art_x",
+      readArtifact: async () => "",
+      sandbox: resolveSandbox({ mode: "off" }, cwd),
+    };
+
+    await Promise.all(
+      Array.from({ length: 12 }, async (_, i) => {
+        const marker = `fast-exit-marker-${i}`;
+        const res = await bashTool.execute(
+          { command: `printf '${marker}'`, run_in_background: true },
+          ctx,
+        );
+        const id = res.content.match(/job_[a-f0-9]{8}/)?.[0];
+        expect(id).toBeTruthy();
+        const job = await getJob(cwd, id!);
+        expect(job).toBeTruthy();
+        if (job?.logFlushed) await job.logFlushed;
+        expect(await readJobLog(cwd, id!, 5)).toContain(marker);
+      }),
+    );
   }, 15_000);
 });

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { defaultEnvironmentProvider, formatClockNow } from "../src/config/env.js";
+import { defaultEnvironmentProvider, formatClockNow } from "@codepilot/environment/env.js";
 
 describe("formatClockNow", () => {
   it("emits ISO-8601 UTC truncated to whole seconds (no milliseconds)", () => {

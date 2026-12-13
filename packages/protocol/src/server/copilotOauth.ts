@@ -26,7 +26,7 @@ export function getCopilotAuthSnapshot(): CopilotAuthSnapshot {
   return { state, userCode, verificationUri, expiresIn, error };
 }
 
-export interface StartCopilotAuthOptions {
+interface StartCopilotAuthOptions {
   /** Persists the minted token; injected so the handler owns config writes. */
   onToken: (accessToken: string) => Promise<void>;
   /** Optional callback receiving full auth metadata including expiry and refresh token. */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildLiveContext } from "../src/agent/agent-convergence.js";
-import { didMutateWorkspace } from "../src/agent/agent-tools.js";
-import { compact } from "../src/compaction/compaction.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import { buildLiveContext } from "@codepilot/agentloop/agent-convergence.js";
+import { didMutateWorkspace } from "@codepilot/agentloop/agent-tools.js";
+import { compact } from "@codepilot/context/compaction.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 describe("convergence and doom-loop guards", () => {
@@ -67,7 +67,7 @@ describe("convergence and doom-loop guards", () => {
     expect(calls[0]?.systemPromptBlocks).toEqual(["static", "stable"]);
     expect(calls[0]?.promptCacheKey).toBe("sess-1");
     expect(calls[0]?.messages.length).toBe(2);
-    expect(calls[1]?.toolChoice).toBeUndefined();
+    expect(calls[1]?.toolChoice).toBe("none");
     expect(res.summary).toContain("## Goals");
   });
 });

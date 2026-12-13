@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { detectBlockedSleepPattern, bashTool } from "../src/tools/bash.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { detectBlockedSleepPattern, bashTool } from "@codepilot/tools/bash.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("detectBlockedSleepPattern", () => {
   it("blocks bare sleep ≥2s", () => {

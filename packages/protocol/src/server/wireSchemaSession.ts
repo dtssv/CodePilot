@@ -1,0 +1,418 @@
+/**
+ * Session-domain wire schemas (lifecycle, events, prompts, permissions, questions).
+ * Split from wireSchemas.ts.
+ */
+
+import { z } from "zod";
+import { AgentModeSchema, PermissionDecisionSchema, PermissionModeSchema, PermissionRuleEffectSchema, PermissionRuleScopeSchema, PromptDeliverySchema, PromptResumeDeliveryResultSchema, PromptSendDeliveryResultSchema, ReasoningEffortSchema, ServerChannelSchema, SessionId, zEvent, zQuestionSpecs, zRichSessionSummary, zToolInvocationLedgerEntry, zUsageInfo } from "./wireSchemaPrims.js";
+import { BackgroundSubagentJobSchema } from "./wireSchemaSystem.js";
+import { SandboxStatusWireSchema } from "./wireSchemaWorkspace.js";
+
+export const EventParamsSchema = z.object({
+  sessionId: SessionId,
+  event: zEvent,
+  // Monotonic per-session cursor assigned at the server relay. Absent only
+  // from servers predating the cursor — clients must treat a missing seq as
+  // "cursor unknown" and fall back to full history on reconnect.
+  seq: z.number().int().positive().optional(),
+});
+
+export type EventParams = z.infer<typeof EventParamsSchema>;
+
+export const UsageParamsSchema = z.object({
+  sessionId: SessionId,
+  usage: zUsageInfo,
+});
+
+export type UsageParams = z.infer<typeof UsageParamsSchema>;
+
+export const SessionEventsSinceParamsSchema = z.object({
+  sessionId: SessionId,
+  sinceSeq: z.number().int().nonnegative(),
+});
+
+export type SessionEventsSinceParams = z.infer<typeof SessionEventsSinceParamsSchema>;
+
+export const SessionEventsSinceResultSchema = z.object({
+  events: z.array(z.object({ seq: z.number().int().positive(), event: zEvent })),
+  currentSeq: z.number().int().nonnegative(),
+  reset: z.boolean(),
+});
+
+export type SessionEventsSinceResult = z.infer<typeof SessionEventsSinceResultSchema>;
+
+export const InitializeParamsSchema = z.object({
+  protocolVersion: z.number().int().nonnegative(),
+  // Both are optional on the wire: a minimal client (e.g. the Desktop engine
+  // probe) only negotiates the version, and the handler defaults them.
+  cwd: z.string().optional(),
+  permissionMode: PermissionModeSchema.optional(),
+  clientInfo: z.object({ name: z.string(), version: z.string() }),
+  // Hard requirements the client cannot operate without: the handshake fails
+  // with a typed error listing every missing key rather than letting feature
+  // calls fail later with opaque RPC errors. Absent = no requirements.
+  requiredFeatures: z.array(z.string()).optional(),
+  // What the client can handle, as keys mirroring the server `features` map —
+  // absent key means the legacy/default behavior, so pre-capability clients
+  // are unaffected; only an explicit `false` narrows server behavior.
+  clientCapabilities: z.record(z.string(), z.boolean()).optional(),
+});
+
+export type InitializeParams = z.infer<typeof InitializeParamsSchema>;
+
+export const InitializeResultSchema = z.object({
+  protocolVersion: z.number().int().nonnegative(),
+  // Additive-change counter within the negotiated major (informational;
+  // absent from older servers).
+  protocolMinor: z.number().int().nonnegative().optional(),
+  capabilities: z.object({
+    tools: z.array(z.string()),
+    providers: z.array(z.string()),
+    modes: z.array(AgentModeSchema),
+    config: z.boolean().optional(),
+    setModel: z.boolean().optional(),
+    workspacePick: z.boolean().optional(),
+    remoteControl: z.boolean().optional(),
+    git: z.boolean().optional(),
+    // Fine-grained feature advertisement. Absent key = unsupported; clients
+    // must gate with featureSupported()/missingFeatures() rather than version
+    // strings.
+    features: z.record(z.string(), z.boolean()).optional(),
+  }),
+  serverInfo: z
+    .object({
+      name: z.string(),
+      version: z.string(),
+      channel: ServerChannelSchema,
+    })
+    .optional(),
+});
+
+export type InitializeResult = z.infer<typeof InitializeResultSchema>;
+
+export const SessionSetModelParamsSchema = z.object({
+  sessionId: SessionId,
+  model: z.string(),
+  providerId: z.string().optional(),
+  reasoningEffort: ReasoningEffortSchema.nullable().optional(),
+});
+
+export type SessionSetModelParams = z.infer<typeof SessionSetModelParamsSchema>;
+
+export const SessionSetReasoningEffortParamsSchema = z.object({
+  sessionId: SessionId,
+  reasoningEffort: ReasoningEffortSchema.nullable(),
+});
+
+export type SessionSetReasoningEffortParams = z.infer<
+  typeof SessionSetReasoningEffortParamsSchema
+>;
+
+export const SessionNewParamsSchema = z.object({
+  cwd: z.string().optional(),
+  model: z.string().optional(),
+  systemPromptExtra: z.string().optional(),
+  agentMode: AgentModeSchema.optional(),
+});
+
+export type SessionNewParams = z.infer<typeof SessionNewParamsSchema>;
+
+export const DEFAULT_RESUME_HISTORY_LIMIT = 250;
+
+export const SessionResumeParamsSchema = z.object({
+  sessionId: SessionId,
+  readOnly: z.boolean().optional(),
+  historyLimit: z.number().int().optional(),
+});
+
+export type SessionResumeParams = z.infer<typeof SessionResumeParamsSchema>;
+
+export const SessionResumeResultSchema = z.object({
+  sessionId: SessionId,
+  events: z.array(zEvent),
+  readOnly: z.boolean().optional(),
+  historyTruncated: z.boolean().optional(),
+  historyBefore: z.number().int().optional(),
+});
+
+export type SessionResumeResult = z.infer<typeof SessionResumeResultSchema>;
+
+export const SessionHistoryParamsSchema = z.object({
+  sessionId: SessionId,
+  before: z.number().int(),
+  limit: z.number().int().optional(),
+});
+
+export type SessionHistoryParams = z.infer<typeof SessionHistoryParamsSchema>;
+
+export const SessionHistoryResultSchema = z.object({
+  events: z.array(zEvent),
+  historyTruncated: z.boolean(),
+  historyBefore: z.number().int().optional(),
+});
+
+export type SessionHistoryResult = z.infer<typeof SessionHistoryResultSchema>;
+
+export const SessionInvocationLedgerParamsSchema = z.object({ sessionId: SessionId });
+
+export type SessionInvocationLedgerParams = z.infer<typeof SessionInvocationLedgerParamsSchema>;
+
+export const SessionInvocationLedgerResultSchema = z.object({
+  entries: z.array(zToolInvocationLedgerEntry),
+});
+
+export type SessionInvocationLedgerResult = z.infer<typeof SessionInvocationLedgerResultSchema>;
+
+export const SessionSubagentListParamsSchema = z.object({ sessionId: SessionId });
+
+export type SessionSubagentListParams = z.infer<typeof SessionSubagentListParamsSchema>;
+
+export const SessionSubagentListResultSchema = z.object({
+  jobs: z.array(BackgroundSubagentJobSchema),
+});
+
+export type SessionSubagentListResult = z.infer<typeof SessionSubagentListResultSchema>;
+
+export const SessionSubagentControlParamsSchema = z.object({
+  sessionId: SessionId,
+  subagentSessionId: z.string().min(1),
+});
+
+export type SessionSubagentControlParams = z.infer<typeof SessionSubagentControlParamsSchema>;
+
+export const SessionSubagentWaitResultSchema = z.object({
+  job: BackgroundSubagentJobSchema.nullable(),
+});
+
+export type SessionSubagentWaitResult = z.infer<typeof SessionSubagentWaitResultSchema>;
+
+export const SessionSubagentInterruptResultSchema = z.object({
+  interrupted: z.boolean(),
+  job: BackgroundSubagentJobSchema.nullable(),
+});
+
+export type SessionSubagentInterruptResult = z.infer<typeof SessionSubagentInterruptResultSchema>;
+
+export const SessionListResultSchema = z.object({
+  sessions: z.array(zRichSessionSummary),
+});
+
+export type SessionListResult = z.infer<typeof SessionListResultSchema>;
+
+export const PromptSendParamsSchema = z.object({
+  sessionId: SessionId,
+  text: z.string(),
+  images: z
+    .array(z.object({ mediaType: z.string(), base64: z.string() }))
+    .optional(),
+  files: z
+    .array(
+      z.object({
+        name: z.string(),
+        mediaType: z.string().optional(),
+        base64: z.string(),
+      }),
+    )
+    .optional(),
+  delivery: PromptDeliverySchema.optional(),
+});
+
+export type PromptSendParams = z.infer<typeof PromptSendParamsSchema>;
+
+export const PromptSendResultSchema = z.object({
+  delivery: PromptSendDeliveryResultSchema,
+});
+
+export type PromptSendResult = z.infer<typeof PromptSendResultSchema>;
+
+export const PromptResumeParamsSchema = z.object({
+  sessionId: SessionId,
+});
+
+export type PromptResumeParams = z.infer<typeof PromptResumeParamsSchema>;
+
+export const PromptResumeResultSchema = z.object({
+  delivery: PromptResumeDeliveryResultSchema,
+});
+
+export type PromptResumeResult = z.infer<typeof PromptResumeResultSchema>;
+
+export const PromptFollowupRemoveParamsSchema = z.object({
+  sessionId: SessionId,
+  id: z.string(),
+});
+
+export type PromptFollowupRemoveParams = z.infer<typeof PromptFollowupRemoveParamsSchema>;
+
+export const PromptFollowupUpdateParamsSchema = z.object({
+  sessionId: SessionId,
+  id: z.string(),
+  text: z.string(),
+});
+
+export type PromptFollowupUpdateParams = z.infer<typeof PromptFollowupUpdateParamsSchema>;
+
+export const PromptFollowupSendNowParamsSchema = z.object({
+  sessionId: SessionId,
+  id: z.string(),
+});
+
+export type PromptFollowupSendNowParams = z.infer<typeof PromptFollowupSendNowParamsSchema>;
+
+export const PromptCancelParamsSchema = z.object({
+  sessionId: SessionId,
+});
+
+export type PromptCancelParams = z.infer<typeof PromptCancelParamsSchema>;
+
+export const PermissionRespondParamsSchema = z.object({
+  requestId: z.string(),
+  decision: z.union([PermissionDecisionSchema, z.literal("abort")]),
+  feedback: z.string().optional(),
+});
+
+export type PermissionRespondParams = z.infer<typeof PermissionRespondParamsSchema>;
+
+const QuestionAnswersSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.array(z.string())]),
+);
+
+export const QuestionRespondParamsSchema = z.object({
+  requestId: z.string(),
+  answers: QuestionAnswersSchema,
+});
+
+export type QuestionRespondParams = z.infer<typeof QuestionRespondParamsSchema>;
+
+export const SessionForkParamsSchema = z.object({
+  sessionId: SessionId,
+  atEventIndex: z.number().int().optional(),
+});
+
+export type SessionForkParams = z.infer<typeof SessionForkParamsSchema>;
+
+export const SessionBranchParamsSchema = z.object({
+  sessionId: SessionId,
+  nodeId: z.string().min(1),
+});
+
+export type SessionBranchParams = z.infer<typeof SessionBranchParamsSchema>;
+
+export const SessionBranchTreeParamsSchema = z.object({
+  sessionId: SessionId,
+});
+
+export type SessionBranchTreeParams = z.infer<typeof SessionBranchTreeParamsSchema>;
+
+export const SessionSetModeParamsSchema = z.object({
+  sessionId: SessionId,
+  mode: AgentModeSchema,
+});
+
+export type SessionSetModeParams = z.infer<typeof SessionSetModeParamsSchema>;
+
+export type PermissionRuleScope = z.infer<typeof PermissionRuleScopeSchema>;
+
+export type PermissionRuleEffect = z.infer<typeof PermissionRuleEffectSchema>;
+
+export const PermissionsListParamsSchema = z.object({
+  sessionId: SessionId,
+  scope: PermissionRuleScopeSchema.optional(),
+});
+
+export type PermissionsListParams = z.infer<typeof PermissionsListParamsSchema>;
+
+export const PermissionsListResultSchema = z.object({
+  scope: PermissionRuleScopeSchema,
+  allow: z.array(z.string()),
+  ask: z.array(z.string()),
+  deny: z.array(z.string()),
+  /** Session scope only: escalation-scoped grants (unsandboxed command
+   * patterns approved this session, never persisted). */
+  escalation: z.array(z.string()).optional(),
+});
+
+export type PermissionsListResult = z.infer<typeof PermissionsListResultSchema>;
+
+export const PermissionsEditParamsSchema = z.object({
+  sessionId: SessionId,
+  rule: z.string(),
+  effect: PermissionRuleEffectSchema,
+  scope: PermissionRuleScopeSchema.optional(),
+});
+
+export type PermissionsEditParams = z.infer<typeof PermissionsEditParamsSchema>;
+
+export const PermissionsAddResultSchema = z.object({
+  path: z.string(),
+});
+
+export type PermissionsAddResult = z.infer<typeof PermissionsAddResultSchema>;
+
+export const PermissionsRemoveResultSchema = z.object({
+  removed: z.boolean(),
+});
+
+export type PermissionsRemoveResult = z.infer<typeof PermissionsRemoveResultSchema>;
+
+export const PermissionRequestParamsSchema = z.object({
+  sessionId: SessionId,
+  requestId: z.string(),
+  toolName: z.string(),
+  input: z.unknown(),
+  reason: z.string(),
+  sandboxExpand: z.object({ path: z.string() }).optional(),
+  sandboxEscalation: z.literal(true).optional(),
+  preview: z.string().optional(),
+  /** Domain-gated network call (web_fetch / web_search): the UI labels the
+   * choices "allow once" / "allow <host> this session" / "save to project";
+   * the decisions stay allow / always / always-project. */
+  networkDomain: z
+    .object({
+      host: z.string(),
+      hosts: z.array(z.string()),
+      kind: z.enum(["fetch", "search"]),
+      rule: z.string(),
+    })
+    .optional(),
+  // Plugin origin attribution (core PermissionRequest.pluginName) — lets the
+  // approval UI say which plugin is asking, not just what.
+  pluginName: z.string().optional(),
+  /** Server-computed "always" grant shape — exactly the rules the grant
+   * records. ABSENT means no always-grant can settle this ask and the buttons
+   * must not render (hard floor, invisible-payload execution). */
+  alwaysProposal: z
+    .object({
+      rules: z.array(z.string()),
+      exact: z.boolean().optional(),
+      triggers: z.array(z.string()).optional(),
+      why: z.string().optional(),
+    })
+    .optional(),
+});
+
+export type PermissionRequestParams = z.infer<typeof PermissionRequestParamsSchema>;
+
+export const QuestionRequestParamsSchema = z.object({
+  sessionId: SessionId,
+  requestId: z.string(),
+  questions: zQuestionSpecs,
+});
+
+export type QuestionRequestParams = z.infer<typeof QuestionRequestParamsSchema>;
+
+export const PromptResolvedParamsSchema = z.object({
+  sessionId: SessionId,
+  requestId: z.string(),
+});
+
+export type PromptResolvedParams = z.infer<typeof PromptResolvedParamsSchema>;
+
+export const SessionGetSandboxStatusParamsSchema = z.object({ sessionId: SessionId });
+
+export type SessionGetSandboxStatusParams = z.infer<typeof SessionGetSandboxStatusParamsSchema>;
+
+export const SessionGetSandboxStatusResultSchema = z.object({ sandbox: SandboxStatusWireSchema });
+
+export type SessionGetSandboxStatusResult = z.infer<typeof SessionGetSandboxStatusResultSchema>;

@@ -2,7 +2,7 @@
 // defaults, slices, shell-like quoting of arguments.
 
 import { describe, expect, it } from "vitest";
-import { interpolateTemplate, splitShellWords } from "../src/skills/slashCommands.js";
+import { interpolateTemplate, splitShellWords } from "@codepilot/skills/slashCommands.js";
 
 function render(template: string, args: string): string {
   return interpolateTemplate(template, args.trim(), splitShellWords(args.trim()));

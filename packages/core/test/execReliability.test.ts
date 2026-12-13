@@ -5,12 +5,13 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileObservationStore, hashFileContent } from "../src/workspace/fsObservation.js";
-import { detectLineEnding, editFileTool, applyEdit } from "../src/tools/edit_file.js";
-import { writeFileTool } from "../src/tools/write_file.js";
-import { readFileTool } from "../src/tools/read_file.js";
-import { notebookEditTool } from "../src/tools/notebook_edit.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { FileObservationStore, hashFileContent } from "@codepilot/workspace/fsObservation.js";
+import { editFileTool, applyEdit } from "@codepilot/tools/edit_file.js";
+import { detectLineEnding } from "@codepilot/tools/editMatch.js";
+import { writeFileTool } from "@codepilot/tools/write_file.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import { notebookEditTool } from "@codepilot/tools/notebook_edit.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function tmp(): string {
   return mkdtempSync(join(tmpdir(), "cp-exec-rel-"));

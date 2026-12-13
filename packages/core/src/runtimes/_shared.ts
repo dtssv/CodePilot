@@ -3,11 +3,11 @@
 // the loop's internals, which is the point: they show what a plugin runtime
 // can do with nothing but the `RuntimeToolkit`.
 
-import type { AgentDeps, AgentRunResult } from "../agent/agent.js";
-import type { Event } from "../types.js";
+import type { AgentDeps, AgentRunResult } from "@codepilot/agentloop/agent.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 /** The system-prompt triple the agent loop consumes. */
-export type SystemPromptParts = NonNullable<AgentDeps["systemPrompt"]>;
+type SystemPromptParts = NonNullable<AgentDeps["systemPrompt"]>;
 
 /**
  * Append runtime instructions to the system prompt's volatile per-turn tier (its

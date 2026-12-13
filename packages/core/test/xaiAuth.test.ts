@@ -9,8 +9,8 @@ import {
   refreshXaiCredential,
   validateVerificationUri,
   xaiCredentialFromTokenResponse,
-} from "../src/providers/xaiAuth.js";
-import { clearXaiCredential, loadXaiCredential, saveXaiCredential } from "../src/providers/xaiStore.js";
+} from "@codepilot/providers/xaiAuth.js";
+import { clearXaiCredential, loadXaiCredential, saveXaiCredential } from "@codepilot/providers/xaiStore.js";
 
 describe("xai oauth", () => {
   afterEach(async () => {

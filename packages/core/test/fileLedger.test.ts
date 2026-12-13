@@ -3,8 +3,8 @@ import {
   extractFileLedger,
   formatFileLedger,
   mergeFileLedgers,
-} from "../src/compaction/fileLedger.js";
-import { buildLocalHandoffSummary } from "../src/compaction/summarize.js";
+} from "@codepilot/context/fileLedger.js";
+import { buildLocalHandoffSummary } from "@codepilot/context/summarize.js";
 import type { Event } from "../src/types.js";
 
 function toolCall(name: string, input: Record<string, unknown>): Event {
@@ -77,7 +77,7 @@ describe("formatFileLedger + local handoff", () => {
 
 describe("file_ledger survives trimEventsToBudget", () => {
   it("emits a file_ledger event alongside the handoff stub", async () => {
-    const { trimEventsToBudget } = await import("../src/compaction/summarize.js");
+    const { trimEventsToBudget } = await import("@codepilot/context/summarize.js");
     const events: Event[] = [];
     for (let i = 0; i < 20; i++) {
       events.push({

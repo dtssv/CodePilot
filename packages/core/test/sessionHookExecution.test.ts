@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { hashCommand } from "../src/hooks/hooks.js";
+import { bindScriptContent, hashCommand } from "@codepilot/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { projectStatePath, projectStateRoot } from "../src/paths/projectState.js";
+import { projectStatePath, projectStateRoot } from "@codepilot/paths/projectState.js";
 import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("session hook execution audit", () => {
@@ -15,7 +15,7 @@ describe("session hook execution audit", () => {
   let session: Session | undefined;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (session) rmSync(sessionPath(session.id), { force: true });
     if (dir) {
       rmSync(projectStateRoot(dir), { recursive: true, force: true });
@@ -30,7 +30,7 @@ describe("session hook execution audit", () => {
     chmodSync(script, 0o755);
     const trustFile = projectStatePath(dir, "hook_trust.json");
     mkdirSync(dirname(trustFile), { recursive: true });
-    writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(script)] }), "utf8");
+    writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script))] }), "utf8");
 
     session = new Session(`test_hook_exec_${randomUUID().slice(0, 8)}`, {
       cwd: dir,
@@ -54,9 +54,9 @@ describe("session hook execution audit", () => {
       provider: new ScriptedChatProvider([textTurn("ok")]),
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("test");
-    expect(await session.prompt("run")).toBe("started");
+    await session.lifecycle.init();
+    await session.meta.setTitle("test");
+    expect(await session.turns.prompt("run")).toBe("started");
 
     const events = readPersistedEvents(session.id);
     const audit = events.find((e) => e.type === "hook_execution");
@@ -67,7 +67,7 @@ describe("session hook execution audit", () => {
       exitCode: 0,
       provenance: { kind: "config", layer: "repo" },
     });
-    expect(audit?.type === "hook_execution" ? audit.subjectHash : undefined).toBe(hashCommand(script));
+    expect(audit?.type === "hook_execution" ? audit.subjectHash : undefined).toBe(hashCommand(bindScriptContent(script)));
     expect(JSON.stringify(audit)).not.toContain(script);
   });
 });

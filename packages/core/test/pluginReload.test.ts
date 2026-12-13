@@ -8,8 +8,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionReload, type ReloadHost } from "../src/session/sessionReload.js";
-import { pluginContentHash } from "../src/plugins/plugins-trust.js";
-import type { PluginManifest } from "../src/plugins/types.js";
+import { pluginContentHash } from "@codepilot/plugins/plugins-trust.js";
+import type { PluginManifest } from "@codepilot/plugins/types.js";
 
 function minimalHost(cwd: string, overrides: Partial<ReloadHost> = {}): ReloadHost {
   return {
@@ -20,8 +20,8 @@ function minimalHost(cwd: string, overrides: Partial<ReloadHost> = {}): ReloadHo
     skillToolHandle: null,
     pluginSkillDirs: [],
     pluginAgentDirs: [],
-    isBusy: () => false,
-    getMcpManager: () => null,
+    turns: { isBusy: () => false },
+    introspection: { getMcpManager: () => null },
     rebuildSystemPrompt: async () => undefined,
     mcp: null,
     mcpReady: Promise.resolve(null),
@@ -77,6 +77,7 @@ describe("plugin hot reload", () => {
 
   it("plugin hooks merge into the live config on reload", async () => {
     writePlugin(work, "hooky", {
+      permissions: ["hooks"],
       hooks: { PreToolUse: [{ matcher: "bash", command: "echo hi" }] },
     });
     const host = minimalHost(work);
@@ -91,6 +92,7 @@ describe("plugin hot reload", () => {
 
   it("editing the plugin then reloading picks up the change — the hot-reload proof", async () => {
     const dir = writePlugin(work, "evolving", {
+      permissions: ["hooks"],
       hooks: { PreToolUse: [{ matcher: "bash", command: "echo v1" }] },
     });
     const host = minimalHost(work);
@@ -105,7 +107,8 @@ describe("plugin hot reload", () => {
         name: "evolving",
         description: "test",
         version: "1.0.0",
-        hooks: { PreToolUse: [{ matcher: "bash", command: "echo v2" }] },
+        permissions: ["hooks"],
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo v2" }] },
       }),
       "utf-8",
     );
@@ -141,6 +144,7 @@ describe("plugin hot reload", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "plugin.json"), "{not json", "utf-8");
     writePlugin(work, "healthy", {
+      permissions: ["hooks"],
       hooks: { PreToolUse: [{ matcher: "bash", command: "echo ok" }] },
     });
     const host = minimalHost(work);
@@ -152,7 +156,8 @@ describe("plugin hot reload", () => {
 
   it("plugin MCP servers merge into the fresh config for the reconcile step", async () => {
     writePlugin(work, "mcpish", {
-      mcpServers: { plugserver: { type: "stdio", command: "plug-bin", disabled: true } },
+      permissions: ["mcp"],
+        mcpServers: { plugserver: { type: "stdio", command: "plug-bin", disabled: true } },
     });
     const host = minimalHost(work);
     await sessionReload(host);

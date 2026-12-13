@@ -64,6 +64,11 @@ class MockWorkspaceConfiguration implements WorkspaceConfiguration {
     const v = configStore.get(full);
     return (v === undefined ? defaultValue : v) as T;
   }
+  async update(key: string, value: unknown): Promise<void> {
+    const full = !this.section || key.startsWith(`${this.section}.`) ? key : `${this.section}.${key}`;
+    if (value === undefined) configStore.delete(full);
+    else configStore.set(full, value);
+  }
 }
 
 /** Workspace folders exposed via `workspace.workspaceFolders`. Tests set
@@ -71,6 +76,12 @@ class MockWorkspaceConfiguration implements WorkspaceConfiguration {
 export let __workspaceFolders: Array<{ uri: { fsPath: string } }> | undefined = undefined;
 export function __setWorkspaceFolders(folders: Array<{ uri: { fsPath: string } }> | undefined): void {
   __workspaceFolders = folders;
+}
+
+export enum ConfigurationTarget {
+  Global = 1,
+  Workspace = 2,
+  WorkspaceFolder = 3,
 }
 
 export const workspace = {
@@ -118,7 +129,21 @@ export function __setColorTheme(kind: number): void {
   for (const l of themeListeners) l({ kind });
 }
 
-export const env = { language: "en" };
+export const __infoMessages: Array<{ message: string; items: string[] }> = [];
+export const __infoChoiceQueue: Array<string | undefined> = [];
+export const __openedExternals: Uri[] = [];
+
+export enum ProgressLocation {
+  Notification = 15,
+}
+
+export const env = {
+  language: "en",
+  async openExternal(target: Uri): Promise<boolean> {
+    __openedExternals.push(target);
+    return true;
+  },
+};
 
 /** Active editor exposed via `window.activeTextEditor`. Tests set this to
  * drive the completion provider's selection/gating logic. */
@@ -132,8 +157,16 @@ export const window = {
   get activeTextEditor() {
     return __activeTextEditor;
   },
-  async showInformationMessage(_message: string): Promise<undefined> {
-    return undefined;
+  async showInformationMessage(message: string, ...items: string[]): Promise<string | undefined> {
+    __infoMessages.push({ message, items });
+    const pick = __infoChoiceQueue.shift();
+    return pick !== undefined ? pick : undefined;
+  },
+  async withProgress(
+    _options: unknown,
+    task: (progress: unknown, token: unknown) => Promise<unknown>,
+  ): Promise<unknown> {
+    return task({ report: () => {} }, { isCancellationRequested: false });
   },
   onDidChangeActiveColorTheme(listener: (t: { kind: number }) => void): Disposable {
     themeListeners.add(listener);
@@ -180,6 +213,11 @@ export class Uri {
   }
   static file(path: string): Uri {
     return new Uri("file", path);
+  }
+
+  static parse(value: string): Uri {
+    const scheme = value.split(":", 1)[0] ?? "";
+    return new Uri(scheme, value);
   }
   static joinPath(base: Uri, ...pathSegments: string[]): Uri {
     const joined = [base.fsPath, ...pathSegments].join("/").replace(/\/+/g, "/");

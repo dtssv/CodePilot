@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { buildSeatbeltProfile, sshAgentForwardTarget } from "../src/sandbox/wrap.js";
-import type { ResolvedSandbox } from "../src/sandbox/types.js";
+import { buildSeatbeltProfile, sshAgentForwardTarget } from "@codepilot/sandbox/wrap.js";
+import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
 const SOCK = "/tmp/cp_test_agent.sock";
 

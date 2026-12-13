@@ -31,7 +31,7 @@ function mockCp(over: Partial<Codepilot> = {}): Codepilot {
         sandbox: { mode: "read-only" },
       })),
       describeSessionHooks: vi.fn(async () => ({ text: "No hooks configured." })),
-      sessionInvocationLedger: vi.fn(async () => ({
+      sessionIntrospectionInvocationLedger: vi.fn(async () => ({
         entries: [
           { invocationId: "outer", name: "code_mode", outcome: "interrupted", recordKind: "canonical" },
         ],
@@ -112,7 +112,7 @@ describe("interpretSlash — local-first semantics", () => {
     expect(out.handled).toBe(true);
     expect(out.forward).toBeUndefined();
     expect(ui.openPanel).toHaveBeenCalledWith("invocations", "--interrupted code_mode");
-    expect((cp.client as never as { sessionInvocationLedger: ReturnType<typeof vi.fn> }).sessionInvocationLedger)
+    expect((cp.client as never as { sessionIntrospectionInvocationLedger: ReturnType<typeof vi.fn> }).sessionIntrospectionInvocationLedger)
       .not.toHaveBeenCalled();
   });
 
@@ -135,6 +135,16 @@ describe("interpretSlash — local-first semantics", () => {
     expect(
       (cp.client as never as { writeWorkspace: ReturnType<typeof vi.fn> }).writeWorkspace,
     ).toHaveBeenCalledWith("audit.jsonl", "# hi", undefined, undefined, "/w");
+  });
+
+
+  it("uses the shared case-insensitive export format grammar", async () => {
+    const cp = mockCp();
+    const out = await interpretSlash("/export JSON audit.jsonl", cp);
+    expect(out.handled).toBe(true);
+    expect(
+      (cp.client as never as { exportSessionTranscript: ReturnType<typeof vi.fn> }).exportSessionTranscript,
+    ).toHaveBeenCalledWith("s1", "jsonl");
   });
 
   it("/init scaffolds AGENTS.md locally", async () => {

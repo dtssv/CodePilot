@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bashTool, bashKillTool, bashOutputTool } from "../src/tools/index.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import { onJobCompletion } from "../src/tools/bashJobs.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { onJobCompletion } from "@codepilot/tools/bashJobs.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("bash foreground timeout → background adopt", () => {
   let dir: string;

@@ -1,0 +1,158 @@
+// win32-jobobject backend: host-side selection/wrap/report logic. The helper
+// binary does not exist yet (its implementation is Windows-runner work), so
+// every test here exercises logic through environment composition — platform
+// stub, USERPROFILE redirect, a fake helper file — never the real job object.
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  detectSandboxBackend,
+  detectSandboxEnforcement,
+  jobObjectLauncherPath,
+  resetSandboxBackendCache,
+} from "@codepilot/sandbox/backend.js";
+import { backendCapabilities } from "@codepilot/sandbox/capabilityMatrix.js";
+import { wrapCommand } from "@codepilot/sandbox/wrap.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+
+const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+const originalUserprofile = process.env.USERPROFILE;
+
+function stubPlatform(value: string): void {
+  Object.defineProperty(process, "platform", { value, configurable: true });
+}
+
+function installFakeHelper(home: string): string {
+  const helperPath = join(home, ".codepilot", "bin", "codepilot-jobobject.exe");
+  mkdirSync(join(home, ".codepilot", "bin"), { recursive: true });
+  writeFileSync(helperPath, "fake");
+  return helperPath;
+}
+
+describe("win32-jobobject backend", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "cp-winhome-"));
+    stubPlatform("win32");
+    process.env.USERPROFILE = home;
+    resetSandboxBackendCache();
+  });
+  afterEach(() => {
+    if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform);
+    if (originalUserprofile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = originalUserprofile;
+    resetSandboxBackendCache();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("probe resolves the helper below the user bin directory", () => {
+    expect(jobObjectLauncherPath()).toBeNull();
+    const helper = installFakeHelper(process.env.USERPROFILE!);
+    resetSandboxBackendCache();
+    expect(jobObjectLauncherPath()).toBe(helper);
+  });
+
+  it("probe without USERPROFILE falls back to the system-wide install path only", () => {
+    delete process.env.USERPROFILE;
+    resetSandboxBackendCache();
+    // No home-scoped candidate is probed at all; the machine-wide path does
+    // not exist on this host, so the probe comes up empty.
+    expect(jobObjectLauncherPath()).toBeNull();
+  });
+
+  it("detection selects win32-jobobject on win32 when no WSL bwrap answers", () => {
+    installFakeHelper(process.env.USERPROFILE!);
+    resetSandboxBackendCache();
+    expect(detectSandboxBackend()).toBe("win32-jobobject");
+  });
+
+  it("never selects the backend off win32 even with a helper present", () => {
+    const helper = installFakeHelper(process.env.USERPROFILE!);
+    void helper;
+    stubPlatform("darwin");
+    resetSandboxBackendCache();
+    expect(jobObjectLauncherPath()).toBeNull();
+    expect(detectSandboxBackend()).not.toBe("win32-jobobject");
+  });
+
+  it("binary-adjacent helper wins over the user bin dir — extract-and-run layout", () => {
+    // The helper shipped next to the executable is the strongest binding: it
+    // traveled with this exact binary, so it wins even when a user-bin copy
+    // also exists. Covers extract-and-run and custom-prefix installs.
+    const binDir = join(home, "extracted");
+    mkdirSync(binDir, { recursive: true });
+    const adjacent = join(binDir, "codepilot-jobobject.exe");
+    writeFileSync(adjacent, "fake");
+    installFakeHelper(process.env.USERPROFILE!);
+    const originalExecPath = Object.getOwnPropertyDescriptor(process, "execPath");
+    Object.defineProperty(process, "execPath", { value: join(binDir, "codepilot.exe"), configurable: true });
+    try {
+      resetSandboxBackendCache();
+      expect(jobObjectLauncherPath()).toBe(adjacent);
+    } finally {
+      if (originalExecPath) Object.defineProperty(process, "execPath", originalExecPath);
+    }
+  });
+
+  it("reports partial enforcement with filesystem and network honestly missing", () => {
+    const report = detectSandboxEnforcement("win32-jobobject");
+    expect(report.enforcement).toBe("partial");
+    expect(report.missing).toContain("filesystem-write");
+    expect(report.missing).toContain("network-namespace");
+  });
+
+  it("the capability matrix agrees: nothing but process lifecycle is enforced", () => {
+    const caps = backendCapabilities("win32-jobobject");
+    expect(caps.filesystem).toBe("none");
+    expect(caps.network).toBe("none");
+    expect(caps.credentialMasking).toBe("none");
+    expect(caps.degradations.length).toBeGreaterThan(0);
+  });
+
+  it("default policy REFUSES win32 execution — filesystem confinement cannot be claimed", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "cp-winproj-"));
+    const policy = resolveSandbox(undefined, cwd);
+    const wrapped = wrapCommand("echo hi & dir", policy, { backend: "win32-jobobject" });
+    // The honest contract: a job object binds process lifetime but confines
+    // nothing — claiming sandboxed here was the lie the matrix documented and
+    // the fail-closed gate now refuses to tell.
+    expect(wrapped.sandboxed).toBe(false);
+    expect(wrapped.command).toContain("exit 126");
+    expect(wrapped.command).toContain("cannot enforce");
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("allow-unsandboxed still rides the helper for lifecycle value but NEVER claims confinement", () => {
+    const helper = installFakeHelper(process.env.USERPROFILE!);
+    resetSandboxBackendCache();
+    const cwd = mkdtempSync(join(tmpdir(), "cp-winproj-"));
+    const policy = resolveSandbox({ fallback: "allow-unsandboxed" }, cwd);
+    const wrapped = wrapCommand("echo hi & dir", policy, { backend: "win32-jobobject" });
+    expect(wrapped.sandboxed).toBe(false);
+    expect(wrapped.backend).toBe("win32-jobobject");
+    expect(wrapped.shell).toBe(helper);
+    expect(wrapped.shellArgs).toEqual(["--"]);
+    expect(wrapped.warning).toMatch(/cannot confine filesystem writes/);
+ // Metacharacters pass through unescaped: the command is one argv element,
+ // so no shell ever re-parses it.
+    expect(wrapped.command).toBe("echo hi & dir");
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("wrap fails closed when the helper vanishes between probe and wrap", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "cp-winproj-"));
+    const policy = resolveSandbox({ fallback: "allow-unsandboxed" }, cwd);
+    const wrapped = wrapCommand("echo hi", policy, { backend: "win32-jobobject" });
+    expect(wrapped.sandboxed).toBe(false);
+    // Backend identity stays honest — win32-jobobject IS what wrapped the
+    // command; it is the confinement claim that must never be made. Reporting
+    // "none" would erase the diagnostic.
+    expect(wrapped.backend).toBe("win32-jobobject");
+    expect(wrapped.command).not.toContain("exit 126");
+    expect(wrapped.warning).toBeTruthy();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+});

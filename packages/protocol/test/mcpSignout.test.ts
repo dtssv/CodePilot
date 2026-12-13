@@ -25,11 +25,13 @@ describe("mcp/signout-live RPC", () => {
     const session = {
       id: "stub",
       getCwd: () => cwd,
-      getMcpManager: () => ({
-        reconnectServer: async (name: string) => {
-          reconnects.push(name);
-        },
-      }),
+      introspection: {
+        getMcpManager: () => ({
+          reconnectServer: async (name: string) => {
+            reconnects.push(name);
+          },
+        }),
+      },
     } as never;
     return { session, reconnects };
   }

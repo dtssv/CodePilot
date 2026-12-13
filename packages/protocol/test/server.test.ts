@@ -39,6 +39,33 @@ class FakeSession {
     this.events = opts.history ? [...opts.history] : [];
   }
 
+  readonly compaction = {
+    compact: (focus?: string) => this.compact(focus),
+    clearWorkingContext: (reason?: string) => this.clearWorkingContext(reason),
+    pinMessage: (messageId: string, pinned?: boolean) => this.pinMessage(messageId, pinned),
+    pinnedMessageIds: () => this.pinnedMessageIds(),
+    contextReport: () => this.contextReport(),
+    preciseContextCount: () => this.preciseContextCount(),
+  };
+
+  readonly models = {
+    getModel: () => this.getModel(),
+    setModel: (model: string, providerId?: string) => this.setModel(model, providerId),
+    getProviderId: () => this.getProviderId(),
+    setProvider: (providerId: string, model?: string) => this.setProvider(providerId, model),
+    setEndpoint: (opts: { model: string; providerId?: string }) => this.setEndpoint(opts),
+    mergeProviders: (_providers: Record<string, unknown>) => { void _providers; },
+    getReasoningEffort: () => this.getReasoningEffort(),
+    setReasoningEffort: async (effort: "low" | "medium" | "high" | undefined) => { this.setReasoningEffort(effort); },
+  };
+  readonly modes = {
+    getAgentMode: () => this.mode,
+    setAgentMode: async (mode: string) => { this.mode = mode as typeof this.mode; },
+    getOutputStyle: () => "concise",
+    setOutputStyle: async () => {},
+  };
+  mode: "agent" | "plan" = "agent";
+
   getModel() {
     return this.model;
   }
@@ -102,11 +129,19 @@ class FakeSession {
   getHistory() {
     return [...this.events];
   }
+  rewindTargetList: Array<{ messageId: string; text: string }> = [];
+  rewindCalls: Array<{ messageId?: string; files?: boolean }> = [];
+  rewindResult: { messageId: string; text: string; turns: number; restored: string[]; deleted: string[] } | undefined;
   rewindTargets(): Array<{ messageId: string; text: string }> {
-    return [];
+    return this.rewindTargetList;
   }
-  async rewindConversation(): Promise<never> {
-    throw new Error("Nothing to rewind.");
+  async rewindConversation(
+    messageId?: string,
+    opts: { files?: boolean } = {},
+  ): Promise<{ messageId: string; text: string; turns: number; restored: string[]; deleted: string[] }> {
+    this.rewindCalls.push({ messageId, files: opts.files });
+    if (!this.rewindResult) throw new Error("Nothing to rewind.");
+    return this.rewindResult;
   }
   async compact(): Promise<void> {
     /* no-op in the mock */
@@ -115,11 +150,38 @@ class FakeSession {
     // Mirror real semantics: nothing to clear when there's no assistant work.
     return this.events.some((e: { type?: string; role?: string }) => e.type === "message" && e.role === "assistant");
   }
+  private pinned: string[] = [];
+  async pinMessage(messageId: string, pinned = true): Promise<boolean> {
+    this.pinned = pinned ? [...new Set([...this.pinned, messageId])] : this.pinned.filter((id) => id !== messageId);
+    return true;
+  }
+  pinnedMessageIds(): string[] {
+    return [...this.pinned];
+  }
+  async contextReport() {
+    return {
+      totalTokens: 0,
+      sentTokens: 0,
+      providerInputTokens: 0,
+      window: 0,
+      triggerThreshold: 0,
+      triggerFraction: 0.92,
+      usagePercent: 0,
+      autoCompactEnabled: true,
+      byEventType: [],
+      byCategory: [],
+      topFileReads: [],
+      duplicateReads: [],
+    };
+  }
+  async preciseContextCount(): Promise<{ inputTokens: number } | null> {
+    return null;
+  }
   emit(e: unknown) {
     this.events.push(e);
     for (const l of this.listeners) l(e);
   }
-  async prompt(
+  private async runPrompt(
     text: string,
     images?: unknown,
     files?: unknown,
@@ -266,10 +328,124 @@ class FakeSession {
     });
     return Promise.resolve(child);
   }
-  async dispose(): Promise<void> {
-    this.disposeCount++;
-    this.listeners.clear();
+  usageSummary = {
+    input: 300,
+    output: 30,
+    cacheRead: 0,
+    cacheWrite: 0,
+    costUSD: 0.03,
+    unpricedEvents: 0,
+    direct: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, costUSD: 0.01 },
+    subagents: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, costUSD: 0.02 },
+    subagentRows: [{
+      parentToolCallId: "call_1",
+      subagentSessionId: "sub_1",
+      agentType: "worker",
+      model: "child-model",
+      events: 1,
+      usage: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, costUSD: 0.02 },
+    }],
+  };
+  getUsage() {
+    return this.usageSummary;
   }
+  readonly meta = {
+    getConfig: () => this.getConfig(),
+    getProjectTrust: () => "trusted" as const,
+    setProjectTrust: async () => {},
+    setLabel: async () => {},
+  };
+
+  readonly history = {
+    getEvents: () => this.getEvents(),
+    getHistory: () => this.getHistory(),
+    rewindTargets: () => this.rewindTargets(),
+    rewindConversation: (messageId?: string, opts: { files?: boolean } = {}) =>
+      this.rewindConversation(messageId, opts),
+    rewind: async () => ({ restored: [], deleted: [] }),
+    fork: (atEventIndex?: number) => this.fork(atEventIndex),
+    undo: async () => false,
+    redo: async () => false,
+    branchFrom: async () => {},
+    getBranchTree: () => ({ nodes: [], leaves: [] }),
+    getLeafNodeId: () => undefined,
+    editContext: async (target: string) => {
+      throw new Error(`no editable message or tool_result: ${target}`);
+    },
+  };
+
+  readonly followups = {
+    listFollowUps: () => this.listFollowUps(),
+    enqueueFollowUp: (opts: { text: string; images?: unknown; files?: unknown }) => this.enqueueFollowUp(opts),
+    removeFollowUp: (id: string) => this.removeFollowUp(id),
+    updateFollowUp: (id: string, text: string) => this.updateFollowUp(id, text),
+    sendFollowUpNow: (id: string) => this.sendFollowUpNow(id),
+    drainFollowUps: () => [],
+    peekFollowUps: () => this.listFollowUps(),
+  };
+
+  readonly introspection = {
+    getUsage: () => this.getUsage(),
+    getBudgetReport: () => undefined,
+    getCacheWaste: () => undefined,
+    getHookEngine: () => undefined,
+    getMcpManager: () => undefined,
+    emitGoalProgress: () => {},
+  };
+
+  readonly turns = {
+    prompt: (
+      text: string,
+      images?: unknown,
+      files?: unknown,
+      opts?: {
+        delivery?: "auto" | "queue" | "steer";
+        onAccepted?: (result: "started" | "queued" | "steered" | "rejected") => void;
+      },
+    ) => this.runPrompt(text, images, files, opts),
+    isBusy: () => this.isBusy(),
+    steer: (text: string) => this.steer(text),
+    runUserBash: async () => ({ status: "noop" as const }),
+    interrupt: () => {},
+    workingSummary: () => undefined,
+  };
+
+  readonly lifecycle = {
+    cancel: () => this.cancel(),
+    dispose: async (): Promise<void> => {
+      this.disposeCount++;
+      this.listeners.clear();
+    },
+    reload: async () => ({ reloaded: [], errors: [] }),
+    init: async () => {},
+    isCancelling: () => false,
+    waitUntilIdle: async () => {},
+    resumeInterrupted: async () => "noop" as const,
+    canResumeInterrupted: () => false,
+    getInterruptedRecovery: () => undefined,
+    resumeLastTurn: async () => "noop" as const,
+    canResumeLastTurn: () => false,
+  };
+
+  readonly permissions = {
+    setPermissionMode: async () => {},
+    getPermissionMode: () => "ask" as const,
+    setPreset: async () => {},
+    addSavedPermissionRule: async () => {},
+    listSavedPermissionRules: () => [],
+    removeSavedPermissionRule: async () => {},
+  };
+
+  readonly sandbox = {
+    getSandboxStatus: () => this.getSandboxStatus(),
+    setSandboxMode: (mode: "off" | "workspace-write" | "read-only") => this.setSandboxMode(mode),
+  };
+
+  readonly subagents = {
+    interruptBackgroundSubagent: async () => false,
+    listBackgroundSubagents: () => [],
+    getBackgroundSubagent: () => undefined,
+  };
 }
 
 const sessionsById = new Map<string, FakeSession>();
@@ -587,7 +763,7 @@ describe("server / protocol handlers", () => {
     ).rejects.toMatchObject({ code: -32602 });
     // Schema-backed method: a missing required field is InvalidParams too.
     await expect(
-      client.request("session/setModel", { sessionId: "ok-id" }),
+      client.request("session/models/set", { sessionId: "ok-id" }),
     ).rejects.toMatchObject({ code: -32602 });
   });
 
@@ -712,6 +888,31 @@ describe("server / protocol handlers", () => {
     expect(session.sandboxMode).toBe("off");
   });
 
+  it("session/getUsage returns the server-side delegated cost projection", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/tmp",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    const res = await client.request<
+      { sessionId: string },
+      {
+        input: number;
+        costUSD?: number;
+        subagents: { input: number; costUSD?: number };
+        subagentRows: Array<{ subagentSessionId?: string; teamMember?: string; usage: { costUSD?: number } }>;
+      }
+    >("session/introspection/usage", { sessionId });
+    expect(res.input).toBe(300);
+    expect(res.costUSD).toBeCloseTo(0.03);
+    expect(res.subagents.input).toBe(200);
+    expect(res.subagentRows[0]?.subagentSessionId).toBe("sub_1");
+    expect(res.subagentRows[0]?.usage.costUSD).toBeCloseTo(0.02);
+  });
+
   it("session/getSandboxStatus exposes enforcement and missing capabilities", async () => {
     registerServer(server, { defaultCwd: "/tmp" });
     await client.request("initialize", {
@@ -724,7 +925,7 @@ describe("server / protocol handlers", () => {
     const res = await client.request<
       { sessionId: string },
       { sandbox: { backend: string; enforcement: string; missing: string[] } }
-    >("session/getSandboxStatus", { sessionId });
+    >("session/sandbox/status", { sessionId });
     expect(res.sandbox).toMatchObject({
       backend: "none",
       enforcement: "unavailable",
@@ -757,9 +958,11 @@ describe("server / protocol handlers", () => {
       permissionMode: "ask",
       clientInfo: { name: "t", version: "0" },
     });
+    // Rejected at the wire boundary by the params schema — before the handler
+    // runs — with the valid enum values named in the InvalidParams message.
     await expect(
       client.request("config/setSandbox", { mode: "bogus" }),
-    ).rejects.toThrow(/sandbox mode must be one of/);
+    ).rejects.toThrow(/invalid params for config\/setSandbox.*workspace-write/);
   });
 
   it("config/get reports the sandbox mode", async () => {
@@ -929,7 +1132,7 @@ describe("server / protocol handlers", () => {
     const res = await client.request<
       { sessionId: string; model: string; providerId?: string },
       { model: string; providerId?: string }
-    >("session/setModel", {
+    >("session/models/set", {
       sessionId,
       model: "deepseek-reasoner",
       providerId: "deepseek",
@@ -942,7 +1145,7 @@ describe("server / protocol handlers", () => {
     expect(modelEv?.event?.providerId).toBe("deepseek");
   });
 
-  it("initialize rejects mismatched protocolVersion with -32602", async () => {
+  it("initialize rejects mismatched protocolVersion with -32004", async () => {
     registerServer(server);
     try {
       await client.request("initialize", {
@@ -954,7 +1157,7 @@ describe("server / protocol handlers", () => {
       throw new Error("should have rejected");
     } catch (err) {
       expect(err).toBeInstanceOf(RpcError);
-      expect((err as RpcError).code).toBe(-32602);
+      expect((err as RpcError).code).toBe(-32004);
       expect((err as RpcError).data).toMatchObject({
         supported: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
       });
@@ -1278,11 +1481,25 @@ describe("server / protocol handlers", () => {
     });
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     // compact on a fresh session is a no-op but must resolve ok (not error).
-    const c = await client.request<{ sessionId: string }, { ok: true }>("session/compact", { sessionId });
+    const c = await client.request<{ sessionId: string }, { ok: true }>("session/compaction/compact", { sessionId });
     expect(c.ok).toBe(true);
     // clear-context with no prior work returns cleared:false (nothing to archive).
-    const cl = await client.request<{ sessionId: string }, { cleared: boolean }>("session/clear-context", { sessionId });
+    const cl = await client.request<{ sessionId: string }, { cleared: boolean }>("session/compaction/clear", { sessionId });
     expect(cl.cleared).toBe(false);
+
+    const dc = await client.request<{ sessionId: string }, { ok: true }>("session/compaction/compact", { sessionId });
+    expect(dc.ok).toBe(true);
+    const dcl = await client.request<{ sessionId: string }, { cleared: boolean }>("session/compaction/clear", { sessionId });
+    expect(dcl.cleared).toBe(false);
+    const pin = await client.request<
+      { sessionId: string; messageId: string },
+      { ok: boolean; pinned: string[] }
+    >("session/compaction/pinMessage", { sessionId, messageId: "m1" });
+    expect(pin).toEqual({ ok: true, pinned: ["m1"] });
+    const report = await client.request<{ sessionId: string }, { totalTokens: number }>("session/compaction/report", { sessionId });
+    expect(report.totalTokens).toBe(0);
+    const count = await client.request<{ sessionId: string }, { inputTokens: number } | null>("session/compaction/countPrecise", { sessionId });
+    expect(count).toBeNull();
   });
 
   it("session/rewindTargets and session/rewind are wired", async () => {
@@ -1294,10 +1511,19 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
-    const targets = await client.request<{ sessionId: string }, unknown[]>("session/rewindTargets", { sessionId });
+    const targets = await client.request<{ sessionId: string }, unknown[]>("session/history/rewindTargets", { sessionId });
     expect(targets).toEqual([]);
-    await expect(client.request("session/rewind", { sessionId })).rejects.toBeInstanceOf(RpcError);
-    await expect(client.request("session/rewindTargets", { sessionId: "nope" })).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("session/history/rewind", { sessionId })).rejects.toBeInstanceOf(RpcError);
+    await expect(client.request("session/history/rewindTargets", { sessionId: "nope" })).rejects.toBeInstanceOf(RpcError);
+
+    const session = sessionsById.get(sessionId)!;
+    session.rewindTargetList = [{ messageId: "m2", text: "second" }];
+    session.rewindResult = { messageId: "m2", text: "second", turns: 1, restored: [], deleted: [] };
+    session.rewindCalls.length = 0;
+    expect(await client.request("session/history/rewindTargets", { sessionId })).toEqual(session.rewindTargetList);
+    const result = await client.request("session/history/rewind", { sessionId, messageId: "m2", files: false });
+    expect(result).toEqual(session.rewindResult);
+    expect(session.rewindCalls).toEqual([{ messageId: "m2", files: false }]);
   });
 
   it("session/editContext rejects an unknown session and an unknown target", async () => {
@@ -1309,11 +1535,11 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     await expect(
-      client.request("session/editContext", { sessionId: "nope", target: "m1", replacement: null }),
+      client.request("session/history/editContext", { sessionId: "nope", target: "m1", replacement: null }),
     ).rejects.toBeInstanceOf(RpcError);
     const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
     await expect(
-      client.request("session/editContext", { sessionId, target: "m1", replacement: null }),
+      client.request("session/history/editContext", { sessionId, target: "m1", replacement: null }),
     ).rejects.toBeInstanceOf(RpcError);
   });
 
@@ -1326,7 +1552,7 @@ describe("server / protocol handlers", () => {
       clientInfo: { name: "t", version: "0" },
     });
     try {
-      await client.request("session/compact", { sessionId: "nope" });
+      await client.request("session/compaction/compact", { sessionId: "nope" });
       throw new Error("should have rejected");
     } catch (err) {
       expect(err).toBeInstanceOf(RpcError);
@@ -1425,7 +1651,7 @@ describe("server / protocol handlers", () => {
     const res = await client.request<
       { sessionId: string },
       { sandbox: { enforcement: string; network?: { mode: string } } }
-    >("session/getSandboxStatus", { sessionId });
+    >("session/sandbox/status", { sessionId });
     expect(res.sandbox.enforcement).toBe("unavailable");
     expect(res.sandbox.network?.mode).toBe("proxy");
   });
@@ -2058,7 +2284,7 @@ describe("server / protocol handlers", () => {
     const forkRes = await client.request<
       { sessionId: string; atEventIndex?: number },
       { sessionId: string }
-    >("session/fork", { sessionId });
+    >("session/history/fork", { sessionId });
     expect(forkRes.sessionId).not.toBe(sessionId);
   });
 
@@ -2470,13 +2696,14 @@ describe("multi-client session following", () => {
     const sess = sessionsById.get(sessionId) as unknown as Record<string, unknown>;
     let interruptedCalls = 0;
     let lastTurnCalls = 0;
-    sess.canResumeInterrupted = () => true;
-    sess.resumeInterrupted = async () => {
+    const lc = sess.lifecycle as Record<string, unknown>;
+    lc.canResumeInterrupted = () => true;
+    lc.resumeInterrupted = async () => {
       interruptedCalls += 1;
       return "started";
     };
-    sess.canResumeLastTurn = () => false;
-    sess.resumeLastTurn = async () => {
+    lc.canResumeLastTurn = () => false;
+    lc.resumeLastTurn = async () => {
       lastTurnCalls += 1;
       return "noop";
     };

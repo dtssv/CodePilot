@@ -12,8 +12,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/sandbox/policy.js";
-import { wrapCommand } from "../src/sandbox/wrap.js";
+import { resolveSandbox } from "@codepilot/sandbox/policy.js";
+import { wrapCommand } from "@codepilot/sandbox/wrap.js";
 
 const exec = promisify(execFile);
 const enabled = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");

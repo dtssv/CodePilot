@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runCommandHook } from "../src/hooks/hooks-handlers.js";
+import { runCommandHook } from "@codepilot/hooks/hooks-handlers.js";
 
 describe("command hook environment", () => {
   it("strips credential-shaped variables by default", async () => {

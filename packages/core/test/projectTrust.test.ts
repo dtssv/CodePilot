@@ -11,10 +11,10 @@ import {
   resolveProjectTrust,
   projectTrustStateFor,
   trustStorePath,
-} from "../src/trust/projectTrust.js";
+} from "@codepilot/trust/projectTrust.js";
 import { loadConfigWithSources } from "../src/config/load.js";
-import { readProjectInstructions } from "../src/memory/memory.js";
-import { discoverSkills } from "../src/skills/skills.js";
+import { readProjectInstructions } from "@codepilot/memory/memory.js";
+import { discoverSkills } from "@codepilot/skills/skills.js";
 
 // This file tests the gate itself — the suite-wide trust-everything escape
 // hatch must not leak in. Forked workers are file-scoped, so stripping it

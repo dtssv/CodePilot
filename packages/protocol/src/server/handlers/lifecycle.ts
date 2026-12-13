@@ -9,7 +9,7 @@ import { assertCwdInGrantScope, type ServerContext } from "../context.js";
 import { stopWatcher } from "./workspace.js";
 import { releaseSession } from "../liveSessions.js";
 import type { InitializeParams, InitializeResult } from "../wireTypes.js";
-import { SUPPORTED_MODES } from "../../server.js";
+import { SUPPORTED_MODES } from "../supportedModes.js";
 
 export function defaultCapabilities(): InitializeResult["capabilities"] {
   return {
@@ -49,6 +49,7 @@ export function defaultCapabilities(): InitializeResult["capabilities"] {
       terminal: true,
       workspaceWatch: true,
       memoryWrite: true,
+      sessionCompactionDomain: true,
     },
   };
 }

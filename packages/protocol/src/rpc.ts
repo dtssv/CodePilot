@@ -25,7 +25,12 @@ export const PROTOCOL_VERSION_MIN = 1;
 /** Inclusive upper bound of versions this server will speak. May exceed
  * {@link PROTOCOL_VERSION} when the implementation keeps a compatibility
  * window and still prefers the current version for new clients.
- * Current state: MIN = MAX = 1 (no compatibility window yet). */
+ * MIN = MAX = 1 is the only possible state while a single major version
+ * exists — not a missing feature. The window semantics are decided: when a
+ * v2 ever ships, MIN stays 1 (v1 clients keep working) and MAX tracks the
+ * preferred version, so the window is N-1 by construction. Within a major,
+ * fine-grained gating NEVER uses the version number — the capabilities
+ * `features` map is the mechanism (see PROTOCOL.md). */
 export const PROTOCOL_VERSION_MAX = 1;
 
 export interface ProtocolVersionRange {
@@ -81,6 +86,7 @@ export const FEATURE_KEYS = [
   "terminal",
   "workspaceWatch",
   "memoryWrite",
+  "sessionCompactionDomain",
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
@@ -167,7 +173,11 @@ export const ErrorCode = {
   InvalidParams: -32602,
   InternalError: -32603,
  // Application-defined range: -32000 to -32099
-  ProtocolVersionMismatch: -32602, // reused (PROTOCOL.md says -32602)
+  // -32004 (own value): sharing -32602 collided with InvalidParams semantics —
+  // a params-shape rejection and a version rejection were indistinguishable to
+  // programmatic handlers. Safe to change: the error only fires when versions
+  // already mismatch, so no compatible peer ever parses it.
+  ProtocolVersionMismatch: -32004,
   SessionNotFound: -32000,
   PermissionDenied: -32001,
   /** The session's write lease is held by a live process. The error `data`
@@ -177,6 +187,9 @@ export const ErrorCode = {
   /** Handshake failed: the client required features the server does not
    * advertise. The error `data` carries `{ missing: string[] }`. */
   MissingCapabilities: -32003,
+  /** The peer already has the maximum number of request handlers in flight.
+   * Rejected explicitly so overload cannot queue unbounded input in memory. */
+  ServerBusy: -32005,
 } as const;
 
 /** Structured error thrown / sent over the wire. */
@@ -394,10 +407,57 @@ export class Peer {
         // awaits their replies) must not stall the read loop, or those replies
         // could never be read — a deadlock. Responses are correlated by id, so
         // out-of-order completion is safe; reads stay serial.
-        void this.handleLine(line).catch((err) => this.log("handleLine threw", err));
+        void this.dispatchLine(line).catch((err) => this.log("handleLine threw", err));
       }
     } catch (err) {
       this.log("loop crashed", err);
+    }
+  }
+
+  /** In-flight request-handler dispatches. Bounded so a flood of expensive
+   * requests cannot fan out into unbounded concurrent handler memory; excess
+   * requests fail explicitly instead of queuing without bound. The bound
+   * applies ONLY to request handling: response correlation and notifications
+   * are non-blocking and must never wait behind stalled handlers — a handler
+   * awaiting a reverse-request reply is unblocked by a response that bypasses
+   * this gate entirely (deadlock-free by shape). */
+  private dispatchInFlight = 0;
+  private readonly dispatchHardCap = 64;
+
+  private async dispatchLine(line: string): Promise<void> {
+    // Cheap pre-parse: responses and notifications never wait on the gate.
+    // Parse cost here is trivial next to the per-line JSON.parse in handleLine.
+    let isRequest = false;
+    let probe: { id?: unknown; method?: unknown; result?: unknown; error?: unknown } | undefined;
+    try {
+      probe = JSON.parse(line) as { id?: unknown; method?: unknown; result?: unknown; error?: unknown };
+      isRequest =
+        typeof probe?.method === "string" &&
+        probe.id !== undefined &&
+        !("result" in probe) &&
+        !("error" in probe);
+    } catch {
+      // Unparseable lines go straight through — handleLine emits the parse error.
+    }
+    if (!isRequest) {
+      await this.handleLine(line);
+      return;
+    }
+    if (this.dispatchInFlight >= this.dispatchHardCap) {
+      const id = typeof probe?.id === "number" || typeof probe?.id === "string" ? probe.id : null;
+      void this.sendWire(
+        new RpcError(
+          ErrorCode.ServerBusy,
+          "server busy: too many in-flight requests",
+        ).toWire(id),
+      ).catch((err) => this.log("busy reply write failed", err));
+      return;
+    }
+    this.dispatchInFlight += 1;
+    try {
+      await this.handleLine(line);
+    } finally {
+      this.dispatchInFlight -= 1;
     }
   }
 
@@ -506,7 +566,9 @@ export class StdioTransport implements RpcTransport {
   constructor(
     private readonly input: NodeJS.ReadableStream = process.stdin,
     private readonly output: NodeJS.WriteStream = process.stdout,
+    inputLimits: { maxBufferedBytes?: number } = {},
   ) {
+    this.maxBufferedInputBytes = inputLimits.maxBufferedBytes ?? 32 * 1024 * 1024;
     input.setEncoding?.("utf8");
     this.onData = (chunk) => this.handleChunk(chunk);
     this.onEnd = () => this.handleClose();
@@ -515,9 +577,47 @@ export class StdioTransport implements RpcTransport {
     input.on("close", this.onEnd);
   }
 
-  write(line: string): void {
+  /** Bytes accepted by the stream but not yet flushed — the backpressure
+   * signal `output.write` alone never surfaces. */
+  private pendingWriteBytes = 0;
+ /** A wedged client must not pin unbounded server memory: past the hard cap
+  * the transport closes as unhealthy rather than buffering forever. 32 MiB is
+  * far beyond any healthy burst (event streams flush in milliseconds). */
+  private readonly hardWriteCapBytes = 32 * 1024 * 1024;
+ private drainWaiter: (() => void) | null = null;
+  /** Bytes currently retained in the incomplete-input buffer. A peer that
+   * never terminates a JSONL record cannot grow daemon memory without bound. */
+  private bufferedInputBytes = 0;
+  private readonly maxBufferedInputBytes: number;
+
+  write(line: string): Promise<void> {
     if (this.closed) throw new Error("transport closed");
-    this.output.write(line);
+    this.pendingWriteBytes += Buffer.byteLength(line);
+    if (this.pendingWriteBytes > this.hardWriteCapBytes) {
+      this.close();
+      throw new Error("transport write backpressure hard cap exceeded — client is not reading");
+    }
+    const saturated = !this.output.write(line, () => {
+      // Node streams invoke the write callback when the chunk is flushed —
+      // per-chunk accounting stays correct even when writes interleave.
+      this.pendingWriteBytes = Math.max(0, this.pendingWriteBytes - Buffer.byteLength(line));
+    });
+    if (!saturated) return Promise.resolve();
+    // Saturated: defer producers until the stream drains. Handlers are
+    // dispatched concurrently, so a stalled write backpressures only its own
+    // handler — the read loop never writes and keeps correlating responses.
+    return new Promise<void>((resolve) => {
+      const prev = this.drainWaiter;
+      this.drainWaiter = () => {
+        prev?.();
+        resolve();
+      };
+      this.output.once("drain", () => {
+        const w = this.drainWaiter;
+        this.drainWaiter = null;
+        w?.();
+      });
+    });
   }
 
   readLine(): Promise<string | null> {
@@ -527,6 +627,7 @@ export class StdioTransport implements RpcTransport {
     if (nl >= 0) {
       const line = this.buffer.slice(0, nl);
       this.buffer = this.buffer.slice(nl + 1);
+      this.bufferedInputBytes = Math.max(0, this.bufferedInputBytes - Buffer.byteLength(line) - 1);
       return Promise.resolve(line);
     }
     if (this.closed || this.inputEnded) return Promise.resolve(null);
@@ -541,6 +642,8 @@ export class StdioTransport implements RpcTransport {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.buffer = "";
+    this.bufferedInputBytes = 0;
     this.input.removeListener("data", this.onData);
     this.input.removeListener("end", this.onEnd);
     this.input.removeListener("close", this.onEnd);
@@ -551,20 +654,27 @@ export class StdioTransport implements RpcTransport {
   }
 
   private handleChunk(chunk: Buffer | string): void {
-    this.buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    this.bufferedInputBytes += Buffer.byteLength(text);
+    this.buffer += text;
     const nl = this.buffer.indexOf("\n");
-    if (nl < 0) return;
-    const line = this.buffer.slice(0, nl);
-    this.buffer = this.buffer.slice(nl + 1);
-    if (this.waiter) {
-      const w = this.waiter;
-      this.waiter = null;
-      w(line);
-    } else {
+    if (nl >= 0) {
+      const line = this.buffer.slice(0, nl);
+      this.buffer = this.buffer.slice(nl + 1);
+      if (this.waiter) {
+        const w = this.waiter;
+        this.waiter = null;
+        this.bufferedInputBytes = Math.max(0, this.bufferedInputBytes - Buffer.byteLength(line) - 1);
+        w(line);
+      } else {
  // Push back into buffer for the next readLine call. The waiter slot
  // can only hold one pending line at a time, but the SDK contract is
  // one-line-at-a-time and that's enforced by the caller.
-      this.buffer = line + "\n" + this.buffer;
+        this.buffer = line + "\n" + this.buffer;
+      }
+    }
+    if (this.bufferedInputBytes > this.maxBufferedInputBytes) {
+      this.close();
     }
   }
 

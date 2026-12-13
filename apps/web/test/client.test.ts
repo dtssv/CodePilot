@@ -366,16 +366,16 @@ describe("CodepilotClient", () => {
 
     const fork = client.fork("s1", 3);
     await tick();
-    socket.reply("session/fork", { sessionId: "s2" });
+    socket.reply("session/history/fork", { sessionId: "s2" });
     expect(await fork).toBe("s2");
-    expect(socket.lastRequest("session/fork")?.params).toEqual({
+    expect(socket.lastRequest("session/history/fork")?.params).toEqual({
       sessionId: "s1",
       atEventIndex: 3,
     });
 
     const mode = client.setMode("s1", "chat");
     await tick();
-    socket.reply("session/setMode", {});
+    socket.reply("session/modes/set", {});
     await mode;
 
     const cancel = client.cancel("s1");

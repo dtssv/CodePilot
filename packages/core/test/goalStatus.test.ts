@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from "vitest";
 import { goalTool } from "../src/tools/goal.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {

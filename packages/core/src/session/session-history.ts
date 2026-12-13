@@ -2,16 +2,19 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve as pathResolve } from "node:path";
-import { liveTranscript, visibleHistory } from "../compaction/compaction.js";
-import type { CodepilotConfig, Event } from "../types.js";
-import { WorkspaceTracker, type TreeChange } from "../workspace/workspaceTracker.js";
-import { projectStatePath } from "../paths/projectState.js";
+import { liveTranscript, rewoundIndices, visibleHistory } from "@codepilot/context/compaction.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import { WorkspaceTracker, type TreeChange } from "@codepilot/workspace/workspaceTracker.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 import {
   createSnapshot,
   listSnapshots,
   rewindToSnapshot,
 } from "./snapshots.js";
 import { TASK_BOUNDARY_MARKER } from "./session-helpers.js";
+import { linkIdForEvent } from "@codepilot/session-store/eventMeta.js";
+import { buildBranchTree } from "@codepilot/session-store/treePath.js";
 
 export type UndoEntry = {
   baselineId: string;
@@ -29,6 +32,9 @@ export type HistoryHost = {
   touchedFiles: Set<string>;
   events: Event[];
   persisted: Event[];
+  allPersisted: Event[];
+  treeLeafNodeId: string | undefined;
+  lastPersistedLinkId: string | undefined;
   undoStack: Array<UndoEntry>;
   redoStack: Array<UndoEntry>;
   workspaceTracker: WorkspaceTracker | null | undefined;
@@ -36,8 +42,9 @@ export type HistoryHost = {
   contextAnchor: { input: number; eventCount: number } | null;
   foldedToolResultStubs: Map<string, string>;
   persistEvent(e: Event): Promise<void>;
+  lifecycle: Pick<import("./sessionDomains.js").SessionLifecycleDomain, "reloadFromDisk">;
+  turns: Pick<import("./sessionDomains.js").SessionTurnsDomain, "isBusy">;
   notify(e: Event): void;
-  isBusy(): boolean;
 };
 
 /**
@@ -86,7 +93,7 @@ export async function persistUndoBoundary(
 /** Undo the last agent turn's file edits. */
 export async function sessionUndo(
   host: HistoryHost,
-): Promise<{ restored: string[]; deleted: string[]; label: string }> {
+): Promise<{ restored: string[]; deleted: string[]; label: string; diverged: string[] }> {
   const entry = host.undoStack.pop();
   if (!entry) throw new Error("Nothing to undo.");
   const { shellReverted, ...result } = await revertUndoEntry(host, entry);
@@ -95,6 +102,9 @@ export async function sessionUndo(
   // state. Append-only (no truncation) keeps the event-sourced log intact.
   const changed = [...new Set([...result.restored, ...result.deleted])].sort();
   const fileList = changed.length > 0 ? changed.join(", ") : "(no tracked files)";
+  const divergedNote = result.diverged.length > 0
+    ? ` Files SKIPPED because they changed after the turn (your edits preserved, NOT reverted): ${result.diverged.join(", ")}.`
+    : "";
   const notice: Event = {
     type: "message",
     id: `msg_${randomUUID()}`,
@@ -105,7 +115,7 @@ export async function sessionUndo(
         text:
           `<undo_notice>\n` +
           `The previous turn's file edits were reverted by the user (/undo: ${entry.label}). ` +
-          `The working tree is back to its pre-turn state. Affected paths: ${fileList}. ` +
+          `Affected paths: ${fileList}.${divergedNote} ` +
           `Any earlier tool_result in this conversation that reported writing or editing ` +
           `these files is now STALE — the changes no longer exist on disk. Re-read any file ` +
           `before assuming its contents. ` +
@@ -128,11 +138,13 @@ export async function sessionUndo(
 
 /** Revert one undo entry's files (per-file snapshot + workspace tree), move
  * it to the redo stack and persist the boundary. No transcript notice. */
-export async function revertUndoEntry(
+async function revertUndoEntry(
   host: HistoryHost,
   entry: UndoEntry,
-): Promise<{ restored: string[]; deleted: string[]; shellReverted: boolean }> {
-  const result = await rewindToSnapshot(host.cwd, entry.baselineId);
+): Promise<{ restored: string[]; deleted: string[]; shellReverted: boolean; diverged: string[] }> {
+  // Divergence guard: the after snapshot is the state the user last saw.
+  // Anything that changed since carries THEIR work, not the agent's.
+  const result = await rewindToSnapshot(host.cwd, entry.baselineId, { guardSnapshotId: entry.afterId });
   // Delete files created during the turn (present in after, absent/tombstone in baseline).
   try {
     const afterPath = pathResolve(
@@ -153,11 +165,28 @@ export async function revertUndoEntry(
         files: Record<string, string>;
       };
       const { rm } = await import("node:fs/promises");
+      const afterDir = pathResolve(projectStatePath(host.cwd, "snapshots"), entry.afterId);
       for (const rel of Object.keys(after.files)) {
         const prev = before.files[rel];
         if (!prev || prev === "__TOMBSTONE__") {
           const abs = pathResolve(host.cwd, rel);
           if (existsSync(abs)) {
+            // The file was created in this turn — but if its bytes no longer
+            // match the after snapshot, the user reshaped it since. Deleting
+            // it would destroy their work: skip and report instead.
+            const blobName = after.files[rel];
+            if (blobName && blobName !== "__TOMBSTONE__") {
+              try {
+                const guardBytes = await readFile(pathResolve(afterDir, blobName));
+                const current = await readFile(abs);
+                if (!current.equals(guardBytes)) {
+                  if (!result.diverged.includes(rel)) result.diverged.push(rel);
+                  continue;
+                }
+              } catch {
+                /* unreadable reference — fall through to the revert */
+              }
+            }
             await rm(abs, { force: true });
             if (!result.deleted.includes(rel)) result.deleted.push(rel);
           }
@@ -195,13 +224,75 @@ export function rewindTargets(
   return out;
 }
 
+type UndoTrail = NonNullable<Extract<Event, { type: "rewind" }>["undoTrail"]>;
+
+type RewindBranchPoint = {
+  treeParent: string | null;
+  linkParent: string | undefined;
+};
+
+function treeNodeIdForEvent(events: readonly Event[], event: Event): string | undefined {
+  const tree = buildBranchTree(events);
+  for (const id of tree.order) {
+    if (tree.nodes.get(id)?.event === event) return id;
+  }
+  return typeof event.nodeId === "string" && event.nodeId.length > 0 ? event.nodeId : undefined;
+}
+
+/** Locate the visible event immediately before the rewound prompt. That event
+ * becomes the rewind marker's tree parent; the causal link parent is the nearest
+ * earlier event that participates in the link chain. */
+function rewindBranchPoint(host: HistoryHost, from: number): RewindBranchPoint {
+  const hidden = rewoundIndices(host.persisted);
+  let parentIndex = -1;
+  for (let i = from - 1; i >= 0; i--) {
+    if (!hidden.has(i)) {
+      parentIndex = i;
+      break;
+    }
+  }
+  let treeParent: string | null = null;
+  if (parentIndex >= 0) {
+    const parentEvent = host.persisted[parentIndex]!;
+    const fullLog = host.allPersisted.length > 0 ? host.allPersisted : host.persisted;
+    const nodeId = treeNodeIdForEvent(fullLog, parentEvent);
+    if (!nodeId) throw new Error("Cannot rewind: the session branch metadata is inconsistent.");
+    treeParent = nodeId;
+  }
+  let linkParent: string | undefined;
+  for (let i = parentIndex; i >= 0; i--) {
+    if (hidden.has(i)) continue;
+    linkParent = linkIdForEvent(host.persisted[i]!);
+    if (linkParent) break;
+  }
+  return { treeParent, linkParent };
+}
+
+function undoTrailFrom(host: HistoryHost, from: number): UndoTrail {
+  const trail: UndoTrail = [];
+  for (let i = from; i < host.persisted.length; i++) {
+    const e = host.persisted[i]!;
+    if (e.type !== "undo_boundary") continue;
+    trail.push({
+      action: e.action,
+      baselineId: e.baselineId,
+      afterId: e.afterId,
+      label: e.label,
+      ...(e.baseTree !== undefined ? { baseTree: e.baseTree } : {}),
+      ...(e.afterTree !== undefined ? { afterTree: e.afterTree } : {}),
+    });
+  }
+  return trail;
+}
+
 /**
  * Rewind the conversation to just before user prompt `toMessageId` (default:
  * the latest prompt): that prompt and everything after it leave both the
  * model view and the displayed history, and — unless `files: false` — the
  * file changes of those turns are reverted through the undo stack. The log
- * stays append-only: a `rewind` event marks the hidden span. Returns the
- * prompt text so a client can put it back in the input box.
+ * stays append-only: the rewind marker starts a new branch at the visible
+ * parent of the target prompt. Returns the prompt text so a client can put it
+ * back in the input box.
  */
 export async function rewindConversation(
   host: HistoryHost,
@@ -213,14 +304,17 @@ export async function rewindConversation(
   turns: number;
   restored: string[];
   deleted: string[];
-  images?: import("../types/blocks.js").ImageAttachment[];
+  images?: import("@codepilot/contracts/blocks.js").ImageAttachment[];
 }> {
-  if (host.isBusy()) throw new Error("Cannot rewind while a turn is running.");
+  if (host.readOnly) throw new Error("Cannot rewind a read-only session.");
+  if (host.turns.isBusy()) throw new Error("Cannot rewind while a turn is running.");
   const targets = rewindTargets(host);
   const pos = toMessageId ? targets.findIndex((t) => t.messageId === toMessageId) : targets.length - 1;
   if (pos < 0) throw new Error(toMessageId ? `No prompt ${toMessageId} to rewind to.` : "Nothing to rewind.");
   const target = targets[pos]!;
   const from = host.persisted.findIndex((e) => e.type === "message" && e.id === target.messageId);
+  if (from < 0) throw new Error(`Prompt ${target.messageId} is not present in the active branch.`);
+  const branchPoint = rewindBranchPoint(host, from);
 
   const restored = new Set<string>();
   const deleted = new Set<string>();
@@ -246,9 +340,23 @@ export async function rewindConversation(
     (e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.id === target.messageId,
   );
   const images = sourceEvent?.images;
-
-  const marker: Event = { type: "rewind", toMessageId: target.messageId };
-  await host.persistEvent(marker);
+  const undoTrail = undoTrailFrom(host, from);
+  const marker: Event = {
+    type: "rewind",
+    toMessageId: target.messageId,
+    files: opts.files !== false,
+    ...(undoTrail.length > 0 ? { undoTrail } : {}),
+    treeParent: branchPoint.treeParent,
+  };
+  const previousLink = host.lastPersistedLinkId;
+  host.lastPersistedLinkId = branchPoint.linkParent;
+  try {
+    await host.persistEvent(marker);
+  } catch (err) {
+    host.lastPersistedLinkId = previousLink;
+    throw err;
+  }
+  await host.lifecycle.reloadFromDisk();
   host.events = liveTranscript(host.persisted);
   host.lastProviderInputTokens = 0;
   host.contextAnchor = null;
@@ -277,7 +385,7 @@ export async function editContext(
   replacement: string | null,
   opts: { reason?: string } = {},
 ): Promise<{ target: string; kind: "message" | "tool_result" }> {
-  if (host.isBusy()) throw new Error("Cannot edit context while a turn is running.");
+  if (host.turns.isBusy()) throw new Error("Cannot edit context while a turn is running.");
   let kind: "message" | "tool_result" | undefined;
   for (const e of host.persisted) {
     if (e.type === "message" && e.id === target) kind = "message";
@@ -300,10 +408,12 @@ export async function editContext(
 /** Re-apply the last undone turn's file edits (`/redo`). */
 export async function sessionRedo(
   host: HistoryHost,
-): Promise<{ restored: string[]; deleted: string[]; label: string }> {
+): Promise<{ restored: string[]; deleted: string[]; label: string; diverged: string[] }> {
   const entry = host.redoStack.pop();
   if (!entry) throw new Error("Nothing to redo.");
-  const result = await rewindToSnapshot(host.cwd, entry.afterId);
+  // Symmetric guard: the baseline is what undo restored — anything that
+  // changed since is the user's post-undo work, not re-appliable agent work.
+  const result = await rewindToSnapshot(host.cwd, entry.afterId, { guardSnapshotId: entry.baselineId });
   const shellReapplied = await applyTreeSnapshot(host, entry, "redo", result);
   host.undoStack.push(entry);
   await persistUndoBoundary(host, "redo", entry);
@@ -356,7 +466,7 @@ export async function openWorkspaceTracker(host: HistoryHost): Promise<Workspace
  * merging touched paths into `result`. Returns whether it applied; false
  * (fall back to per-file snapshots only) when the entry has no trees or the
  * shadow objects are gone. */
-export async function applyTreeSnapshot(
+async function applyTreeSnapshot(
   host: HistoryHost,
   entry: UndoEntry,
   direction: "undo" | "redo",
@@ -379,4 +489,20 @@ export async function applyTreeSnapshot(
     if (!list.includes(c.path)) list.push(c.path);
   }
   return true;
+}
+
+export type LabelHost = {
+  history: Pick<import("./sessionDomains.js").SessionHistoryDomain, "getBranchTree">;
+  readOnly: boolean;
+  persistEvent(e: Event): Promise<void>;
+};
+
+/** Record a branch-node label as an append-only control event. The label is
+ * projection metadata — it never enters the model transcript. */
+export async function sessionSetLabelImpl(host: LabelHost, nodeId: string, label?: string): Promise<void> {
+  if (host.readOnly) throw new Error("cannot label a read-only session");
+  if (!(await host.history.getBranchTree()).nodes.has(nodeId)) {
+    throw new Error(`branch node not found: ${nodeId}`);
+  }
+  await host.persistEvent({ type: "label", targetNodeId: nodeId, label } as Event);
 }

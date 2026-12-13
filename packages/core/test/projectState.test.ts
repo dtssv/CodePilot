@@ -8,7 +8,7 @@ import {
   projectStatePath,
   projectStateRoot,
   scratchDir,
-} from "../src/paths/projectState.js";
+} from "@codepilot/paths/projectState.js";
 
 describe("projectState", () => {
   it("roots runtime state under ~/.codepilot/projects/<hash>", () => {

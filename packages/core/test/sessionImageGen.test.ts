@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSession } from "../src/session/session.js";
-import { imageGenTool } from "../src/tools/image_gen.js";
+import { createSession, Session } from "../src/session/session.js";
+import { imageGenTool } from "@codepilot/tools/image_gen.js";
 import type { SessionOptions } from "../src/types.js";
+import { listAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
+import { sessionPath } from "../src/session/session-utils.js";
+import { projectStateRoot } from "@codepilot/paths/projectState.js";
+import { ScriptedChatProvider } from "./helpers/sessionTestkit.js";
+import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
 
 // image_gen config is per session (serve mode hosts many sessions in
 // one process; the shared module object used to carry the newest one's key).
@@ -36,3 +42,62 @@ describe("image_gen per-session config", () => {
     }
   });
 });
+
+describe("image_gen wire exposure", () => {
+  async function inspectWire(mediaConfig: Record<string, unknown>) {
+    const dir = mkdtempSync(join(tempHome, "img-wire-"));
+    const id = `test_img_wire_${randomUUID()}`;
+    const session = new Session(id, {
+      cwd: dir,
+      config: {
+        provider: "openai",
+        model: "mock",
+        apiKey: "x",
+        permissionMode: "yolo",
+        sandbox: { mode: "off" },
+        autoCompact: false,
+        autoMemoryEnabled: false,
+        ...mediaConfig,
+      } as never,
+      model: "mock",
+      provider: new ScriptedChatProvider([]),
+      pluginRuntimes: false,
+    });
+    try {
+      await session.lifecycle.init();
+      type Reg = { toolRegistry: ToolRegistry };
+      const registry = (session as unknown as Reg).toolRegistry;
+      return {
+        registry,
+        advertised: listAdvertisedToolNames(registry, "agent", { deferredWire: true }),
+      };
+    } finally {
+      await session.lifecycle.dispose().catch(() => undefined);
+      rmSync(projectStateRoot(dir), { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(sessionPath(id), { force: true });
+    }
+  }
+
+  it("configured endpoints put generation tools on the deferred wire; disabled endpoints do not register them", async () => {
+    const enabled = await inspectWire({
+      imageGen: { baseURL: "https://img.example/v1", apiKey: "key" },
+      videoGen: { baseURL: "https://video.example/v1", apiKey: "key" },
+    });
+    expect(enabled.registry.get("image_gen")).toBeDefined();
+    expect(enabled.registry.get("video_gen")).toBeDefined();
+    expect(enabled.advertised).toContain("image_gen");
+    expect(enabled.advertised).toContain("video_gen");
+    expect(enabled.advertised).not.toContain("read_image");
+
+    const disabled = await inspectWire({
+      imageGen: { enabled: false },
+      videoGen: { enabled: false },
+    });
+    expect(disabled.registry.get("image_gen")).toBeUndefined();
+    expect(disabled.registry.get("video_gen")).toBeUndefined();
+    expect(disabled.advertised).not.toContain("image_gen");
+    expect(disabled.advertised).not.toContain("video_gen");
+  });
+});
+

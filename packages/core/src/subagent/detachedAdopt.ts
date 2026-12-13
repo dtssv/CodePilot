@@ -10,9 +10,10 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BackgroundSubagentRegistry } from "../tools/subagentJobs.js";
-import { DetachedSubagentResultSchema, DetachedSubagentSpecSchema } from "./detachedSpec.js";
-import { verifyDetachedChildProcess, watchDetached } from "./detachedSpawn.js";
+import type { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
+import { DetachedSubagentResultSchema, DetachedSubagentSpecSchema } from "@codepilot/subagent/detachedSpec.js";
+import { detachedUsageFromWire, verifyDetachedChildProcess, watchDetached } from "./detachedSpawn.js";
+import { claimDetachedOwnership } from "@codepilot/subagent/detachedOwner.js";
 
 function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -21,6 +22,20 @@ function pidAlive(pid: number): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Write the once-only delivery marker atomically: O_EXCL means the first
+ * concurrent adopter wins and later writers fail silently — the delivery it
+ * guards has already happened exactly once either way. */
+async function markDeliveredOnce(deliveredPath: string): Promise<void> {
+  try {
+    const { open } = await import("node:fs/promises");
+    const fh = await open(deliveredPath, "wx");
+    await fh.writeFile(String(Date.now()));
+    await fh.close();
+  } catch {
+    /* already marked by a concurrent or earlier adopter — exactly-once holds */
   }
 }
 
@@ -34,10 +49,36 @@ export async function adoptDetachedSubagents(args: {
   parentSessionId: string;
   registry: BackgroundSubagentRegistry;
   deliver: (meta: { sessionId: string; summary: string; ok: boolean }) => void;
+  /** Explicit attribution for entries NOT adopted (takeover must be
+   * explicit or failure-attributed, never silent). Fired synchronously during
+   * the scan — foreign-live-owner is the operator-actionable case. */
+  onSkip?: (info: { sessionId: string; reason: string }) => void;
+ // Fired once when a live-adopted child finishes with usage in its result:
+ // the dispatching turn's completion continuation died with the old process,
+ // so without this hook the run's spend never reaches accounting or the pool.
+  onUsage?: (info: {
+    sessionId: string;
+    usage: { input: number; output: number; costUSD?: number };
+    model?: string;
+  }) => void;
 }): Promise<number> {
   const root = join(args.stateDir, "detached");
   if (!existsSync(root)) return 0;
   let adopted = 0;
+  // Single emission funnel for both completion shapes (finished-during-downtime
+  // and live-reattached): exactly-once follows the delivered marker — emission
+  // rides the same scan/continuation that delivers, never a second channel.
+  const emitUsage = (
+    spec: { sessionId: string; endpoint?: { model?: string } },
+    usage: { input: number; output: number; costUSD?: number } | undefined,
+  ): void => {
+    if (!usage || (usage.input <= 0 && usage.output <= 0)) return;
+    args.onUsage?.({
+      sessionId: spec.sessionId,
+      usage,
+      ...(spec.endpoint?.model ? { model: spec.endpoint.model } : {}),
+    });
+  };
   for (const entry of await readdir(root).catch(() => [] as string[])) {
     const dir = join(root, entry);
     const specPath = join(dir, "spec.json");
@@ -64,7 +105,8 @@ export async function adoptDetachedSubagents(args: {
             summary: parsed.conclusion || parsed.error || "",
             ok: parsed.outcome === "completed",
           });
-          await writeFile(deliveredPath, String(Date.now())).catch(() => undefined);
+          emitUsage(spec, parsed.usage ? detachedUsageFromWire(parsed.usage) : undefined);
+          await markDeliveredOnce(deliveredPath);
         }
         adopted += 1;
       } catch {
@@ -83,7 +125,21 @@ export async function adoptDetachedSubagents(args: {
       continue;
     }
     if (pidAlive(pid) && (await verifyDetachedChildProcess(pid, specPath))) {
-      const watched = watchDetached({ pid, dir });
+      // Owner fencing before any reattachment: a live foreign owner means
+      // another daemon already controls this child — explicit non-takeover,
+      // we must not attach a second control lane. A dead or absent owner is a
+      // lease expiry we take over. The claim's re-read arbitration closes the
+      // two-daemon race: the loser backs off here, exactly one owner remains.
+      const leaseId = await claimDetachedOwnership(dir).catch(() => null);
+      if (leaseId === null) {
+        args.onSkip?.({
+          sessionId: spec.sessionId,
+          reason:
+            "detached child is owned by another live daemon process (or the ownership lock is contended) — not adopted here",
+        });
+        continue;
+      }
+      const watched = watchDetached({ pid, dir, fence: { leaseId } });
       const controller = new AbortController();
       const innerAbort = controller.abort.bind(controller);
       controller.abort = ((reason?: unknown) => {
@@ -98,8 +154,9 @@ export async function adoptDetachedSubagents(args: {
       };
       const done = watched.done.then((r) => {
         if (!existsSync(deliveredPath)) {
-          void writeFile(deliveredPath, String(Date.now())).catch(() => undefined);
+          void markDeliveredOnce(deliveredPath);
         }
+        emitUsage(spec, r.usage);
         return r;
       });
       args.registry.register({
@@ -118,7 +175,7 @@ export async function adoptDetachedSubagents(args: {
         summary: "detached subagent process died with the daemon restart (no result written)",
         ok: false,
       });
-      await writeFile(deliveredPath, String(Date.now())).catch(() => undefined);
+      await markDeliveredOnce(deliveredPath);
       adopted += 1;
     }
     // Alive but unattested: either a recycled pid (our child is dead, but the
@@ -129,3 +186,4 @@ export async function adoptDetachedSubagents(args: {
   }
   return adopted;
 }
+

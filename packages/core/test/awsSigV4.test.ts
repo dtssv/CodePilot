@@ -2,9 +2,9 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createAwsSigV4Fetch, resetAwsCredentialCache, signAwsRequest } from "../src/providers/awsSigV4.js";
-import { buildSingleProvider } from "../src/providers/sessionProviders.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { createAwsSigV4Fetch, resetAwsCredentialCache, signAwsRequest } from "@codepilot/providers/awsSigV4.js";
+import { buildSingleProvider } from "@codepilot/providers/sessionProviders.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function sseResponse(): Response {
   const frames = [

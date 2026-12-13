@@ -14,10 +14,18 @@ import { cmdServe, cmdServeWeb } from "./cli/serve.js";
 import { cmdRun, cmdGoal, cmdRepl, cmdAgent } from "./cli/run.js";
 import { cmdUpdate, cmdExport, cmdAcp } from "./cli/update.js";
 import { cmdReplay } from "./cli/replay.js";
+import { buildInfoPayload } from "./buildInfo.js";
 
 export async function runProtocolCli(rawArgv?: readonly string[]): Promise<number> {
   installProcessGuards();
   const argv = rawArgv ? [...rawArgv] : process.argv.slice(2);
+  // Probe surface for daemon-binary freshness voting: print the embedded build
+  // identity and exit BEFORE the update watcher or any engine machinery starts.
+  // Legacy binaries do not know this flag — probes must tolerate a timeout.
+  if (argv.includes("--build-info")) {
+    process.stdout.write(buildInfoPayload() + "\n");
+    return 0;
+  }
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(helpText() + "\n");
     return 0;

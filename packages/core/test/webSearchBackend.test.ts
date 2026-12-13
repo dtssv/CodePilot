@@ -8,9 +8,9 @@ import {
   resolveSearchBackend,
   resolveSearchLocale,
   webSearchTool,
-} from "../src/tools/web_search.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolContext } from "../src/tools/types.js";
+} from "@codepilot/tools/web_search.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function ctx(config?: CodepilotConfig): ToolContext {

@@ -4,7 +4,7 @@
 
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { parseSseResponse, parseSseStream } from "../src/mcp/mcp-sse.js";
+import { parseSseResponse, parseSseStream } from "@codepilot/mcp/mcp-sse.js";
 
 function frame(obj: unknown): string {
   return `data: ${JSON.stringify(obj)}\n\n`;

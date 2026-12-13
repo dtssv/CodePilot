@@ -1,9 +1,11 @@
 // Context economics for a Session: compaction precompute/reuse, checkpoints,
 // memory pipeline/recall, cache warming, and the auto-compact breaker.
 
-import { buildProviderMessages, buildProviderToolDefs, decideLazyMcp } from "../agent/agent-messages.js";
-import { cacheTtlMs, decideCacheWarm } from "../compaction/cacheWarmer.js";
-import type { CacheFriendlySummaryPrefix, CompactionOptions, CompactionResult } from "../compaction/compaction.js";
+import { buildProviderMessages} from "@codepilot/agentloop/agent-messages.js";
+import type { CheckpointHook } from "./checkpoints.js";
+import { buildProviderToolDefs, decideLazyMcp } from "@codepilot/agentloop/toolSelection.js";
+import { cacheTtlMs, decideCacheWarm } from "@codepilot/context/cacheWarmer.js";
+import type { CacheFriendlySummaryPrefix, CompactionOptions, CompactionResult } from "@codepilot/context/compaction.js";
 import {
   compact,
   defaultKeepRecentTokens,
@@ -11,27 +13,56 @@ import {
   mergeCompactInstructions,
   PROVIDER_INPUT_COMPACTION_RATIO,
   resolveCompactionPolicy,
-} from "../compaction/compaction.js";
-import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "../compaction/compactionRestore.js";
-import { estimateTokens, lookupContextWindow } from "../compaction/tokens.js";
-import type { HookEngine } from "../hooks/hooks.js";
-import { readCompactInstructions } from "../memory/memory.js";
-import { extractSessionMemory, type MemoryConsolidationConfig, maybeConsolidateMemory } from "../memory/memoryConsolidation.js";
-import { recallRelevantMemoriesDetailed } from "../memory/memoryRecall.js";
-import { assertPathAllowedAsync } from "../sandbox/sandbox.js";
-import type { ToolRegistry } from "../tools/types.js";
-import { resolveDeferredWire } from "../tools/wirePolicy.js";
-import type { HookEventName as _HEN, AgentMode, CodepilotConfig, Event } from "../types.js";
+  PRECOMPUTED_TAIL_SHARE,
+  PRECOMPUTE_MAX_FAILURES,
+} from "@codepilot/context/compaction.js";
+import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "@codepilot/context/compactionRestore.js";
+import { estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
+import { contextWindowKnown } from "./compactionBind.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
+import { readCompactInstructions } from "@codepilot/memory/memory.js";
+import { extractSessionMemory, type MemoryConsolidationConfig, maybeConsolidateMemory } from "@codepilot/memory/memoryConsolidation.js";
+import { recallRelevantMemoriesDetailed } from "@codepilot/memory/memoryRecall.js";
+import { assertPathAllowedAsync } from "@codepilot/sandbox/sandbox.js";
+import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { resolveDeferredWire } from "@codepilot/toolkernel/wirePolicy.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { HookEventName as _HEN } from "@codepilot/contracts/hooks.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
 import {
   buildCheckpointSnapshot,
   readCheckpoint,
   writeCheckpointFromSnapshot,
 } from "./checkpoints.js";
 import { CHECKPOINT_BELOW_COMPACTION_RATIO, DEFAULT_AUTOCOMPACT_MAX_FAILURES } from "./session-helpers.js";
-import { buildSmallProvider, callTitleModel, deriveTitleFromText, isWeakTitleSource, sanitizeTitle } from "./session-utils.js";
+import { prepareCall, callTitleModel, deriveTitleFromText, isWeakTitleSource, sanitizeTitle } from "./session-utils.js";
+
+/** Precomputed background-compaction cache: the sealed run result plus the
+ * tail-tolerance metadata needed to splice the prefix in front of a live
+ * tail that advanced since precompute time. */
+export type PrecompactCache = {
+  fingerprint: string;
+  result: CompactionResult;
+  /** Events the summary dropped (`result.droppedRange.to`); undefined when
+   * the run dropped nothing, in which case only exact-fingerprint reuse
+   * applies. */
+  cutoff?: number;
+  /** host.events.length at precompute time. */
+  preLen: number;
+  /** Type+id sequence hash of events[0:cutoff] at precompute time — stable
+   * across pruning (which rewrites bodies, not identity), voided by any
+   * mid-history compaction. */
+  prefixHash: string;
+  /** The compaction prefix (summary event + carried ledger/plan/pins) with
+   * the precompute-era tail stripped: `result.events` minus the trailing
+   * `preLen - cutoff` verbatim events. Spliced in front of the LIVE tail
+   * on tail-tolerant reuse. */
+  replacement: Event[];
+} | null;
 
 export interface CompactionEconomyHost {
-  providerOverride?: import("../providers/types.js").ChatProvider;
+  providerOverride?: import("@codepilot/contracts/chatProvider.js").ChatProvider;
   id: string;
   cwd: string;
   config: CodepilotConfig;
@@ -40,12 +71,15 @@ export interface CompactionEconomyHost {
   events: Event[];
   hooks: HookEngine;
   toolRegistry: ToolRegistry;
-  sandbox: unknown;
+  sandboxResolution: unknown;
   title: string | null;
   disposed: boolean;
-  precompact: { fingerprint: string; result: CompactionResult } | null;
+  precompact: PrecompactCache;
   precompactInFlight: boolean;
   precompactAbort: AbortController | null;
+  /** Background-summary failures since the last foreground compaction —
+   * counted apart from compactFailStreak, which guards the foreground path. */
+  precomputeFailures?: number;
   autoCompactDisabled: boolean;
   compactFailStreak: number;
   compactInstructionsCache: string | null | undefined;
@@ -55,26 +89,22 @@ export interface CompactionEconomyHost {
   cacheWarmTimer: ReturnType<typeof setTimeout> | null;
   cacheWarmAbort: AbortController | null;
   cacheWarmContinuationProb: number;
-  checkpointHook: {
-    check(events: Event[], opts: { tokenThreshold: number; turnsThreshold: number }): { shouldCheckpoint: boolean };
-    hasCheckpoint: boolean;
-    lastCheckpointAt: number;
-  } | null;
+  checkpointHook: CheckpointHook | null;
   pendingCheckpoint: Promise<void> | null;
   recallSessionChars: number;
   cancelController: AbortController | null;
   systemPromptCache: { staticPrefix: string; stableContext?: string; full: string } | null;
   advertisedToolNames: Set<string>;
   foldedToolResultStubs: Map<string, string> | undefined;
-  lastPersistedLinkId: string | null;
+  lastPersistedLinkId: string | undefined;
   lastProviderInputTokens: number;
   contextAnchor: { input: number; eventCount: number } | null;
   compactedDroppedPaths: Set<string>;
-  redactPatterns: readonly import("../permissions/redact.js").RedactionPattern[];
+  redactPatterns: readonly import("@codepilot/trust/redact.js").RedactionPattern[];
   effectiveContextTokens(fallback: number): number;
   maybeCompact(opts?: { force?: boolean; focus?: string }): Promise<void>;
   notify(e: Event): void;
-  setTitle(title: string): Promise<void>;
+  meta: { setTitle(title: string): Promise<void> };
 }
 
 export async function recallRelevantMemories(host: CompactionEconomyHost, query: string): Promise<string | null> {
@@ -90,7 +120,7 @@ export async function recallRelevantMemories(host: CompactionEconomyHost, query:
       }
     }
     const result = await recallRelevantMemoriesDetailed({
-      provider: host.providerOverride ?? buildSmallProvider(host.config),
+      provider: host.providerOverride ?? prepareCall(host.config, "small").adapter,
       smallModel: host.config.smallModel,
       cwd: host.cwd,
       query,
@@ -113,6 +143,9 @@ export async function recallRelevantMemories(host: CompactionEconomyHost, query:
  */
 export async function ensureContextUnderWindow(host: CompactionEconomyHost): Promise<void> {
   if (host.config.autoCompact === false) return;
+  // Native mode delegates compaction to the server: local summary compaction
+  // must never rewrite the same history the adopted window stands for.
+  if (host.config.nativeCompaction) return;
   const window =
     host.config.contextWindow ?? lookupContextWindow(host.model).contextWindow;
   if (host.lastProviderInputTokens <= 0) {
@@ -124,8 +157,14 @@ export async function ensureContextUnderWindow(host: CompactionEconomyHost): Pro
         typeof e.usage?.input === "number" &&
         e.usage.input > 0
       ) {
-        host.lastProviderInputTokens = e.usage.input;
-        host.contextAnchor = { input: e.usage.input, eventCount: i + 1 };
+        // Pressure must measure the WHOLE prompt, not just the full-price
+        // lane: in a warm-cache session `input` is only the new-token delta
+        // while the cached bulk still occupies the window. Sum all lanes
+        // (post-normalization they never overlap).
+        const promptTotal =
+          (e.usage.input ?? 0) + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0);
+        host.lastProviderInputTokens = promptTotal;
+        host.contextAnchor = { input: promptTotal, eventCount: i + 1 };
         break;
       }
     }
@@ -148,11 +187,42 @@ export function historyFingerprint(host: CompactionEconomyHost): string {
   return `${host.events.length}:${host.lastPersistedLinkId ?? ""}`;
 }
 
+/** Stability hash over the type+identity sequence of the given events.
+ * Pruning truncates bodies but never reorders, removes, or re-ids events, so
+ * the hash survives it; any mid-history compaction rewrites the sequence and
+ * voids it. Not a content hash — purely "is this the same event sequence". */
+export function eventSequenceHash(events: readonly Event[]): string {
+  let h = 0;
+  for (const e of events) {
+    const rec = e as unknown as Record<string, unknown>;
+    const s = `${e.type}:${typeof rec.id === "string" ? rec.id : ""}:${typeof rec.nodeId === "string" ? rec.nodeId : ""}|`;
+    for (let i = 0; i < s.length; i++) {
+      h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+    }
+  }
+  return String(h);
+}
+
+/** Everything a pre-compaction result depends on besides the history itself.
+ * Instructions shape the summary text; the small model IS the summariser; the
+ * shrink rung sizes the target. A cache keyed by history alone would reuse a
+ * summary computed under stale instructions or the wrong escalation depth. */
+export function precomputeKey(host: CompactionEconomyHost, extraInstructions: string | undefined): string {
+  return [
+    historyFingerprint(host),
+    extraInstructions ?? "",
+    host.config.smallModel ?? host.model,
+    String(host.compactFailStreak),
+  ].join("|");
+}
+
 /** Run `compact()` for the given trigger, reusing a valid turn-boundary
  * pre-computation when its fingerprint still matches the current history. */
 export function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): CacheFriendlySummaryPrefix | undefined {
-  const summaryModel = host.config.smallModel;
-  if (summaryModel && summaryModel !== host.model) return undefined;
+  // The prefix is built regardless of which model will summarize: when the
+  // summariser is the conversation model the provider cache is warm, and when
+  // it is the small model the verbatim replay still beats a lossy serialized
+  // transcript on fidelity. The size guard lives in the caller.
   const sp = host.systemPromptCache;
   const systemPromptBlocks =
     sp?.staticPrefix && sp.stableContext ? [sp.staticPrefix, sp.stableContext] : undefined;
@@ -198,15 +268,47 @@ export async function runCompaction(
 ): Promise<CompactionResult> {
   const cached = host.precompact;
   host.precompact = null;
-  if (cached && cached.fingerprint === historyFingerprint(host) && !hasFocus) {
-    return cached.result;
+  // A foreground run is a fresh cycle for the background failure budget.
+  host.precomputeFailures = 0;
+  if (cached && !cached.result.summaryFailure && !hasFocus) {
+    if (cached.fingerprint === precomputeKey(host, extraInstructions)) {
+      return cached.result;
+    }
+    // Tail-tolerant reuse (precompute-and-hold): the summary
+    // covers events[0:cutoff], frozen at precompute time. Events since then —
+    // the next user message and the turn in flight — land in the verbatim
+    // tail, which compaction keeps anyway. Reuse is valid when the prefix
+    // sequence is untouched (prune-safe, compaction-voiding) and the spliced
+    // result still lands under the trigger; otherwise the tail grew past what
+    // this summary can carry and a fresh cutoff is needed. Without this the
+    // exact-fingerprint guard threw away every pre-computation the moment the
+    // user typed the next message — the common case it existed for.
+    const nonHistoryKey = (extraInstructions ?? "") + "|" + (host.config.smallModel ?? host.model) + "|" + String(host.compactFailStreak);
+    const cachedNonHistory = cached.fingerprint.split("|").slice(1).join("|");
+    if (
+      cached.cutoff !== undefined &&
+      cachedNonHistory === nonHistoryKey &&
+      host.events.length >= cached.preLen &&
+      eventSequenceHash(host.events.slice(0, cached.cutoff)) === cached.prefixHash
+    ) {
+      const tail = host.events.slice(cached.cutoff);
+      const spliced = [...cached.replacement, ...tail];
+      if (estimateEventTokens(spliced, estimateTokens) < trigger) {
+        return {
+          events: spliced,
+          summary: cached.result.summary,
+          foldedCount: cached.result.foldedCount,
+          droppedRange: cached.result.droppedRange,
+        };
+      }
+    }
   }
   return compact(host.events, {
     contextWindow: trigger,
     keepRecentTokens: compactionKeepRecentTokens(host),
     shrinkRung: host.compactFailStreak,
     force,
-    summariser: host.providerOverride ?? buildSmallProvider(host.config),
+    summariser: host.providerOverride ?? prepareCall(host.config, "small").adapter,
     summaryModel: host.config.smallModel ?? host.model,
     extraInstructions,
     cacheFriendlyPrefix: buildCacheFriendlySummaryPrefix(host),
@@ -238,12 +340,36 @@ export async function loadCompactInstructions(host: CompactionEconomyHost): Prom
  * result keyed by the current history fingerprint. */
 export async function precomputeCompaction(host: CompactionEconomyHost): Promise<void> {
   if (host.config.autoCompact === false) return;
+  if (host.config.nativeCompaction) return;
   // Honour the circuit breaker: when auto-compaction is tripped, do not spend
   // the small model on a background summary either.
   if (host.autoCompactDisabled) return;
-  if (host.precompactInFlight || host.precompact) return;
+  if ((host.precomputeFailures ?? 0) >= PRECOMPUTE_MAX_FAILURES) return;
+  if (host.precompactInFlight) return;
+  if (!contextWindowKnown(host.config, host.model)) return;
   const modelWindow = lookupContextWindow(host.model);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
+  if (host.precompact) {
+    // A held summary ages as the tail grows past it. Past the tail share it
+    // is stale — drop it so this pass re-anchors at the current end instead
+    // of blocking refresh until a reuse that will no longer fit.
+    const held = host.precompact;
+    // A run that dropped nothing is reuseable only by exact fingerprint —
+    // pointless to hold once the history moves at all, so refresh it too.
+    if (held.cutoff === undefined) {
+      host.precompact = null;
+    } else {
+      const triggerGuess = resolveCompactionPolicy({
+        window,
+        thresholdFraction: host.config.compactionThreshold,
+        maxTokens: host.config.maxTokens,
+        maxOutputTokens: modelWindow.maxOutputTokens,
+      }).hardTrigger as number;
+      const tailTokens = estimateEventTokens(host.events.slice(held.cutoff), estimateTokens);
+      if (tailTokens < Math.floor(triggerGuess * PRECOMPUTED_TAIL_SHARE)) return;
+      host.precompact = null;
+    }
+  }
   // Shared geometry: `softTrigger` starts a bit below `hardTrigger` so we
   // pre-compact one turn early, based on `hardTrigger` (not the raw window) so
   // a small window with a large output reserve can't invert the band. Never
@@ -285,24 +411,47 @@ export async function precomputeCompaction(host: CompactionEconomyHost): Promise
   // background summary rather than letting it leak past its usefulness.
   const abort = new AbortController();
   host.precompactAbort = abort;
-  const fingerprint = historyFingerprint(host);
+  const fingerprint = precomputeKey(host, extraInstructions);
   try {
     const result = await compact(host.events, {
       contextWindow: hardTrigger,
       keepRecentTokens: compactionKeepRecentTokens(host),
       force: true,
-      summariser: host.providerOverride ?? buildSmallProvider(host.config),
+      shrinkRung: host.compactFailStreak,
+      summariser: host.providerOverride ?? prepareCall(host.config, "small").adapter,
       summaryModel: host.config.smallModel ?? host.model,
       extraInstructions,
       cacheFriendlyPrefix: buildCacheFriendlySummaryPrefix(host),
       signal: abort.signal,
     } as CompactionOptions);
     // Only keep it if the history hasn't moved under us while summarising.
-    if (result.events !== host.events && historyFingerprint(host) === fingerprint) {
-      host.precompact = { fingerprint, result };
+    // A result whose summary failed (hard-trim fallback) is never staged:
+    // reusing it would apply the degraded trim AND block the fresh retry a
+    // transient summariser failure deserves.
+    if (!result.summaryFailure && result.events !== host.events && precomputeKey(host, extraInstructions) === fingerprint) {
+      const cutoff = result.droppedRange?.to;
+      const preLen = host.events.length;
+      // The result is [replacement prefix, ...verbatim tail of preLen-cutoff
+      // events]. Parting them here lets the tolerant reuse splice the prefix
+      // in front of the LIVE tail instead of the frozen one.
+      const replacement = cutoff !== undefined
+        ? result.events.slice(0, result.events.length - (preLen - cutoff))
+        : [];
+      host.precompact = {
+        fingerprint,
+        result,
+        cutoff,
+        preLen,
+        prefixHash: cutoff !== undefined ? eventSequenceHash(host.events.slice(0, cutoff)) : "",
+        replacement,
+      };
+      host.precomputeFailures = 0;
+    } else {
+      host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
     }
   } catch {
     /* best-effort: a failed pre-compaction just means the next turn blocks */
+    host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
   } finally {
     host.precompactInFlight = false;
     if (host.precompactAbort === abort) host.precompactAbort = null;
@@ -335,7 +484,7 @@ export async function runMemoryPipeline(host: CompactionEconomyHost): Promise<vo
     };
     const deps = {
       cwd: host.cwd,
-      provider: host.providerOverride ?? buildSmallProvider(host.config),
+      provider: host.providerOverride ?? prepareCall(host.config, "small").adapter,
       model: host.config.smallModel,
       config: cfg,
       redactPatterns: host.redactPatterns,
@@ -430,7 +579,7 @@ export async function restoreDroppedFiles(
     const { text } = await renderRestoredFiles(paths, {
       cwd: host.cwd,
       maxFiles,
-      canRead: async (p) => (await assertPathAllowedAsync(p, "read", host.sandbox as never, host.cwd)).ok,
+      canRead: async (p) => (await assertPathAllowedAsync(p, "read", host.sandboxResolution as never, host.cwd)).ok,
       artifactRefs,
     });
     return text;
@@ -515,7 +664,7 @@ export async function maybeCheckpoint(host: CompactionEconomyHost): Promise<void
   host.checkpointHook.hasCheckpoint = true;
   host.checkpointHook.lastCheckpointAt = host.events.length;
 
-  const summariser = buildSmallProvider(host.config);
+  const summariser = prepareCall(host.config, "small").adapter;
   const summaryModel = host.config.smallModel;
   // Fire-and-forget the distillation + write. Tracked by `pendingCheckpoint`
   // so `dispose()` can await a clean shutdown; failures are fail-soft.
@@ -554,13 +703,13 @@ export async function refreshTitle(host: CompactionEconomyHost, firstUserText: s
   if (!fallback || fallback === "(untitled)") return;
   let candidate: string | null = null;
   try {
-    const provider = host.providerOverride ?? buildSmallProvider(host.config);
+    const provider = host.providerOverride ?? prepareCall(host.config, "small").adapter;
     candidate = await callTitleModel(provider, firstUserText, host.config.smallModel);
   } catch {
     /* ignore */
   }
   const title = sanitizeTitle(candidate ?? "") ?? sanitizeTitle(fallback) ?? fallback;
   if (title && title !== "(untitled)" && !isWeakTitleSource(title)) {
-    await host.setTitle(title);
+    await host.meta.setTitle(title);
   }
 }

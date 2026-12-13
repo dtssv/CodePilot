@@ -8,7 +8,7 @@ import { listRemoteModels } from "../src/config/providerCatalog.js";
 import {
   registerCredentialRefresher,
   registerProviderCatalogAuth,
-} from "../src/config/providerPorts.js";
+} from "@codepilot/providers/providerPorts.js";
 
 describe("provider runtime ports", () => {
   const dirs: string[] = [];

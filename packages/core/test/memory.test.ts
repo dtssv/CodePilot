@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summariseMemory, readMemory, FileMemorySink, projectMemoryPath, readLayeredProjectMemory, readProjectInstructions } from "../src/memory/memory.js";
+import { summariseMemory, readMemory, FileMemorySink, projectMemoryPath, readLayeredProjectMemory, readProjectInstructions } from "@codepilot/memory/memory.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";

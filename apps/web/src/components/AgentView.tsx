@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { SessionUsageSummary } from "@codepilot/core";
 import type { CodepilotClient } from "../protocol/client.js";
 import type { AppState } from "../state/reducer.js";
 import {
@@ -187,6 +188,13 @@ export function TaskPanel({
             {busy ? `${t("Working")}…` : t("Idle")}
           </div>
         )}
+        {client && sessionId && (
+          <UsageAttribution
+            client={client}
+            sessionId={sessionId}
+            refreshKey={`${state.rows.length}:${state.status}:${state.usage.input}`}
+          />
+        )}
         {state.usage.input > 0 && (
           <div className="mt-2 text-[11px] text-[var(--color-ink-faint)]">
             {(() => {
@@ -299,6 +307,68 @@ const CONTEXT_CATEGORY_LABELS: Record<string, string> = {
  * changes. Fails quietly (the panel just omits itself) so a remote/stub
  * session without the report never breaks the view.
  */
+function UsageAttribution({
+  client,
+  sessionId,
+  refreshKey,
+}: {
+  client: CodepilotClient;
+  sessionId: string;
+  refreshKey: string;
+}): React.ReactElement | null {
+  const [report, setReport] = useState<SessionUsageSummary | null>(null);
+  const reportSessionRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (reportSessionRef.current !== sessionId) {
+      reportSessionRef.current = sessionId;
+      setReport(null);
+    }
+    let alive = true;
+    client
+      .sessionUsage(sessionId)
+      .then((r) => { if (alive) setReport(r); })
+      .catch(() => { if (alive) setReport(null); });
+    return () => { alive = false; };
+  }, [client, sessionId, refreshKey]);
+
+  if (!report || report.subagentRows.length === 0) return null;
+  const money = (value: number | undefined) => value === undefined ? t("unpriced") : `$${value.toFixed(4)}`;
+  // Same semantics as every other token surface: deriveUsageMetrics corrects
+  // the provider shape (OpenAI cached_tokens ⊆ prompt_tokens would otherwise
+  // double-count under a naive four-field sum).
+  const tokens = (usage: SessionUsageSummary["direct"]) =>
+    `${formatTokens(deriveUsageMetrics(usage).total)} ${t("tokens")}`;
+
+  return (
+    <div className="mt-2 border-t border-[var(--color-edge-subtle)] pt-2 text-[11px] text-[var(--color-ink-faint)]">
+      <div>
+        {t("Session")} {tokens(report)}{report.costUSD !== undefined ? ` · ${money(report.costUSD)}` : ""}
+      </div>
+      <div>
+        {t("Direct")} {tokens(report.direct)} · {money(report.direct.costUSD)}
+        {" · "}{t("Sub-agents")} {tokens(report.subagents)} · {money(report.subagents.costUSD)}
+      </div>
+      {report.treeBudget && (
+        <div>
+          {t("Tree budget")} ${report.treeBudget.usd.toFixed(4)} / ${report.treeBudget.budgetUsd.toFixed(2)}
+          {report.treeBudget.exceeded ? ` · ${t("exhausted")}` : ""}
+        </div>
+      )}
+      <ul className="mt-1 space-y-0.5">
+        {report.subagentRows.slice(0, 4).map((row, i) => (
+          <li key={`${row.parentToolCallId ?? row.subagentSessionId ?? i}`} className="truncate">
+            {(row.teamMember ?? row.agentType ?? row.subagentSessionId ?? t("sub-agent"))}
+            {row.teamRole ? `/${row.teamRole}` : ""}
+            {row.model ? ` · ${row.model}` : ""}
+            {` · ${tokens(row.usage)} · ${money(row.usage.costUSD)}`}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function ContextSection({
   client,
   sessionId,

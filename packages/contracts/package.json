@@ -1,0 +1,150 @@
+{
+  "name": "@codepilot/contracts",
+  "version": "1.0.0",
+  "description": "Shared CodePilot wire and domain contracts: event schemas, session shapes, provider/model vocabulary.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./blocks.js": {
+      "source": "./src/blocks.ts",
+      "types": "./dist/blocks.d.ts",
+      "import": "./dist/blocks.js"
+    },
+    "./chatProvider.js": {
+      "source": "./src/chatProvider.ts",
+      "types": "./dist/chatProvider.d.ts",
+      "import": "./dist/chatProvider.js"
+    },
+    "./config.js": {
+      "source": "./src/config.ts",
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js"
+    },
+    "./diagnostics.js": {
+      "source": "./src/diagnostics.ts",
+      "types": "./dist/diagnostics.d.ts",
+      "import": "./dist/diagnostics.js"
+    },
+    "./doomLoop.js": {
+      "source": "./src/doomLoop.ts",
+      "types": "./dist/doomLoop.d.ts",
+      "import": "./dist/doomLoop.js"
+    },
+    "./events.js": {
+      "source": "./src/events.ts",
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.js"
+    },
+    "./gateway.js": {
+      "source": "./src/gateway.ts",
+      "types": "./dist/gateway.d.ts",
+      "import": "./dist/gateway.js"
+    },
+    "./hooks.js": {
+      "source": "./src/hooks.ts",
+      "types": "./dist/hooks.d.ts",
+      "import": "./dist/hooks.js"
+    },
+    "./mcp.js": {
+      "source": "./src/mcp.ts",
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
+    },
+    "./modelCapabilities.js": {
+      "source": "./src/modelCapabilities.ts",
+      "types": "./dist/modelCapabilities.d.ts",
+      "import": "./dist/modelCapabilities.js"
+    },
+    "./modelReasoning.js": {
+      "source": "./src/modelReasoning.ts",
+      "types": "./dist/modelReasoning.d.ts",
+      "import": "./dist/modelReasoning.js"
+    },
+    "./modes.js": {
+      "source": "./src/modes.ts",
+      "types": "./dist/modes.d.ts",
+      "import": "./dist/modes.js"
+    },
+    "./package.json": "./package.json",
+    "./permissions.js": {
+      "source": "./src/permissions.ts",
+      "types": "./dist/permissions.d.ts",
+      "import": "./dist/permissions.js"
+    },
+    "./pluginTrust.js": {
+      "source": "./src/pluginTrust.ts",
+      "types": "./dist/pluginTrust.d.ts",
+      "import": "./dist/pluginTrust.js"
+    },
+    "./provider.js": {
+      "source": "./src/provider.ts",
+      "types": "./dist/provider.d.ts",
+      "import": "./dist/provider.js"
+    },
+    "./reasoningEffort.js": {
+      "source": "./src/reasoningEffort.ts",
+      "types": "./dist/reasoningEffort.d.ts",
+      "import": "./dist/reasoningEffort.js"
+    },
+    "./sandbox.js": {
+      "source": "./src/sandbox.ts",
+      "types": "./dist/sandbox.d.ts",
+      "import": "./dist/sandbox.js"
+    },
+    "./session.js": {
+      "source": "./src/session.ts",
+      "types": "./dist/session.d.ts",
+      "import": "./dist/session.js"
+    },
+    "./statusLine.js": {
+      "source": "./src/statusLine.ts",
+      "types": "./dist/statusLine.d.ts",
+      "import": "./dist/statusLine.js"
+    },
+    "./telemetry.js": {
+      "source": "./src/telemetry.ts",
+      "types": "./dist/telemetry.d.ts",
+      "import": "./dist/telemetry.js"
+    },
+    "./thinking.js": {
+      "source": "./src/thinking.ts",
+      "types": "./dist/thinking.d.ts",
+      "import": "./dist/thinking.js"
+    },
+    "./toolDescriptor.js": {
+      "source": "./src/toolDescriptor.ts",
+      "types": "./dist/toolDescriptor.d.ts",
+      "import": "./dist/toolDescriptor.js"
+    },
+    "./unparsedInput.js": {
+      "source": "./src/unparsedInput.ts",
+      "types": "./dist/unparsedInput.d.ts",
+      "import": "./dist/unparsedInput.js"
+    },
+    "./versionCompare.js": {
+      "source": "./src/versionCompare.ts",
+      "types": "./dist/versionCompare.d.ts",
+      "import": "./dist/versionCompare.js"
+    },
+    "./web.js": {
+      "source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "import": "./dist/web.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "license": "Apache-2.0"
+}

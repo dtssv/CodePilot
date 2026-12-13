@@ -12,6 +12,7 @@ import {
   type TouchedFile,
 } from "../state/selectors.js";
 import { t } from "../i18n.js";
+import { attemptSummaryBits } from "../state/attemptBits.js";
 import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { formatInput } from "./transcript/Steps.js";
 import { FileIcon, ListIcon, XIcon } from "./Icons.js";
@@ -395,16 +396,9 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
         </Block>
       );
     case "attempt": {
-      const a = step.attempt;
-      const bits = [
-        `attempt ${a.attemptIndex + 1} ${a.outcome}`,
-        a.failureKind,
-        a.sealedToolCalls !== undefined ? `${a.sealedToolCalls} tool${a.sealedToolCalls === 1 ? "" : "s"} kept` : undefined,
-        a.shrinkStep ? `${a.shrinkStep} shrink` : undefined,
-      ].filter((x): x is string => x !== undefined);
       return (
         <Block index={index} label={t("Provider attempt")} tone="info" right={formatClock(step.at)}>
-          <span className="text-[11px] text-[var(--color-ink-dim)]">{bits.join(" · ")}</span>
+          <span className="text-[11px] text-[var(--color-ink-dim)]">{attemptSummaryBits(step.attempt).join(" · ")}</span>
         </Block>
       );
     }

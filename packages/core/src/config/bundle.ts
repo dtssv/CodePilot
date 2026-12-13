@@ -28,7 +28,7 @@ export interface CodepilotBundle {
   skills: Record<string, string>;
 }
 
-export interface ExportBundleOptions {
+interface ExportBundleOptions {
  /** Resolve config as if running in this directory (defaults to process.cwd). */
   cwd?: string;
  /** Also include project-level (<cwd>/.codepilot) resources.
@@ -42,12 +42,12 @@ export interface ExportBundleOptions {
   homeDir?: string;
 }
 
-export interface ImportBundleOptions {
+interface ImportBundleOptions {
  /** Home directory override (defaults to os.homedir). Useful for tests. */
   homeDir?: string;
 }
 
-export interface ImportBundleResult {
+interface ImportBundleResult {
  /** Absolute path the config was written to. */
   configPath: string;
  /** Number of files written per resource kind. */
@@ -150,7 +150,7 @@ export function parseBundle(json: string): CodepilotBundle {
   return validateBundle(raw);
 }
 
-export function validateBundle(raw: unknown): CodepilotBundle {
+function validateBundle(raw: unknown): CodepilotBundle {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new Error("Invalid bundle: expected a JSON object at the top level");
   }

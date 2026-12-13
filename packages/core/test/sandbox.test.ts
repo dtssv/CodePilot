@@ -31,13 +31,13 @@ import {
   buildSandboxUnavailable,
   formatSandboxPromptNote,
   SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
-} from "../src/sandbox/sandbox.js";
+} from "@codepilot/sandbox/sandbox.js";
 import { chmod, mkdtemp, writeFile, symlink, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { projectStatePath } from "../src/paths/projectState.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 
 const cwd = "/repo/project";
 
@@ -107,23 +107,36 @@ describe("assertPathAllowed", () => {
     expect(writableRootForTarget("/other/proj/src/a.ts", cwd)).toBe("/other/proj/src");
     const next = resolveSandbox(undefined, cwd);
     addWritableRoot(next, "/other/proj/src");
-    // Non-existent root also grants its parent so mkdir can create it.
+    // Grants are exact: a non-existent root is inert, never widened to its parent.
     expect(next.writableRoots).toContain("/other/proj/src");
-    expect(next.writableRoots).toContain("/other/proj");
+    expect(next.writableRoots).not.toContain("/other/proj");
     expect(isWriteOutsideSandbox("/other/proj/src/a.ts", next, cwd)).toBe(false);
     expect(assertPathAllowed("/other/proj/src/b.ts", "write", next, cwd).ok).toBe(true);
   });
 
-  it("addWritableRoot grants parent when the new root does not exist yet", async () => {
+  it("addWritableRoot never widens a missing root to its parent", async () => {
     const base = await mkdtemp(join(tmpdir(), "swr-"));
-    const newRoot = join(base, "newdir");
-    const next = resolveSandbox({ mode: "workspace-write" }, base);
+    const ws = join(base, "ws");
+    const outside = join(base, "unrelated");
+    await mkdir(ws, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    const newRoot = join(outside, "newdir");
+    const next = resolveSandbox({ mode: "workspace-write" }, ws);
     addWritableRoot(next, newRoot);
     expect(next.writableRoots).toContain(newRoot);
-    expect(next.writableRoots).toContain(base);
-    // Profile must allow writes under the parent (needed to create newdir).
-    const profile = buildSeatbeltProfile(next);
-    expect(profile).toContain(JSON.stringify(base));
+    expect(next.writableRoots).not.toContain(outside);
+    // The path guard must still refuse writes inside the parent directory —
+    // before the fix the parent was itself a writable root.
+    expect(assertPathAllowed(join(outside, "other.txt"), "write", next, ws).ok).toBe(false);
+    // Neither seatbelt profile variant may carry a write rule for the parent.
+    const strict = { ...next, strictReadModel: true };
+    for (const profile of [buildSeatbeltProfile(next), buildSeatbeltProfile(strict)]) {
+      expect(profile).not.toContain(`(allow file-write* (subpath ${JSON.stringify(outside)}))`);
+      expect(profile).toContain(JSON.stringify(newRoot));
+    }
+    // Once the directory exists, the same rules apply unchanged (self-healing).
+    await mkdir(newRoot, { recursive: true });
+    expect(assertPathAllowed(join(newRoot, "f.txt"), "write", next, ws).ok).toBe(true);
   });
 
   it("looksLikeSandboxWriteDenial matches OS jail messages only", () => {
@@ -243,10 +256,11 @@ describe("buildSeatbeltProfile", () => {
     const profile = buildSeatbeltProfile(p);
     expect(profile).toContain("(deny file-write*)");
     expect(profile).toContain(`(allow file-write* (subpath "${cwd}"))`);
-    // The default is "proxy" (empty allowlist): with no proxy running yet the
-    // jail has no egress at all (fail closed).
-    expect(profile).toContain("(deny network*)");
-    expect(buildSeatbeltProfile(resolveSandbox({ network: "full" }, cwd))).not.toContain("(deny network*)");
+    // The default is full direct egress (convenience-first posture): the jail's
+    // defense is the content layer — writes, sensitive paths, git metadata.
+    // Opting into "off" still hard-denies the network.
+    expect(profile).not.toContain("(deny network*)");
+    expect(buildSeatbeltProfile(resolveSandbox({ network: "off" }, cwd))).toContain("(deny network*)");
   });
 
   it("denies network when disabled", () => {
@@ -285,8 +299,12 @@ describe("buildSeatbeltProfile", () => {
     expect(profile).toContain(
       `(deny file-read* (subpath ${JSON.stringify(join(home, ".codepilot", "server.json"))}))`,
     );
-    // The project-state dir itself stays writable.
-    expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(join(home, ".codepilot"))}))`);
+    // Minimal-writable posture: the broad ~/.codepilot root is NOT writable at
+    // all — control files need no carve-out because nothing under the tree is
+    // granted. The deny rules above stay as defense in depth for overlap cases
+    // (e.g. cwd IS the home directory). Only scratch/tmp slices are writable.
+    expect(profile).not.toContain(`(allow file-write* (subpath ${JSON.stringify(join(home, ".codepilot"))}))`);
+    expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(projectStatePath(cwd, "scratch"))}))`);
   });
 
   it("does not touch network for full mode", () => {
@@ -299,25 +317,25 @@ describe("buildSeatbeltProfile", () => {
     expect(buildSeatbeltProfile(p)).toMatch(/\(deny file-read\* \(subpath ".*\.ssh"\)\)/);
   });
 
-  it("uses deny-default with known roots by default", () => {
+  it("uses host-readable write confinement by default", () => {
     const p = resolveSandbox({ network: "full" }, cwd);
     const profile = buildSeatbeltProfile(p);
-    expect(profile).toContain("(deny default)");
-    expect(profile).not.toContain("(allow default)");
-    expect(profile).toContain('(allow file-read* (subpath "/usr"))');
+    expect(profile).toContain("(allow default)");
+    expect(profile).not.toContain("(deny default)");
     expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(cwd)}))`);
-    expect(profile).toContain("(allow network*)");
-    // Secrets remain denied even though the workspace/system roots are allowed.
+    expect(profile).not.toContain("(deny network*)");
+    // Secrets remain denied even though ordinary host reads stay inside the jail.
     expect(profile).toMatch(/\(deny file-read\* \(subpath ".*\.ssh"\)\)/);
     expect(profile).toMatch(/\(deny file-read\* \(subpath ".*\.aws"\)\)/);
   });
 
-  it("strictReadModel: false keeps the legacy allow-default profile", () => {
+  it("strictReadModel: true opts into deny-default reads with known roots", () => {
     const profile = buildSeatbeltProfile(
-      resolveSandbox({ strictReadModel: false, network: "full" }, cwd),
+      resolveSandbox({ strictReadModel: true, network: "full" }, cwd),
     );
-    expect(profile).toContain("(allow default)");
-    expect(profile).not.toContain("(deny default)");
+    expect(profile).toContain("(deny default)");
+    expect(profile).not.toContain("(allow default)");
+    expect(profile).toContain('(allow file-read* (subpath "/usr"))');
   });
 
   it("strictReadModel keeps network off/full semantics", () => {
@@ -705,7 +723,14 @@ describe("modelShellEnv", () => {
       GOOGLE_APPLICATION_CREDENTIALS: "f",
       NPM_TOKEN: "g",
     };
-    expect(modelShellEnv(base).ANTHROPIC_API_KEY).toBe("a");
+    // AI-provider keys are scrubbed unconditionally — the shell never needs
+    // the agent's own model credentials (passthrough can re-open one).
+    expect(modelShellEnv(base).ANTHROPIC_API_KEY).toBeUndefined();
+    expect(modelShellEnv(base).openai_api_key).toBeUndefined();
+    // Non-provider tooling credentials still inherit by default.
+    expect(modelShellEnv(base).GITHUB_TOKEN).toBe("c");
+    expect(modelShellEnv(base).NPM_TOKEN).toBe("g");
+    expect(modelShellEnv(base, { passthrough: ["ANTHROPIC_API_KEY"] }).ANTHROPIC_API_KEY).toBe("a");
     const env = modelShellEnv(base, { excludeSecrets: true });
     expect(Object.keys(env).filter((k) => k in base).sort()).toEqual(["PATH", "SSH_AUTH_SOCK"]);
     const opened = modelShellEnv(base, { excludeSecrets: true, passthrough: ["GITHUB_TOKEN", "AWS_*"] });
@@ -807,7 +832,7 @@ describe("wrapCommand", () => {
     try {
       const w = wrapCommand("echo hi", p, { backend: "bwrap", slirpPath: null });
       expect(w.sandboxed).toBe(false);
-      expect(w.command).toContain("could not create or verify the project-private temp directory");
+      expect(w.command).toContain("could not create or verify the project-private temp/scratch directory");
     } finally {
       await rm(p.privateTmpDir, { force: true });
     }
@@ -826,17 +851,21 @@ describe("wrapCommand", () => {
     }
   });
 
-  it("mounts a writable root that does not exist yet through its nearest existing parent", async () => {
+  it("drops a writable root that does not exist yet instead of mounting its parent", async () => {
     const existing = await mkdtemp(join(tmpdir(), "cp-sbx-absent-"));
     const missing = join(existing, "nested");
     const p = resolveSandbox({ writablePaths: [missing], network: true }, cwd);
     for (const backend of ["bwrap", "landlock"] as const) {
       const w = wrapCommand("true", p, { backend, landlockPath: "/usr/bin/codepilot-landlock" });
-      // bwrap refuses to bind a source that is absent, so the existing parent is
-      // mounted instead and the process creates the root inside it.
-      expect(w.command).toContain(existing);
+      // A missing root is inert: mounting any ancestor read-write would hand
+      // that ancestor's whole subtree to the jail, so neither appears.
       expect(w.command).not.toContain(missing);
+      expect(w.command).not.toContain(existing);
     }
+    // Once created, the configured root is mounted exactly.
+    await mkdir(missing, { recursive: true });
+    const w = wrapCommand("true", p, { backend: "bwrap", landlockPath: "/usr/bin/codepilot-landlock" });
+    expect(w.command).toContain(missing);
   });
 
   it("enforces proxy egress via slirp4netns under bwrap when available", () => {
@@ -959,6 +988,21 @@ describe("wrapCommand", () => {
     expect(w.command).toContain("--deny-read");
   });
 
+  it("drops unrecognized launcher capabilities at the contract boundary", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sbx-ll-extra-"));
+    const launcher = join(dir, "landlock");
+    await writeFile(
+      launcher,
+      '#!/bin/sh\nif [ "$1" = "--capabilities" ]; then echo \'{"version":1,"capabilities":["filesystem-write","network-egress","sensitive-read-deny"]}\'; exit 0; fi\nexit 0\n',
+    );
+    await chmod(launcher, 0o755);
+    resetSandboxBackendCache();
+    const report = landlockLauncherCapabilities(launcher);
+    expect(report).toMatchObject({ contract: "capabilities" });
+    expect(report?.capabilities).toEqual(["filesystem-write", "sensitive-read-deny"]);
+    expect(report?.capabilities).not.toContain("network-egress");
+  });
+
   it("treats a probe-only Landlock launcher as write-verified but read-floor-unverified", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sbx-ll-probe-"));
     const launcher = join(dir, "landlock");
@@ -1072,6 +1116,12 @@ describe("sandboxUnavailableHint", () => {
     expect(h).toMatch(/sandbox-exec|Seatbelt/i);
   });
 
+  it("unknown platforms get the generic hint naming the platform", () => {
+    const h = sandboxUnavailableHint("freebsd" as never);
+    expect(h).toContain("freebsd");
+    expect(h).toMatch(/No OS sandbox backend is available/);
+  });
+
   it("builds a descriptor carrying backend/platform/hint", () => {
     const d = buildSandboxUnavailable("win32");
     expect(d.backend).toBe("none");
@@ -1100,7 +1150,7 @@ describe("formatSandboxPromptNote", () => {
     });
     expect(note).toContain("mode=workspace-write");
     expect(note).toContain("network=allowed");
-    expect(note).toContain("OS jail: cwd + project-private TMPDIR + ~/.codepilot + 2 extra");
+    expect(note).toContain("OS jail: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only) + 2 extra");
     expect(note).toContain("request access; do not tweak-and-retry");
     expect(note).toContain("  - /work/extra-a");
     expect(note).toContain("  - /work/extra-b");
@@ -1117,7 +1167,7 @@ describe("formatSandboxPromptNote", () => {
       extraWritablePaths: [],
     });
     expect(note).toContain("network=blocked");
-    expect(note).toContain("OS jail: cwd + project-private TMPDIR + ~/.codepilot.");
+    expect(note).toContain("OS jail: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only).");
     expect(note).not.toContain("Extra writable roots");
     expect(note).not.toMatch(/\+ \d+ extra/);
   });
@@ -1143,14 +1193,14 @@ describe("formatSandboxPromptNote", () => {
       extraWritablePaths: [],
       tmpWrite: "host",
     });
-    expect(host).toContain("cwd + OS temp + ~/.codepilot");
+    expect(host).toContain("cwd + OS temp + project scratch (~/.codepilot itself is read-only)");
     const off = formatSandboxPromptNote({
       mode: "workspace-write",
       network: true,
       extraWritablePaths: [],
       tmpWrite: "off",
     });
-    expect(off).toContain("cwd + no OS temp + ~/.codepilot");
+    expect(off).toContain("cwd + no OS temp + project scratch (~/.codepilot itself is read-only)");
   });
 
   it("explains partial enforcement without claiming unverified capabilities", () => {
@@ -1231,5 +1281,64 @@ describe("normPath case handling", () => {
     const variant = join(homedir(), ".SSH", "id_rsa");
     const hit = sensitivePathHit(variant, "read", cwd);
     expect(hit).toBeTruthy();
+  });
+});
+
+describe("minimal-writable ~/.codepilot posture", () => {
+  it("does not grant the broad ~/.codepilot root", () => {
+    const s = resolveSandbox(undefined, cwd);
+    expect(s.writableRoots).not.toContain(join(homedir(), ".codepilot"));
+  });
+
+  it("grants only scratch/tmp slices under ~/.codepilot", () => {
+    const s = resolveSandbox(undefined, cwd);
+    expect(s.writableRoots).toContain(projectStatePath(cwd, "scratch"));
+    // Nothing else under ~/.codepilot may be writable — sessions, memory,
+    // audit, trust and credentials are host-mediated control planes.
+    const underCp = s.writableRoots.filter((r) =>
+      r.startsWith(join(homedir(), ".codepilot")),
+    );
+    for (const root of underCp) {
+      expect(root === projectStatePath(cwd, "scratch") || root === projectStatePath(cwd, "tmp")).toBe(true);
+    }
+  });
+
+  it("prompt note no longer advertises ~/.codepilot as writable", () => {
+    const note = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+    });
+    expect(note).toContain("read-only");
+    expect(note).not.toContain("cwd + OS temp + project scratch (~/.codepilot itself is read-only)");
+  });
+});
+
+describe("control-plane write protection (writable root overlapping ~/.codepilot)", () => {
+  it("covers the audit sink, chain key, sessions, memory, and job control state", () => {
+    // Running with cwd = the home directory makes ~/.codepilot writable as a
+    // side effect of the workspace root — controlPaths must subtract every
+    // host-mediated control plane from that writable surface.
+    const home = homedir();
+    const policy = resolveSandbox(undefined, home);
+    const cp = policy.controlPaths;
+    const root = join(home, ".codepilot");
+    expect(cp).toContain(join(root, "audit"));
+    expect(cp).toContain(join(root, "sessions"));
+    expect(cp).toContain(join(root, "memory"));
+    expect(cp).toContain(join(root, "write-locks"));
+    // The audit chain key is a credential: with the key reachable, a jailed
+    // process could recompute the keyed chain over a rewritten history.
+    expect(cp).toContain(join(root, "audit-chain.key"));
+    expect(cp).toContain(join(root, "secrets"));
+    // Per-project control planes (everything except the designated writable
+    // scratch/tmp slices).
+    for (const sub of ["artifacts", "checkpoints", "jobs", "plans", "snapshots", "mcp-tokens", "shadow-git", "detached"]) {
+      expect(cp).toContain(projectStatePath(home, sub));
+    }
+    // The designated writable slices must NOT be control-denied — they are
+    // the whole point of the minimal-writable posture.
+    expect(cp).not.toContain(projectStatePath(home, "scratch"));
+    expect(cp).not.toContain(projectStatePath(home, "tmp"));
   });
 });

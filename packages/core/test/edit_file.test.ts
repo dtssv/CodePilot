@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEdit, applyEditsOnOriginal, editFileTool } from "../src/tools/edit_file.js";
+import { applyEdit, applyEditsOnOriginal, editFileTool } from "@codepilot/tools/edit_file.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideAttemptSizeRecovery } from "../src/agent/agent-run/sizeRecovery.js";
+import { decideAttemptSizeRecovery } from "@codepilot/agentloop/agent-run/sizeRecovery.js";
 
 const base = {
   failureKind: "payload_too_large" as const,

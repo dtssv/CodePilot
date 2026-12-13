@@ -21,7 +21,7 @@ class FakeSession {
   id: string;
   cwd: string;
   listeners = new Set<Listener>();
-  history: unknown[];
+  transcript: unknown[];
   cancelled = false;
   permissionHandler?: (req: unknown) => Promise<unknown>;
   disposed = 0;
@@ -36,7 +36,7 @@ class FakeSession {
   }) {
     this.id = opts.id ?? `acp_${Math.random().toString(36).slice(2, 8)}`;
     this.cwd = opts.cwd;
-    this.history = opts.history ?? [];
+    this.transcript = opts.history ?? [];
     this.permissionHandler = opts.permissionHandler;
     this.script = opts.script ?? "tool";
   }
@@ -44,20 +44,21 @@ class FakeSession {
   subscribe(listener: Listener): () => void {
     // Replay history synchronously (the adapter drops this during its own
     // attach via a replaying flag).
-    for (const e of this.history) listener(e);
+    for (const e of this.transcript) listener(e);
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  getHistory(): unknown[] {
-    return this.history;
-  }
+  history = {
+    getHistory: (): unknown[] => this.transcript,
+    getEvents: (): unknown[] => this.transcript.slice(),
+  };
 
   private emit(e: unknown): void {
     for (const l of [...this.listeners]) l(e);
   }
 
-  async prompt(text: string): Promise<"started" | "queued"> {
+  private async runScriptedTurn(text: string): Promise<"started" | "queued"> {
     // Drive the scripted turn on a microtask so the caller's status-stream
     // subscription (set up in runPromptToIdle) is already attached.
     void Promise.resolve().then(async () => {
@@ -84,14 +85,19 @@ class FakeSession {
     return "started";
   }
 
-  cancel(): void {
-    this.cancelled = true;
-    this.emit({ type: "status", status: "idle" });
-  }
+  turns = {
+    prompt: (text: string): Promise<"started" | "queued"> => this.runScriptedTurn(text),
+  };
 
-  async dispose(): Promise<void> {
-    this.disposed++;
-  }
+  lifecycle = {
+    cancel: (): void => {
+      this.cancelled = true;
+      this.emit({ type: "status", status: "idle" });
+    },
+    dispose: async (): Promise<void> => {
+      this.disposed++;
+    },
+  };
 }
 
 function transportPair() {

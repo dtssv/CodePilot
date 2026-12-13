@@ -4,6 +4,7 @@
 // commands flow to the server as a prompt.
 
 import type { AgentMode, PermissionMode, PermissionPresetName } from "@codepilot/core";
+import { parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
 import {
   applyThemeName,
   THEME_NAMES,
@@ -46,12 +47,6 @@ export function parseSlash(text: string): { name: string; args: string } | null 
   return { name: m[1]!.toLowerCase(), args: (m[2] ?? "").trim() };
 }
 
-export function parseRewindArgs(args: string): { count: number; files: boolean } {
-  const parts = args.split(/\s+/).filter(Boolean);
-  const n = Number(parts.find((p) => /^\d+$/.test(p)) ?? 1);
-  return { count: Math.max(1, n), files: !parts.includes("--keep-files") };
-}
-
 export function rewindFileSummary(r: { restored: string[]; deleted: string[] }): string {
   const parts = [];
   if (r.restored.length) parts.push(`${r.restored.length} restored`);
@@ -76,20 +71,6 @@ const PERMISSION_MODES = new Set<PermissionMode>([
 const PRESET_NAMES = new Set<PermissionPresetName>(
   Object.keys(PERMISSION_PRESETS) as PermissionPresetName[],
 );
-
-function parseExportArgs(args: string): { format: "markdown" | "jsonl" | "invocations" | "html"; outPath?: string } {
-  const parts = args.split(/\s+/).filter(Boolean);
-  let format: "markdown" | "jsonl" | "invocations" | "html" = "markdown";
-  let outPath: string | undefined;
-  for (const p of parts) {
-    if (p === "jsonl" || p === "md" || p === "markdown" || p === "invocations" || p === "invocation-ledger" || p === "html" || p === "htm") {
-      format = p === "jsonl" ? "jsonl" : p === "invocations" || p === "invocation-ledger" ? "invocations" : p === "html" || p === "htm" ? "html" : "markdown";
-    } else if (!p.startsWith("-")) {
-      outPath = p;
-    }
-  }
-  return { format, outPath };
-}
 
 function triggerDownload(filename: string, body: string): void {
   try {

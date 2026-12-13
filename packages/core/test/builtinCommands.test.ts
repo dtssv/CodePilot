@@ -11,7 +11,7 @@ import {
   BUILTIN_COMMANDS,
   sharedBuiltinCommands,
   type BuiltinCommand,
-} from "../src/skills/builtinCommands.js";
+} from "@codepilot/skills/builtinCommands.js";
 
 describe("built-in command catalog", () => {
   it("has a unique name for every command", () => {

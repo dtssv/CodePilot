@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
-import { BackgroundSubagentRegistry } from "../src/tools/subagentJobs.js";
+import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 import type { Event } from "../src/types.js";
 
 function controlTask(registry: BackgroundSubagentRegistry) {

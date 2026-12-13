@@ -4,12 +4,12 @@
 
 import { describe, it, expect } from "vitest";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import type { SubagentRunner, SubagentRunSpec } from "../src/tools/task.js";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 function realTmpdir(): string {
   return realpathSync(tmpdir());
@@ -169,6 +169,61 @@ for (const runtime of ["vm", "subprocess"] as const) {
         expect(r.isError).toBeFalsy();
         expect(r.content).toContain("done:a|done:b|done:c");
         expect(calls).toHaveLength(3);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    }, 30000);
+
+    it("agent() run is refused at max delegation depth — runner never called", async () => {
+      const cwd = mkdtempSync(join(realTmpdir(), "cm-agent-"));
+      try {
+        const { runner, calls } = runnerWith(() => ({ conclusion: "should never happen", ok: true }));
+        const tool = makeTool(runner);
+        const ctx = { ...makeCtx(cwd, runtime), subagentDepth: 3 };
+        const r = await tool.execute(
+          { code: 'try { await agent("x"); return "spawned"; } catch (e) { return "refused"; }' },
+          ctx,
+        );
+        expect(r.isError).toBeFalsy();
+        expect(r.content).toContain("refused");
+        expect(calls).toHaveLength(0);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    }, 30000);
+
+    it("agents.start() is refused at max delegation depth — runner never called", async () => {
+      const cwd = mkdtempSync(join(realTmpdir(), "cm-agent-"));
+      try {
+        const { runner, calls } = runnerWith(() => ({ conclusion: "should never happen", ok: true }));
+        const tool = makeTool(runner);
+        const ctx = { ...makeCtx(cwd, runtime), subagentDepth: 3 };
+        const r = await tool.execute(
+          { code: 'try { await agents.start({}); return "spawned"; } catch (e) { return "refused"; }' },
+          ctx,
+        );
+        expect(r.isError).toBeFalsy();
+        expect(r.content).toContain("refused");
+        expect(calls).toHaveLength(0);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    }, 30000);
+
+    it("depth 2 (below max) still delegates — guard is not a blanket ban", async () => {
+      const cwd = mkdtempSync(join(realTmpdir(), "cm-agent-"));
+      try {
+        const { runner, calls } = runnerWith(() => ({ conclusion: "deep ok", ok: true }));
+        const tool = makeTool(runner);
+        const ctx = { ...makeCtx(cwd, runtime), subagentDepth: 2 };
+        const r = await tool.execute(
+          { code: 'const out = await agent("deep"); return out;' },
+          ctx,
+        );
+        expect(r.isError).toBeFalsy();
+        expect(r.content).toContain("deep ok");
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.depth).toBe(3);
       } finally {
         rmSync(cwd, { recursive: true, force: true });
       }

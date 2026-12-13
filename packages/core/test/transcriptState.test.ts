@@ -3,7 +3,7 @@
 // their content; the produced increment grows only by append while live.
 
 import { describe, expect, it } from "vitest";
-import { RunTranscriptState } from "../src/agent/agent-run/transcriptState.js";
+import { RunTranscriptState } from "@codepilot/agentloop/agent-run/transcriptState.js";
 import type { Event } from "../src/types.js";
 
 const ev = (id: string): Event => ({

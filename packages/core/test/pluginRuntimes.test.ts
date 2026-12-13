@@ -8,7 +8,8 @@ import {
   mergePluginConfig,
   loadPluginRuntimes,
 } from "../src/plugins/plugins.js";
-import { RuntimeRegistry, type AgentRuntime } from "../src/agent/runtime.js";
+import { RuntimeRegistry, type AgentRuntime } from "@codepilot/agentloop/runtime.js";
+import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 
 let base: string;
 let projPlugins: string;
@@ -64,7 +65,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.errors.size).toBe(0);
     expect(result.registered.get("myplugin")).toBe("demo-runtime");
     expect(reg.has("demo-runtime")).toBe(true);
@@ -88,7 +89,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.registered.get("p2")).toBe("custom-name");
     expect(reg.has("custom-name")).toBe(true);
  // The factory's original name is NOT registered when overridden.
@@ -114,7 +115,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.errors.get("bad")).toMatch(/runtime module not found/);
     expect(result.registered.get("good")).toBe("demo-runtime");
   });
@@ -132,7 +133,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.errors.get("nofac")).toMatch(/RuntimeFactory/);
     expect(result.registered.size).toBe(0);
   });
@@ -153,7 +154,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.registered.size).toBe(0);
     expect(reg.has("demo-runtime")).toBe(false);
     expect(result.errors.get("ungranted")).toMatch(/did not declare the "runtime" permission/);
@@ -173,7 +174,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.errors.size).toBe(0);
     expect(result.registered.get("granted")).toBe("demo-runtime");
     expect(reg.has("demo-runtime")).toBe(true);
@@ -192,7 +193,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.errors.get("nocreate")).toMatch(/create/);
   });
 
@@ -216,7 +217,7 @@ describe("loadPluginRuntimes", () => {
       userDir: userPlugins,
     });
     const reg = new RuntimeRegistry();
-    const result = await loadPluginRuntimes(plugins, reg);
+    const result = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(result.errors.size).toBe(0);
     expect(result.registered.get("named")).toBe("named-rt");
   });
@@ -235,7 +236,7 @@ describe("mergePluginConfig runtime default", () => {
       projectDir: projPlugins,
       userDir: userPlugins,
     });
-    const merged = mergePluginConfig({}, plugins) as { runtime?: string };
+    const merged = mergePluginConfig({}, plugins, () => {}, ALWAYS_TRUSTING_GATE) as { runtime?: string };
     expect(merged.runtime).toBe("def-rt");
   });
 
@@ -251,7 +252,7 @@ describe("mergePluginConfig runtime default", () => {
       projectDir: projPlugins,
       userDir: userPlugins,
     });
-    const merged = mergePluginConfig({}, plugins) as { runtime?: string };
+    const merged = mergePluginConfig({}, plugins, () => {}, ALWAYS_TRUSTING_GATE) as { runtime?: string };
     expect(merged.runtime).toBeUndefined();
   });
 
@@ -269,7 +270,7 @@ describe("mergePluginConfig runtime default", () => {
       projectDir: projPlugins,
       userDir: userPlugins,
     });
-    expect(() => mergePluginConfig({}, plugins)).toThrow(/multiple plugins/);
+    expect(() => mergePluginConfig({}, plugins, () => {}, ALWAYS_TRUSTING_GATE)).toThrow(/multiple plugins/);
   });
 
   it("throws when config already sets runtime and a plugin defaults", async () => {
@@ -282,6 +283,6 @@ describe("mergePluginConfig runtime default", () => {
       projectDir: projPlugins,
       userDir: userPlugins,
     });
-    expect(() => mergePluginConfig({ runtime: "other" }, plugins)).toThrow(/multiple plugins/);
+    expect(() => mergePluginConfig({ runtime: "other" }, plugins, () => {}, ALWAYS_TRUSTING_GATE)).toThrow(/multiple plugins/);
   });
 });

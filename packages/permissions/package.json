@@ -1,0 +1,114 @@
+{
+  "name": "@codepilot/permissions",
+  "version": "1.0.0",
+  "description": "Permission policy evaluation, rule persistence, audit enrichment, and session binding.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./bashEscalation.js": {
+      "source": "./src/bashEscalation.ts",
+      "types": "./dist/bashEscalation.d.ts",
+      "import": "./dist/bashEscalation.js"
+    },
+    "./bashRules.js": {
+      "source": "./src/bashRules.ts",
+      "types": "./dist/bashRules.d.ts",
+      "import": "./dist/bashRules.js"
+    },
+    "./commandSafety.js": {
+      "source": "./src/commandSafety.ts",
+      "types": "./dist/commandSafety.d.ts",
+      "import": "./dist/commandSafety.js"
+    },
+    "./deriveAlways.js": {
+      "source": "./src/deriveAlways.ts",
+      "types": "./dist/deriveAlways.d.ts",
+      "import": "./dist/deriveAlways.js"
+    },
+    "./enrichForDisplay.js": {
+      "source": "./src/enrichForDisplay.ts",
+      "types": "./dist/enrichForDisplay.d.ts",
+      "import": "./dist/enrichForDisplay.js"
+    },
+    "./networkDomains.js": {
+      "source": "./src/networkDomains.ts",
+      "types": "./dist/networkDomains.d.ts",
+      "import": "./dist/networkDomains.js"
+    },
+    "./package.json": "./package.json",
+    "./permissionAudit.js": {
+      "source": "./src/permissionAudit.ts",
+      "types": "./dist/permissionAudit.d.ts",
+      "import": "./dist/permissionAudit.js"
+    },
+    "./permissionClassifier.js": {
+      "source": "./src/permissionClassifier.ts",
+      "types": "./dist/permissionClassifier.d.ts",
+      "import": "./dist/permissionClassifier.js"
+    },
+    "./permissionEngine.js": {
+      "source": "./src/permissionEngine.ts",
+      "types": "./dist/permissionEngine.d.ts",
+      "import": "./dist/permissionEngine.js"
+    },
+    "./permissionRequestBuilder.js": {
+      "source": "./src/permissionRequestBuilder.ts",
+      "types": "./dist/permissionRequestBuilder.d.ts",
+      "import": "./dist/permissionRequestBuilder.js"
+    },
+    "./permissions.js": {
+      "source": "./src/permissions.ts",
+      "types": "./dist/permissions.d.ts",
+      "import": "./dist/permissions.js"
+    },
+    "./persist.js": {
+      "source": "./src/persist.ts",
+      "types": "./dist/persist.d.ts",
+      "import": "./dist/persist.js"
+    },
+    "./policyDecision.js": {
+      "source": "./src/policyDecision.ts",
+      "types": "./dist/policyDecision.d.ts",
+      "import": "./dist/policyDecision.js"
+    },
+    "./ruleStore.js": {
+      "source": "./src/ruleStore.ts",
+      "types": "./dist/ruleStore.d.ts",
+      "import": "./dist/ruleStore.js"
+    },
+    "./sessionBind.js": {
+      "source": "./src/sessionBind.ts",
+      "types": "./dist/sessionBind.d.ts",
+      "import": "./dist/sessionBind.js"
+    },
+    "./suggestRule.js": {
+      "source": "./src/suggestRule.ts",
+      "types": "./dist/suggestRule.d.ts",
+      "import": "./dist/suggestRule.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "proper-lockfile": "4.1.2"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/proper-lockfile": "4.1.4"
+  }
+}

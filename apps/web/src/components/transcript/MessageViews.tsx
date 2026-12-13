@@ -6,6 +6,7 @@ import type { MessageRow, TeamRow } from "../../state/rows.js";
 import { planProgress } from "../../state/selectors.js";
 import type { TurnPart } from "../../state/selectors.js";
 import { t } from "../../i18n.js";
+import { attemptSummaryBits } from "../../state/attemptBits.js";
 import { imageDataUrl } from "../../state/images.js";
 import {
   AlertIcon,
@@ -224,7 +225,11 @@ function SystemNotice({ noticeKind, text }: { noticeKind: string; text: string }
   const head = lines[0] ?? t("System notice");
   const label = noticeKind === "background_subagent_completion"
     ? t("Background sub-agent")
-    : t("System notice");
+    : noticeKind === "background_job_completion"
+      ? t("Background job")
+      : noticeKind === "sandbox_escalation_verdict"
+        ? t("Sandbox escalation")
+        : t("System notice");
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
@@ -257,14 +262,7 @@ export function MiscRow({
 }): React.ReactElement {
   switch (row.kind) {
     case "attempt": {
-      const a = row.attempt;
-      const bits = [
-        `attempt ${a.attemptIndex + 1} ${a.outcome}`,
-        a.failureKind,
-        a.sealedToolCalls !== undefined ? `${a.sealedToolCalls} tool${a.sealedToolCalls === 1 ? "" : "s"} kept` : undefined,
-        a.shrinkStep ? `${a.shrinkStep} shrink` : undefined,
-      ].filter((x): x is string => x !== undefined);
-      return <Divider icon={<RefreshIcon className="h-3 w-3" />}>{t("Provider")} {bits.join(" · ")}</Divider>;
+      return <Divider icon={<RefreshIcon className="h-3 w-3" />}>{t("Provider")} {attemptSummaryBits(row.attempt).join(" · ")}</Divider>;
     }
     case "retry": {
       // Don't surface raw "HTTP 429" / rate-limit codes — the friendly label

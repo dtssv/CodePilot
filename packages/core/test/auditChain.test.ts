@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AuditLogger, verifyAuditChain } from "../src/telemetry/audit.js";
+import { AuditLogger, verifyAuditChain } from "@codepilot/telemetry/audit.js";
 
 describe("audit hash chain", () => {
   const dirs: string[] = [];

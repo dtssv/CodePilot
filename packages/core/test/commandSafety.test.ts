@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { isReadOnlyCommand, parseCommand } from "../src/permissions/commandSafety.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { bashTool } from "../src/tools/bash.js";
+import { isReadOnlyCommand, parseCommand } from "@codepilot/permissions/commandSafety.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { bashTool } from "@codepilot/tools/bash.js";
 
 describe("parseCommand", () => {
   it("splits chains and pipes outside quotes", () => {

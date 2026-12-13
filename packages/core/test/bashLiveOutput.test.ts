@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { bashTool } from "../src/tools/index.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { Event } from "../src/types/events.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("bash live output streaming", () => {
   let dir: string;

@@ -50,6 +50,7 @@ export function sandboxStatusHint(status: SandboxStatusInfo | null): string | un
   const capabilities = Array.isArray(status.missing) ? status.missing : [];
   const missing = capabilities.length > 0 ? capabilities.map(sandboxMissingLabel).join(", ") : "";
   const networkLabel = sandboxNetworkLabel(status);
+  const readModel = status.readModel === "legacy" ? ` · ${t("legacy read model: reads outside the sensitive blacklist are not confined")}` : "";
   if (status.enforcement !== "full" && status.enforcement !== "partial" && status.enforcement !== "unavailable") {
     const base = `${t("Sandbox backend")}: ${status.backend} · ${t("enforcement unknown")}`;
     return networkLabel ? `${base} · ${networkLabel}` : base;
@@ -58,23 +59,28 @@ export function sandboxStatusHint(status: SandboxStatusInfo | null): string | un
     const base = missing
       ? `${t("No OS sandbox backend; restrictions are not enforced.")} ${t("Missing")}: ${missing}`
       : t("No OS sandbox backend; restrictions are not enforced.");
-    return networkLabel ? `${base} · ${networkLabel}` : base;
+    return networkLabel ? `${base} · ${networkLabel}${readModel}` : `${base}${readModel}`;
   }
   if (status.enforcement === "partial") {
     const base = `${t("Sandbox backend")}: ${status.backend} · ${t("partial enforcement")}`;
     const network = capabilities.includes("network-namespace") ? ` ${t("Network egress is not OS-restricted.")}` : "";
     const detail = missing ? `${base} · ${t("Missing")}: ${missing}.${network}` : `${base}.${network}`;
-    return networkLabel ? `${detail} · ${networkLabel}` : detail;
+    return networkLabel ? `${detail} · ${networkLabel}${readModel}` : `${detail}${readModel}`;
   }
   const base = `${t("Sandbox backend")}: ${status.backend} · ${t("full OS enforcement")}`;
-  return networkLabel ? `${base} · ${networkLabel}` : base;
+  return networkLabel ? `${base} · ${networkLabel}${readModel}` : `${base}${readModel}`;
 }
 
 /** Warning for a transient notice after changing the sandbox posture. */
 export function sandboxStatusWarning(status: SandboxStatusInfo): string | null {
   if (status.mode === "off") return null;
   const networkWarning = cooperativeNetworkWarning(status);
-  if (status.enforcement === "full") return networkWarning;
+  const readWarning = status.readModel === "legacy"
+    ? t("Read model is legacy: file reads outside the sensitive-path blacklist are not confined.")
+    : null;
+  if (status.enforcement === "full") {
+    return [readWarning, networkWarning].filter(Boolean).join(" ") || null;
+  }
   if (status.enforcement === "unavailable") {
     const base = status.unavailable
       ? t("No OS sandbox backend is available; bash will refuse to run (fail-closed).")
@@ -82,4 +88,10 @@ export function sandboxStatusWarning(status: SandboxStatusInfo): string | null {
     return base;
   }
   return [sandboxStatusHint(status), networkWarning].filter(Boolean).join(" ");
+}
+
+/** True when the operator weakened read confinement on purpose; the settings
+ * UI uses it to keep the row highlighted even under full write enforcement. */
+export function hasLegacyReadModel(status: SandboxStatusInfo | null): boolean {
+  return status?.readModel === "legacy";
 }

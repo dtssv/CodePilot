@@ -8,7 +8,7 @@ import {
   snapCutoffToToolPairs,
   trimEventsToBudget,
   MIN_KEEP_RECENT_TOKENS,
-} from "../src/compaction/compaction.js";
+} from "@codepilot/context/compaction.js";
 import type { Event } from "../src/types.js";
 
 // Compaction keep-window: token-based verbatim tail, message count as a floor,

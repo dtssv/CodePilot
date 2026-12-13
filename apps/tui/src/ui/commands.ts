@@ -3,6 +3,7 @@
  * `/mode`, `/agent`, `/resume`, `/sessions`, `/goal`) open a picker when invoked
  * without args; an explicit argument is a shortcut.
  */
+import { parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
 import type {
   AgentMode,
   PermissionMode,
@@ -402,20 +403,8 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "show-tasks" };
     case "share":
       return { kind: "share" };
-    case "export": {
-      const parts = rest.split(/\s+/).filter(Boolean);
-      let format: "markdown" | "jsonl" | "invocations" | "html" = "markdown";
-      let outPath: string | undefined;
-      for (const p of parts) {
-        const low = p.toLowerCase();
-        if (low === "md" || low === "markdown") format = "markdown";
-        else if (low === "jsonl" || low === "json") format = "jsonl";
-        else if (low === "invocations" || low === "invocation-ledger") format = "invocations";
-        else if (low === "html" || low === "htm") format = "html";
-        else outPath = p;
-      }
-      return { kind: "export", format, outPath };
-    }
+    case "export":
+      return { kind: "export", ...parseExportArgs(rest) };
     case "copy":
       return { kind: "copy" };
     case "find":
@@ -427,12 +416,10 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
     case "redo":
       return { kind: "redo" };
     case "rewind": {
-      const parts = rest.split(/\s+/).filter(Boolean);
-      const numeric = parts.find((p) => /^\d+$/.test(p));
       // Bare /rewind (count 0) opens the interactive checkpoint picker; an
       // explicit N rewinds directly, as before.
-      const n = numeric === undefined ? 0 : Math.max(1, Number(numeric));
-      return { kind: "rewind", count: n, files: !parts.includes("--keep-files") };
+      const parsed = parseRewindArgs(rest, { emptyCount: 0 });
+      return { kind: "rewind", count: parsed.count, files: parsed.files };
     }
     case "init":
       return { kind: "init", force: /\b--force\b/.test(rest) };

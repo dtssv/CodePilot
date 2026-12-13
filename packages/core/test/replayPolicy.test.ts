@@ -5,12 +5,12 @@
 
 import { describe, expect, it } from "vitest";
 
-import { effectiveReplayPolicy } from "../src/tools/types.js";
+import { effectiveReplayPolicy } from "@codepilot/toolkernel/types.js";
 import { taskTool } from "../src/tools/task.js";
 import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { startNewTaskTool } from "../src/tools/start_new_task.js";
-import { memoryWriteTool } from "../src/tools/memory_write.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { startNewTaskTool } from "@codepilot/tools/start_new_task.js";
+import { memoryWriteTool } from "@codepilot/tools/memory_write.js";
 
 describe("replay policy for hidden-side-effect tools", () => {
   it("task is never replay-safe: dispatching spawns a mutating sub-agent tree", () => {

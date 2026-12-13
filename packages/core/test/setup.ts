@@ -1,6 +1,7 @@
 // vitest setup: redirect HOME to a temp dir before session.ts is imported.
 // This ensures SESSIONS_DIR lives under our temp dir, not the real ~/.codepilot.
 
+import fc from "fast-check";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,3 +18,10 @@ process.env.USERPROFILE = tempHome;
 process.env.ANTHROPIC_API_KEY = "";
 process.env.OPENAI_API_KEY = "";
 process.env.GITHUB_TOKEN = "";
+
+// fast-check defaults to a fresh random seed per run, which makes coverage of
+// parser-adjacent files vary run to run (random adversarial inputs explore
+// different branches) and breaks the per-file coverage ratchet's determinism
+// assumption. Pin a fixed seed so coverage is a function of the code, not the
+// draw. Bump the constant deliberately when fresh exploration is wanted.
+fc.configureGlobal({ seed: 20261209 });

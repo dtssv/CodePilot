@@ -1,0 +1,173 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createSession, getSessionsDir } from "../src/session/session.js";
+
+const tempHome = process.env.HOME ?? tmpdir();
+
+const SUMMARY_SSE =
+  'data: {"choices":[{"delta":{"content":"## Goals\\n- x\\n\\n## Concepts\\n- (none)\\n\\n## Key files\\n- (none)\\n\\n## Errors\\n- (none)\\n\\n## Done\\n- (none)\\n\\n## Pending\\n- (none)\\n\\n## Current\\n- (none)\\n\\n## Up next\\n- (none)\\n\\n## Critical\\n- (none)"}}]}\n\n';
+
+function sseResponse(body: string, status = 200): Response {
+  const enc = new TextEncoder();
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode(body));
+        c.enqueue(enc.encode("data: [DONE]\n\n"));
+        c.close();
+      },
+    }),
+    { status, headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+const WORDS =
+  "the quick brown fox jumps over lazy dog alpha beta gamma delta epsilon zeta function return const value error retry commit branch diff patch index token window budget".split(" ");
+function para(seed: number, n: number): string {
+  return Array.from({ length: n }, (_, i) => WORDS[(seed * 7 + i * 13) % WORDS.length]).join(" ");
+}
+
+function seedHistory(id: string, turns: number): void {
+  const lines: string[] = [];
+  for (let i = 0; i < turns; i++) {
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `u${i}`,
+        role: "user",
+        content: [{ type: "text", text: para(i, 120) }],
+      }),
+    );
+    lines.push(
+      JSON.stringify({
+        type: "message",
+        id: `a${i}`,
+        role: "assistant",
+        content: [{ type: "text", text: para(i + 100, 120) }],
+      }),
+    );
+  }
+  mkdirSync(getSessionsDir(), { recursive: true });
+  writeFileSync(join(getSessionsDir(), `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+}
+
+type Internals = {
+  precomputeCompaction: () => Promise<void>;
+  precompact: null | {
+    fingerprint: string;
+    result: unknown;
+    cutoff: number | undefined;
+    preLen: number;
+    prefixHash: string;
+    replacement: unknown[];
+  };
+  precomputeFailures: number;
+  events: readonly unknown[];
+};
+
+/** Window geometry: seeds must land inside [softTrigger, hardTrigger) so the
+ * precompute gate opens. Mirrors the sizing trick of the TTL test. */
+async function makeSession(id: string, workDir: string) {
+  const probe = await createSession({
+    cwd: workDir,
+    sessionId: id,
+    config: { provider: "openai", apiKey: "k", baseURL: "https://example.com/v1", model: "gpt-4o" },
+  });
+  const { estimateEventTokens } = await import("@codepilot/context/compaction.js");
+  const { estimateTokens } = await import("@codepilot/context/tokens.js");
+  const histTokens = estimateEventTokens(probe.history.getHistory(), estimateTokens);
+  const hardTrigger = Math.ceil(histTokens / 0.92);
+  const window = hardTrigger + 1024;
+  const session = await createSession({
+    cwd: workDir,
+    sessionId: id,
+    config: {
+      provider: "openai",
+      apiKey: "k",
+      baseURL: "https://example.com/v1",
+      model: "gpt-4o",
+      smallModel: "gpt-4o-mini",
+      maxTokens: 1024,
+      contextWindow: window,
+      compactionThreshold: 0.92,
+    },
+  });
+  return { session, hardTrigger };
+}
+
+describe("precompute lifecycle guards", () => {
+  let workDir: string;
+  beforeEach(() => {
+    workDir = mkdtempSync(join(tempHome, "work-"));
+  });
+  afterEach(() => {
+    rmSync(workDir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  it("caps background precompute attempts at PRECOMPUTE_MAX_FAILURES on persistent failure", async () => {
+    let summariserCalls = 0;
+    vi.stubGlobal("fetch", async () => {
+      summariserCalls++;
+      return sseResponse("data: {}\n\n", 400);
+    });
+
+    const id = "precompute-failure-cap";
+    seedHistory(id, 60);
+    const { session } = await makeSession(id, workDir);
+    const internal = session as unknown as Internals;
+
+    await internal.precomputeCompaction();
+    await internal.precomputeCompaction();
+    expect(summariserCalls).toBe(2);
+    expect(internal.precomputeFailures).toBe(2);
+
+    // Third pass: the cap blocks before the small model is even consulted.
+    await internal.precomputeCompaction();
+    expect(summariserCalls).toBe(2);
+  });
+
+  it("refreshes a held precompact only once the verbatim tail outgrows the tail share", async () => {
+    let summariserCalls = 0;
+    vi.stubGlobal("fetch", async () => {
+      summariserCalls++;
+      return sseResponse(SUMMARY_SSE);
+    });
+
+    const id = "precompute-tail-share";
+    seedHistory(id, 60);
+    const { session, hardTrigger } = await makeSession(id, workDir);
+    const internal = session as unknown as Internals;
+
+    // First pass stages a held result.
+    await internal.precomputeCompaction();
+    expect(summariserCalls).toBe(1);
+    const held = internal.precompact;
+    expect(held).not.toBeNull();
+    expect(held!.cutoff).toBeDefined();
+    expect(internal.precomputeFailures).toBe(0);
+
+    // Tail unchanged: a second pass must not spend the small model.
+    await internal.precomputeCompaction();
+    expect(summariserCalls).toBe(1);
+
+    // Shrink the cutoff so the tail beyond it exceeds trigger × 0.4 — the
+    // held summary is stale and must be dropped for a fresh anchor.
+    const { estimateEventTokens } = await import("@codepilot/context/compaction.js");
+    const { estimateTokens } = await import("@codepilot/context/tokens.js");
+    const total = internal.events.length;
+    let cutoff = held!.cutoff!;
+    while (cutoff > 0) {
+      const tailTokens = estimateEventTokens(internal.events.slice(cutoff) as never, estimateTokens);
+      if (tailTokens >= Math.floor(hardTrigger * 0.4)) break;
+      cutoff--;
+    }
+    expect(cutoff).toBeLessThan(held!.cutoff!);
+    internal.precompact = { ...held!, cutoff, preLen: total };
+    await internal.precomputeCompaction();
+    expect(summariserCalls).toBe(2);
+  });
+});

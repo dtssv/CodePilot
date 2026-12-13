@@ -9,9 +9,9 @@ import {
   recallRelevantMemories,
   recallRelevantMemoriesDetailed,
   RECALL_TOTAL_CHARS,
-} from "../src/memory/memoryRecall.js";
-import { autoMemoryDir } from "../src/memory/autoMemory.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+} from "@codepilot/memory/memoryRecall.js";
+import { autoMemoryDir } from "@codepilot/memory/autoMemory.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 /** A small-model stub that "selects" by echoing a fixed JSON array of paths. */
 function selectorProvider(reply: string): ChatProvider {

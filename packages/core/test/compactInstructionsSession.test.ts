@@ -29,6 +29,11 @@ function captureSummariser(captured: { systems: string[] }): void {
         : undefined;
       if (sys && typeof sys.content === "string") captured.systems.push(sys.content);
       else if (typeof body.system === "string") captured.systems.push(body.system);
+      if (Array.isArray(body.messages)) {
+        for (const m of body.messages as { role?: string; content?: unknown }[]) {
+          if (m.role === "user" && typeof m.content === "string") captured.systems.push(m.content);
+        }
+      }
     } catch {
       /* ignore non-JSON bodies */
     }
@@ -85,11 +90,11 @@ describe("compact instructions reach the summariser (session)", () => {
     const captured = { systems: [] as string[] };
     captureSummariser(captured);
     const session = await createSession({ cwd: workDir, sessionId: id, config: baseConfig });
-    await session.compact();
+    await session.compaction.compact();
     const joined = captured.systems.join("\n====\n");
     expect(joined).toContain("## Additional Instructions");
     expect(joined).toContain("Always keep the list of modified files.");
-    await session.dispose();
+    await session.lifecycle.dispose();
   });
 
   it("includes a per-invocation /compact focus argument", async () => {
@@ -98,11 +103,11 @@ describe("compact instructions reach the summariser (session)", () => {
     const captured = { systems: [] as string[] };
     captureSummariser(captured);
     const session = await createSession({ cwd: workDir, sessionId: id, config: baseConfig });
-    await session.compact("Preserve the open PR number.");
+    await session.compaction.compact("Preserve the open PR number.");
     const joined = captured.systems.join("\n====\n");
     expect(joined).toContain("## Additional Instructions");
     expect(joined).toContain("Preserve the open PR number.");
-    await session.dispose();
+    await session.lifecycle.dispose();
   });
 
   it("merges the project section and the focus argument", async () => {
@@ -116,11 +121,11 @@ describe("compact instructions reach the summariser (session)", () => {
     const captured = { systems: [] as string[] };
     captureSummariser(captured);
     const session = await createSession({ cwd: workDir, sessionId: id, config: baseConfig });
-    await session.compact("And the chosen migration order.");
+    await session.compaction.compact("And the chosen migration order.");
     const joined = captured.systems.join("\n====\n");
     expect(joined).toContain("Keep the failing test names.");
     expect(joined).toContain("And the chosen migration order.");
-    await session.dispose();
+    await session.lifecycle.dispose();
   });
 
   it("uses no Additional Instructions block when none is configured", async () => {
@@ -129,9 +134,9 @@ describe("compact instructions reach the summariser (session)", () => {
     const captured = { systems: [] as string[] };
     captureSummariser(captured);
     const session = await createSession({ cwd: workDir, sessionId: id, config: baseConfig });
-    await session.compact();
+    await session.compaction.compact();
     const joined = captured.systems.join("\n====\n");
     expect(joined).not.toContain("## Additional Instructions");
-    await session.dispose();
+    await session.lifecycle.dispose();
   });
 });

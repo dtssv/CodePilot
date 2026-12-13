@@ -5,9 +5,9 @@
 // intentionally NOT registered.
 
 import { z } from "zod";
-import type { ToolDef, ToolContext, ToolResult } from "./types.js";
-import { ToolRegistry, zodToJsonSchema } from "./types.js";
-import { spillHeadTail } from "./_shared.js";
+import type { ToolDef, ToolContext, ToolResult } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry, zodToJsonSchema } from "@codepilot/toolkernel/types.js";
+import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
 import type { McpManager } from "../mcp/mcp.js";
 import {
   formatPromptResult,
@@ -412,6 +412,7 @@ export function makeToolCatalogTool(
       "or `action:\"batch\"` + `calls:[{name,args}]` to invoke several in parallel in one step (prefer over many sequential calls).",
     inputSchema: catalogSchema,
     permission: "execute",
+    interrupt: { behavior: "cancel" },
     async execute(input, ctx: ToolContext): Promise<ToolResult> {
       const tools = deferredTools();
       if (input.action === "list") {

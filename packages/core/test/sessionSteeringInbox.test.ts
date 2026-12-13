@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Session } from "../src/session/session.js";
 import { inboxSidecarPath } from "../src/session/session-inbox.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",
@@ -22,7 +22,7 @@ describe("session steering inbox durability", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -43,14 +43,14 @@ describe("session steering inbox durability", () => {
       provider: instantProvider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("test");
+    await session.lifecycle.init();
+    await session.meta.setTitle("test");
     return session;
   }
 
   it("persists a steer before accepting it, then consumes it into exactly one linked user event", async () => {
     const s = await makeSession();
-    expect(s.steer("correct the approach")).toBe("steered");
+    expect(s.turns.steer("correct the approach")).toBe("steered");
 
     const sidecar = inboxSidecarPath(s.id);
     expect(existsSync(sidecar)).toBe(true);
@@ -60,8 +60,8 @@ describe("session steering inbox durability", () => {
     const inboxItemId = before.steering?.[0]?.id;
     expect(typeof inboxItemId).toBe("string");
 
-    expect(await s.prompt("go")).toBe("started");
-    const linked = s.getEvents().filter(
+    expect(await s.turns.prompt("go")).toBe("started");
+    const linked = s.history.getEvents().filter(
       (e) => e.type === "message" && e.role === "user" && e.inboxItemId === inboxItemId,
     );
     expect(linked).toHaveLength(1);
@@ -72,7 +72,7 @@ describe("session steering inbox durability", () => {
   it("persists attachment-carrying steers and consumes them with the same inbox id", async () => {
     const s = await makeSession();
     (s as unknown as { cancelController: AbortController | null }).cancelController = new AbortController();
-    expect(await s.prompt(
+    expect(await s.turns.prompt(
       "inspect these",
       [{ mediaType: "image/png", base64: "aGVsbG8=" }],
       [{ name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" }],
@@ -89,8 +89,8 @@ describe("session steering inbox durability", () => {
     expect(item?.savedFiles?.[0]?.name).toBe("note.txt");
 
     (s as unknown as { cancelController: AbortController | null }).cancelController = null;
-    expect(await s.prompt("go")).toBe("started");
-    const linked = s.getEvents().filter(
+    expect(await s.turns.prompt("go")).toBe("started");
+    const linked = s.history.getEvents().filter(
       (e) => e.type === "message" && e.role === "user" && e.inboxItemId === item?.id,
     );
     expect(linked).toHaveLength(1);

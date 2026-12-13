@@ -23,7 +23,7 @@ describe("session tree", () => {
       "utf-8",
     );
     const parent = await createSession({ cwd: workDir, sessionId: "tree-parent" });
-    const child = await parent.fork();
+    const child = await parent.history.fork();
 
     const tree = await getSessionTree(child.id);
     expect(tree).toHaveLength(1);
@@ -32,7 +32,7 @@ describe("session tree", () => {
     expect(tree[0]!.children.map((c) => c.id)).toEqual([child.id]);
     expect(tree[0]!.children[0]!.current).toBe(true);
 
-    await child.dispose();
-    await parent.dispose();
+    await child.lifecycle.dispose();
+    await parent.lifecycle.dispose();
   });
 });

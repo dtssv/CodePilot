@@ -82,17 +82,17 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
     });
 
     // One turn that writes a file — this populates the undo stack.
-    await session.prompt("create note.txt");
+    await session.turns.prompt("create note.txt");
     const target = join(workDir, "note.txt");
     expect(existsSync(target)).toBe(true);
     expect(readFileSync(target, "utf-8")).toContain("hello from the agent");
 
     // Undo: file is deleted AND a notice is appended to the transcript.
-    const undoResult = await session.undo();
+    const undoResult = await session.history.undo();
     expect(undoResult.deleted).toContain("note.txt");
     expect(existsSync(target)).toBe(false);
 
-    const afterUndo = session.getEvents();
+    const afterUndo = session.history.getEvents();
     const undoNotice = [...afterUndo]
       .reverse()
       .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
@@ -109,11 +109,11 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
     expect(persisted).toContain("<undo_notice>");
 
     // Redo: file comes back AND a symmetric notice is appended.
-    const redoResult = await session.redo();
+    const redoResult = await session.history.redo();
     expect(redoResult.restored.concat(redoResult.deleted)).toContain("note.txt");
     expect(existsSync(target)).toBe(true);
 
-    const afterRedo = session.getEvents();
+    const afterRedo = session.history.getEvents();
     const redoNotice = [...afterRedo]
       .reverse()
       .find((e): e is Extract<Event, { type: "message" }> => e.type === "message" && e.role === "user");
@@ -144,10 +144,10 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
         config: mkConfig(),
       });
 
-      await session.prompt("create note.txt");
+      await session.turns.prompt("create note.txt");
       const target = join(ownDir, "note.txt");
       expect(existsSync(target)).toBe(true);
-      expect(session.undoDepth()).toBeGreaterThan(0);
+      expect(session.history.undoDepth()).toBeGreaterThan(0);
 
       // A boundary was persisted to the JSONL.
       const persisted = readFileSync(join(getSessionsDir(), `${sessionId}.jsonl`), "utf-8");
@@ -161,10 +161,10 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
         config: mkConfig(),
       });
       // The stack was rebuilt from the persisted boundary.
-      expect(reloaded.undoDepth()).toBeGreaterThan(0);
+      expect(reloaded.history.undoDepth()).toBeGreaterThan(0);
 
       // Undo on the reloaded session still reverts the file.
-      const undoResult = await reloaded.undo();
+      const undoResult = await reloaded.history.undo();
       expect(undoResult.deleted).toContain("note.txt");
       expect(existsSync(target)).toBe(false);
     } finally {

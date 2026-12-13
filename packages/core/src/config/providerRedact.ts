@@ -1,5 +1,5 @@
 import type { ModelCapabilities, ProviderPreset } from "./schema.js";
-import type { ProviderName } from "../types/provider.js";
+import type { ProviderName } from "@codepilot/contracts/provider.js";
 
 // Preset redaction for config surfaces (never leak api keys) and context-window
 // clamping against provider ceilings. Extracted from providerCatalog.ts.

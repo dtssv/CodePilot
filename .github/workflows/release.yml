@@ -2,7 +2,7 @@ name: Release
 
 # Triggered by pushing a tag matching `v*.*.*` (e.g. v2.0.1, v3.0.0).
 # Builds and publishes:
-#   - @codepilot/core, @codepilot/protocol, @codepilot/tui → npm (public)
+#   - @codepilot leaf packages/core/protocol/tui → npm (public)
 #   - the unified codepilot binary (6 targets, built per-OS/arch via Bun
 #     --compile; the web SPA is embedded in it)
 #   - codepilot-vscode → GitHub Release as .vsix

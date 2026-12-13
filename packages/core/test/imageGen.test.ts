@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, realpathSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { imageGenTool } from "../src/tools/image_gen.js";
-import { onImageJobCompletion, listImageJobs, type ImageJobMeta } from "../src/tools/imageJobs.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { imageGenTool } from "@codepilot/tools/image_gen.js";
+import { onImageJobCompletion, listImageJobs, type ImageJobMeta } from "@codepilot/tools/imageJobs.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 /** Fake PNG (signature + IHDR only — enough for the dimension probe). */
 function fakePng(w: number, h: number): string {

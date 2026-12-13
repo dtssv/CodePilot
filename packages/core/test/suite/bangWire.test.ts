@@ -25,7 +25,7 @@ describe("bang wire behavior", () => {
   it("`!` output rides the NEXT turn's wire as passive user context", async () => {
     h = await bootHarness([{ text: "first" }, { text: "second" }]);
     await h.prompt("turn one");
-    await h.session.runUserBash("echo needle-shell-output");
+    await h.session.turns.runUserBash("echo needle-shell-output");
     await h.prompt("turn two");
     const wire = wireText(h.provider.calls[1]!);
     expect(wire).toContain("Ran `echo needle-shell-output`");
@@ -35,7 +35,7 @@ describe("bang wire behavior", () => {
   it("`!!` output never reaches the wire", async () => {
     h = await bootHarness([{ text: "first" }, { text: "second" }]);
     await h.prompt("turn one");
-    await h.session.runUserBash("echo ghost-output", { excludeFromContext: true });
+    await h.session.turns.runUserBash("echo ghost-output", { excludeFromContext: true });
     await h.prompt("turn two");
     const wire = wireText(h.provider.calls[1]!);
     expect(wire).not.toContain("ghost-output");
@@ -53,7 +53,7 @@ describe("bang wire behavior", () => {
     // Give the turn a beat to reach tool execution, then complete a user
     // shell command inside the busy window.
     await new Promise((r) => setTimeout(r, 200));
-    await h.session.runUserBash("echo fast-user-output");
+    await h.session.turns.runUserBash("echo fast-user-output");
     await turnDone;
 
     const events = h.events();
@@ -78,7 +78,7 @@ describe("bang wire behavior", () => {
     ]);
     const turnDone = h.prompt("go");
     await new Promise((r) => setTimeout(r, 200));
-    await h.session.runUserBash("echo deferred-needle");
+    await h.session.turns.runUserBash("echo deferred-needle");
     await turnDone;
     await h.prompt("followup");
     expect(wireText(h.provider.calls[2]!)).toContain("deferred-needle");

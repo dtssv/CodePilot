@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { CodepilotClient, ContextReport } from "../protocol/client.js";
@@ -12,6 +12,7 @@ import {
   type ContextSeverity,
 } from "../state/context.js";
 import { t } from "../i18n.js";
+import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
 /** Human labels for the semantic context categories. */
 const CATEGORY_LABELS: Record<string, string> = {
@@ -82,8 +83,6 @@ function Ring({
   );
 }
 
-type MenuPos = { left: number; bottom: number; width: number };
-
 const SEVERITY_TEXT: Record<ContextSeverity, string> = {
   ok: "var(--color-ink-dim)",
   warn: "var(--color-warn, #d98300)",
@@ -106,10 +105,7 @@ export function ContextGauge({
   state: AppState;
 }): React.ReactElement | null {
   const [report, setReport] = useState<ContextReport | null>(null);
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<MenuPos | null>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ fixedWidth: 320, availFloor: 240, bottomOffset: 8 });
   // Track the session the current `report` belongs to so we can drop a stale
   // report the instant the session changes, without flickering on in-session
   // refreshes (which share this effect via `refreshKey`).
@@ -148,53 +144,6 @@ export function ContextGauge({
     };
     // refreshKey is the intentional trigger dependency.
   }, [client, sessionId, state.connection, refreshKey]);
-
-  const updatePos = (): void => {
-    const el = btnRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const bounds = el.closest("[data-cp-composer]")?.getBoundingClientRect();
-    const leftEdge = bounds ? bounds.left : 8;
-    const rightEdge = bounds ? bounds.right : window.innerWidth - 8;
-    const avail = Math.max(240, rightEdge - leftEdge);
-    const width = Math.min(320, avail);
-    const left = Math.min(Math.max(r.left, leftEdge), rightEdge - width);
-    setPos({ left, bottom: window.innerHeight - r.top + 8, width });
-  };
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    updatePos();
-    window.addEventListener("resize", updatePos);
-    window.addEventListener("scroll", updatePos, true);
-    return () => {
-      window.removeEventListener("resize", updatePos);
-      window.removeEventListener("scroll", updatePos, true);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent): void => {
-      const target = e.target as Node;
-      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDoc), 0);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   if (!sessionId || !report || report.window <= 0) return null;
 

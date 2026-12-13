@@ -53,9 +53,9 @@ export async function handleInlineCompletion(
   let useFim = false;
   try {
     if (live) {
-      const cfg = { ...live.session.getConfig(), ...fastFail };
+      const cfg = { ...live.session.meta.getConfig(), ...fastFail };
       provider = buildSingleProvider(cfg);
-      mainModel = live.session.getModel() || provider.defaultModel;
+      mainModel = live.session.models.getModel() || provider.defaultModel;
       completionModel = cfg.completion?.model;
       useFim = cfg.completion?.fim === true;
     } else {

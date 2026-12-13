@@ -12,6 +12,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -57,12 +58,28 @@ const fixups = {
   },
 };
 
+// Build identity for daemon freshness voting: embedded as define constants so
+// `codepilot --build-info` (and serve.json) can advertise when this binary was
+// packaged. The packaging driver (cli.mjs) passes one timestamp for the whole
+// run via env so multi-target builds share an identity; standalone invocation
+// falls back to now + the working tree sha.
+const buildTime = process.env.CODEPILOT_BUILD_TIME || String(Date.now());
+let buildSha = process.env.CODEPILOT_BUILD_SHA || "";
+if (!buildSha) {
+  const probe = spawnSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" });
+  if (probe.status === 0) buildSha = probe.stdout.trim();
+}
+
 const compile = target ? { target, outfile } : { outfile };
 const result = await Bun.build({
   entrypoints: [entry],
   compile,
   plugins: [fixups],
-  define: { "process.env.DEV": '"false"' },
+  define: {
+    "process.env.DEV": '"false"',
+    __CODEPILOT_BUILD_TIME__: buildTime,
+    __CODEPILOT_BUILD_SHA__: JSON.stringify(buildSha),
+  },
 });
 
 if (!result.success) {

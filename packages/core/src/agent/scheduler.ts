@@ -1,5 +1,5 @@
 /**
- * @deprecated Import from `./scheduledTasks.js` instead. Kept as a one-release
+ * @deprecated Import from `../scheduler/scheduledTasks.js` instead. Kept as a one-release
  * re-export so older callers keep resolving.
  */
 export {
@@ -14,7 +14,7 @@ export {
   cronMatches,
   schedulerTick,
   startSchedulerWatcher,
-} from "./scheduledTasks.js";
+} from "../scheduler/scheduledTasks.js";
 export { runScheduledShellCommand, schedulerShellEnv } from "./scheduledShell.js";
 export type { ScheduledShellRunOptions, ScheduledShellRunResult } from "./scheduledShell.js";
 export type {
@@ -23,4 +23,4 @@ export type {
   ScheduledDelivery,
   SchedulerTickContext,
   SchedulerWatcherHandle,
-} from "./scheduledTasks.js";
+} from "../scheduler/scheduledTasks.js";

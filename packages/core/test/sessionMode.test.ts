@@ -19,14 +19,14 @@ describe("Session — AgentMode (collaboration modes)", () => {
 
   it("defaults to 'agent' mode", async () => {
     const s = await createSession({ cwd: workDir });
-    expect(s.getAgentMode()).toBe("agent");
-    await s.dispose();
+    expect(s.modes.getAgentMode()).toBe("agent");
+    await s.lifecycle.dispose();
   });
 
   it("honours the SessionOptions.agentMode override", async () => {
     const s = await createSession({ cwd: workDir, agentMode: "plan" });
-    expect(s.getAgentMode()).toBe("plan");
-    await s.dispose();
+    expect(s.modes.getAgentMode()).toBe("plan");
+    await s.lifecycle.dispose();
   });
 
   it("honours CodepilotConfig.agentMode when no override is given", async () => {
@@ -34,8 +34,8 @@ describe("Session — AgentMode (collaboration modes)", () => {
       cwd: workDir,
       config: { agentMode: "chat" },
     });
-    expect(s.getAgentMode()).toBe("chat");
-    await s.dispose();
+    expect(s.modes.getAgentMode()).toBe("chat");
+    await s.lifecycle.dispose();
   });
 
   it("SessionOptions.agentMode wins over CodepilotConfig.agentMode", async () => {
@@ -44,8 +44,8 @@ describe("Session — AgentMode (collaboration modes)", () => {
       config: { agentMode: "chat" },
       agentMode: "plan",
     });
-    expect(s.getAgentMode()).toBe("plan");
-    await s.dispose();
+    expect(s.modes.getAgentMode()).toBe("plan");
+    await s.lifecycle.dispose();
   });
 
   it("setAgentMode updates getAgentMode, persists a 'mode' event, and notifies subscribers", async () => {
@@ -57,8 +57,8 @@ describe("Session — AgentMode (collaboration modes)", () => {
       if (!seen.some((x) => x === e)) seen.push(e);
     });
 
-    await s.setAgentMode("chat");
-    expect(s.getAgentMode()).toBe("chat");
+    await s.modes.setAgentMode("chat");
+    expect(s.modes.getAgentMode()).toBe("chat");
     const modeEvents = seen.filter((e) => e.type === "mode") as Array<{
       type: "mode";
       mode: string;
@@ -67,13 +67,13 @@ describe("Session — AgentMode (collaboration modes)", () => {
     expect(modeEvents[0]!.mode).toBe("chat");
 
  // The persisted event log also contains the mode event.
-    const allModeEvents = s
+    const allModeEvents = s.history
       .getEvents()
       .filter((e) => e.type === "mode") as Array<{ type: "mode"; mode: string }>;
     expect(allModeEvents.some((e) => e.mode === "chat")).toBe(true);
 
     unsub();
-    await s.dispose();
+    await s.lifecycle.dispose();
   });
 
   it("setAgentMode to the current mode is a no-op (no event emitted)", async () => {
@@ -82,9 +82,9 @@ describe("Session — AgentMode (collaboration modes)", () => {
     s.subscribe((e) => {
       if (e.type === "mode") events.push(e);
     });
-    await s.setAgentMode("plan");
+    await s.modes.setAgentMode("plan");
     expect(events.length).toBe(0);
-    await s.dispose();
+    await s.lifecycle.dispose();
   });
 
   it("setAgentMode switches back and forth, emitting one event per change", async () => {
@@ -93,23 +93,23 @@ describe("Session — AgentMode (collaboration modes)", () => {
     s.subscribe((e) => {
       if (e.type === "mode") events.push(e);
     });
-    await s.setAgentMode("chat");
-    await s.setAgentMode("plan");
-    await s.setAgentMode("agent");
-    await s.setAgentMode("chat");
+    await s.modes.setAgentMode("chat");
+    await s.modes.setAgentMode("plan");
+    await s.modes.setAgentMode("agent");
+    await s.modes.setAgentMode("chat");
     expect(events.map((e) => (e as { mode: string }).mode)).toEqual([
       "chat",
       "plan",
       "agent",
       "chat",
     ]);
-    await s.dispose();
+    await s.lifecycle.dispose();
   });
 
   it("replay of events includes the mode event for subscribers", async () => {
     const s = await createSession({ cwd: workDir });
-    await s.setAgentMode("plan");
-    await s.setAgentMode("chat");
+    await s.modes.setAgentMode("plan");
+    await s.modes.setAgentMode("chat");
 
     const replayed: Event[] = [];
     s.subscribe((e) => replayed.push(e));
@@ -118,14 +118,14 @@ describe("Session — AgentMode (collaboration modes)", () => {
       mode: string;
     }>;
     expect(modeEvents.map((e) => e.mode)).toEqual(["plan", "chat"]);
-    await s.dispose();
+    await s.lifecycle.dispose();
   });
 
   it("forked session inherits the parent's mode", async () => {
     const s = await createSession({ cwd: workDir, agentMode: "chat" });
-    const forked = await s.fork();
-    expect(forked.getAgentMode()).toBe("chat");
-    await forked.dispose();
-    await s.dispose();
+    const forked = await s.history.fork();
+    expect(forked.modes.getAgentMode()).toBe("chat");
+    await forked.lifecycle.dispose();
+    await s.lifecycle.dispose();
   });
 });

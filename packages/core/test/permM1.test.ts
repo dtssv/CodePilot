@@ -6,15 +6,15 @@ import { mkdtemp, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { extractBashWriteTargets, isReadOnlyCommand } from "../src/permissions/commandSafety.js";
-import { evaluatePermissionPolicy } from "../src/permissions/policyDecision.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { bashTool } from "../src/tools/bash.js";
-import { runOneTool } from "../src/agent/agent-tools.js";
-import type { AgentDeps } from "../src/agent/agent-types.js";
-import { DedupCache, DoomLoopDetector } from "../src/agent/doomLoop.js";
-import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
+import { extractBashWriteTargets, isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
+import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import { runOneTool } from "@codepilot/agentloop/agent-tools.js";
+import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { DedupCache, DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
+import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
 
 const cwd = process.cwd();
 
@@ -319,7 +319,7 @@ describe("PermissionEngine.policyVersion", () => {
     expect(changed()).toBe(true);
     e.setWorkspaceBoundary("deny-write");
     expect(changed()).toBe(true);
-    e.setWorkspaceBoundaryRead("allow");
+    e.setWorkspaceBoundaryRead("ask"); // non-default now: the engine default relaxed to allow
     expect(changed()).toBe(true);
     e.addWorkingDirectory("/var/tmp/m1-extra");
     expect(changed()).toBe(true);

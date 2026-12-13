@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { setMcpServerExposureInConfig } from "../src/mcp/mcpToggle.js";
+import { setMcpServerExposureInConfig } from "@codepilot/mcp/mcpToggle.js";
 
 function setup(files: Record<string, object>): string {
   const dir = mkdtempSync(join(tmpdir(), "mcp-exposure-"));

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HookEngine } from "../src/hooks/hooks.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 
 describe("permission decision cause in hook payloads", () => {
   let dir: string;

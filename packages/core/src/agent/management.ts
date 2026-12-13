@@ -6,10 +6,10 @@
  * @module management
  */
 import type { McpManager, McpToolDescriptor, McpResourceDescriptor, McpPromptDescriptor, McpStartError } from "../mcp/mcp.js";
-import type { HookEngine, HookEvent, HookEntry } from "../hooks/hooks.js";
-import { ALL_HOOK_EVENTS } from "../hooks/hooks.js";
-import { discoverSkills, type Skill } from "../skills/skills.js";
-import { discoverCustomAgents, type CustomAgent } from "../skills/customAgents.js";
+import type { HookEngine, HookEvent, HookEntry } from "@codepilot/hooks/hooks.js";
+import { ALL_HOOK_EVENTS } from "@codepilot/hooks/hooks.js";
+import { discoverSkills, type Skill } from "@codepilot/skills/skills.js";
+import { discoverCustomAgents, type CustomAgent } from "@codepilot/skills/customAgents.js";
 
 // ---------------------------------------------------------------------------
 // MCP
@@ -114,7 +114,7 @@ export function formatMcp(s: McpSummary): string {
 // Hooks
 // ---------------------------------------------------------------------------
 
-export interface HooksSummary {
+interface HooksSummary {
   events: Array<{ event: HookEvent; count: number; entries: HookEntry[] }>;
   total: number;
 }
@@ -149,7 +149,7 @@ export function formatHooks(s: HooksSummary): string {
 // Custom agents
 // ---------------------------------------------------------------------------
 
-export interface AgentsSummary {
+interface AgentsSummary {
   agents: Array<{ name: string; description: string; source: string; model?: string; tools?: string[] }>;
   total: number;
 }
@@ -189,7 +189,7 @@ export function formatAgents(s: AgentsSummary): string {
 // Skills
 // ---------------------------------------------------------------------------
 
-export interface SkillsSummary {
+interface SkillsSummary {
   skills: Array<{ name: string; description: string; source: string; when?: string }>;
   total: number;
 }

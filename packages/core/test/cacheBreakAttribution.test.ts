@@ -3,7 +3,7 @@ import {
   analyzeCacheWaste,
   analyzeCacheWasteAsync,
   hashPromptPart,
-} from "../src/compaction/cacheStats.js";
+} from "@codepilot/context/cacheStats.js";
 
 describe("cache break attribution", () => {
   it("hashes prompt parts stably", () => {

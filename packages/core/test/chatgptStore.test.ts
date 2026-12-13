@@ -8,7 +8,7 @@ import {
   loadChatGptCredential,
   loadOrCreateDeviceId,
   saveChatGptCredential,
-} from "../src/providers/chatgptStore.js";
+} from "@codepilot/providers/chatgptStore.js";
 
 describe("chatgpt credential store", () => {
   it("device id is a stable lowercase uuid across calls", () => {

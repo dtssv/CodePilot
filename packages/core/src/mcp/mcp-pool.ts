@@ -5,9 +5,9 @@
  */
 
 import { McpManager, type McpManagerOptions } from "./mcp.js";
-import type { McpServerConfig } from "../types.js";
-import type { McpTransportContext } from "./mcp-types.js";
-import { mcpWantsSandbox } from "./mcp-stdio.js";
+import type { McpServerConfig } from "@codepilot/contracts/config.js";
+import type { McpTransportContext } from "@codepilot/mcp/mcp-types.js";
+import { mcpWantsSandbox } from "@codepilot/mcp/mcp-stdio.js";
 
 interface PoolEntry {
   key: string;
@@ -20,14 +20,14 @@ interface PoolEntry {
 const pool = new Map<string, PoolEntry>();
 
 /** Stable key for an active servers map (order-independent). */
-export function mcpServersKey(servers: Record<string, McpServerConfig>): string {
+function mcpServersKey(servers: Record<string, McpServerConfig>): string {
   const keys = Object.keys(servers).sort();
   const norm: Record<string, McpServerConfig> = {};
   for (const k of keys) norm[k] = servers[k]!;
   return JSON.stringify(norm);
 }
 
-export type AcquireSharedMcpOptions = McpManagerOptions;
+type AcquireSharedMcpOptions = McpManagerOptions;
 
 /**
  * Acquire (or start) a shared manager for `servers`. Caller must
@@ -100,6 +100,6 @@ export async function releaseSharedMcp(manager: McpManager | null): Promise<void
 }
 
 /** Test-only: clear the shared pool. */
-export function resetMcpPoolForTests(): void {
+function resetMcpPoolForTests(): void {
   pool.clear();
 }

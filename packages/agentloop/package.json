@@ -1,0 +1,333 @@
+{
+  "name": "@codepilot/agentloop",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./agent-barrier.js": {
+      "source": "./src/agent-barrier.ts",
+      "types": "./dist/agent-barrier.d.ts",
+      "import": "./dist/agent-barrier.js"
+    },
+    "./agent-convergence.js": {
+      "source": "./src/agent-convergence.ts",
+      "types": "./dist/agent-convergence.d.ts",
+      "import": "./dist/agent-convergence.js"
+    },
+    "./agent-messages.js": {
+      "source": "./src/agent-messages.ts",
+      "types": "./dist/agent-messages.d.ts",
+      "import": "./dist/agent-messages.js"
+    },
+    "./agent-plan.js": {
+      "source": "./src/agent-plan.ts",
+      "types": "./dist/agent-plan.d.ts",
+      "import": "./dist/agent-plan.js"
+    },
+    "./agent-resume.js": {
+      "source": "./src/agent-resume.ts",
+      "types": "./dist/agent-resume.d.ts",
+      "import": "./dist/agent-resume.js"
+    },
+    "./agent-run.js": {
+      "source": "./src/agent-run.ts",
+      "types": "./dist/agent-run.d.ts",
+      "import": "./dist/agent-run.js"
+    },
+    "./agent-run/assistantSeal.js": {
+      "source": "./src/agent-run/assistantSeal.ts",
+      "types": "./dist/agent-run/assistantSeal.d.ts",
+      "import": "./dist/agent-run/assistantSeal.js"
+    },
+    "./agent-run/attemptEvents.js": {
+      "source": "./src/agent-run/attemptEvents.ts",
+      "types": "./dist/agent-run/attemptEvents.d.ts",
+      "import": "./dist/agent-run/attemptEvents.js"
+    },
+    "./agent-run/attemptRecovery.js": {
+      "source": "./src/agent-run/attemptRecovery.ts",
+      "types": "./dist/agent-run/attemptRecovery.d.ts",
+      "import": "./dist/agent-run/attemptRecovery.js"
+    },
+    "./agent-run/attemptRegeneration.js": {
+      "source": "./src/agent-run/attemptRegeneration.ts",
+      "types": "./dist/agent-run/attemptRegeneration.d.ts",
+      "import": "./dist/agent-run/attemptRegeneration.js"
+    },
+    "./agent-run/attemptScheduler.js": {
+      "source": "./src/agent-run/attemptScheduler.ts",
+      "types": "./dist/agent-run/attemptScheduler.d.ts",
+      "import": "./dist/agent-run/attemptScheduler.js"
+    },
+    "./agent-run/attemptSealing.js": {
+      "source": "./src/agent-run/attemptSealing.ts",
+      "types": "./dist/agent-run/attemptSealing.d.ts",
+      "import": "./dist/agent-run/attemptSealing.js"
+    },
+    "./agent-run/backoff.js": {
+      "source": "./src/agent-run/backoff.ts",
+      "types": "./dist/agent-run/backoff.d.ts",
+      "import": "./dist/agent-run/backoff.js"
+    },
+    "./agent-run/cacheWarmController.js": {
+      "source": "./src/agent-run/cacheWarmController.ts",
+      "types": "./dist/agent-run/cacheWarmController.d.ts",
+      "import": "./dist/agent-run/cacheWarmController.js"
+    },
+    "./agent-run/compactionGate.js": {
+      "source": "./src/agent-run/compactionGate.ts",
+      "types": "./dist/agent-run/compactionGate.d.ts",
+      "import": "./dist/agent-run/compactionGate.js"
+    },
+    "./agent-run/drainTurnSteering.js": {
+      "source": "./src/agent-run/drainTurnSteering.ts",
+      "types": "./dist/agent-run/drainTurnSteering.d.ts",
+      "import": "./dist/agent-run/drainTurnSteering.js"
+    },
+    "./agent-run/execLedger.js": {
+      "source": "./src/agent-run/execLedger.ts",
+      "types": "./dist/agent-run/execLedger.d.ts",
+      "import": "./dist/agent-run/execLedger.js"
+    },
+    "./agent-run/executeTurnTools.js": {
+      "source": "./src/agent-run/executeTurnTools.ts",
+      "types": "./dist/agent-run/executeTurnTools.d.ts",
+      "import": "./dist/agent-run/executeTurnTools.js"
+    },
+    "./agent-run/index.js": {
+      "source": "./src/agent-run/index.ts",
+      "types": "./dist/agent-run/index.d.ts",
+      "import": "./dist/agent-run/index.js"
+    },
+    "./agent-run/loop-algebra.js": {
+      "source": "./src/agent-run/loop-algebra.ts",
+      "types": "./dist/agent-run/loop-algebra.d.ts",
+      "import": "./dist/agent-run/loop-algebra.js"
+    },
+    "./agent-run/preSendGate.js": {
+      "source": "./src/agent-run/preSendGate.ts",
+      "types": "./dist/agent-run/preSendGate.d.ts",
+      "import": "./dist/agent-run/preSendGate.js"
+    },
+    "./agent-run/prepareSendView.js": {
+      "source": "./src/agent-run/prepareSendView.ts",
+      "types": "./dist/agent-run/prepareSendView.d.ts",
+      "import": "./dist/agent-run/prepareSendView.js"
+    },
+    "./agent-run/resumePolicy.js": {
+      "source": "./src/agent-run/resumePolicy.ts",
+      "types": "./dist/agent-run/resumePolicy.d.ts",
+      "import": "./dist/agent-run/resumePolicy.js"
+    },
+    "./agent-run/runAgent.js": {
+      "source": "./src/agent-run/runAgent.ts",
+      "types": "./dist/agent-run/runAgent.d.ts",
+      "import": "./dist/agent-run/runAgent.js"
+    },
+    "./agent-run/runConfig.js": {
+      "source": "./src/agent-run/runConfig.ts",
+      "types": "./dist/agent-run/runConfig.d.ts",
+      "import": "./dist/agent-run/runConfig.js"
+    },
+    "./agent-run/sealLadder.js": {
+      "source": "./src/agent-run/sealLadder.ts",
+      "types": "./dist/agent-run/sealLadder.d.ts",
+      "import": "./dist/agent-run/sealLadder.js"
+    },
+    "./agent-run/sendPreparation.js": {
+      "source": "./src/agent-run/sendPreparation.ts",
+      "types": "./dist/agent-run/sendPreparation.d.ts",
+      "import": "./dist/agent-run/sendPreparation.js"
+    },
+    "./agent-run/sizeRecovery.js": {
+      "source": "./src/agent-run/sizeRecovery.ts",
+      "types": "./dist/agent-run/sizeRecovery.d.ts",
+      "import": "./dist/agent-run/sizeRecovery.js"
+    },
+    "./agent-run/stepEmit.js": {
+      "source": "./src/agent-run/stepEmit.ts",
+      "types": "./dist/agent-run/stepEmit.d.ts",
+      "import": "./dist/agent-run/stepEmit.js"
+    },
+    "./agent-run/stepExits.js": {
+      "source": "./src/agent-run/stepExits.ts",
+      "types": "./dist/agent-run/stepExits.d.ts",
+      "import": "./dist/agent-run/stepExits.js"
+    },
+    "./agent-run/stepOutcome.js": {
+      "source": "./src/agent-run/stepOutcome.ts",
+      "types": "./dist/agent-run/stepOutcome.d.ts",
+      "import": "./dist/agent-run/stepOutcome.js"
+    },
+    "./agent-run/stepRunner.js": {
+      "source": "./src/agent-run/stepRunner.ts",
+      "types": "./dist/agent-run/stepRunner.d.ts",
+      "import": "./dist/agent-run/stepRunner.js"
+    },
+    "./agent-run/streamAccounting.js": {
+      "source": "./src/agent-run/streamAccounting.ts",
+      "types": "./dist/agent-run/streamAccounting.d.ts",
+      "import": "./dist/agent-run/streamAccounting.js"
+    },
+    "./agent-run/streamAttempt.js": {
+      "source": "./src/agent-run/streamAttempt.ts",
+      "types": "./dist/agent-run/streamAttempt.d.ts",
+      "import": "./dist/agent-run/streamAttempt.js"
+    },
+    "./agent-run/streamTurn.js": {
+      "source": "./src/agent-run/streamTurn.ts",
+      "types": "./dist/agent-run/streamTurn.d.ts",
+      "import": "./dist/agent-run/streamTurn.js"
+    },
+    "./agent-run/transcriptState.js": {
+      "source": "./src/agent-run/transcriptState.ts",
+      "types": "./dist/agent-run/transcriptState.d.ts",
+      "import": "./dist/agent-run/transcriptState.js"
+    },
+    "./agent-run/turnAbortSeal.js": {
+      "source": "./src/agent-run/turnAbortSeal.ts",
+      "types": "./dist/agent-run/turnAbortSeal.d.ts",
+      "import": "./dist/agent-run/turnAbortSeal.js"
+    },
+    "./agent-run/windDown.js": {
+      "source": "./src/agent-run/windDown.ts",
+      "types": "./dist/agent-run/windDown.d.ts",
+      "import": "./dist/agent-run/windDown.js"
+    },
+    "./agent-toolBudget.js": {
+      "source": "./src/agent-toolBudget.ts",
+      "types": "./dist/agent-toolBudget.d.ts",
+      "import": "./dist/agent-toolBudget.js"
+    },
+    "./agent-toolPermission.js": {
+      "source": "./src/agent-toolPermission.ts",
+      "types": "./dist/agent-toolPermission.d.ts",
+      "import": "./dist/agent-toolPermission.js"
+    },
+    "./agent-tools.js": {
+      "source": "./src/agent-tools.ts",
+      "types": "./dist/agent-tools.d.ts",
+      "import": "./dist/agent-tools.js"
+    },
+    "./agent.js": {
+      "source": "./src/agent.ts",
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js"
+    },
+    "./cacheAttribution.js": {
+      "source": "./src/cacheAttribution.ts",
+      "types": "./dist/cacheAttribution.d.ts",
+      "import": "./dist/cacheAttribution.js"
+    },
+    "./completion.js": {
+      "source": "./src/completion.ts",
+      "types": "./dist/completion.d.ts",
+      "import": "./dist/completion.js"
+    },
+    "./consistency.js": {
+      "source": "./src/consistency.ts",
+      "types": "./dist/consistency.d.ts",
+      "import": "./dist/consistency.js"
+    },
+    "./headless.js": {
+      "source": "./src/headless.ts",
+      "types": "./dist/headless.d.ts",
+      "import": "./dist/headless.js"
+    },
+    "./index.js": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./providerCall.js": {
+      "source": "./src/providerCall.ts",
+      "types": "./dist/providerCall.d.ts",
+      "import": "./dist/providerCall.js"
+    },
+    "./replayFingerprint.js": {
+      "source": "./src/replayFingerprint.ts",
+      "types": "./dist/replayFingerprint.d.ts",
+      "import": "./dist/replayFingerprint.js"
+    },
+    "./replayProvider.js": {
+      "source": "./src/replayProvider.ts",
+      "types": "./dist/replayProvider.d.ts",
+      "import": "./dist/replayProvider.js"
+    },
+    "./replayScript.js": {
+      "source": "./src/replayScript.ts",
+      "types": "./dist/replayScript.d.ts",
+      "import": "./dist/replayScript.js"
+    },
+    "./runtime.js": {
+      "source": "./src/runtime.ts",
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js"
+    },
+    "./scriptedReplayProvider.js": {
+      "source": "./src/scriptedReplayProvider.ts",
+      "types": "./dist/scriptedReplayProvider.d.ts",
+      "import": "./dist/scriptedReplayProvider.js"
+    },
+    "./stepPolicies.js": {
+      "source": "./src/stepPolicies.ts",
+      "types": "./dist/stepPolicies.d.ts",
+      "import": "./dist/stepPolicies.js"
+    },
+    "./stepPolicy.js": {
+      "source": "./src/stepPolicy.ts",
+      "types": "./dist/stepPolicy.d.ts",
+      "import": "./dist/stepPolicy.js"
+    },
+    "./stopVerify.js": {
+      "source": "./src/stopVerify.ts",
+      "types": "./dist/stopVerify.d.ts",
+      "import": "./dist/stopVerify.js"
+    },
+    "./streamOnce.js": {
+      "source": "./src/streamOnce.ts",
+      "types": "./dist/streamOnce.d.ts",
+      "import": "./dist/streamOnce.js"
+    },
+    "./toolResultFinalize.js": {
+      "source": "./src/toolResultFinalize.ts",
+      "types": "./dist/toolResultFinalize.d.ts",
+      "import": "./dist/toolResultFinalize.js"
+    },
+    "./toolScheduler.js": {
+      "source": "./src/toolScheduler.ts",
+      "types": "./dist/toolScheduler.d.ts",
+      "import": "./dist/toolScheduler.js"
+    },
+    "./toolSelection.js": {
+      "source": "./src/toolSelection.ts",
+      "types": "./dist/toolSelection.d.ts",
+      "import": "./dist/toolSelection.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/agentkernel": "workspace:*",
+    "@codepilot/context": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/memory": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "@codepilot/system-prompt": "workspace:*",
+    "@codepilot/telemetry": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "@codepilot/workspace": "workspace:*",
+    "zod": "^3.23.8"
+  }
+}

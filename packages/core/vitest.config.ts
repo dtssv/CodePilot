@@ -1,7 +1,12 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: { conditions: ["source"] },
+  ssr: { resolve: { conditions: ["source"] } },
   test: {
+    deps: {
+      inline: [/@codepilot/],
+    },
     include: ["test/**/*.test.ts"],
     environment: "node",
     testTimeout: 20_000,
@@ -33,14 +38,19 @@ export default defineConfig({
         "src/**/*.test.ts",
         "src/**/__mocks__/**",
         "src/**/types.ts",
-        "src/**/index.ts",
+                "src/**/index.ts",
         // Type-only modules (compile to nothing) and deprecated re-export
         // barrels: measuring them as zero coverage is noise, not signal.
         "src/types/**",
         "src/**/*.d.ts",
-        "src/agent/agent-run.ts",
+                "src/agent/agent-run.ts",
         "src/agent/scheduler.ts",
         "src/agent/agent-types.ts",
+        // Child/worker process entries: their behavior is covered by integration
+        // tests that spawn them, but v8 coverage cannot attribute execution in
+        // the child back to the parent test process.
+        "src/plugins/runtimeWorker.ts",
+        "src/session/detachedChild.ts",
       ],
       thresholds: {
  // Coverage gate, raised after measurement: the suite actually

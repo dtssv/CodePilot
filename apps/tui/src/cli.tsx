@@ -26,6 +26,7 @@ import { createMockSession } from "./dev/mockSession.js";
 import { runHeadless, parseOutputFormat } from "./headless.js";
 import { clearExitReason, consumeExitReason, defaultAgentFactory, installProcessGuards, writeExitReason, type AgentFactoryOptions } from "@codepilot/core";
 import { runProtocolCli } from "@codepilot/protocol/cli";
+import { buildInfoPayload } from "@codepilot/protocol/build-info";
 import {
   CLI_COMMANDS,
   type ParsedArgs,
@@ -33,92 +34,12 @@ import {
   parseConfigPatch,
 } from "./cliArgs.js";
 import { VERSION } from "./version.js";
+import { HELP } from "./cliHelp.js";
 
 installProcessGuards();
 
 export { type ParsedArgs, parseArgs, parseConfigPatch };
 
-const HELP = `codepilot-tui — interactive terminal UI for CodePilot
-
-Usage:
-  codepilot-tui [options] [prompt...]
-
-Options:
-  --cwd <dir>                Project directory (default: $PWD)
-  --model <name>             Override model (e.g. claude-sonnet-4-5)
-  --provider <p>             One of anthropic|openai|copilot|gemini|azure|bedrock
-  --yolo                     Start in yolo permission mode (auto-approve all)
-  --mode <chat|plan|agent>   Start in a Collaboration mode
-                               chat  — read-only Q&A (no edits, no shell)
-                               plan  — read-only + plan; produces a plan
-                               agent — full autonomy (default)
-  --resume <id>              Resume an existing session
-  --mock                     Use an in-memory mock session (no core needed; for UI dev)
-
-  Config composition:
-  --profile <name>           Activate a named profile from the config's
-                             "profiles" map. The profile is merged on top of
-                             the base config (equivalent to setting
-                             "activeProfile" or CODEPILOT_PROFILE).
-  --config-patch '<json>'    Apply a JSON merge-patch on top of the final
-                             resolved config. Objects merge recursively,
-                             scalars/arrays replace, null deletes a key.
-                             Example:
-                               --config-patch '{"model":"gpt-4o","permissionMode":"yolo"}'
-
-Subcommands:
-  bundle export [path]       Export the resolved config + custom commands,
-                             agents and skills to a single JSON bundle file
-                             (default path: ./codepilot-bundle.json).
-  bundle import <path>       Import a bundle: writes the config to
-                             ~/.codepilot/config.json and the resources to
-                             ~/.codepilot/{commands,agents,skills}/.
-
-  Engine & serving (handled by the protocol CLI; see "codepilot <cmd> --help"):
-  serve                      JSON-RPC over stdio.
-  serve --web [--port N]     WebSocket + SPA on loopback (default port 18765).
-  serve --daemon [--port N]  Shared local daemon; exits after 30s idle.
-  web [--port N]             Open the web UI in a browser (same as serve --web).
-  acp [--cwd D]              Agent Client Protocol over stdio, for editors.
-  connect [HOST:PORT]        Attach the terminal to a running "serve" session.
-
-  One-shot runs:
-  run "<task>"               Run one task headlessly.
-                               --model M --provider P --cwd D --yolo
-                               --permission-mode ask|auto-edit|yolo|auto|dont-ask
-                               --output-format text|json|stream-json
-                               --allowed-tools a,b --max-turns N --json --quiet
-  goal "<objective>"         Run a multi-round goal.
-                               --max-rounds N --max-stalls N
-  agent [DIR]                Open the task-oriented agent app window for DIR.
-
-  Manage:
-  config show|providers|add|remove|use|templates
-                             Manage ~/.codepilot/config.json providers.
-  export [session-id]        Export a transcript (default: newest session).
-                               --format md|jsonl -o PATH
-  update [--check]           Update in place from GitHub Releases.
-
-  Headless / print mode (for scripts & CI):
-  -p, --print                Run a single prompt to completion and exit.
-                             No interactive UI. Requires a prompt (positional
-                             args or piped via stdin). Implies --yolo unless a
-                             permission mode is set, since there's no UI to
-                             approve tool calls interactively.
-  --output-format <fmt>      Print-mode output: text | json | stream-json
-                                text        — final assistant text only (default)
-                                json        — single result JSON object
-                                stream-json — NDJSON, one event per line (realtime)
-  --allowed-tools <t1,t2>    Restrict which tools the agent can use
-                              (comma-separated, e.g. bash,read_file,write_file)
-  --max-turns <N>            Maximum number of agent turns (default: 50)
-
-  -h, --help                 Show this help
-  -v, --version              Print the version and exit
-
-If positional arguments are provided, they are joined and submitted as the
-first prompt once the UI is ready (or as the sole prompt in --print mode).
-`;
 
 /**
  * Read all of stdin as a string. Resolves to "" when stdin is a TTY (no
@@ -278,6 +199,13 @@ function resolveDaemonLaunch(cwd: string): {
 
 async function main(): Promise<void> {
   const rawArgv = process.argv.slice(2);
+  // Probe surface for daemon-binary freshness voting: print the embedded build
+  // identity and exit before any routing / UI / update machinery starts. The
+  // payload comes from the protocol build-info module bundled into this binary.
+  if (rawArgv.includes("--build-info")) {
+    process.stdout.write(buildInfoPayload() + "\n");
+    process.exit(0);
+  }
   // Execute the staged code_mode runner script inside this binary when spawned as a subprocess.
   if (rawArgv[0] === "__code-mode-runner") {
     const [, runnerPath, codePath, hasTools, storePath] = rawArgv;
@@ -343,7 +271,7 @@ async function main(): Promise<void> {
   // record must not depend on daemon negotiation completing.
   let exitNotice: string | undefined;
   const teardownRefs: {
-    session?: { dispose(): Promise<void> };
+    session?: { lifecycle: { dispose(): Promise<void> } };
     instance?: { unmount(): void };
     mouse?: { dispose(): void };
     caret?: { dispose(): void };
@@ -362,7 +290,7 @@ async function main(): Promise<void> {
       teardownRefs.restoreStderr?.();
     }
     try {
-      await teardownRefs.session?.dispose();
+      await teardownRefs.session?.lifecycle.dispose();
     } catch {
    /* ignore */
     }
@@ -430,7 +358,7 @@ async function main(): Promise<void> {
 
  // Build a core session. In mock mode (or when core isn't installed yet),
  // fall back to an in-memory mock so the UI is still exercisable.
-  let session!: import("@codepilot/core").Session;
+  let session!: import("@codepilot/core").SessionPublic;
   let core: typeof import("@codepilot/core") | null = null;
   let permissionMode: import("@codepilot/core").PermissionMode = args.yolo
     ? "yolo"
@@ -493,10 +421,10 @@ async function main(): Promise<void> {
               : null;
           },
         });
-        session = remote as unknown as import("@codepilot/core").Session;
+        session = remote as unknown as import("@codepilot/core").SessionPublic;
         currentRemote = remote;
-        agentMode = remote.getAgentMode();
-        model = remote.getModel() || model;
+        agentMode = remote.modes.getAgentMode();
+        model = remote.models.getModel() || model;
         attached = true;
         connection = {
           mode: args.resume ? "following" : args.attach ? "following" : "shared",
@@ -599,7 +527,7 @@ async function main(): Promise<void> {
       },
     });
  // Reflect the actual current mode (e.g. resumed sessions may differ).
-    agentMode = session.getAgentMode();
+    agentMode = session.modes.getAgentMode();
   }
 
  // ---- Headless / print mode ----
@@ -621,7 +549,7 @@ async function main(): Promise<void> {
       process.stderr.write(
         "codepilot-tui: --print requires a prompt (pass positional args or pipe via stdin)\n",
       );
-      try { await session.dispose(); } catch { /* ignore */ }
+      try { await session.lifecycle.dispose(); } catch { /* ignore */ }
       process.exit(2);
     }
 
@@ -630,7 +558,7 @@ async function main(): Promise<void> {
       format = parseOutputFormat(args.outputFormat);
     } catch (err) {
       process.stderr.write(`codepilot-tui: ${(err as Error).message}\n`);
-      try { await session.dispose(); } catch { /* ignore */ }
+      try { await session.lifecycle.dispose(); } catch { /* ignore */ }
       process.exit(2);
     }
 
@@ -660,7 +588,7 @@ async function main(): Promise<void> {
             subtype: "error",
             result: msg,
             session_id: session.id,
-            usage: session.getUsage(),
+            usage: session.introspection.getUsage(),
             duration_ms: Date.now() - headlessStartedAt,
             // num_turns / had_tool_calls are tallied inside runHeadless and are
             // not recoverable once it throws; report conservative placeholders.
@@ -670,10 +598,10 @@ async function main(): Promise<void> {
           }) + "\n",
         );
       }
-      try { await session.dispose(); } catch { /* ignore */ }
+      try { await session.lifecycle.dispose(); } catch { /* ignore */ }
       process.exit(1);
     }
-    try { await session.dispose(); } catch { /* ignore */ }
+    try { await session.lifecycle.dispose(); } catch { /* ignore */ }
     process.exit(0);
   }
 
@@ -759,7 +687,7 @@ async function main(): Promise<void> {
   }
   restoreStderr();
   try {
-    await session.dispose();
+    await session.lifecycle.dispose();
   } catch {
  /* ignore */
   }

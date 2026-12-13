@@ -32,13 +32,15 @@ import {
   freezeSession,
   thawSession,
   isSessionCold,
+  readColdSessionText,
+} from "@codepilot/session-store/compression.js";
+import {
   sweepSessionRetention,
   compressColdSessions,
-  readColdSessionText,
-} from "../src/session/sessionCompression.js";
+} from "../src/session/sessionHousekeeping.js";
 import { Session } from "../src/session/session.js";
 import { acquireSessionLock } from "../src/session/sessionLock.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { CodepilotConfig, Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -178,15 +180,15 @@ describe("write-open session thaws a cold transcript", () => {
       pluginRuntimes: false,
     });
     try {
-      await session.init();
+      await session.lifecycle.init();
       // The cold file was thawed to plaintext for the write-open session…
       expect(existsSync(sessionPath(id))).toBe(true);
       expect(existsSync(compressedSessionPath(id))).toBe(false);
       // …and the prior turns were replayed into history.
-      const text = JSON.stringify(session.getHistory());
+      const text = JSON.stringify(session.history.getHistory());
       expect(text).toContain("hello retention");
     } finally {
-      await session.dispose().catch(() => undefined);
+      await session.lifecycle.dispose().catch(() => undefined);
     }
   });
 });

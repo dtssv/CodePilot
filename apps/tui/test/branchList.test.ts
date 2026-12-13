@@ -2,6 +2,7 @@
 // rows follow file order, and bookmarks filter from either transport.
 
 import { describe, expect, it } from "vitest";
+import { faceify } from "./sessionFake.js";
 import { rowsFromLocalTree, rowsFromRpcPayload, resolveBranchRows } from "../src/ui/app/branchList.js";
 import type { Event } from "@codepilot/core";
 
@@ -45,11 +46,11 @@ describe("resolveBranchRows", () => {
       order: ["x"],
       nodes: new Map([["x", { id: "x", event: msg("user", "local") }]]),
     };
-    const session = {
+    const session = faceify({
       getBranchTree: () => local,
       getLeafNodeId: () => "x",
       branchNodes: async () => ({ nodes: [{ id: "r", index: 1, category: "user", text: "remote" }] }),
-    };
+    });
     const listing = await resolveBranchRows(session);
     expect(listing!.rows[0]!.text).toContain("local");
     expect(listing!.leafId).toBe("x");

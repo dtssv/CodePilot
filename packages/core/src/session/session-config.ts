@@ -1,11 +1,13 @@
 // Model / provider / mode / endpoint configuration surface. Extracted from Session (move-only split).
 
-import type { AgentMode, CodepilotConfig, Event } from "../types.js";
-import { assertVirtualModelConfig } from "../config/virtualModels.js";
-import type { OutputStyle } from "../systemPrompt/index.js";
-import type { PermissionEngine } from "../permissions/permissions.js";
-import { ToolRegistry } from "../tools/types.js";
-import { setPlanFileStatus } from "../subagent/plans.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { assertVirtualModelConfig } from "@codepilot/providers/virtualModels.js";
+import type { OutputStyle } from "@codepilot/system-prompt/index.js";
+import type { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { setPlanFileStatus } from "@codepilot/subagent/plans.js";
 import {
   resolveModelAlias,
   useProvider,
@@ -41,7 +43,7 @@ export type ConfigHost = {
   lastProviderInputTokens: number;
   contextAnchor: { input: number; eventCount: number } | null;
   foldedToolResultStubs: Map<string, string>;
-  permissions: PermissionEngine;
+  permissionEngine: PermissionEngine;
   rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" }): Promise<void>;
   persistEvent(e: Event): Promise<void>;
   notify(e: Event): void;
@@ -58,7 +60,7 @@ export function applyHighRiskModelGate(host: ConfigHost): void {
   const model = (host.model ?? "").toLowerCase();
   const highRisk =
     !!model && list.some((m) => model.includes(m.toLowerCase()));
-  host.permissions.setIgnorePersistedAllows(highRisk, {
+  host.permissionEngine.setIgnorePersistedAllows(highRisk, {
     dropSessionAllows: host.config.highRiskDropSessionAllows,
   });
 }
@@ -256,7 +258,7 @@ export async function setEndpoint(
   await emitModelEvent(host);
 }
 
-export async function emitModelEvent(host: ConfigHost): Promise<void> {
+async function emitModelEvent(host: ConfigHost): Promise<void> {
   const ev: Event = {
     type: "model",
     model: host.model,
@@ -295,7 +297,7 @@ export function setTurnOverrides(
     host.turnOverrideAllowedTools = opts.allowedTools.slice();
     host.turnOverrideRuleCount = opts.allowedTools.length;
     for (const toolName of opts.allowedTools) {
-      host.permissions.addSessionRule(toolName, "allow");
+      host.permissionEngine.addSessionRule(toolName, "allow");
     }
   }
 }
@@ -306,7 +308,7 @@ export function clearTurnOverrides(host: ConfigHost): void {
   if (host.turnOverrideAllowedTools) {
     // Pop exactly the N "allow" rules we pushed (LIFO), leaving any
     // "always"-decision rules intact.
-    host.permissions.removeLastSessionRules("allow", host.turnOverrideRuleCount);
+    host.permissionEngine.removeLastSessionRules("allow", host.turnOverrideRuleCount);
     host.turnOverrideAllowedTools = null;
     host.turnOverrideRuleCount = 0;
   }

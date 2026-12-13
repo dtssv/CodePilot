@@ -1,0 +1,321 @@
+/**
+ * Provider/config/system/gateway/remote/terminal/schedule RPC method
+ * registrations. Split from server.ts registerServer.
+ */
+
+import { redactProviderPreset, type CustomSearchTemplate, type ProviderName, type ScheduledTask, type WebSearchConfig } from "@codepilot/core";
+import { registerMethod } from "./typedRegister.js";
+import { ErrorCode, Peer, RpcError } from "../rpc.js";
+import { type ServerContext } from "./context.js";
+import { handleConfigDeleteProvider, handleConfigGet, handleConfigListRemoteModels, handleConfigSetActive, handleConfigSetImageGen, handleConfigSetOnboarded, handleConfigSetSandbox, handleConfigSetWebSearch, handleConfigUpsertProvider } from "./handlers/config.js";
+import { handleCopilotAuthCancel, handleCopilotAuthStart, handleCopilotAuthStatus, handleDeviceAuthCancel, handleDeviceAuthStart, handleDeviceAuthStatus, handleProviderLogout } from "./handlers/copilotAuth.js";
+import { handleGatewayGet, handleGatewaySet, handleGatewayStats, handleGatewayTokenCreate, handleGatewayTokenReveal, handleGatewayTokenRevoke, type GatewayGetResult } from "./handlers/gateway.js";
+import { type ConfigDeleteProviderParams, type ConfigGetWireResult, type ConfigSetActiveParams, type ConfigUpsertProviderParams, type CopilotAuthCancelWireResult, type CopilotAuthStartParams, type CopilotAuthStartWireResult, type CopilotAuthStatusWireResult, type SystemUpdateApplyResult, type SystemUpdateCheckResult } from "./wireTypes.js";
+import { type GatewayStatsSummary } from "../gateway/stats.js";
+import { type SandboxStatusWire } from "./sandboxWire.js";
+import { type DeviceAuthSnapshot } from "./deviceOauth.js";
+import { listTerminalShells, type TerminalShellsResult } from "../terminalHost.js";
+import { handleRemotePairMint, handleRemotePairRedeem, handleRemoteRevokeAll } from "./handlers/remote.js";
+import { handleScheduleAdd, handleScheduleList, handleScheduleRemove, handleScheduleUpdate } from "./handlers/schedule.js";
+import { handleSystemLanIps, handleSystemUpdateApply, handleSystemUpdateCheck } from "./handlers/system.js";
+
+export function registerSystemMethods(peer: Peer, ctx: ServerContext): void {
+  registerMethod<
+    { cwd?: string },
+    ConfigGetWireResult
+  >(peer,"config/get", (p) => handleConfigGet(ctx, p));
+
+  registerMethod<ConfigUpsertProviderParams, { providers: Record<string, ReturnType<typeof redactProviderPreset>> }>(peer,
+    "config/upsertProvider",
+    (p) => handleConfigUpsertProvider(ctx, p),
+  );
+
+  registerMethod<ConfigDeleteProviderParams, { providers: Record<string, ReturnType<typeof redactProviderPreset>> }>(peer,
+    "config/deleteProvider",
+    (p) => handleConfigDeleteProvider(ctx, p),
+  );
+
+  registerMethod<ConfigSetActiveParams, { model: string; providerId: string }>(peer,
+    "config/setActive",
+    (p) => handleConfigSetActive(ctx, p),
+  );
+
+  registerMethod<
+    { baseURL?: string; apiKey?: string; model?: string; enabled?: boolean },
+    { imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean } }
+  >(peer,"config/setImageGen", (p) => handleConfigSetImageGen(ctx, p));
+
+  registerMethod<CopilotAuthStartParams, CopilotAuthStartWireResult>(peer,
+    "provider/copilotAuth-start",
+    (p) => handleCopilotAuthStart(ctx, p),
+  );
+
+  registerMethod<Record<string, never>, CopilotAuthStatusWireResult>(peer,
+    "provider/copilotAuth-status",
+    () => handleCopilotAuthStatus(ctx),
+  );
+
+  registerMethod<Record<string, never>, CopilotAuthCancelWireResult>(peer,
+    "provider/copilotAuth-cancel",
+    () => handleCopilotAuthCancel(ctx),
+  );
+
+  registerMethod<{ providerId?: string }, DeviceAuthSnapshot>(peer,"provider/deviceAuth-start", (p) =>
+    handleDeviceAuthStart(ctx, p),
+  );
+
+  registerMethod<{ providerId?: string }, DeviceAuthSnapshot>(peer,"provider/deviceAuth-status", (p) =>
+    handleDeviceAuthStatus(ctx, p),
+  );
+
+  registerMethod<{ providerId?: string }, DeviceAuthSnapshot>(peer,"provider/deviceAuth-cancel", (p) =>
+    handleDeviceAuthCancel(ctx, p),
+  );
+
+  registerMethod<{ providerId?: string }, { removed: boolean }>(peer,"provider/logout", (p) =>
+    handleProviderLogout(ctx, p),
+  );
+
+  registerMethod<Record<string, never>, GatewayGetResult>(peer,
+    "gateway/get",
+    (p) => handleGatewayGet(ctx, p),
+  );
+
+  registerMethod<{ gateway?: unknown }, GatewayGetResult>(peer,
+    "gateway/set",
+    (p) => handleGatewaySet(ctx, p),
+  );
+
+  registerMethod<
+    { label?: string; expiresInDays?: number },
+    { token: string; id: string; hint: string; gateway: GatewayGetResult; }
+  >(peer,
+    "gateway/tokenCreate",
+    (p) => handleGatewayTokenCreate(ctx, p),
+  );
+
+  registerMethod<{ id: string }, { id: string; token: string; hint?: string | undefined; }>(peer,
+    "gateway/tokenReveal",
+    (p) => handleGatewayTokenReveal(ctx, p),
+  );
+
+  registerMethod<{ id: string }, GatewayGetResult>(peer,
+    "gateway/tokenRevoke",
+    (p) => handleGatewayTokenRevoke(ctx, p),
+  );
+
+  registerMethod<
+    { days?: number; now?: number; tzOffsetMinutes?: number },
+    GatewayStatsSummary & { days: number; }
+  >(peer,"gateway/stats", (p) => handleGatewayStats(ctx, p));
+
+  registerMethod<
+    {
+      provider?: WebSearchConfig["provider"];
+      apiKey?: string;
+      cx?: string;
+      engineId?: string | null;
+      env?: Record<string, string> | null;
+      custom?: CustomSearchTemplate | null;
+    },
+    {
+      webSearch: {
+        provider?: string;
+        hasApiKey: boolean;
+        customUrl?: string;
+        engineId?: string;
+        custom?: CustomSearchTemplate;
+        env?: Record<string, string>;
+      };
+    }
+  >(peer,"config/setWebSearch", (p) => handleConfigSetWebSearch(ctx, p));
+
+  registerMethod<{ onboardedAt?: string }, { onboardedAt: string }>(peer,
+    "config/setOnboarded",
+    (p) => handleConfigSetOnboarded(ctx, p),
+  );
+
+  registerMethod<
+    { mode?: "off" | "workspace-write" | "read-only"; sessionId?: string },
+    { sandbox: SandboxStatusWire; }
+  >(peer,"config/setSandbox", (p) => handleConfigSetSandbox(ctx, p));
+
+  registerMethod<
+    {
+      providerId?: string;
+      provider?: ProviderName;
+      baseURL?: string;
+      apiKey?: string;
+    },
+    {
+      models: Array<{
+        id: string;
+        contextWindowMax?: number;
+        modalities?: Array<"text" | "image" | "audio" | "video">;
+        maxOutputTokens?: number;
+      }>;
+    }
+  >(peer, "config/listRemoteModels", (p) => handleConfigListRemoteModels(ctx, p));
+
+  registerMethod<Record<string, never>, SystemUpdateCheckResult>(peer,"system/update-check", () =>
+    handleSystemUpdateCheck(),
+  );
+
+  registerMethod<Record<string, never>, SystemUpdateApplyResult>(peer,"system/update-apply", () =>
+    handleSystemUpdateApply(),
+  );
+
+  registerMethod<
+    { serveUrl: string; cwd?: string; cwds?: string[]; sessionId?: string },
+    {
+      code: string;
+      url: string;
+      qrPayload: string;
+      expiresAt: number;
+      qrDataUrl: string;
+      rewritten?: boolean;
+      warning?: string;
+      lanIp?: string;
+    }
+  >(peer,"remote/pair-mint", (p) => handleRemotePairMint(ctx, p));
+
+  registerMethod<Record<string, never>, { lanIps: string[]; bindHostHint: string; }>(peer,
+    "system/lan-ips",
+    () => handleSystemLanIps(),
+  );
+
+  registerMethod<{ code: string; secret: string }, { token: string; cwd: string; sessionId?: string | undefined; caps: string[]; }>(peer,
+    "remote/pair-redeem",
+    (p) => handleRemotePairRedeem(p),
+  );
+
+  registerMethod<Record<string, never>, { revoked: boolean; }>(peer,
+    "remote/revoke-all",
+    () => handleRemoteRevokeAll(),
+  );
+
+  registerMethod<Record<string, never>, { tasks: ScheduledTask[]; }>(peer,
+    "schedule/list",
+    () => handleScheduleList(),
+  );
+
+  registerMethod<
+    {
+      title: string;
+      prompt: string;
+      cwd?: string;
+      kind: "idle" | "once" | "daily" | "weekly" | "interval" | "cron";
+      at?: string;
+      daysOfWeek?: number[];
+      cron?: string;
+      timezone?: string;
+      runAt?: number;
+      everyMinutes?: number;
+      idleAfterMs?: number;
+      delivery?: "new_session" | { sessionId: string };
+      paused?: boolean;
+      endsAt?: number;
+      model?: string;
+      providerId?: string;
+      agentMode?: "chat" | "plan" | "agent";
+    },
+    { task: ScheduledTask; }
+  >(peer,"schedule/add", (p) => handleScheduleAdd(ctx, p));
+
+  registerMethod<
+    {
+      id: string;
+      title?: string;
+      prompt?: string;
+      cwd?: string;
+      at?: string;
+      daysOfWeek?: number[];
+      cron?: string;
+      timezone?: string;
+      runAt?: number;
+      everyMinutes?: number;
+      idleAfterMs?: number;
+      delivery?: "new_session" | { sessionId: string };
+      paused?: boolean;
+      endsAt?: number;
+      model?: string;
+      providerId?: string;
+      agentMode?: "chat" | "plan" | "agent";
+      enabled?: boolean;
+    },
+    { task: ScheduledTask; }
+  >(peer,"schedule/update", (p) => handleScheduleUpdate(p));
+
+  registerMethod<{ id: string }, { removed: boolean; }>(peer,
+    "schedule/remove",
+    (p) => handleScheduleRemove(p),
+  );
+
+  registerMethod<Record<string, never>, TerminalShellsResult>(peer,
+    "terminal/list-shells",
+    () => listTerminalShells(),
+  );
+
+  registerMethod<
+    { shell?: string; cwd?: string; cols?: number; rows?: number },
+    { terminalId: string; shell: string }
+  >(peer,"terminal/open", async (p) => {
+    if (ctx.remoteGrant) {
+      throw new RpcError(ErrorCode.InvalidRequest, "Interactive terminal is not available over remote control");
+    }
+    const box: { id: string } = { id: "" };
+    const handle = await ctx.terminals.open({
+      shell: p?.shell,
+      cwd: p?.cwd?.trim() || ctx.defaultCwd,
+      cols: p?.cols,
+      rows: p?.rows,
+      onData: (data) => {
+        const terminalId = box.id;
+        if (!terminalId) return;
+        void ctx.peer
+          .notify<{ terminalId: string; data: string }>("terminal/data", {
+            terminalId,
+            data,
+          })
+          .catch(() => {});
+      },
+      onExit: (exitCode) => {
+        const terminalId = box.id;
+        if (!terminalId) return;
+        void ctx.peer
+          .notify<{ terminalId: string; exitCode: number }>("terminal/exit", {
+            terminalId,
+            exitCode,
+          })
+          .catch(() => {});
+      },
+    });
+    box.id = handle.id;
+    return { terminalId: handle.id, shell: handle.shell };
+  });
+
+  registerMethod<{ terminalId: string; data: string }, Record<string, never>>(peer,
+    "terminal/write",
+    (p) => {
+      if (!p?.terminalId?.trim()) throw new RpcError(ErrorCode.InvalidParams, "terminalId required");
+      ctx.terminals.write(p.terminalId, p.data ?? "");
+      return {};
+    },
+  );
+
+  registerMethod<{ terminalId: string; cols: number; rows: number }, Record<string, never>>(peer,
+    "terminal/resize",
+    (p) => {
+      if (!p?.terminalId?.trim()) throw new RpcError(ErrorCode.InvalidParams, "terminalId required");
+      ctx.terminals.resize(p.terminalId, p.cols ?? 80, p.rows ?? 24);
+      return {};
+    },
+  );
+
+  registerMethod<{ terminalId: string }, Record<string, never>>(peer,"terminal/close", (p) => {
+    if (!p?.terminalId?.trim()) throw new RpcError(ErrorCode.InvalidParams, "terminalId required");
+    ctx.terminals.close(p.terminalId);
+    return {};
+  });
+
+}

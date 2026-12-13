@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpStdioClient } from "../src/mcp/mcp.js";
-import type { McpStdioServerConfig } from "../src/mcp/mcp-types.js";
+import type { McpStdioServerConfig } from "@codepilot/mcp/mcp-types.js";
 
 /**
  * Write a mock MCP server script. `behavior` is inlined into the script:

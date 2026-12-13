@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 
-import { IsolatedPluginRuntime } from "../src/plugins/isolatedRuntime.js";
+import { IsolatedPluginRuntime } from "@codepilot/plugins/isolatedRuntime.js";
 
 const EXAMPLE = join(__dirname, "../../../plugins/runtime-example/runtime.mjs");
 

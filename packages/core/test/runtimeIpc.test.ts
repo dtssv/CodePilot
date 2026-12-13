@@ -8,7 +8,7 @@ import {
   facadeToWire,
   reconstituteDeps,
   serializeDeps,
-} from "../src/plugins/runtimeIpc.js";
+} from "@codepilot/plugins/runtimeIpc.js";
 
 function fakeRealDeps() {
   return {

@@ -377,6 +377,7 @@
     "ws": "^8.21.3"
   },
   "devDependencies": {
+    "@codepilot/contracts": "workspace:*",
     "@codepilot/protocol": "workspace:*",
     "@codepilot/web": "workspace:*",
     "@types/node": "^22.10.0",

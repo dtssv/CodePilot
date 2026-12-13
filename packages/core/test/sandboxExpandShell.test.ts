@@ -2,11 +2,11 @@
 // keep a closed instance or bash throws "PersistentShell closed".
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",
@@ -24,6 +24,7 @@ type SessionInternals = {
   livePersistentShellHandle():
     | { run(cmd: string, opts?: { timeout?: number }): Promise<{ stdout: string }> }
     | undefined;
+  sandbox: { writableRoots: string[] };
 };
 
 describe("sandbox expand + persistent shell", () => {
@@ -31,7 +32,7 @@ describe("sandbox expand + persistent shell", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -51,7 +52,7 @@ describe("sandbox expand + persistent shell", () => {
       provider: instantProvider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     return session;
   }
 
@@ -68,7 +69,7 @@ describe("sandbox expand + persistent shell", () => {
     expect(before.stdout).toContain("before");
 
     const stale = inner.persistentShell!;
-    await s.expandWritablePath(join(dir, "extra"));
+    await s.sandbox.expandWritablePath(join(dir, "extra"));
 
     // Old instance is closed; capturing it by value throws (sync in ensureStarted).
     expect(() => {
@@ -78,5 +79,18 @@ describe("sandbox expand + persistent shell", () => {
     // Live handle forwards to the replacement shell.
     const after = await handle!.run("printf after");
     expect(after.stdout).toContain("after");
+  });
+
+  it("expandWritablePath creates a missing directory chain instead of widening", async () => {
+    const s = await makeSession();
+    const missing = join(dir, "made", "nested", "leaf");
+    const parent = join(dir, "made");
+    await s.sandbox.expandWritablePath(missing);
+    // The grant target must exist afterwards so enforcement can bind exactly
+    // it — the widening this replaced granted the parent instead.
+    expect(existsSync(missing)).toBe(true);
+    const roots = (s as unknown as SessionInternals).sandboxResolution.writableRoots.map((r) => resolve(r));
+    expect(roots).toContain(resolve(missing));
+    expect(roots).not.toContain(resolve(parent));
   });
 });

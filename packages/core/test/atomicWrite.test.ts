@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { atomicWriteFile } from "../src/tools/atomicWrite.js";
+import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
 
 describe("atomicWriteFile", () => {
   it("overwrites without leaving .tmp siblings", async () => {

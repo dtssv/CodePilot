@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { globTool } from "../src/tools/glob.js";
-import { grepTool } from "../src/tools/grep.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { globTool } from "@codepilot/tools/glob.js";
+import { grepTool } from "@codepilot/tools/grep.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function fixture(): { ctx: ToolContext } {
   const cwd = mkdtempSync(join(realpathSync(tmpdir()), "gmf-"));

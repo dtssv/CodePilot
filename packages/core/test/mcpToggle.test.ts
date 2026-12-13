@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
-import { setMcpServerEnabledInConfig, disabledServerNames } from "../src/mcp/mcpToggle.js";
+import { setMcpServerEnabledInConfig, disabledServerNames } from "@codepilot/mcp/mcpToggle.js";
 
 async function withTemp(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "mcptoggle-"));

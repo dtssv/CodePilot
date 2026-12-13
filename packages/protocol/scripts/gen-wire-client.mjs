@@ -29,56 +29,91 @@ const src = readFileSync(serverPath, "utf8");
 // protocol package already depends on. The generated leaf may re-import any of
 // them type-only: package specifiers resolve identically for clients, and
 // relative modules are remapped one directory up.
+// Registrations post-split live in server/*Methods.ts modules; scan them all.
+// Each file's relative imports resolve against its own directory, so the
+// type-only re-imports emitted into the generated leaf are remapped per
+// source file at parse time (never at emission).
+import { readdirSync } from "node:fs";
+
+const serverDir = join(pkgRoot, "src", "server");
+const methodModuleFiles = readdirSync(serverDir)
+  .filter((f) => /Methods\.ts$/.test(f))
+  .sort();
+const sources = [
+  { text: src, base: "root" },
+  ...methodModuleFiles.map((f) => ({
+    text: readFileSync(join(serverDir, f), "utf8"),
+    base: "server",
+  })),
+];
+
+/** Relative import path as it must appear in the generated leaf
+ * (src/generated/), given the importing file's location. */
+function remapModule(mod, base) {
+  if (!mod.startsWith("./")) return mod;
+  if (base === "root") {
+    return mod.replace(/^\.\/server\//, "../server/").replace(/^\.\//, "../");
+  }
+  return mod.replace(/^\.\//, "../server/");
+}
+
 const serverImports = new Map();
-for (const m of src.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/gs)) {
-  const mod = m[2];
-  if (!mod.startsWith("./") && mod !== "@codepilot/core") continue;
-  for (const part of m[1].split(",")) {
-    const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();
-    if (name) serverImports.set(name, mod);
+for (const source of sources) {
+  for (const m of source.text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/gs)) {
+    const mod = m[2];
+    if (!mod.startsWith("./") && mod !== "@codepilot/core") continue;
+    for (const part of m[1].split(",")) {
+      const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();
+      if (name) serverImports.set(name, remapModule(mod, source.base));
+    }
   }
 }
 
-/** Scan `peer.onRequest<P, R>("method"` registrations, balancing angle
- * brackets so nested generics inside inline types do not split early. */
-function scanRegistrations(kind) {
-  const marker = `peer.${kind}<`;
+/** Scan typed registrations in one source text, balancing angle brackets so
+ * nested generics inside inline types do not split early. Two shapes:
+ *   registerMethod<P, R>(peer, "method", ...)   — server/*Methods.ts modules
+ *   peer.onRequest<P, R>("method", ...)          — legacy inline in server.ts
+ */
+function scanRegistrationsIn(text) {
   const out = [];
-  let idx = 0;
-  while ((idx = src.indexOf(marker, idx)) !== -1) {
-    let i = idx + marker.length;
-    let depth = 1;
-    let generics = "";
-    while (i < src.length && depth > 0) {
-      const ch = src[i];
-      if (ch === "<") depth++;
-      else if (ch === ">") depth--;
-      if (depth > 0) generics += ch;
-      i++;
+  for (const marker of ["registerMethod<", "peer.onRequest<"]) {
+    let idx = 0;
+    while ((idx = text.indexOf(marker, idx)) !== -1) {
+      let i = idx + marker.length;
+      let depth = 1;
+      let generics = "";
+      while (i < text.length && depth > 0) {
+        const ch = text[i];
+        if (ch === "<") depth++;
+        else if (ch === ">") depth--;
+        if (depth > 0) generics += ch;
+        i++;
+      }
+      // After the closing `>` expect `(peer,` (registerMethod) or nothing but
+      // the method string (onRequest), then `"method"` possibly across space.
+      const rest = text.slice(i, i + 200);
+      const m = rest.match(/^\s*\(\s*(?:peer\s*,)?\s*"([^"]+)"/);
+      if (!m) { idx = i; continue; }
+      // Split the two type parameters at the top-level comma.
+      let d = 1;
+      let comma = -1;
+      for (let j = 0; j < generics.length; j++) {
+        const ch = generics[j];
+        if (ch === "<" || ch === "{" || ch === "(" || ch === "[") d++;
+        else if (ch === ">" || ch === "}" || ch === ")" || ch === "]") d--;
+        else if (ch === "," && d === 1) { comma = j; break; }
+      }
+      const norm = (t) => t.replace(/\s+/g, " ").replace(/\s*([<>{},()])\s*/g, "$1").trim();
+      const params = norm(comma === -1 ? generics : generics.slice(0, comma));
+      const result = norm(comma === -1 ? "void" : generics.slice(comma + 1));
+      out.push({ method: m[1], params, result });
+      idx = i;
     }
-    // After the closing `>` expect `("method"` possibly across whitespace.
-    const rest = src.slice(i, i + 200);
-    const m = rest.match(/^\s*\(\s*"([^"]+)"/);
-    if (!m) { idx = i; continue; }
-    // Split the two type parameters at the top-level comma.
-    let d = 1;
-    let comma = -1;
-    for (let j = 0; j < generics.length; j++) {
-      const ch = generics[j];
-      if (ch === "<" || ch === "{" || ch === "(" || ch === "[") d++;
-      else if (ch === ">" || ch === "}" || ch === ")" || ch === "]") d--;
-      else if (ch === "," && d === 1) { comma = j; break; }
-    }
-    const norm = (t) => t.replace(/\s+/g, " ").replace(/\s*([<>{},()])\s*/g, "$1").trim();
-    const params = norm(comma === -1 ? generics : generics.slice(0, comma));
-    const result = norm(comma === -1 ? "void" : generics.slice(comma + 1));
-    out.push({ method: m[1], params, result });
-    idx = i;
   }
   return out;
 }
 
-const requests = scanRegistrations("onRequest");
+const requests = sources.flatMap((source) => scanRegistrationsIn(source.text));
 const seen = new Set();
 const methods = [];
 for (const r of requests) {
@@ -193,8 +228,7 @@ lines.push("import type {");
 for (const t of typeNames) lines.push(`  ${t},`);
 lines.push('} from "../server/wireTypes.js";');
 for (const [mod, names] of [...valueImportsByModule.entries()].sort()) {
-  const rel = mod.replace(/^\.\/server\//, "../server/").replace(/^\.\//, "../");
-  lines.push(`import type { ${[...names].sort().join(", ")} } from "${rel}";`);
+  lines.push(`import type { ${[...names].sort().join(", ")} } from "${mod}";`);
 }
 lines.push("");
 lines.push("/** Minimal peer shape the facade needs — the real JSON-RPC peer satisfies it. */");

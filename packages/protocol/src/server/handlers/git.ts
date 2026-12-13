@@ -253,9 +253,9 @@ export async function handleGitCommitMessage(
   const patientRetry = { retryAbortOnDelayMs: 0, maxRetries: 3, baseRetryDelayMs: 1000 };
   if (live) {
     try {
-      const cfg = { ...live.session.getConfig(), ...patientRetry };
+      const cfg = { ...live.session.meta.getConfig(), ...patientRetry };
       provider = buildSingleProvider(cfg);
-      model = provider.smallModel || live.session.getModel() || provider.defaultModel;
+      model = provider.smallModel || live.session.models.getModel() || provider.defaultModel;
     } catch (err) {
       throw new RpcError(
         ErrorCode.InternalError,

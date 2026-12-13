@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { SubagentStore } from "../src/subagent/subagentStore.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();

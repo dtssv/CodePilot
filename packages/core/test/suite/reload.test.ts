@@ -16,9 +16,9 @@ describe("session reload behavior", () => {
   it("re-discovers skills added to disk mid-session", async () => {
     const h = await bootHarness([{ type: "text", text: "hi" }]);
     try {
-      const before = await h.session.reload();
+      const before = await h.session.lifecycle.reload();
       writeSkill(h.dir, "mid-session-skill");
-      const after = await h.session.reload();
+      const after = await h.session.lifecycle.reload();
       expect(after.skills).toBe(before.skills + 1);
     } finally {
       await h.dispose();
@@ -29,7 +29,7 @@ describe("session reload behavior", () => {
     const h = await bootHarness([{ type: "text", text: "first" }, { type: "text", text: "second" }]);
     try {
       await h.prompt("one");
-      await h.session.reload();
+      await h.session.lifecycle.reload();
       await h.prompt("two");
       expect(h.assistantTexts()).toContain("first");
       expect(h.assistantTexts()).toContain("second");
@@ -41,7 +41,7 @@ describe("session reload behavior", () => {
   it("reports zero MCP movement when no servers are configured", async () => {
     const h = await bootHarness([{ type: "text", text: "hi" }]);
     try {
-      const report = await h.session.reload();
+      const report = await h.session.lifecycle.reload();
       expect(report.mcpStarted).toEqual([]);
       expect(report.mcpStopped).toEqual([]);
       expect(report.mcpRestarted).toEqual([]);

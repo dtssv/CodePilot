@@ -11,7 +11,7 @@ import {
   DEFAULT_CACHE_TTL_MS,
   CACHE_MISS_NOISE_FLOOR,
   type CacheTurn,
-} from "../src/compaction/cacheStats.js";
+} from "@codepilot/context/cacheStats.js";
 
 const MODEL = "claude-sonnet-4-5";
 
@@ -35,8 +35,9 @@ describe("analyzeCacheWaste", () => {
   it("treats a warm turn (served from cache) as a hit, not waste", () => {
     const r = analyzeCacheWaste([
       turn({ at: 0 }),
-      // Second turn mostly cached: input small, cacheRead large.
-      turn({ at: 1000, input: 10_200, cacheRead: 10_000 }),
+      // Second turn mostly cached (normalized invariant: input is the
+      // uncached full-price portion only — 200 re-billed tokens here).
+      turn({ at: 1000, input: 200, cacheRead: 10_000 }),
     ]);
     // Re-bill = 200 tokens < noise floor → a hit.
     expect(r.wastedTokens).toBe(0);

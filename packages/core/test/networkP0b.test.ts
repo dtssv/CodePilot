@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { z } from "zod";
-import { PermissionEngine, evaluatePermissionPolicy, matchRule } from "../src/permissions/permissions.js";
+import { PermissionEngine, evaluatePermissionPolicy, matchRule } from "@codepilot/permissions/permissions.js";
 import {
   domainRuleFor,
   firstDomainRuleMatch,
@@ -14,13 +14,13 @@ import {
   isPreapprovedHost,
   isPreapprovedTarget,
   resolveNetworkApproval,
-} from "../src/permissions/networkDomains.js";
+} from "@codepilot/permissions/networkDomains.js";
 import { webFetchTool, webSearchTool } from "../src/tools/index.js";
-import { searchBackendHosts, webSearchHosts } from "../src/tools/web_search/backend.js";
-import { formatSandboxPromptNote, resolveSandbox } from "../src/sandbox/sandbox.js";
+import { searchBackendHosts, webSearchHosts } from "@codepilot/tools/web_search/backend.js";
+import { formatSandboxPromptNote, resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { loadConfigWithSources, validateConfig } from "../src/config/config.js";
 import { networkDefaultsNoticeText, takeNetworkDefaultsNotice } from "../src/config/networkNotice.js";
-import type { ToolContext, ToolDef } from "../src/tools/types.js";
+import type { ToolContext, ToolDef } from "@codepilot/toolkernel/types.js";
 
 const fetchT = webFetchTool as ToolDef;
 const searchT = webSearchTool as ToolDef;
@@ -280,22 +280,14 @@ describe("web_search provider hosts", () => {
 
 describe("sandbox network default", () => {
   const cwd = process.cwd();
-  it("is proxy with an empty allowlist where enforceable; off / full where not", () => {
+  it("is full direct egress on every backend; filtering stays opt-in", () => {
     expect(resolveSandbox(undefined, cwd, { backend: "seatbelt" }).networkPolicy).toMatchObject({
-      mode: "proxy",
-      allow: [],
-      defaulted: true,
-    });
-    // Where proxy egress cannot be enforced the default degrades to "off"
-    // (same reach as an empty allowlist) instead of refusing every command.
-    expect(resolveSandbox(undefined, cwd, { backend: "bwrap", slirpAvailable: true }).networkPolicy.mode).toBe("proxy");
-    expect(resolveSandbox(undefined, cwd, { backend: "bwrap", slirpAvailable: false }).networkPolicy.mode).toBe("off");
-    expect(resolveSandbox(undefined, cwd, { backend: "wsl-bwrap" }).networkPolicy.mode).toBe("off");
-    // Landlock refuses every command under proxy/off → stays full.
-    expect(resolveSandbox(undefined, cwd, { backend: "landlock" }).networkPolicy).toMatchObject({
       mode: "full",
       defaulted: true,
     });
+    for (const backend of ["bwrap", "wsl-bwrap", "landlock"] as const) {
+      expect(resolveSandbox(undefined, cwd, { backend }).networkPolicy.mode).toBe("full");
+    }
     expect(resolveSandbox({ mode: "off" }, cwd, { backend: "seatbelt" }).networkPolicy.mode).toBe("full");
     // An explicit setting is never "defaulted" and never rewritten per backend.
     expect(resolveSandbox({ network: "proxy" }, cwd, { backend: "landlock" }).networkPolicy).toMatchObject({

@@ -9,9 +9,9 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { BackgroundSubagentRegistry, type SubagentMailbox } from "../src/tools/subagentJobs.js";
-import { executeSubagentSteer } from "../src/tools/subagentControl.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { BackgroundSubagentRegistry, type SubagentMailbox } from "@codepilot/subagent/subagentJobs.js";
+import { executeSubagentInterrupt, executeSubagentSteer } from "../src/tools/subagentControl.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -177,5 +177,53 @@ describe("background sub-agent mailbox", () => {
     expect(res.isError).toBe(true);
     expect(res.content).toContain("was not delivered");
     expect(executeSubagentSteer(reg, "sub_nope", "hello").isError).toBe(true);
+  });
+
+  it("executeSubagentSteer explains team entries and reports successful delivery", async () => {
+    const reg = new BackgroundSubagentRegistry();
+    const runningDone = new Promise<{ conclusion: string; steps: number; ok: boolean }>(() => undefined);
+    reg.register({
+      sessionId: "sub_live",
+      objective: "obj",
+      runSeq: 1,
+      controller: new AbortController(),
+      done: runningDone,
+      mailbox: { items: [] },
+    });
+    const ok = executeSubagentSteer(reg, "sub_live", "hello");
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content).toContain("steered background sub-agent");
+
+    const teamDone = new Promise<{ conclusion: string; steps: number; ok: boolean }>(() => undefined);
+    reg.register({
+      sessionId: "team_entry",
+      objective: "team",
+      runSeq: 2,
+      controller: new AbortController(),
+      done: teamDone,
+    } as never);
+    const team = executeSubagentSteer(reg, "team_entry", "hello");
+    expect(team.isError).toBe(true);
+    expect(team.content).toContain("team orchestration entry");
+  });
+
+  it("executeSubagentInterrupt reports success and terminal/unknown states", async () => {
+    const reg = new BackgroundSubagentRegistry();
+    const runningDone = new Promise<{ conclusion: string; steps: number; ok: boolean }>(() => undefined);
+    reg.register({
+      sessionId: "sub_interrupt",
+      objective: "obj",
+      runSeq: 1,
+      controller: new AbortController(),
+      done: runningDone,
+      mailbox: { items: [] },
+    });
+    const ok = executeSubagentInterrupt(reg, "sub_interrupt");
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content).toContain("interrupting background sub-agent");
+    const terminal = executeSubagentInterrupt(reg, "sub_interrupt");
+    expect(terminal.isError).toBe(true);
+    expect(terminal.content).toContain("nothing to interrupt");
+    expect(executeSubagentInterrupt(reg, "missing").isError).toBe(true);
   });
 });

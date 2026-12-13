@@ -54,8 +54,8 @@ async function bootRealProviderSession(dir: string, baseURL: string, id: string)
     model: "cassette-model",
     pluginRuntimes: false,
   });
-  await session.init();
-  await session.setTitle("cassette");
+  await session.lifecycle.init();
+  await session.meta.setTitle("cassette");
   return session;
 }
 
@@ -105,8 +105,8 @@ describe("cassette-driven session", () => {
           }
         }
       });
-      await session.prompt("say hello");
-      await session.dispose().catch(() => undefined);
+      await session.turns.prompt("say hello");
+      await session.lifecycle.dispose().catch(() => undefined);
     } finally {
       recorder.close();
       server.closeAllConnections();
@@ -145,8 +145,8 @@ describe("cassette-driven session", () => {
           }
         }
       });
-      await session.prompt("say hello");
-      await session.dispose().catch(() => undefined);
+      await session.turns.prompt("say hello");
+      await session.lifecycle.dispose().catch(() => undefined);
     } finally {
       // Strictness: replay must consume exactly what the live run recorded —
       // no more, no less.

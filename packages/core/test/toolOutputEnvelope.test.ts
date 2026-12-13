@@ -9,12 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { runOneTool } from "../src/agent/agent-tools.js";
-import { TOOL_RESULT_BACKSTOP_CHARS } from "../src/tools/_shared.js";
-import type { AgentDeps } from "../src/agent/agent-types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
+import { runOneTool } from "@codepilot/agentloop/agent-tools.js";
+import { TOOL_RESULT_BACKSTOP_CHARS } from "@codepilot/tools/_shared.js";
+import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
 
 function harness(dir: string, tool: ToolDef): { deps: AgentDeps; artifacts: ArtifactStore } {
   const tools = new ToolRegistry();

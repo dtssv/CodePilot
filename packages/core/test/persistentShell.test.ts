@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { PersistentShell } from "../src/sandbox/persistentShell.js";
+import { PersistentShell } from "@codepilot/sandbox/persistentShell.js";
 
 describe("PersistentShell", () => {
   let shell: PersistentShell | null = null;

@@ -12,7 +12,7 @@
 
 import type { GatewayProtocol } from "@codepilot/core";
 
-export const GATEWAY_DIALECTS: readonly GatewayProtocol[] = [
+const GATEWAY_DIALECTS: readonly GatewayProtocol[] = [
   "openai-chat",
   "anthropic",
   "openai-responses",
@@ -50,7 +50,7 @@ function allToolsMatch(tools: unknown, pred: (t: Record<string, unknown>) => boo
   return list.every((t) => isObject(t) && pred(t));
 }
 
-export interface DetectInput {
+interface DetectInput {
   body: unknown;
   /** Lower-cased header lookup; values are the raw header strings. */
   headers: Record<string, string | string[] | undefined>;

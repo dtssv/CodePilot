@@ -8,17 +8,17 @@ import {
   hasUnfinishedPlan,
   isWaitingForUser,
   looksLikeIncompleteTurn,
-} from "../src/agent/agent.js";
-import { ToolRegistry } from "../src/tools/types.js";
+} from "@codepilot/agentloop/agent.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type {
   ChatProvider,
   StreamChatOptions,
   StreamEvent,
-} from "../src/providers/types.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+} from "@codepilot/contracts/chatProvider.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
 
 class MockProvider implements ChatProvider {
@@ -511,7 +511,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("gives a sub-agent a structured synthesis nudge (Findings/References/...)", async () => {
+  it("gives a sub-agent a synthesis nudge at the wind-down lock", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.responses = [];
@@ -529,15 +529,16 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
       systemPrompt: { staticPrefix: "SYS", volatileSuffix: "<plan></plan>" },
     };
     await runAgent({ history: [], userText: "go" }, deps);
-    // Lock-tier wrap-up is a trailing user so the parent's outcome assessment
-    // still sees the structured section headers.
+    // Lock-tier wrap-up is a trailing user nudging qualitative synthesis —
+    // no rigid section template (competitor-aligned: conclusions are free-form).
     const wrapUps = provider.calls.map(trailingUserText).join("\n---\n");
-    expect(wrapUps).toMatch(/Findings/);
-    expect(wrapUps).toMatch(/Recommendations|Blocker/);
+    expect(wrapUps).toMatch(/conclusion NOW/);
+    expect(wrapUps).toMatch(/what you did|what you found/);
+    expect(wrapUps).not.toMatch(/### Findings/);
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("plan sub-agent wind-down asks for Plan sections, not Findings", async () => {
+  it("plan sub-agent wind-down nudges synthesis without a rigid section template", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.responses = [];
@@ -557,8 +558,8 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     };
     await runAgent({ history: [], userText: "go" }, deps);
     const wrapUps = provider.calls.map(trailingUserText).join("\n---\n");
-    expect(wrapUps).toMatch(/### Plan/);
-    expect(wrapUps).toMatch(/Critical files|Blocker/);
+    expect(wrapUps).toMatch(/conclusion NOW/);
+    expect(wrapUps).not.toMatch(/### Plan/);
     expect(wrapUps).not.toMatch(/### Findings/);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1016,7 +1017,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
       c.messages.filter((m) => m.role === "system").flatMap((m) => m.content).map((b) => (b.type === "text" ? b.text : "")).join("\n"),
     );
     expect(sysPerTurn[3]).toMatch(/only tool errors/i);
-    expect(sysPerTurn[3]).toMatch(/Blocker/);
+    expect(sysPerTurn[3]).toMatch(/report the blocker/);
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -1040,7 +1041,7 @@ describe("runAgent (mock provider)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("onUsage receives per-turn deltas and ignores duplicate usage snapshots", async () => {
+  it("onUsage receives one final usage total per provider request", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     provider.responses = [
@@ -1064,7 +1065,7 @@ describe("runAgent (mock provider)", () => {
         messageId: "m1",
         toolCall: { type: "tool_use", id: "t1", name: "echo", input: { x: "y" } },
       },
-      { kind: "usage", usage: { input: 100, output: 10, cacheRead: 40 } },
+      { kind: "usage", usage: { input: 100, output: 4 } },
       { kind: "usage", usage: { input: 100, output: 10, cacheRead: 40 } },
       { kind: "done", finishReason: "tool_use" },
     ];
@@ -1093,6 +1094,13 @@ describe("runAgent (mock provider)", () => {
       { input: 200, output: 5, cacheRead: 150 },
     ]);
     expect(usageTotal).toEqual({ input: 300, output: 15, cacheRead: 190 });
+    // Streaming gateways may emit cumulative usage on every chunk; the durable
+    // transcript still gets exactly one row per provider request, with the final
+    // cache state rather than many misleading zero-cache partial rows.
+    expect(r.events.filter((e) => e.type === "usage").map((e) => e.usage)).toEqual([
+      { input: 100, output: 10, cacheRead: 40, cacheWrite: 0, cacheBreakpoints: 0 },
+      { input: 200, output: 5, cacheRead: 150, cacheWrite: 0, cacheBreakpoints: 0 },
+    ]);
     const usageEvents = r.events.filter((e) => e.type === "usage");
     expect(usageEvents).toHaveLength(2);
     rmSync(dir, { recursive: true, force: true });
@@ -1155,7 +1163,9 @@ describe("runAgent (mock provider)", () => {
       { ...f.deps(), onEvent: (e) => void transcript.push(e) },
     );
     const roles = provider.calls[1]!.messages.map((m) => m.role);
-    expect(roles).toEqual(["user", "assistant", "user"]);
+    // Trailing system = runtime_context (progress ledger): injected after the
+    // transcript tail, never part of the persisted conversation.
+    expect(roles).toEqual(["user", "assistant", "user", "system"]);
     const prompts = provider.calls[1]!.messages
       .flatMap((m) => m.content)
       .filter((c) => c.type === "text" && c.text.includes("ask me once"));
@@ -1164,7 +1174,7 @@ describe("runAgent (mock provider)", () => {
   });
 
   it("leaves unfinished plan steps open when the run ends (no auto-complete)", async () => {
-    const { planTool } = await import("../src/tools/plan.js");
+    const { planTool } = await import("@codepilot/tools/plan.js");
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     const steps = [
@@ -1212,7 +1222,7 @@ describe("runAgent (mock provider)", () => {
   });
 
   it("does not rewrite an already-completed plan on final text", async () => {
-    const { planTool } = await import("../src/tools/plan.js");
+    const { planTool } = await import("@codepilot/tools/plan.js");
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     const steps = [
@@ -1574,7 +1584,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
   });
 
   it("soft-continues when plan is unfinished even if the reply looks like a done summary", async () => {
-    const { planTool } = await import("../src/tools/plan.js");
+    const { planTool } = await import("@codepilot/tools/plan.js");
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     const steps = [
@@ -1631,7 +1641,7 @@ describe("soft-stop resume (empty / unfinished plan)", () => {
   });
 
   it("does not soft-continue when the assistant asks the user a question", async () => {
-    const { planTool } = await import("../src/tools/plan.js");
+    const { planTool } = await import("@codepilot/tools/plan.js");
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();
     const steps = [

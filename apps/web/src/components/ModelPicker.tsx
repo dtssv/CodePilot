@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { Codepilot } from "../state/useCodepilot.js";
@@ -9,20 +9,16 @@ import type { ReasoningEffort, ReasoningEffortCaps } from "../reasoningEffort.js
 import { effortChoices } from "./thinkingEffortChoices.js";
 import { t } from "../i18n.js";
 import { ChevronIcon } from "./Icons.js";
-
-type MenuPos = { left: number; bottom: number; width: number };
+import { useAnchoredMenu } from "./useAnchoredMenu.js";
 
 /** Composer-adjacent picker: models grouped by provider. Intensity has its own chip. */
 export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | null {
   const { state, client } = cp;
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, pos, btnRef, menuRef } = useAnchoredMenu({ minWidth: 320 });
   const [models, setModels] = useState<SelectableModelInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [pos, setPos] = useState<MenuPos | null>(null);
   const [capsByKey, setCapsByKey] = useState<Record<string, ReasoningEffortCaps>>({});
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   const modelKey = (m: SelectableModelInfo): string => `${m.providerId}::${m.model}`;
 
@@ -64,74 +60,6 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
   useEffect(() => {
     if (open) void refresh();
   }, [open, refresh]);
-
-  const updatePos = useCallback((): void => {
-    const el = btnRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    // Constrain the menu to the composer's width so it never spills past the
-    // input box into a right-side panel. Fall back to the viewport.
-    const bounds = el.closest("[data-cp-composer]")?.getBoundingClientRect();
-    const leftEdge = bounds ? bounds.left : 8;
-    const rightEdge = bounds ? bounds.right : window.innerWidth - 8;
-    const avail = Math.max(200, rightEdge - leftEdge);
-    const width = Math.min(Math.max(r.width, 320), avail);
-    // Prefer aligning to the button's left, but keep the whole menu inside the
-    // composer's right edge.
-    const left = Math.min(Math.max(r.left, leftEdge), rightEdge - width);
-    setPos({
-      left,
-      bottom: window.innerHeight - r.top + 6,
-      width,
-    });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    updatePos();
-    window.addEventListener("resize", updatePos);
-    window.addEventListener("scroll", updatePos, true);
-    // Re-measure when the composer reflows for reasons other than a window
-    // resize — e.g. a right-side panel expanding/collapsing shrinks the
-    // composer without firing `resize`. A ResizeObserver on the composer (and
-    // the button) keeps the menu pinned inside the shrunken input box.
-    const composer = btnRef.current?.closest("[data-cp-composer]") ?? null;
-    const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updatePos()) : null;
-    if (ro) {
-      if (composer) ro.observe(composer);
-      if (btnRef.current) ro.observe(btnRef.current);
-    }
-    return () => {
-      window.removeEventListener("resize", updatePos);
-      window.removeEventListener("scroll", updatePos, true);
-      ro?.disconnect();
-    };
-  }, [open, updatePos]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent): void => {
-      const t = e.target as Node;
-      if (btnRef.current?.contains(t) || menuRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const timer = window.setTimeout(() => {
-      document.addEventListener("mousedown", onDoc);
-    }, 0);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { label: string; items: SelectableModelInfo[] }>();

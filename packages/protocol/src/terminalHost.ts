@@ -12,7 +12,7 @@ import { dirname, join, delimiter } from "node:path";
 
 export type HostPlatform = "darwin" | "linux" | "win32" | "other";
 
-export interface TerminalShellInfo {
+interface TerminalShellInfo {
   id: string;
   path: string;
   label: string;
@@ -23,7 +23,7 @@ export interface TerminalShellsResult {
   shells: TerminalShellInfo[];
 }
 
-export interface TerminalOpenOpts {
+interface TerminalOpenOpts {
   shell?: string;
   cwd?: string;
   cols?: number;
@@ -33,7 +33,7 @@ export interface TerminalOpenOpts {
   onExit: (exitCode: number) => void;
 }
 
-export interface TerminalHandle {
+interface TerminalHandle {
   id: string;
   shell: string;
   write(data: string): void;
@@ -97,7 +97,7 @@ async function loadPty(): Promise<PtyModule> {
   }
 }
 
-export function hostPlatform(): HostPlatform {
+function hostPlatform(): HostPlatform {
   if (process.platform === "darwin") return "darwin";
   if (process.platform === "linux") return "linux";
   if (process.platform === "win32") return "win32";
@@ -116,7 +116,7 @@ function whichOnPath(name: string): string | undefined {
 }
 
 /** Probe shells for the host OS (Windows → PowerShell/cmd; Unix → $SHELL/zsh/bash). */
-export function listAvailableShells(): TerminalShellInfo[] {
+function listAvailableShells(): TerminalShellInfo[] {
   return listTerminalShells().shells;
 }
 

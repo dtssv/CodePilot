@@ -4,12 +4,12 @@
 
 import { describe, it, expect } from "vitest";
 import { makeCodeModeTool } from "../src/tools/code_mode.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import type { SubagentRunner, SubagentRunSpec } from "../src/tools/task.js";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 function realTmpdir(): string {
   return realpathSync(tmpdir());

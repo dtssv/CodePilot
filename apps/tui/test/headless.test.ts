@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { faceify } from "./sessionFake.js";
 import type { Event, Session, UsageInfo } from "@codepilot/core";
 import {
   runHeadless,
@@ -19,7 +20,7 @@ function makeMockSession(opts: {
   const usage: UsageInfo = opts.usage ?? { input: 100, output: 50 };
   const listeners = new Set<(e: Event) => void>();
   const emitted: Event[] = [];
-  const session = {
+  const session = faceify({
     id,
     cwd: "/tmp",
     subscribe(fn: (e: Event) => void) {
@@ -40,7 +41,7 @@ function makeMockSession(opts: {
       }
     },
     async dispose() {},
-  };
+  });
   return session as unknown as Session;
 }
 

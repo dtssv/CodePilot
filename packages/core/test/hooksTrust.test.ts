@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { HookEngine } from "../src/hooks/hooks.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 
 describe("hook trust", () => {
   it("skips an unapproved command hook and says so once", async () => {
@@ -13,7 +13,11 @@ describe("hook trust", () => {
     const warnings: string[] = [];
     engine.onWarning = (m) => warnings.push(m);
 
-    expect((await engine.runPreToolUse("bash", {})).action).toBe("allow");
+    // Strict posture (fail-closed flip): a configured gate that cannot run
+    // blocks the gated operation — silent protection loss is the worse
+    // failure. The warning still fires exactly once so the operator knows
+    // why and how to resolve (approve or remove the hook).
+    expect((await engine.runPreToolUse("bash", {})).action).toBe("block");
     await engine.runPreToolUse("bash", {});
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/PreToolUse hook "exit 2(?: \[runtime\])?" skipped: .*not trusted/);
@@ -41,8 +45,8 @@ describe("hook trust", () => {
     const warnings: string[] = [];
     engine.onWarning = (m) => warnings.push(m);
 
-    // Skipped untrusted hook → fail-safe allow, no decision from the endpoint.
-    expect((await engine.runPreToolUse("bash", {})).action).toBe("allow");
+    // Skipped untrusted hook → strict block (fail-closed flip), no decision from the endpoint.
+    expect((await engine.runPreToolUse("bash", {})).action).toBe("block");
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/PreToolUse hook "http:\/\/127\.0\.0\.1:9\/hook(?: \[runtime\])?" skipped: hook http not trusted/);
   });

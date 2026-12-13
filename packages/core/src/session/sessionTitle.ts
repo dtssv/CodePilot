@@ -1,11 +1,12 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { stripThinking } from "../compaction/stripThinking.js";
-import type { ChatProvider } from "../providers/types.js";
-import type { AgentMode, Event } from "../types.js";
-import { loadSessionEventsSync } from "./session-fork-chain.js";
-import { loadCwdFromDisk } from "./sessionIo.js";
-import { SESSIONS_DIR, titleSidecarPath } from "./sessionPaths.js";
+import { stripThinking } from "@codepilot/context/stripThinking.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { loadSessionEventsSync } from "@codepilot/session-store/forkChain.js";
+import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
+import { SESSIONS_DIR, titleSidecarPath } from "@codepilot/session-store/paths.js";
 
 /** Strip any XML/HTML-ish tags (and stray half-tags). Small models fed a
  * prompt that contains tool-call markup sometimes echo fragments like
@@ -195,4 +196,24 @@ export async function loadTitleFromDisk(id: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export type TitleHost = {
+  id: string;
+  title: string | null;
+};
+
+/** Persist the session title to its sidecar so listSessions never re-parses
+ * the JSONL for a label. Sidecar failure is non-fatal — the title still
+ * applies in memory and the next successful write carries it. */
+export async function sessionSetTitleImpl(host: TitleHost, title: string): Promise<void> {
+     host.title = title;
+  // Title is stored as a tiny sidecar so listSessions doesn't have to
+  // re-parse the JSONL. Failures are non-fatal.
+     try {
+       await mkdir(SESSIONS_DIR, { recursive: true });
+       await writeFile(titleSidecarPath(host.id), title, "utf-8");
+     } catch {
+  /* ignore */
+     }
 }

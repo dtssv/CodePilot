@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideAttemptFailureRecovery } from "../src/agent/agent-run/attemptRecovery.js";
+import { decideAttemptFailureRecovery } from "@codepilot/agentloop/agent-run/attemptRecovery.js";
 
 const base = {
   failureKind: "transient" as const,

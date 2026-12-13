@@ -2,10 +2,10 @@
 // terminal state (`action: "status"`).
 
 import { z } from "zod";
-import type { ToolDef, ToolResult } from "./types.js";
+import type { ToolDef, ToolResult } from "@codepilot/toolkernel/types.js";
 
-/** Default round cap when the model omits `maxRounds`. */
-export const DEFAULT_MODEL_GOAL_ROUNDS = 50;
+export { DEFAULT_MODEL_GOAL_ROUNDS } from "@codepilot/subagent/subagentPrimitives.js";
+import { DEFAULT_MODEL_GOAL_ROUNDS } from "@codepilot/subagent/subagentPrimitives.js";
 
 export type StartGoalHandle = (
   objective: string,
@@ -59,7 +59,7 @@ export type GoalTool = ToolDef<typeof schema> & {
   onStartGoal?: StartGoalHandle;
 };
 
-export async function executeGoalStart(
+async function executeGoalStart(
   input: { objective: string; maxRounds?: number; reason?: string },
   onStartGoal: StartGoalHandle | undefined,
 ): Promise<ToolResult> {
@@ -98,7 +98,7 @@ export async function executeGoalStart(
   };
 }
 
-export function executeGoalStatus(input: {
+function executeGoalStatus(input: {
   status: "completed" | "blocked";
   reason?: string;
 }): ToolResult {

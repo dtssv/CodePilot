@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parsePatch, pathsFromApplyPatch, applyHunk, applyPatchTool } from "../src/tools/apply_patch.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { applyPatchTool } from "@codepilot/tools/apply_patch.js";
+import { parsePatch, pathsFromApplyPatch } from "@codepilot/tools/apply_patch_parse.js";
+import { applyHunk } from "@codepilot/tools/apply_patch_hunks.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
-import { readFileTool } from "../src/tools/read_file.js";
-import type { ToolContext } from "../src/tools/types.js";
-import * as writeBaseline from "../src/tools/writeBaseline.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import * as writeBaseline from "@codepilot/tools/writeBaseline.js";
 
 function patchCtx(dir: string, store: FileObservationStore): ToolContext {
   return {

@@ -9,7 +9,9 @@ import {
   languageIdForPath,
   parseLocations,
   DEFAULT_LSP_SERVERS,
-} from "../src/workspace/lsp.js";
+} from "@codepilot/workspace/lsp.js";
+import { makeLspNavigateTool } from "@codepilot/tools/lsp_navigate.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 describe("languageIdForPath", () => {
   it("maps TypeScript/JavaScript extensions", () => {
@@ -279,4 +281,99 @@ describe("LspManager e2e (typescript-language-server)", () => {
     },
     30_000,
   );
+});
+
+describe("lsp_navigate tool wrapper", () => {
+  const ctx = { cwd: "/ws" } as ToolContext;
+
+  const fakeManager = (impl: () => Promise<{ ok: boolean; result?: unknown; reason?: string }>) =>
+    ({
+      navigate: async () => impl(),
+    }) as unknown as LspManager;
+
+  const makeTool = (mgr: LspManager | null) =>
+    makeLspNavigateTool(() => mgr, () => "/ws");
+
+  it("reports unavailability when the session has no LSP manager", async () => {
+    const tool = makeTool(null);
+    const r = await tool.execute({ action: "definition", path: "a.ts", line: 1, column: 1 }, ctx);
+    expect(r.isError).toBe(true);
+    expect(r.content).toMatch(/not available/);
+  });
+
+  it("surfaces the manager's failure reason with a grep fallback hint", async () => {
+    const mgr = fakeManager(async () => ({ ok: false, reason: "no LSP server configured for x" }));
+    const tool = makeTool(mgr);
+    const r = await tool.execute({ action: "references", path: "a.ts", line: 1, column: 1 }, ctx);
+    expect(r.isError).toBe(true);
+    expect(r.content).toContain("no LSP server configured for x");
+    expect(r.content).toMatch(/fall back to grep/i);
+  });
+
+  it("converts 1-based input positions to 0-based LSP positions", async () => {
+    let seen: { line: number; character: number } | null = null;
+    const mgr = {
+      navigate: async (_kind: string, _root: string, _abs: string, pos: { line: number; character: number }) => {
+        seen = pos;
+        return { ok: true, result: null };
+      },
+    } as unknown as LspManager;
+    const tool = makeTool(mgr);
+    await tool.execute({ action: "definition", path: "a.ts", line: 7, column: 13 }, ctx);
+    expect(seen).toEqual({ line: 6, character: 12 });
+  });
+
+  it("resolves workspace-relative paths against cwd and passes absolute paths through", async () => {
+    const seen: string[] = [];
+    const mgr = {
+      navigate: async (_kind: string, _root: string, abs: string) => {
+        seen.push(abs);
+        return { ok: true, result: null };
+      },
+    } as unknown as LspManager;
+    const tool = makeTool(mgr);
+    await tool.execute({ action: "definition", path: "src/a.ts", line: 1, column: 1 }, ctx);
+    await tool.execute({ action: "definition", path: "/abs/b.ts", line: 1, column: 1 }, ctx);
+    expect(seen).toEqual(["/ws/src/a.ts", "/abs/b.ts"]);
+  });
+
+  it("formats definition results as 1-based locations", async () => {
+    const mgr = fakeManager(async () => ({
+      ok: true,
+      result: [
+        { uri: "file:///ws/a.ts", range: { start: { line: 0, character: 4 } } },
+        { uri: "file:///ws/b.ts", range: { start: { line: 9, character: 0 } } },
+      ],
+    }));
+    const tool = makeTool(mgr);
+    const r = await tool.execute({ action: "definition", path: "a.ts", line: 1, column: 1 }, ctx);
+    expect(r.content).toBe("Definition (2):\n  /ws/a.ts:1:5\n  /ws/b.ts:10:1");
+  });
+
+  it("explains empty definition and reference results distinctly", async () => {
+    const mgr = fakeManager(async () => ({ ok: true, result: [] }));
+    const tool = makeTool(mgr);
+    const def = await tool.execute({ action: "definition", path: "a.ts", line: 1, column: 1 }, ctx);
+    expect(def.content).toMatch(/No definition found/);
+    const refs = await tool.execute({ action: "references", path: "a.ts", line: 1, column: 1 }, ctx);
+    expect(refs.content).toMatch(/No references found/);
+  });
+
+  it("renders hover markup, strings and arrays; empty hover is explicit", async () => {
+    const cases: Array<[unknown, string]> = [
+      [{ contents: "plain text" }, "plain text"],
+      [{ contents: { value: "markup value" } }, "markup value"],
+      [{ contents: ["one", { value: "two" }] }, "one\n\ntwo"],
+    ];
+    for (const [result, expected] of cases) {
+      const mgr = fakeManager(async () => ({ ok: true, result }));
+      const tool = makeTool(mgr);
+      const r = await tool.execute({ action: "hover", path: "a.ts", line: 1, column: 1 }, ctx);
+      expect(r.content).toBe(expected);
+    }
+    const mgr = fakeManager(async () => ({ ok: true, result: { contents: [] } }));
+    const tool = makeTool(mgr);
+    const r = await tool.execute({ action: "hover", path: "a.ts", line: 1, column: 1 }, ctx);
+    expect(r.content).toBe("(no hover info at this position)");
+  });
 });

@@ -2,16 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  consumeJobLog,
-  readJobLog,
-  readJobLogFrom,
-  setJobLogCursor,
-  getJobLogCursor,
-  jobsDir,
-} from "../src/tools/bashJobs.js";
-import { bashOutputTool } from "../src/tools/bash_output.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { jobsDir } from "@codepilot/tools/bashJobs.js";
+import { consumeJobLog, readJobLog, readJobLogFrom, setJobLogCursor, getJobLogCursor } from "@codepilot/tools/bashJobLogs.js";
+import { bashOutputTool } from "@codepilot/tools/bash_output.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function seedJobLog(cwd: string, id: string, body: string): void {
   const dir = jobsDir(cwd);

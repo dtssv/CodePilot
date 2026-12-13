@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   assertWriteBaseline,
   captureWriteBaseline,
-} from "../src/tools/writeBaseline.js";
+} from "@codepilot/tools/writeBaseline.js";
 
 describe("writeBaseline", () => {
   it("passes when disk is unchanged", async () => {

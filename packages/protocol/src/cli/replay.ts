@@ -38,7 +38,7 @@ async function readSidecar(path: string | undefined): Promise<ReplaySidecar | un
   return JSON.parse(await readFile(resolve(path), "utf8")) as ReplaySidecar;
 }
 
-export interface ReplayRunSummary {
+interface ReplayRunSummary {
   sessionId: string;
   scriptEntries: number;
   providerCalls: number;
@@ -66,8 +66,8 @@ export async function runKeylessReplay(args: {
       : {}),
   });
   try {
-    await session.prompt(firstUserPrompt(args.events));
-    const events = session.getEvents();
+    await session.turns.prompt(firstUserPrompt(args.events));
+    const events = session.history.getEvents();
     return {
       sessionId: session.id,
       scriptEntries: script.entries.length,
@@ -77,7 +77,7 @@ export async function runKeylessReplay(args: {
       finalText: extractFinalAssistantText(events),
     };
   } finally {
-    await session.dispose();
+    await session.lifecycle.dispose();
   }
 }
 

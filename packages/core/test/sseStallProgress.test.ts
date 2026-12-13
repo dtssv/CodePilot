@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { parseSse, StreamStallError } from "../src/providers/sse.js";
+import { parseSse, StreamStallError } from "@codepilot/providers/sse.js";
 
 /** Emits `chunks` on an interval forever — a pipe that never closes and
  * never goes byte-silent. */

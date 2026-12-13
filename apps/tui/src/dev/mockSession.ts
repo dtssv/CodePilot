@@ -1,16 +1,24 @@
 /**
  * Mock Session for UI development: implements the public subset of the
  * @codepilot/core Session contract the TUI needs, without the core package.
- * Not declared `: Session` (too many private members); cli.tsx casts at the seam.
+ * Not declared `: SessionPublic` (too many private members); cli.tsx casts at the seam.
  */
 import { randomUUID } from "node:crypto";
+import { unsupported } from "../sessionFaceDegrade.js";
+
+const unsupportedFace = (face: string, method: string): ((...args: never[]) => never) =>
+  unsupported(face, method, "the mock session");
 
 import type {
   AgentMode,
   Event,
   PermissionDecision,
   PermissionResolution,
-  Session,
+  SessionPublic,
+  SessionCompactionDomain,
+  SessionContextReport,
+  SessionModelDomain,
+  SessionModesDomain,
   SessionSummary,
 } from "@codepilot/core";
 import type { PermissionBridge, QuestionBridge } from "../ui/controller.js";
@@ -26,7 +34,7 @@ export interface MockSessionOptions {
 }
 
 export interface MockSessionHandle {
-  session: Session;
+  session: SessionPublic;
   defaultModel: string;
   permissionDecision: (reqId: string) => Promise<PermissionResolution>;
 }
@@ -42,13 +50,12 @@ interface SessionShape {
   cancel(): void;
   subscribe(listener: (e: Event) => void): () => void;
   getEvents(): Event[];
-  setAgentMode(mode: AgentMode): Promise<void>;
-  getAgentMode(): AgentMode;
+  readonly modes: { setAgentMode(mode: AgentMode): Promise<void>; getAgentMode(): AgentMode };
   fork(atEventIndex?: number): Promise<SessionShape>;
   dispose(): Promise<void>;
 }
 
-class MockSessionImpl implements SessionShape {
+class MockSessionImpl implements SessionPublic {
   readonly id: string = randomUUID();
   readonly cwd: string;
   private listeners = new Set<(e: Event) => void>();
@@ -56,8 +63,182 @@ class MockSessionImpl implements SessionShape {
   private cancelled = false;
   private busy = false;
   private mode: AgentMode;
+  private pinnedMessages: string[] = [];
+  private permissionModeValue: import("@codepilot/core").PermissionMode;
+
+  readonly compaction: SessionCompactionDomain = {
+    compact: (focus) => this.compactMock(focus),
+    clearWorkingContext: (reason) => this.clearWorkingContextMock(reason),
+    pinMessage: (messageId, pinned) => this.pinMessageMock(messageId, pinned),
+    pinnedMessageIds: () => [...this.pinnedMessages],
+    contextReport: () => this.localContextReport(),
+    preciseContextCount: () => this.preciseContextCountMock(),
+  };
+
+  readonly models: SessionModelDomain = {
+    getModel: () => "mock-model",
+    setModel: async () => {},
+    getProviderId: () => undefined,
+    setProvider: async () => {},
+    setEndpoint: async () => {},
+    mergeProviders: () => {},
+    getReasoningEffort: () => undefined,
+    setReasoningEffort: async () => {},
+  };
+
+  readonly modes: SessionModesDomain = {
+    getAgentMode: () => this.mode,
+    setAgentMode: async (mode) => {
+      if (this.mode === mode) return;
+      this.mode = mode;
+      const ev: Event = { type: "mode", mode };
+      this.events.push(ev);
+      for (const l of this.listeners) l(ev);
+    },
+    getOutputStyle: () => "concise",
+    setOutputStyle: async () => {},
+  };
+
+  readonly meta = {
+    getConfig: () => ({}) as never,
+    setTurnOverrides: () => {},
+    clearTurnOverrides: () => {},
+    getTurnOverrides: () => ({ model: null, allowedTools: null }),
+    getTitle: () => null as string | null,
+    setTitle: async () => {},
+    getProjectTrust: () => ({ trusted: true, undecided: false, resourcesPresent: false }),
+    setProjectTrust: async () => {},
+    setLabel: async () => {},
+  };
+
+  readonly history = {
+    getEvents: () => [...this.events],
+    getHistory: () => [...this.events],
+    getBranchTree: async () => ({ leaf: undefined, nodes: [] }) as never,
+    branchFrom: async () => {},
+    fork: unsupportedFace("history", "fork"),
+    getLeafNodeId: () => undefined as string | undefined,
+    undo: unsupportedFace("history", "undo"),
+    undoDepth: () => 0,
+    redo: unsupportedFace("history", "redo"),
+    redoDepth: () => 0,
+    rewind: unsupportedFace("history", "rewind"),
+    rewindConversation: unsupportedFace("history", "rewindConversation"),
+    rewindTargets: async () => [] as { messageId: string; text: string; ts?: number }[],
+    listSnapshots: async () => [] as { id: string; label: string; createdAt: string; fileCount: number }[],
+    snapshot: unsupportedFace("history", "snapshot"),
+    editContext: unsupportedFace("history", "editContext"),
+    getSummary: unsupportedFace("history", "getSummary"),
+    getRichSummary: unsupportedFace("history", "getRichSummary"),
+  };
+
+  readonly followups = {
+    listFollowUps: () => [] as never[],
+    enqueueFollowUp: unsupportedFace("followups", "enqueueFollowUp"),
+    updateFollowUp: async () => false,
+    removeFollowUp: async () => false,
+    clearFollowUps: () => {},
+    sendFollowUpNow: async () => false as const,
+  };
+
+  readonly subagents = {
+    listBackgroundSubagents: async () => [] as never[],
+    interruptBackgroundSubagent: async () => false,
+    waitBackgroundSubagent: async () => undefined,
+  };
+
+  readonly introspection = {
+    getUsage: () => ({}) as never,
+    getCacheWaste: () => ({}) as never,
+    getBudgetReport: () => ({}) as never,
+    getToolInvocationLedger: () => [],
+    getMcpManager: unsupportedFace("introspection", "getMcpManager") as never,
+    getHookEngine: unsupportedFace("introspection", "getHookEngine") as never,
+    getRuntime: unsupportedFace("introspection", "getRuntime") as never,
+    getRuntimeName: () => "mock",
+    getSystemPrompt: () => null,
+    getToolNames: () => [] as string[],
+    filterToolRegistry: () => {},
+    getStatusLineConfig: () => undefined,
+    getRateLimitSnapshot: () => undefined,
+    getTornTailRepairs: () => 0,
+    getHostSurface: () => "tui" as const,
+    setHostSurface: async () => {},
+    emitGoalProgress: () => {},
+  };
+
+  readonly permissions: import("@codepilot/core").SessionPermissionsDomain = {
+    getPermissionMode: () => this.permissionModeValue,
+    setPermissionMode: (mode) => {
+      this.permissionModeValue = mode;
+      return mode;
+    },
+    getPermissionRules: () => [] as never,
+    isIgnoringPersistedAllows: () => false,
+    listSavedPermissionRules: async () => [] as never,
+    addSavedPermissionRule: async (rule) => rule,
+    removeSavedPermissionRule: async () => false,
+    setPreset: (name) => ({
+      preset: name,
+      permissionMode: this.permissionModeValue,
+      sandbox: this.sandbox.getSandboxStatus(),
+    }),
+  };
+
+  private sandboxModeValue: "off" | "workspace-write" | "read-only" = "workspace-write";
+
+  readonly sandbox: import("@codepilot/core").SessionSandboxDomain = {
+    getSandbox: () => ({
+      mode: this.sandboxModeValue,
+      network: true,
+      networkPolicy: { mode: "full", allow: [], allowPorts: [], denyLog: false },
+      writablePaths: [this.cwd],
+      tmpWrite: "private",
+      privateTmpDir: "/tmp/mock",
+      scratchDir: "/tmp/mock-scratch",
+      fallback: "allow-unsandboxed",
+    }) as never,
+    setSandboxMode: (mode) => {
+      this.sandboxModeValue = mode;
+      return this.sandbox.getSandboxStatus();
+    },
+    getSandboxStatus: () => ({
+      mode: this.sandboxModeValue,
+      unavailable: false,
+      backend: "none",
+      enforcement: "unavailable",
+      missing: [],
+    }) as never,
+    addDeliveryRoot: () => {},
+    getDeliveryRoots: () => [],
+    expandWritablePath: async (dir) => dir,
+  };
+
+  readonly lifecycle = {
+    init: async () => {},
+    dispose: async () => {},
+    cancel: () => { this.busy = false; },
+    isCancelling: () => false,
+    waitUntilIdle: async () => {},
+    resumeInterrupted: async () => "noop" as const,
+    canResumeInterrupted: () => false,
+    getInterruptedRecovery: () => undefined,
+    resumeLastTurn: async () => "noop" as const,
+    canResumeLastTurn: () => false,
+    reload: async () => ({ skills: 0, agents: 0, mcpStarted: [] as string[], mcpStopped: [] as string[], mcpRestarted: [] as string[] }) as never,
+    reloadFromDisk: async () => {},
+  };
+
+  readonly turns = {
+    prompt: () => { throw new Error("use promptMock in the mock session"); },
+    steer: () => "rejected" as const,
+    isBusy: () => this.busy,
+    runUserBash: unsupportedFace("session", "runUserBash"),
+    queueSystemCompletionWake: () => {},
+  };
 
   constructor(cwd: string, private readonly yolo: boolean, private readonly bridge: PermissionBridge, initialAgentMode: AgentMode = "agent", private readonly questionBridge?: QuestionBridge) {
+    this.permissionModeValue = yolo ? "yolo" : "ask";
     this.cwd = cwd;
     this.mode = initialAgentMode;
  // Seed with an initial status:idle so the UI knows we're alive.
@@ -302,39 +483,9 @@ class MockSessionImpl implements SessionShape {
     this.listeners.clear();
   }
 
-  async setAgentMode(mode: AgentMode): Promise<void> {
-    if (this.mode === mode) return;
-    this.mode = mode;
- // Mirror the real Session behaviour: persist + emit a `mode` event so the
- // UI's reducer keeps state in sync with the canonical source of truth.
-    const ev: Event = { type: "mode", mode };
-    this.events.push(ev);
-    for (const l of this.listeners) l(ev);
-  }
-
-  getAgentMode(): AgentMode {
-    return this.mode;
-  }
-
  // ---- surface used by the App's introspection commands --------------------
- // These exist on the real Session; mock them minimally so /model, /mcp,
+ // These exist on the real SessionPublic; mock them minimally so /model, /mcp,
  // /context etc. don't crash in --mock mode.
-
-  async setModel(_model: string, _providerId?: string): Promise<void> {
- /* no-op */
-  }
-
-  async setProvider(_providerId: string, _model?: string): Promise<void> {
- /* no-op */
-  }
-
-  getModel(): string {
-    return "mock-model";
-  }
-
-  getProviderId(): string | undefined {
-    return undefined;
-  }
 
   getConfig(): import("@codepilot/core").CodepilotConfig {
     return { model: "mock-model" };
@@ -360,11 +511,43 @@ class MockSessionImpl implements SessionShape {
     return undefined;
   }
 
-  contextReport(): { estimatedTokens: number; eventCount: number } {
-    return { estimatedTokens: 0, eventCount: this.events.length };
+  private async compactMock(_focus?: string): Promise<void> {
+    this.emit({ type: "compaction", summary: "mock compaction boundary" } as Event);
   }
 
-  async preciseContextCount(): Promise<{ inputTokens: number } | null> {
+  private async clearWorkingContextMock(_reason?: string): Promise<boolean> {
+    if (this.events.length === 0) return false;
+    this.emit({ type: "compaction", summary: "mock context cleared" } as Event);
+    return true;
+  }
+
+  private async pinMessageMock(messageId: string, pinned = true): Promise<boolean> {
+    const exists = this.events.some((event) => (event as { id?: string }).id === messageId);
+    if (!exists) return false;
+    this.pinnedMessages = pinned
+      ? [...new Set([...this.pinnedMessages, messageId])]
+      : this.pinnedMessages.filter((id) => id !== messageId);
+    return true;
+  }
+
+  private async localContextReport(): Promise<SessionContextReport> {
+    return {
+      totalTokens: 0,
+      sentTokens: 0,
+      providerInputTokens: 0,
+      window: 0,
+      triggerThreshold: 0,
+      triggerFraction: 0.92,
+      usagePercent: 0,
+      autoCompactEnabled: true,
+      byEventType: [],
+      byCategory: [],
+      topFileReads: [],
+      duplicateReads: [],
+    };
+  }
+
+  private async preciseContextCountMock(): Promise<{ inputTokens: number } | null> {
     return null;
   }
 
@@ -389,7 +572,7 @@ export function createMockSession(opts: MockSessionOptions): MockSessionHandle {
  // the TUI can pass it as a Session to the rest of the UI.
   const mock = new MockSessionImpl(opts.cwd, opts.yolo, opts.bridge, opts.initialAgentMode, opts.questionBridge);
   return {
-    session: mock as unknown as Session,
+    session: mock,
     defaultModel: "mock-model",
     permissionDecision: (reqId) =>
       opts.bridge.waitDecision({

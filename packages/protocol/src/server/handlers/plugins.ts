@@ -72,11 +72,23 @@ export async function handlePluginsInstall(p: {
   return { name: path.split(/[/\\]/).filter(Boolean).pop() ?? "plugin", path };
 }
 
-export async function handlePluginsUninstall(p: {
-  name?: string;
-}): Promise<{ removed: boolean }> {
+export async function handlePluginsUninstall(
+  ctx: ServerContext,
+  p: { name?: string },
+): Promise<{ removed: boolean }> {
   if (!p?.name?.trim()) throw new RpcError(ErrorCode.InvalidParams, "name required");
-  return { removed: await uninstallPlugin(p.name.trim()) };
+  const removed = await uninstallPlugin(p.name.trim());
+  if (removed) {
+    // Live reclamation: the reconcile model is the disposer. Every session
+    // reloads so the plugin's tools/hooks/commands/skills/MCP leave the
+    // in-memory surface now rather than whenever someone reloads by hand.
+    // Fire-and-forget per session — a stuck or failing reload must not hold
+    // the uninstall RPC hostage, and each session isolates its own errors.
+    for (const session of ctx.sessions.values()) {
+      void Promise.resolve(session.lifecycle.reload()).catch(() => undefined);
+    }
+  }
+  return { removed };
 }
 
 export async function handlePluginsTrust(

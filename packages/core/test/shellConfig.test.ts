@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { bashTool } from "../src/tools/bash.js";
+import { bashTool } from "@codepilot/tools/bash.js";
 import { execUserBash } from "../src/session/userBash.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctxWith(config: Record<string, unknown>, cwd: string): ToolContext {
   return { cwd, config, sessionId: "shelltest" } as unknown as ToolContext;

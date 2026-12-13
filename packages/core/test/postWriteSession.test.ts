@@ -90,15 +90,15 @@ describe("session post-write", () => {
     } as never;
     const s = await createSession({ cwd: dir, sessionId: `pw-${Math.random().toString(36).slice(2, 8)}`, model: "fake", config });
     try {
-      await s.prompt("write it");
+      await s.turns.prompt("write it");
       expect(readFileSync(join(dir, "a.ts"), "utf-8")).toBe("ok spaced\nERR here\n");
-      const results = toolResults(s.getEvents()).join("\n---\n");
+      const results = toolResults(s.history.getEvents()).join("\n---\n");
       expect(results).toContain("a.ts was reformatted by squash");
       expect(results).toContain("a.ts:2:1 error [fake:7] bad ERR here");
       // The diagnostics tool had no host provider and answered from the session's server.
       expect(results).toContain("a.ts:2:1 error [fake:7] bad ERR here\n---");
     } finally {
-      await s.dispose();
+      await s.lifecycle.dispose();
     }
   });
 });

@@ -126,10 +126,52 @@ describe("task tool — team mode", () => {
     expect(r.content).toMatch(/would exceed the max/);
     expect(mock.specs).toHaveLength(0);
   });
+
+  it("attributes team-member cost rollups by role and member name", async () => {
+    taskTool._sem = undefined;
+    taskTool.runner = {
+      async run(spec: SubagentRunSpec) {
+        return {
+          conclusion: `done: ${spec.objective}`,
+          steps: 1,
+          ok: true,
+          usage: { input: 100, output: 10, costUSD: 0.001 },
+          sessionId: spec.ownerId,
+          agentType: spec.agentType ?? "worker",
+          model: "team-model",
+        };
+      },
+    };
+    const events: Event[] = [];
+    const r = await taskTool.execute(
+      {
+        objective: "ship it",
+        team: [
+          { role: "worker", name: "fe", objective: "ui work" },
+          { role: "specialist", name: "sec", objective: "security review" },
+        ],
+      } as never,
+      ctx({ toolCallId: "team_call", emitEvent: (e: Event) => void events.push(e) }),
+    );
+    expect(r.isError).toBeFalsy();
+
+    const rollups = events.filter((e): e is Extract<Event, { type: "usage" }> => e.type === "usage");
+    expect(rollups).toHaveLength(2);
+    expect(new Set(rollups.map((e) => e.attribution?.teamMember))).toEqual(new Set(["fe", "sec"]));
+    expect(new Set(rollups.map((e) => e.attribution?.teamRole))).toEqual(new Set(["worker", "specialist"]));
+    expect(rollups.every((e) => e.attribution?.parentToolCallId === "team_call")).toBe(true);
+    expect(rollups.every((e) => e.attribution?.model === "team-model")).toBe(true);
+
+    const terminals = events.filter((e): e is Extract<Event, { type: "subagent" }> =>
+      e.type === "subagent" && e.state === "ok"
+    );
+    expect(new Set(terminals.map((e) => e.teamMember))).toEqual(new Set(["fe", "sec"]));
+    expect(terminals.every((e) => e.usage?.costUSD === 0.001)).toBe(true);
+  });
+
 });
 
-describe("task tool — live sub-agent progress", () => {
-  it("tags each sub-agent's live events with the parent call id and index", async () => {
+describe("task tool — live sub-agent progress", () => {  it("tags each sub-agent's live events with the parent call id and index", async () => {
     taskTool._sem = undefined;
     taskTool.runner = {
       async run(spec: SubagentRunSpec) {
@@ -147,4 +189,43 @@ describe("task tool — live sub-agent progress", () => {
     expect(sub.filter((e) => e.index === 0).map((e) => e.state ?? e.event?.type)).toEqual(["running", "tool_call", "ok"]);
     expect(sub.filter((e) => e.index === 1).map((e) => e.state ?? e.event?.type)).toEqual(["running", "tool_call", "failed"]);
   });
+  it("carries terminal usage and rollup attribution for fan-out sub-agents", async () => {
+    taskTool._sem = undefined;
+    taskTool.runner = {
+      async run(spec: SubagentRunSpec) {
+        return {
+          conclusion: "done",
+          steps: 1,
+          ok: true,
+          usage: { input: 120, output: 12, costUSD: 0.002 },
+          sessionId: spec.ownerId,
+          agentType: spec.agentType ?? "worker",
+          model: "child-model",
+        };
+      },
+    };
+    const events: Event[] = [];
+    await taskTool.execute(
+      { tasks: [{ objective: "child work" }] } as never,
+      ctx({ toolCallId: "call_usage", emitEvent: (e: Event) => void events.push(e) }),
+    );
+
+    const terminal = events.find((e): e is Extract<Event, { type: "subagent" }> =>
+      e.type === "subagent" && e.state === "ok"
+    );
+    expect(terminal?.usage).toMatchObject({ input: 120, output: 12, costUSD: 0.002 });
+    expect(terminal?.agentType).toBe("worker");
+    expect(terminal?.model).toBe("child-model");
+
+    const rollup = events.find((e): e is Extract<Event, { type: "usage" }> => e.type === "usage");
+    expect(rollup?.rollup).toBe(true);
+    expect(rollup?.attribution).toMatchObject({
+      kind: "subagent",
+      parentToolCallId: "call_usage",
+      agentType: "worker",
+      model: "child-model",
+    });
+    expect(rollup?.attribution?.subagentSessionId).toMatch(/^sub_/);
+  });
+
 });

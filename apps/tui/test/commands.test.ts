@@ -87,3 +87,24 @@ describe("bang shell escape parsing", () => {
     expect(r.kind).toBe("submit-prompt");
   });
 });
+
+
+describe("shared command argument grammar", () => {
+  it("parses rewind counts and file preservation consistently", () => {
+    expect(runCommand("/rewind", ctx)).toEqual({ kind: "rewind", count: 0, files: true });
+    expect(runCommand("/rewind 3 --keep-files", ctx)).toEqual({ kind: "rewind", count: 3, files: false });
+  });
+
+  it("accepts case-insensitive export formats and the json alias", () => {
+    expect(runCommand("/export JSONL report.out", ctx)).toEqual({
+      kind: "export",
+      format: "jsonl",
+      outPath: "report.out",
+    });
+    expect(runCommand("/export json report.jsonl", ctx)).toEqual({
+      kind: "export",
+      format: "jsonl",
+      outPath: "report.jsonl",
+    });
+  });
+});

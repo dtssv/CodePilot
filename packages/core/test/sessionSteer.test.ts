@@ -5,13 +5,15 @@ import { steer, type SteerHost } from "../src/session/session-steer.js";
 function host(): { host: SteerHost; persisted: () => number } {
   let persisted = 0;
   const h = {
+    turns: {
+      isBusy: () => true,
+      prompt: async () => undefined,
+    },
     disposed: false,
     drainingFollowUps: false,
     steeringQueue: [],
     steerController: null,
     followUpQueue: [],
-    isBusy: () => true,
-    prompt: async () => undefined,
     notify: () => undefined,
     persistInbox: () => {
       persisted += 1;

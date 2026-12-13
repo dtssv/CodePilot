@@ -9,12 +9,12 @@ vi.mock("node:crypto", async (importOriginal) => {
 });
 
 import { randomUUID } from "node:crypto";
-import { defaultAgentFactory, runAgent, type AgentDeps, type AgentFactory } from "../src/agent/agent.js";
+import { defaultAgentFactory, runAgent, type AgentDeps, type AgentFactory } from "@codepilot/agentloop/agent.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
 
@@ -91,14 +91,14 @@ describe("agent factory contract", () => {
       agentFactory: countingFactory,
     });
     try {
-      await session.init();
-      expect(await session.prompt("go")).toBe("started");
-      for (let i = 0; i < 200 && !session.getEvents().some((e) => e.type === "status" && e.status === "idle"); i++) {
+      await session.lifecycle.init();
+      expect(await session.turns.prompt("go")).toBe("started");
+      for (let i = 0; i < 200 && !session.history.getEvents().some((e) => e.type === "status" && e.status === "idle"); i++) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       expect(runs).toBe(1);
     } finally {
-      await session.dispose().catch(() => undefined);
+      await session.lifecycle.dispose().catch(() => undefined);
       rmSync(sessionPath(id), { force: true });
     }
   });

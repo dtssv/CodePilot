@@ -4,8 +4,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { wrapCommand } from "../src/sandbox/wrap.js";
-import type { ResolvedSandbox } from "../src/sandbox/types.js";
+import { wrapCommand } from "@codepilot/sandbox/wrap.js";
+import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 
 function policy(): ResolvedSandbox {
   return {
@@ -17,6 +17,7 @@ function policy(): ResolvedSandbox {
     controlPaths: [],
     tmpWrite: "shared",
     privateTmpDir: "/tmp/cp_rlim_test",
+    scratchDir: "/tmp/cp_fixture_scratch",
     strictReadModel: false,
   } as unknown as ResolvedSandbox;
 }

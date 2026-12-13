@@ -9,8 +9,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadCatalogDocument } from "../config/remoteCatalog.js";
+import { INLINE_MCP_MARKETS_SEED } from "./mcpMarketsSeed.js";
 import { McpManager } from "./mcp.js";
-import type { McpServerConfigEntry } from "./mcp-types.js";
+import type { McpServerConfigEntry } from "@codepilot/mcp/mcp-types.js";
 
 export interface McpMarketLink {
   id: string;
@@ -25,13 +26,17 @@ interface McpMarketsDoc {
 }
 
 function bundledMarkets(): McpMarketLink[] {
+  // Prefer the on-disk bundled JSON (dev / npm install), but fall back to the
+  // inlined seed so it survives Bun's `--compile` binary, where the relative
+  // readFileSync has no backing file in the virtual FS.
   try {
     const path = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "catalog", "mcp-markets.json");
     const doc = JSON.parse(readFileSync(path, "utf-8")) as McpMarketsDoc;
-    return Array.isArray(doc.markets) ? doc.markets : [];
+    if (Array.isArray(doc.markets) && doc.markets.length > 0) return doc.markets;
   } catch {
-    return [];
+    // fall through to the inlined seed
   }
+  return [...INLINE_MCP_MARKETS_SEED];
 }
 
 /** Open MCP marketplaces for users to browse in the browser. */
@@ -147,7 +152,7 @@ function summarizeServer(cfg: Record<string, unknown>): string {
   }
   const cmd = typeof cfg.command === "string" ? cfg.command : "";
   const args = Array.isArray(cfg.args)
-    ? (cfg.args as unknown[]).filter((a): a is string => typeof a === "string")
+    ? cfg.args.filter((a): a is string => typeof a === "string")
     : [];
   const line = [cmd, ...args].filter(Boolean).join(" ").trim();
   return line || (typ ?? "stdio");
@@ -215,18 +220,18 @@ export async function setMcpServerEnabled(
   };
 }
 
-export interface McpCapabilityTool {
+interface McpCapabilityTool {
   name: string;
   description: string;
 }
 
-export interface McpCapabilityResource {
+interface McpCapabilityResource {
   uri: string;
   name: string;
   description?: string;
 }
 
-export interface McpCapabilityPrompt {
+interface McpCapabilityPrompt {
   name: string;
   description?: string;
 }
@@ -322,7 +327,7 @@ export async function inspectMcpServer(
   }
 }
 
-export interface AuthorizeMcpServerResult {
+interface AuthorizeMcpServerResult {
   name: string;
   authorized: boolean;
   error?: string;
@@ -340,7 +345,7 @@ export async function signOutMcpServer(
   const trimmed = name.trim();
   if (!trimmed) throw new Error("MCP server name required");
   const cwd = opts?.cwd ?? process.cwd();
-  const { loadTokenBundle, clearTokenBundle } = await import("./mcpOAuth.js");
+  const { loadTokenBundle, clearTokenBundle } = await import("@codepilot/mcp/mcpOAuth.js");
   const existing = await loadTokenBundle(cwd, trimmed);
   await clearTokenBundle(cwd, trimmed);
   return { name: trimmed, removed: existing !== null };

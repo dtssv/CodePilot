@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
-import { BackgroundSubagentRegistry } from "../src/tools/subagentJobs.js";
+import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 import type { Event } from "../src/types.js";
 
 interface MemberHandle {
@@ -23,7 +23,10 @@ function controllableRunner() {
         let aborted = false;
         spec.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
         return await new Promise<SubagentRunResult>((resolve) => {
-          members.set(spec.objective, {
+          // Key by the objective's first line: team objectives carry trailing
+          // coordination/roster hints, but tests address members by their
+          // original one-line objective.
+          members.set(spec.objective.split("\n")[0], {
             spec,
             finish: resolve,
             aborted: () => aborted,
@@ -94,10 +97,27 @@ describe("backgrounded teams", () => {
     expect(memberEntries).toHaveLength(2);
     for (const m of memberEntries) expect(m.quiet).toBe(true);
 
-    // Members accept steers; the team entry has no transcript to steer.
-    const alpha = memberEntries.find((e) => e.objective === "part alpha")!;
+    // Members accept individual steers; a steer on the team entry broadcasts
+    // into every live member's mailbox (the team has no single transcript).
+    const alpha = memberEntries.find((e) => e.objective.startsWith("part alpha"))!;
     expect(registry.steer(alpha.sessionId, "use postgres instead")).toBe(true);
-    expect(registry.steer(teamId!, "hello?")).toBe(false);
+    expect(registry.steer(teamId!, "team-wide correction")).toBe(true);
+    await waitFor(() =>
+      mock.members.get("part beta")?.spec.mailbox?.items.some((i) => i.text === "team-wide correction")
+        ? true
+        : undefined,
+    );
+    for (const objective of ["part alpha", "part beta"]) {
+      const lane = mock.members.get(objective)!.spec.mailbox!;
+      // alpha got its individual steer AND the broadcast; beta only the broadcast.
+      expect(lane.items.some((i) => i.text === "team-wide correction")).toBe(true);
+    }
+    expect(
+      mock.members.get("part alpha")!.spec.mailbox!.items.some((i) => i.text === "use postgres instead"),
+    ).toBe(true);
+    expect(
+      mock.members.get("part beta")!.spec.mailbox!.items.some((i) => i.text === "use postgres instead"),
+    ).toBe(false);
 
     // Finish both members; the team entry settles with the merged text.
     mock.members.get("part alpha")!.finish({ conclusion: "alpha done", steps: 2, ok: true });
@@ -121,8 +141,8 @@ describe("backgrounded teams", () => {
     await taskTool.execute(TEAM_INPUT, ctx());
     await waitFor(() => (registry.list().length >= 3 ? true : undefined));
     const memberEntries = registry.list().filter((e) => !e.sessionId.startsWith("team_"));
-    const alpha = memberEntries.find((e) => e.objective === "part alpha")!;
-    const beta = memberEntries.find((e) => e.objective === "part beta")!;
+    const alpha = memberEntries.find((e) => e.objective.startsWith("part alpha"))!;
+    const beta = memberEntries.find((e) => e.objective.startsWith("part beta"))!;
 
     expect(registry.interrupt(alpha.sessionId)).toBe(true);
     await waitFor(() => (mock.members.get("part alpha")?.aborted() ? true : undefined));

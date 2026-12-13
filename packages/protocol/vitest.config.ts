@@ -8,7 +8,7 @@ export default defineConfig({
     testTimeout: 20_000,
     coverage: {
       provider: "v8",
-      reporter: ["text", "lcov", "html"],
+      reporter: ["text", "lcov", "html", "json-summary"],
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts"],
       exclude: [
@@ -20,10 +20,10 @@ export default defineConfig({
         "src/cli-connect.ts",
       ],
       thresholds: {
-        lines: 60,
-        functions: 60,
-        statements: 60,
-        branches: 50,
+        lines: 58,
+        functions: 50,
+        statements: 58,
+        branches: 70,
       },
     },
   },

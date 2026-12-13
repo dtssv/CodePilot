@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HookEngine } from "../src/hooks/hooks.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { HooksConfig } from "../src/types.js";
 
 function makeScript(dir: string, name: string, body: string): string {
@@ -37,10 +37,33 @@ describe("hook fail policy", () => {
     return h;
   }
 
-  it("default is fail-open: a crashing PreToolUse hook warns but allows", async () => {
+  it("default is fail-closed: a crashing PreToolUse hook blocks (the flipped security default)", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-fp-open-"));
     const script = makeScript(dir, "crash.sh", CRASH_BODY);
     const h = await engineWith({ PreToolUse: [{ matcher: "*", command: script }] }, [script]);
+    const r = await h.runPreToolUse("bash", { command: "ls" });
+    // Decision gates are security boundaries: a hook that cannot run must not
+    // silently allow what it exists to gate. Leniency is a declared decision.
+    expect(r.action).toBe("block");
+    expect((r as { reason?: string }).reason).toContain("failClosed");
+  });
+
+  it("declared leniency: failClosed:false on the entry restores warn-and-allow", async () => {
+    dir = mkdtempSync(join(tmpdir(), "hook-fp-declared-open-"));
+    const script = makeScript(dir, "crash.sh", CRASH_BODY);
+    const h = await engineWith({ PreToolUse: [{ matcher: "*", command: script, failClosed: false }] }, [script]);
+    const r = await h.runPreToolUse("bash", { command: "ls" });
+    expect(r.action).toBe("allow");
+    expect(r.warnings.some((w) => w.includes("exited 3"))).toBe(true);
+  });
+
+  it("declared leniency: failPolicy open for the event restores warn-and-allow", async () => {
+    dir = mkdtempSync(join(tmpdir(), "hook-fp-policy-open-"));
+    const script = makeScript(dir, "crash.sh", CRASH_BODY);
+    const h = await engineWith(
+      { PreToolUse: [{ matcher: "*", command: script }], failPolicy: { PreToolUse: "open" } },
+      [script],
+    );
     const r = await h.runPreToolUse("bash", { command: "ls" });
     expect(r.action).toBe("allow");
     expect(r.warnings.some((w) => w.includes("exited 3"))).toBe(true);

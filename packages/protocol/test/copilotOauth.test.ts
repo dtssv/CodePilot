@@ -8,6 +8,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@codepilot/core", () => ({
+  GoalLoopDriver: class {
+    record(): boolean { return true; }
+    queue(): { accepted: true; running: boolean } { return { accepted: true, running: false }; }
+    maybeStart(): void {}
+    discard(): void {}
+    isActive(): boolean { return false; }
+    hasPending(): boolean { return false; }
+  },
   startCopilotDeviceFlow: mocks.start,
   pollCopilotDeviceFlow: mocks.poll,
   CopilotAuthError: class CopilotAuthError extends Error {

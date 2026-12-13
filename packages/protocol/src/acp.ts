@@ -277,7 +277,7 @@ export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpS
     });
     // Replay the loaded transcript to the client as ACP updates (ACP load
     // semantics: the agent replays history as session/update notifications).
-    for (const e of session.getHistory()) {
+    for (const e of session.history.getHistory()) {
       const update = toSessionUpdate(e);
       if (update) void peer.notify("session/update", { sessionId: session.id, update }).catch(() => {});
     }
@@ -299,7 +299,7 @@ export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpS
 
   peer.onNotification<AcpCancelParams>("session/cancel", async (params) => {
     const live = params?.sessionId ? sessions.get(params.sessionId) : undefined;
-    live?.session.cancel();
+    live?.session.lifecycle.cancel();
   });
 
   return {
@@ -311,7 +311,7 @@ export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpS
         } catch {
           /* ignore */
         }
-        await session.dispose().catch(() => undefined);
+        await session.lifecycle.dispose().catch(() => undefined);
       }
       sessions.clear();
     },
@@ -345,7 +345,7 @@ function runPromptToIdle(
         finish("refusal");
       }
     });
-    void session
+    void session.turns
       .prompt(text, images.length ? images : undefined, undefined, { delivery: "queue" })
       .then((r) => {
         // Queued behind a busy turn: nothing to await here — the status stream

@@ -1,0 +1,123 @@
+{
+  "name": "@codepilot/mcp",
+  "version": "1.0.0",
+  "description": "MCP protocol client machinery: stdio/http/sse transports, JSON-RPC framing, OAuth flow, trust, tool surface.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./mcp-http.js": {
+      "source": "./src/mcp-http.ts",
+      "types": "./dist/mcp-http.d.ts",
+      "import": "./dist/mcp-http.js"
+    },
+    "./mcp-jsonrpc.js": {
+      "source": "./src/mcp-jsonrpc.ts",
+      "types": "./dist/mcp-jsonrpc.d.ts",
+      "import": "./dist/mcp-jsonrpc.js"
+    },
+    "./mcp-names.js": {
+      "source": "./src/mcp-names.ts",
+      "types": "./dist/mcp-names.d.ts",
+      "import": "./dist/mcp-names.js"
+    },
+    "./mcp-sse.js": {
+      "source": "./src/mcp-sse.ts",
+      "types": "./dist/mcp-sse.d.ts",
+      "import": "./dist/mcp-sse.js"
+    },
+    "./mcp-stdio.js": {
+      "source": "./src/mcp-stdio.ts",
+      "types": "./dist/mcp-stdio.d.ts",
+      "import": "./dist/mcp-stdio.js"
+    },
+    "./mcp-types.js": {
+      "source": "./src/mcp-types.ts",
+      "types": "./dist/mcp-types.d.ts",
+      "import": "./dist/mcp-types.js"
+    },
+    "./mcpExposure.js": {
+      "source": "./src/mcpExposure.ts",
+      "types": "./dist/mcpExposure.d.ts",
+      "import": "./dist/mcpExposure.js"
+    },
+    "./mcpHttpHeaders.js": {
+      "source": "./src/mcpHttpHeaders.ts",
+      "types": "./dist/mcpHttpHeaders.d.ts",
+      "import": "./dist/mcpHttpHeaders.js"
+    },
+    "./mcpOAuth.js": {
+      "source": "./src/mcpOAuth.ts",
+      "types": "./dist/mcpOAuth.d.ts",
+      "import": "./dist/mcpOAuth.js"
+    },
+    "./mcpOAuthAdapters.js": {
+      "source": "./src/mcpOAuthAdapters.ts",
+      "types": "./dist/mcpOAuthAdapters.d.ts",
+      "import": "./dist/mcpOAuthAdapters.js"
+    },
+    "./mcpOAuthCallback.js": {
+      "source": "./src/mcpOAuthCallback.ts",
+      "types": "./dist/mcpOAuthCallback.d.ts",
+      "import": "./dist/mcpOAuthCallback.js"
+    },
+    "./mcpOAuthFlow.js": {
+      "source": "./src/mcpOAuthFlow.ts",
+      "types": "./dist/mcpOAuthFlow.d.ts",
+      "import": "./dist/mcpOAuthFlow.js"
+    },
+    "./mcpOAuthTokens.js": {
+      "source": "./src/mcpOAuthTokens.ts",
+      "types": "./dist/mcpOAuthTokens.d.ts",
+      "import": "./dist/mcpOAuthTokens.js"
+    },
+    "./mcpOAuthTransport.js": {
+      "source": "./src/mcpOAuthTransport.ts",
+      "types": "./dist/mcpOAuthTransport.d.ts",
+      "import": "./dist/mcpOAuthTransport.js"
+    },
+    "./mcpResultSanitize.js": {
+      "source": "./src/mcpResultSanitize.ts",
+      "types": "./dist/mcpResultSanitize.d.ts",
+      "import": "./dist/mcpResultSanitize.js"
+    },
+    "./mcpStateless.js": {
+      "source": "./src/mcpStateless.ts",
+      "types": "./dist/mcpStateless.d.ts",
+      "import": "./dist/mcpStateless.js"
+    },
+    "./mcpToggle.js": {
+      "source": "./src/mcpToggle.ts",
+      "types": "./dist/mcpToggle.d.ts",
+      "import": "./dist/mcpToggle.js"
+    },
+    "./mcpToolSurface.js": {
+      "source": "./src/mcpToolSurface.ts",
+      "types": "./dist/mcpToolSurface.d.ts",
+      "import": "./dist/mcpToolSurface.js"
+    },
+    "./mcpTrust.js": {
+      "source": "./src/mcpTrust.ts",
+      "types": "./dist/mcpTrust.d.ts",
+      "import": "./dist/mcpTrust.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/trust": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

@@ -17,7 +17,7 @@ import {
   artifactListTool,
   artifactUpdateTool,
 } from "../src/tools/artifact.js";
-import type { ToolContext } from "../src/tools/types.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 const dirs: string[] = [];
 afterEach(() => {

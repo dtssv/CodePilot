@@ -16,13 +16,13 @@ import {
   checkNetworkUpload,
   resolveSandbox,
   sensitivePathHit,
-} from "../src/sandbox/sandbox.js";
-import { evaluatePermissionPolicy } from "../src/permissions/policyDecision.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
+} from "@codepilot/sandbox/sandbox.js";
+import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { bashTool } from "../src/tools/index.js";
 import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
-import { executeLeafTool } from "../src/tools/executeLeaf.js";
-import { ToolRegistry, type ToolContext, type ToolDef } from "../src/tools/types.js";
+import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
+import { ToolRegistry, type ToolContext, type ToolDef } from "@codepilot/toolkernel/types.js";
 import { DEFAULT_CONFIG } from "../src/config/config.js";
 import type { PermissionRequest, PermissionResolution } from "../src/types.js";
 

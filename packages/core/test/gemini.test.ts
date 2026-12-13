@@ -2,8 +2,8 @@
 // calls / usage) + message mapping. fetch is stubbed; no real API calls.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GeminiProvider, resolveGeminiThinkingBudget, toGeminiContents } from "../src/providers/gemini.js";
-import type { ProviderMessage, StreamEvent } from "../src/providers/types.js";
+import { GeminiProvider, resolveGeminiThinkingBudget, toGeminiContents } from "@codepilot/providers/gemini.js";
+import type { ProviderMessage, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function sseResponse(frames: string[]): Response {
   const enc = new TextEncoder();

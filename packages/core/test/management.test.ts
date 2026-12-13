@@ -18,7 +18,7 @@ import {
   formatSkills,
 } from "../src/agent/management.js";
 import type { McpManager } from "../src/mcp/mcp.js";
-import type { HookEngine } from "../src/hooks/hooks.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
 
 function stubMcp(over: Partial<{
   tools: Array<{ server: string; name: string; description?: string }>;

@@ -26,15 +26,19 @@ function makeSession(events: Event[], opts: { throwOnPrompt?: string; usage?: Us
         listener = null;
       };
     },
-    async prompt() {
-      for (const ev of events) listener?.(ev);
-      if (opts.throwOnPrompt) throw new Error(opts.throwOnPrompt);
-      return undefined;
+    turns: {
+      async prompt() {
+        for (const ev of events) listener?.(ev);
+        if (opts.throwOnPrompt) throw new Error(opts.throwOnPrompt);
+        return undefined;
+      },
     },
-    getUsage() {
-      return opts.usage ?? { input: 10, output: 5, costUSD: 0.002 };
+    introspection: {
+      getUsage() {
+        return opts.usage ?? { input: 10, output: 5, costUSD: 0.002 };
+      },
+      filterToolRegistry() {},
     },
-    filterToolRegistry() {},
   };
 }
 

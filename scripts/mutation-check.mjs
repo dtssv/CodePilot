@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// Mutation-check runner: applies curated mutations one at a time inside a
+// disposable clone of the source tree and verifies the named test file fails
+// with the named assertion context. The working tree is never touched.
+//
+// Verdicts per mutation:
+//   killed    — the test run fails and prints expectFail (the suite notices)
+//   survived  — the test run passes (coverage-without-assertion gap: a work item)
+//   elsewhere — the run fails without expectFail (indeterminate: a work item)
+//   baseline  — the unmutated baseline itself failed (environment problem)
+//
+// Exit 0 only when every mutation is killed.
+
+import { execFileSync, execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+const execFileP = promisify(execFile);
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const filter = process.argv.find((a) => a.startsWith("--filter="))?.slice("--filter=".length);
+const timeoutMs = 150_000;
+
+async function loadRecords() {
+  const dir = join(root, "scripts", "mutations");
+  const all = [];
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) {
+    const mod = await import(pathToFileURL(join(dir, f)).href);
+    all.push(...mod.default);
+  }
+  return filter ? all.filter((r) => r.name.includes(filter)) : all;
+}
+
+function stageCopy() {
+  const tmp = mkdtempSync(join(tmpdir(), "cpmut-"));
+  execFileSync("rsync", [
+    "-a",
+    "--exclude", "dist/",
+    "--exclude", "coverage/",
+    join(root, "packages") + "/",
+    join(tmp, "packages") + "/",
+  ], { stdio: "pipe" });
+  for (const f of ["package.json", "tsconfig.base.json"]) {
+    if (existsSync(join(root, f))) writeFileSync(join(tmp, f), readFileSync(join(root, f)));
+  }
+  symlinkSync(join(root, "node_modules"), join(tmp, "node_modules"), "dir");
+  return tmp;
+}
+
+async function runTest(copyRoot, testRel) {
+  const pkgDir = join(copyRoot, testRel.split("/").slice(0, 2).join("/"));
+  const vitest = join(root, "node_modules", "vitest", "dist", "cli.js");
+  const rel = testRel.split("/").slice(2).join("/");
+  try {
+    const { stdout, stderr } = await execFileP(
+      process.execPath,
+      [vitest, "run", rel],
+      {
+        cwd: pkgDir,
+        timeout: timeoutMs,
+        maxBuffer: 32 * 1024 * 1024,
+        env: { ...process.env, CODEPILOT_TEST_FORKS: "1", CI: "1" },
+      },
+    );
+    return { pass: true, output: stdout + stderr };
+  } catch (err) {
+    return { pass: false, output: String(err.stdout ?? "") + String(err.stderr ?? "") + String(err.message ?? "") };
+  }
+}
+
+function applyMutation(copyRoot, rec, revert) {
+  const p = join(copyRoot, rec.file);
+  const src = readFileSync(p, "utf-8");
+  if (revert === undefined) {
+    const hits = src.split(rec.find).length - 1;
+    if (hits !== 1) return { ok: false, error: `find string occurs ${hits} times (need exactly 1)` };
+    writeFileSync(p, src.replace(rec.find, rec.replace));
+    return { ok: true, original: src };
+  }
+  writeFileSync(p, revert);
+  return { ok: true };
+}
+
+async function main() {
+  const records = await loadRecords();
+  if (records.length === 0) {
+    console.error("no mutation records matched");
+    process.exit(2);
+  }
+  console.error(`staging source copy…`);
+  const copy = stageCopy();
+  const results = [];
+  const baselines = new Map();
+  try {
+    const testFiles = [...new Set(records.map((r) => r.test))];
+    for (const tf of testFiles) {
+      process.stderr.write(`baseline ${tf}… `);
+      const r = await runTest(copy, tf);
+      baselines.set(tf, r);
+      console.error(r.pass ? "ok" : "FAILED");
+    }
+    for (const rec of records) {
+      const base = baselines.get(rec.test);
+      if (!base.pass) {
+        results.push({ rec, verdict: "baseline", detail: "unmutated baseline fails" });
+        continue;
+      }
+      if (base.output.includes(rec.expectFail)) {
+        results.push({ rec, verdict: "elsewhere", detail: "expectFail text already printed by the passing baseline" });
+        continue;
+      }
+      const applied = applyMutation(copy, rec);
+      if (!applied.ok) {
+        results.push({ rec, verdict: "elsewhere", detail: applied.error });
+        continue;
+      }
+      process.stderr.write(`mutant ${rec.name}… `);
+      const r = await runTest(copy, rec.test);
+      applyMutation(copy, rec, applied.original);
+      let verdict;
+      if (!r.pass && r.output.includes(rec.expectFail)) verdict = "killed";
+      else if (r.pass) verdict = "survived";
+      else verdict = "elsewhere";
+      console.error(verdict);
+      results.push({ rec, verdict, detail: verdict === "killed" ? "" : r.output.slice(-600) });
+    }
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+  let bad = 0;
+  console.log("\nmutation check results:");
+  for (const { rec, verdict, detail } of results) {
+    const mark = verdict === "killed" ? "killed   " : verdict === "survived" ? "SURVIVED " : verdict.toUpperCase().padEnd(8);
+    if (verdict !== "killed") bad++;
+    console.log(`  ${mark} ${rec.name} (${rec.file})`);
+    if (verdict !== "killed" && detail) console.log(`    ${detail.split("\n").filter(Boolean).slice(-4).join("\n    ")}`);
+  }
+  console.log(`\n${results.length - bad}/${results.length} mutants killed`);
+  process.exit(bad === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(2);
+});

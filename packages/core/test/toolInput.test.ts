@@ -4,8 +4,8 @@ import {
   measureToolInputChars,
   truncateToolCallInput,
   spillToolCallInputForContext,
-} from "../src/compaction/compaction.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
+} from "@codepilot/context/compaction.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import type { Event } from "../src/types.js";
 
 describe("truncateToolCallInput", () => {

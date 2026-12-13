@@ -5,16 +5,19 @@
 // promise and the mailbox lane are transport-agnostic by design.
 // @module subagent/detachedSpawn
 
+import { encryptSecret } from "../config/secretCrypto.js";
+import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { DetachedSubagentSpec } from "./detachedSpec.js";
-import { DetachedSubagentResultSchema } from "./detachedSpec.js";
+import { claimDetachedOwnership, verifyDetachedOwnership } from "@codepilot/subagent/detachedOwner.js";
+import type { DetachedSubagentSpec } from "@codepilot/subagent/detachedSpec.js";
+import { DetachedSubagentResultSchema } from "@codepilot/subagent/detachedSpec.js";
 
-export interface DetachedSpawned {
+interface DetachedSpawned {
   pid: number;
   specPath: string;
   resultPath: string;
@@ -25,15 +28,35 @@ export interface DetachedSpawned {
   kill(): void;
   /** Resolves with the result-file contract on clean completion, or a
    * synthesized failure when the child dies without writing one. */
-  done: Promise<{ conclusion: string; steps: number; ok: boolean; outcome: string }>;
+  done: Promise<{
+    conclusion: string;
+    steps: number;
+    ok: boolean;
+    outcome: string;
+    usage?: { input: number; output: number; costUSD?: number };
+  }>;
   /** Append a steer message to the child's mailbox file. */
   steer(text: string): Promise<void>;
+}
+
+/** Result-file usage uses token-suffixed wire keys; internal channels carry
+ * the short shape every other usage consumer in the tree speaks. */
+export function detachedUsageFromWire(u: {
+  inputTokens: number;
+  outputTokens: number;
+  costUSD?: number;
+}): { input: number; output: number; costUSD?: number } {
+  return {
+    input: u.inputTokens,
+    output: u.outputTokens,
+    ...(u.costUSD !== undefined ? { costUSD: u.costUSD } : {}),
+  };
 }
 
 /** Resolve how to re-exec THIS runtime as a codepilot CLI — the same
  * three-tier logic the daemon autostart uses: unified binary re-execs itself,
  * source/npm runs the protocol cli under node, argv[1] is the last resort. */
-export function resolveSelfLaunch(): { command: string; args: string[] } {
+function resolveSelfLaunch(): { command: string; args: string[] } {
   const unified = (globalThis as { __CODEPILOT_UNIFIED__?: boolean }).__CODEPILOT_UNIFIED__ === true;
   const isBunCompiled = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
   if (unified && isBunCompiled) return { command: process.execPath, args: [] };
@@ -78,6 +101,9 @@ export async function spawnDetachedSubagent(input: {
   const resultPath = join(dir, "result.json");
   const mailboxPath = join(dir, "mailbox.jsonl");
   const fullSpec: DetachedSubagentSpec = { ...spec, mailboxPath };
+  if (fullSpec.endpoint?.apiKey) {
+    fullSpec.endpoint.apiKey = await encryptSecret(fullSpec.endpoint.apiKey);
+  }
   await writeFile(specPath, JSON.stringify(fullSpec));
   await writeFile(mailboxPath, "");
 
@@ -93,7 +119,18 @@ export async function spawnDetachedSubagent(input: {
   const pid = child.pid ?? -1;
   await writeFile(join(dir, "spawn.json"), JSON.stringify({ pid, startedAt: Date.now() })).catch(() => undefined);
 
-  return watchDetached({ pid, dir, onChildExit: (cb) => child.on("exit", cb) });
+  // The spawning process is the initial owner: the claim blocks any foreign
+  // daemon's adoption while we live, and our leaseId fences every steer.
+  // A fresh spec dir has no contender — a failed claim is defensive-only and
+  // must not abort the spawn (the child is already running either way).
+  const leaseId = await claimDetachedOwnership(dir).catch(() => null);
+
+  return watchDetached({
+    pid,
+    dir,
+    onChildExit: (cb) => child.on("exit", cb),
+    ...(leaseId ? { fence: { leaseId } } : {}),
+  });
 }
 
 /** Build the control bridges over an already-running detached child. Shared
@@ -103,14 +140,30 @@ export function watchDetached(args: {
   pid: number;
   dir: string;
   onChildExit?: (cb: () => void) => void;
+  /** Owner fencing: when present, every steer re-verifies the lease before
+   * touching the mailbox — an expired or replaced owner must never write
+   * into a control lane it no longer owns. */
+  fence?: { leaseId: string };
 }): DetachedSpawned {
   const { pid, dir } = args;
   const specPath = join(dir, "spec.json");
   const resultPath = join(dir, "result.json");
   const mailboxPath = join(dir, "mailbox.jsonl");
 
-  const done = new Promise<{ conclusion: string; steps: number; ok: boolean; outcome: string }>((resolve) => {
-    const finish = (r: { conclusion: string; steps: number; ok: boolean; outcome: string }) => {
+  const done = new Promise<{
+    conclusion: string;
+    steps: number;
+    ok: boolean;
+    outcome: string;
+    usage?: { input: number; output: number; costUSD?: number };
+  }>((resolve) => {
+    const finish = (r: {
+      conclusion: string;
+      steps: number;
+      ok: boolean;
+      outcome: string;
+      usage?: { input: number; output: number; costUSD?: number };
+    }) => {
       clearInterval(poll);
       resolve(r);
     };
@@ -123,6 +176,7 @@ export function watchDetached(args: {
           steps: 0,
           ok: parsed.outcome === "completed",
           outcome: parsed.outcome,
+          ...(parsed.usage ? { usage: detachedUsageFromWire(parsed.usage) } : {}),
         });
         return true;
       } catch {
@@ -162,17 +216,21 @@ export function watchDetached(args: {
         // the child is already terminal in every scenario where this matters.
         if (!(await verifyDetachedChildProcess(pid, specPath))) return;
         try {
-          process.kill(-pid, "SIGTERM");
+          terminateTree(pid, "SIGTERM");
         } catch {
           try { process.kill(pid, "SIGTERM"); } catch { /* already dead */ }
         }
         setTimeout(() => {
-          try { process.kill(-pid, "SIGKILL"); } catch { /* reaped */ }
+          try { terminateTree(pid, "SIGKILL"); } catch { /* reaped */ }
         }, 5_000).unref();
       })();
     },
     done,
     async steer(text: string) {
+      // Fencing before any control write: losing ownership (expired lease,
+      // foreign takeover) means this process must go silent — a steer from a
+      // non-owner could duplicate or contradict the real owner's lane.
+      if (args.fence && !(await verifyDetachedOwnership(dir, args.fence.leaseId))) return;
       // Append-only JSONL; the child consumes by atomic rename, so a
       // concurrent append never loses a line (it lands in the fresh file).
       await appendFile(mailboxPath, JSON.stringify({ text, at: Date.now() }) + "\n").catch(() => undefined);

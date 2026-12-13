@@ -4,7 +4,8 @@
 // - `worker`: explore's set plus write/edit/patch/bash and the shared
 //   task board for coordinating with peer workers.
 
-import { ToolRegistry } from "./types.js";
+export { narrowSubagentTools } from "@codepilot/toolkernel/narrowRegistry.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import {
   readFileTool,
   readImageTool,
@@ -19,15 +20,16 @@ import {
   applyPatchTool,
   bashTool,
 } from "./index.js";
-import { makeLspNavigateTool } from "./lsp_navigate.js";
-import type { LspManager } from "../workspace/lsp.js";
+import { makeLspNavigateTool } from "@codepilot/tools/lsp_navigate.js";
+import type { LspManager } from "@codepilot/workspace/lsp.js";
 import { taskBoardTool } from "./task_board.js";
+import { teamMessageTool } from "./team_message.js";
 
 /** Optional language-server wiring for the read-only `lsp_navigate` tool. The
  * parent session passes its own manager + cwd so sub-agents share the same LSP
  * sessions rather than spinning up their own. When omitted, `lsp_navigate` is
  * simply not registered (an explore agent still has grep/glob/ls). */
-export interface SubagentLspWiring {
+interface SubagentLspWiring {
   getManager: () => LspManager | null;
   getCwd: () => string;
 }
@@ -59,30 +61,8 @@ export function buildSubagentToolRegistry(
     r.register(applyPatchTool);
     r.register(bashTool);
     r.register(taskBoardTool);
+    r.register(teamMessageTool);
   }
   return r;
 }
 
-/**
- * Narrow a sub-agent registry to `tools`. Names not in the pool are dropped
- * (never granted). If every name is out-of-pool, returns an empty registry
- * rather than widening back to the full pool.
- */
-export function narrowSubagentTools(
-  pool: ToolRegistry,
-  tools: string[] | undefined,
-): { registry: ToolRegistry; dropped: string[] } {
-  if (!tools || tools.length === 0) {
-    return { registry: pool, dropped: [] };
-  }
-  const registry = new ToolRegistry();
-  const dropped: string[] = [];
-  for (const n of tools) {
-    const t = pool.get(n);
-    if (t) registry.register(t);
-    else dropped.push(n);
-  }
-  // Never widen back to the full pool when every requested tool was out-of-pool:
-  // a typo in a narrowing list must not silently grant broader capabilities.
-  return { registry, dropped };
-}

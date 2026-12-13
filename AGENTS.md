@@ -10,24 +10,50 @@ over JSON-RPC.
 
 | Path | Role |
 |------|------|
-| `packages/core` | Agent loop, tools, sandbox, sessions, compaction, MCP |
+| `packages/contracts` | Dependency-free wire/domain contracts shared across the kernel |
+| `packages/paths` | Workspace/project-state path primitives |
+| `packages/session-store` | Append-only JSONL session storage, branch reads, compression, derived index |
+| `packages/trust` | Project trust decisions, permission resolution, sensitive-value redaction |
+| `packages/sandbox` | OS sandbox backend, policy resolution, command wrapping |
+| `packages/permissions` | Permission policy evaluation, rules, audit enrichment |
+| `packages/core` | Agent loop, tools, sandbox, session orchestration, compaction, MCP |
+| `packages/providers` | Provider adapters and model-capability plumbing |
 | `packages/protocol` | JSON-RPC server/client, CLI serve/daemon, workspace RPCs |
 | `packages/sdk` | Programmatic SDK |
 | `apps/tui` | Terminal UI (also the unified `codepilot` binary entry) |
 | `apps/web` | Web UI (embedded in CLI binary; also staged into Desktop) |
 | `apps/desktop` | Electron desktop app |
 | `apps/vscode`, `apps/idea` | IDE extensions |
+| `packages/agentloop` | Agent-loop implementation: run machinery, streaming, tool execution orchestration |
+| `packages/agentkernel` | Agent-loop kernel primitives: runtime contract, doom loop, tool-result replay |
+| `packages/context` | Compaction pipeline and context-window budget accounting |
+| `packages/environment` | Process/environment detection primitives |
+| `packages/evals` | Evaluation harness, docker runners, CLI |
+| `packages/gitops` | Git machinery and worktree management |
+| `packages/hooks` | Hook engine, event context, fail-closed audit |
+| `packages/mcp` | MCP client transports (stdio/http/sse/jsonrpc) and server management |
+| `packages/memory` | Memory subsystem: store, consolidation, recall |
+| `packages/plugins` | Plugin capabilities, install, gating, trust |
+| `packages/skills` | Skill parsing/archive, custom agents, builtin commands |
+| `packages/subagent` | Subagent orchestration, background jobs, detached owners |
+| `packages/system-prompt` | Layered system-prompt assembly (blocks + profiles + build) |
+| `packages/telemetry` | Audit logging chain and verification |
+| `packages/toolkernel` | Tool execution kernel: modes, leaf execution, backstop |
+| `packages/tools` | Tool implementations (the tool catalog) |
+| `packages/ui-kit` | Shared rendering-agnostic primitives for clients |
+| `packages/workspace` | Artifact store/GC, fs observation, workspace services |
 
-`packages/core/src` is split by capability folders (not separate packages):
-`agent`, `session`, `sandbox`, `permissions`, `compaction`, `mcp`, `subagent`,
-`skills`, `memory`, `hooks`, `plugins`, `workspace`, `config`, `telemetry`,
-plus existing `providers`, `tools`, `systemPrompt`, `runtimes`. Public API stays
-`index.ts` / `types.ts` at the package root of `src`. Session composes
-capability binders (`mcp/sessionBind`, `plugins/sessionBind`,
-`sandbox/sessionBind`, `permissions/sessionBind`, `compaction/sessionBind`,
-`providers/sessionProviders`); those folders own their session-facing bind
-modules — do not dump new capability wiring into more `session/session-*.ts`
-files.
+`packages/core/src` is split by capability folders:
+`agent`, `session`, `config`, `mcp`, `plugins`, `subagent`, `skills`, `tools`,
+`buildinfo`, `publish`, `runtimes`, `scheduler`. Shared contracts, path
+primitives, session storage, trust, sandbox, permissions, memory, hooks,
+workspace, telemetry, providers, compaction helpers, and system-prompt assembly
+are physical leaf packages; do not move them back into core or let them depend
+upward. Public API stays `index.ts` / `types.ts` at the package root of `src`.
+Session-facing binders live in the leaf package that owns the capability
+(`sandbox/src/sessionBind`, `permissions/src/sessionBind`, `trust/src/sessionBind`);
+compaction binding is `core/src/session/compactionBind`. Do not dump new
+capability wiring into more `session/session-*.ts` files.
 
 Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
 
@@ -68,6 +94,15 @@ Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
   Anthropic uses explicit cache-control breakpoints. Do not rewrite already-sent
   tool_result bodies mid-run by default (truncate/spill before first send);
   mid-history prune/fold is opt-in because it busts the cached prefix.
+- **Daemon hosting converges to the newest build by build-time voting,** not
+  first-come-first-served: packaged artifacts embed `buildTime`/`buildSha` via
+  bundler define (scripts/package/*), the daemon advertises them in serve.json,
+  and `discoverOrSpawnDaemon` (protocol engineConnect) probes candidate binaries
+  (`--build-info`) and replaces a strictly-older daemon. Equal never replaces
+  (no oscillation); dev builds (buildTime 0) never participate in either
+  direction; mtime comparison is the legacy fallback only when no side carries
+  build info. Do not reintroduce mtime- or startedAt-based freshness comparisons
+  across distribution channels — they cannot compare unlike binaries.
 
 ## Supply chain
 
@@ -121,14 +156,33 @@ node-free binary with a minimal `PATH` that still includes `~/.codepilot/bin`.
   way as under `bun run`.
 - Native addons are host-arch; cross-compile of JS does not fix
   `better_sqlite3.node` — build each target on a matching runner when shipping.
+- **Bun-compiled binaries can never load better-sqlite3** — Bun refuses the
+  dlopen (`ERR_DLOPEN_FAILED`, oven-sh/bun#4290), so shipping the `.node` as a
+  sidecar is pointless. Runtime-dependent loading in
+  `session-store/derivedIndex.ts` uses Bun's builtin `bun:sqlite` inside the
+  binary (API-compatible, FTS5+trigram verified) and better-sqlite3 under
+  plain Node. Do not re-add addon-copying packaging steps for it.
+- Smoke-testing the packaged `.app` from a shell inside a Devin CLI session:
+  `unset ELECTRON_RUN_AS_NODE` first (or `env -u ELECTRON_RUN_AS_NODE open -n ...`).
+  The Devin process exports it, and the inherited var makes Electron run as plain
+  Node — the app exits instantly with code 0 and no output, looking exactly like
+  a broken build.
 
 ## Style
 
 - Match local patterns: TypeScript ESM, existing lint/format (`biome`), existing
   test layout (vitest under each package).
+- Comments and test names must be timeless and self-contained: never reference
+  work-item ids, plan documents, task trackers, or the change's own history
+  ("the old switch", "used to", "until now"). Explain what the code does and
+  why in terms that stay true after the work that produced it is forgotten.
 - Prefer small, focused diffs. Do not refactor unrelated code or add docs the
   user did not ask for.
-- Do not commit unless the user asks.
+- Do not commit unless the user asks. When committing, use the repository's
+  configured git identity as-is — never override author/committer with a
+  tool- or agent-specific identity, even for a single commit.
+- `docs/` is gitignored deliberately: never commit it, never force-add
+  (`git add -f`) ignored files.
 
 ## Project memory
 

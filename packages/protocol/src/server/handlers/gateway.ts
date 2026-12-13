@@ -20,7 +20,7 @@ import { assertInitialized, type ServerContext } from "../context.js";
 import { clampDays, loadStats, type GatewayStatsSummary } from "../../gateway/stats.js";
 
 /** Token as the UI sees it: identity + hint, never the hash or the plaintext. */
-export interface GatewayTokenView {
+interface GatewayTokenView {
   id: string;
   label?: string;
   /** Last 4 characters of the plaintext, so several tokens stay tellable apart. */
@@ -37,7 +37,7 @@ export interface GatewayTokenView {
 }
 
 /** A model the gateway will serve, straight from the configured providers. */
-export interface GatewayModelView {
+interface GatewayModelView {
   /** `providerId/model` — what a client puts in the request body. */
   id: string;
   providerId: string;

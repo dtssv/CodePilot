@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { runOneTool } from "../src/agent/agent-tools.js";
-import type { AgentDeps } from "../src/agent/agent-types.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { prepareEditFileArguments, editFileTool } from "../src/tools/edit_file.js";
-import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
+import { runOneTool } from "@codepilot/agentloop/agent-tools.js";
+import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { prepareEditFileArguments, editFileTool } from "@codepilot/tools/edit_file.js";
+import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
 
 describe("tool argument preparation", () => {
   it("runs before validation and execution", async () => {

@@ -11,18 +11,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportSession } from "./sessionIo.js";
 
-export type ShareFailureReason =
+type ShareFailureReason =
   | "gh-missing"
   | "gh-not-authed"
   | "export-failed"
   | "upload-failed"
   | "aborted";
 
-export type ShareResult =
+type ShareResult =
   | { ok: true; gistUrl: string; gistId: string }
   | { ok: false; reason: ShareFailureReason; detail: string };
 
-export interface ShareOptions {
+interface ShareOptions {
   /** Cancels the upload; the gh child process is killed. */
   signal?: AbortSignal;
   /** Environment for the gh child processes. Tests point PATH at a fake gh. */

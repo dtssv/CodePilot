@@ -19,16 +19,36 @@ function sse(payload: object): string {
 }
 
 async function fakeOpenAiFinal(answer: string): Promise<{ server: Server; url: string }> {
+  // Two-round choreography: the first response issues a tool call so the run
+  // records a real step — the runner classifies a 0-tool-step run as failed,
+  // and the detached result contract now propagates that honestly.
+  let requests = 0;
   const server = createServer((req, res) => {
     req.on("data", () => {});
     req.on("end", () => {
+      requests += 1;
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.end(
-        sse({
-          id: "final",
-          object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
-        }) + "data: [DONE]\n\n",
+        requests === 1
+          ? sse({
+              id: "tool",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [{ index: 0, id: "tc_1", type: "function", function: { name: "ls", arguments: "{}" } }],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }) + "data: [DONE]\n\n"
+          : sse({
+              id: "final",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
+            }) + "data: [DONE]\n\n",
       );
     });
   });
@@ -90,6 +110,18 @@ describe("spawnDetachedSubagent (real child process)", () => {
     // The result file itself is the durable artifact.
     expect(existsSync(spawned.resultPath)).toBe(true);
   }, 60_000);
+
+  it("a child that exits without writing a result resolves with the crash conclusion", async () => {
+    const dir = workspace("http://127.0.0.1:1/unreachable");
+    const spawned = await spawnDetachedSubagent({
+      stateDir: dir,
+      spec: specFor(dir, "sub_crash_test"),
+      launch: { command: process.execPath, args: ["-e", "process.exit(3)"] },
+    });
+    const result = await spawned.done;
+    expect(result.ok).toBe(false);
+    expect(result.conclusion).toContain("exited without a result");
+  }, 30_000);
 
   it("steer appends consumable JSONL to the mailbox file", async () => {
     if (!haveCli) return;

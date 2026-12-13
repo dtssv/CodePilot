@@ -1,11 +1,11 @@
 // Bedrock native Messages API: event-stream decoder + AnthropicProvider wiring.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AnthropicProvider } from "../src/providers/anthropic.js";
-import { parseAwsEventStream } from "../src/providers/awsEventStream.js";
-import { resetAwsCredentialCache } from "../src/providers/awsSigV4.js";
-import { StreamTruncatedError } from "../src/providers/sse.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { AnthropicProvider } from "@codepilot/providers/anthropic.js";
+import { parseAwsEventStream } from "@codepilot/providers/awsEventStream.js";
+import { resetAwsCredentialCache } from "@codepilot/providers/awsSigV4.js";
+import { StreamTruncatedError } from "@codepilot/providers/sse.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function header(name: string, value: string): Buffer {
   const nameBuf = Buffer.from(name);

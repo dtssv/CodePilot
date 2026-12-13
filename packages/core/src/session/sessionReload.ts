@@ -15,22 +15,26 @@
 
 import { loadConfig } from "../config/load.js";
 import { discoverPlugins, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
-import { PluginTrustStore } from "../plugins/plugins-trust.js";
+import { PluginTrustStore } from "@codepilot/plugins/plugins-trust.js";
+import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { loadPluginRuntimes } from "../plugins/runtime.js";
-import { rebindPluginRuntime } from "../plugins/runtimeRebind.js";
+import { rebindPluginRuntime } from "@codepilot/plugins/runtimeRebind.js";
 import { wireSessionHooks } from "./session-assembly.js";
 import { wireHookResolvers } from "./session-runtime.js";
-import type { HookEngine } from "../hooks/hooks.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { createSubagentRunner } from "../subagent/subagent.js";
 import type { McpManager } from "../mcp/mcp.js";
-import type { McpServerConfigEntry } from "../mcp/mcp-types.js";
-import { discoverCustomAgents, type CustomAgent } from "../skills/customAgents.js";
-import { discoverSkills } from "../skills/skills.js";
-import { StaticSkillStore, type SkillToolHandle } from "../tools/skill.js";
-import type { Skill } from "../skills/skills.js";
-import type { CodepilotConfig } from "../types.js";
+import type { McpServerConfigEntry } from "@codepilot/mcp/mcp-types.js";
+import { discoverCustomAgents, type CustomAgent } from "@codepilot/skills/customAgents.js";
+import { discoverSkills } from "@codepilot/skills/skills.js";
+import { StaticSkillStore, type SkillToolHandle } from "@codepilot/tools/skill.js";
+import type { Skill } from "@codepilot/skills/skills.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import { syncMediaGenTools } from "./session-builtins.js";
 
 export interface ReloadHost {
+  introspection: Pick<import("./sessionDomains.js").SessionIntrospectionDomain, "getMcpManager">;
+  turns: Pick<import("./sessionDomains.js").SessionTurnsDomain, "isBusy">;
   cwd: string;
   config: CodepilotConfig;
   /** Live hook engine — swapped for a fresh-config rebuild during reload. */
@@ -42,8 +46,6 @@ export interface ReloadHost {
   skillToolHandle: SkillToolHandle | null;
   pluginSkillDirs: string[];
   pluginAgentDirs: string[];
-  isBusy(): boolean;
-  getMcpManager(): McpManager | null;
   rebuildSystemPrompt(): Promise<void>;
   /** Late-boot assignment targets (same structural host-cast fields the
    * lifecycle init path writes). */
@@ -52,11 +54,11 @@ export interface ReloadHost {
   /** Plugin runtime rebind surface. Optional so partial hosts (tests,
    * embedding callers) skip the rebind; a real Session carries all of them. */
   runtimeName?: string | undefined;
-  runtime?: import("../agent/runtime.js").AgentRuntime | undefined;
+  runtime?: import("@codepilot/agentloop/runtime.js").AgentRuntime | null;
   pluginRuntimeOwners?: Record<string, string>;
-  toolRegistry?: import("../tools/types.js").ToolRegistry;
+  toolRegistry?: import("@codepilot/toolkernel/types.js").ToolRegistry;
   pluginContextTransform?: unknown;
-  eventSink?: import("./sessionSink.js").BoundedSinkQueue | undefined;
+  eventSink?: import("@codepilot/session-store/sink.js").BoundedSinkQueue | undefined;
   /** Construction-time plugin trust gate; reload falls back to the
    * file-backed store only when the session never carried one. */
   pluginTrust?: {
@@ -127,7 +129,7 @@ export async function reconcileMcpServers(
 }
 
 export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
-  if (host.isBusy()) {
+  if (host.turns.isBusy()) {
     throw new Error("wait for the current turn to finish before reloading");
   }
   const fileConfig = await loadConfig(host.cwd);
@@ -146,11 +148,14 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
       await store.load().catch(() => {});
       trust = store;
     }
-    const plugins = await discoverPlugins(host.cwd);
-    const strictPermissions = fileConfig.pluginStrictPermissions === true;
+    // Default strict — see sessionFactory.
+    const strictPermissions = fileConfig.pluginStrictPermissions !== false;
     const warn = (m: string): void => {
       process.stderr.write(`[reload] plugin: ${m}\n`);
     };
+    const plugins = await discoverPlugins(host.cwd, {
+      onPluginRejected: (r) => warn(`rejected ${r.plugin}: ${r.reason}`),
+    });
     const merged = mergePluginConfig(
       fileConfig as Record<string, unknown>,
       plugins,
@@ -176,7 +181,7 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     // transform and sink; a failed or untrusted edit keeps the in-memory
     // instance running (it was consented when loaded); a removed plugin
     // degrades the session to the default loop.
-    const loaded = await loadPluginRuntimes(plugins, undefined, trust, strictPermissions);
+    const loaded = await loadPluginRuntimes(plugins, runtimeRegistry, trust, strictPermissions);
     if (host.toolRegistry) {
       runtimeNote = rebindPluginRuntime(
         host as Parameters<typeof rebindPluginRuntime>[0],
@@ -200,6 +205,17 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
   // instructions, skills, agents and MCP servers live immediately, while a
   // project config that only re-points providers still asks for a restart.
   host.config = fresh;
+
+  // Endpoint-gated media tools (image_gen / video_gen) re-resolve against the
+  // fresh config: construction registered them once, and without this sync a
+  // reload that brings (or removes) an endpoint never reaches the registry.
+  // Reload is refused while busy, so the swap never lands mid-turn.
+  if (host.toolRegistry) {
+    syncMediaGenTools({
+      config: host.config,
+      toolRegistry: host.toolRegistry,
+    });
+  }
 
   // Skills + agents re-discover under the FRESH skills config — dirs and the
   // disabled list are themselves reloadable settings.
@@ -227,11 +243,11 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
   let mcpStopped: string[] = [];
   let mcpRestarted: string[] = [];
   const freshServers = (fresh.mcpServers ?? {}) as Record<string, Record<string, unknown>>;
-  let manager = host.getMcpManager();
+  let manager = host.introspection.getMcpManager();
   if (!manager && Object.keys(freshServers).length > 0) {
     const { sessionStartMcp } = await import("./session-lifecycle.js");
     manager = await sessionStartMcp(
-      host as unknown as Parameters<typeof sessionStartMcp>[0],
+      host as ReloadHost & import("./session-lifecycle.js").LifecycleHost,
       { ...host.config, mcpServers: freshServers } as never,
     );
     host.mcp = manager;
@@ -249,9 +265,9 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
   // the same assembly function, persisted hash approvals reload, and the
   // resolvers replay with the session-stable runner. Consumers look up
   // `hooks` per call, so the swap takes effect immediately.
-  wireSessionHooks(host as unknown as Parameters<typeof wireSessionHooks>[0]);
+  wireSessionHooks(host as ReloadHost & import("./session-assembly.js").AssemblyHost);
   await host.hooks.loadTrustedHashes().catch(() => undefined);
-  wireHookResolvers(host as unknown as Parameters<typeof wireHookResolvers>[0], host.hookSubagentRunner);
+  wireHookResolvers(host as ReloadHost & import("./session-runtime.js").RuntimeHost, host.hookSubagentRunner);
 
   return {
     skills: host.discoveredSkills.length,

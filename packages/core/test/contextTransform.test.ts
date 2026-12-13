@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   applyContextTransform,
   validateTransformedView,
-} from "../src/compaction/contextTransform.js";
-import type { ProviderMessage } from "../src/providers/types.js";
+} from "@codepilot/context/contextTransform.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
 
 const baseView: ProviderMessage[] = [
   { role: "user", content: [{ type: "text", text: "hello" }] },

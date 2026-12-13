@@ -5,8 +5,8 @@ import {
   applyToolResultPruneOverlays,
   microFoldEventFromPlan,
   liveTranscript,
-} from "../src/compaction/compaction.js";
-import { sessionMaybePruneToolResults } from "../src/compaction/sessionBind.js";
+} from "@codepilot/context/compaction.js";
+import { sessionMaybePruneToolResults } from "../src/session/compactionBind.js";
 
 function makeTranscript(toolBodies: string[]): Event[] {
   const events: Event[] = [];

@@ -44,9 +44,9 @@ const ALIAS_DIALECTS: Record<string, GatewayProtocol> = {
 const DEFAULT_ENDPOINT = "/v1/gateway";
 const DEFAULT_MAX_BODY_BYTES = 8 * 1024 * 1024;
 /** Model discovery, the one GET the gateway answers. Not dialect-specific. */
-export const MODELS_PATH = "/v1/models";
+const MODELS_PATH = "/v1/models";
 
-export interface GatewayServerOptions {
+interface GatewayServerOptions {
   /**
    * Read the live config per request, so editing providers in the UI takes
    * effect without restarting the daemon.
@@ -65,7 +65,7 @@ export interface GatewayServerOptions {
 }
 
 /** Returned by the handler so the caller knows whether to keep serving. */
-export type GatewayHandler = (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
+type GatewayHandler = (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
 
 function tokenHash(plain: string): string {
   return `sha256:${createHash("sha256").update(plain).digest("hex")}`;

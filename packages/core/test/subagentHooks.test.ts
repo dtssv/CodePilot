@@ -9,8 +9,8 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { HookEngine } from "../src/hooks/hooks.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 function sse(payload: object): string {
@@ -96,6 +96,7 @@ describe("sub-agent PreToolUse enforcement", () => {
       { PreToolUse: [{ matcher: "probe_noop", command: `echo fired >> ${marker}; exit 2` }] },
       dir,
     );
+    hooks.setTrustInert();
 
     const runner = createSubagentRunner({
       cwd: dir,

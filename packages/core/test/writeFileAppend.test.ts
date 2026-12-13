@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { writeFileTool } from "../src/tools/write_file.js";
+import { writeFileTool } from "@codepilot/tools/write_file.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {

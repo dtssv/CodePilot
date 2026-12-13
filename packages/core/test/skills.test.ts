@@ -3,8 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { parseSkillMd } from "@codepilot/skills/skillParse.js";
 import {
-  parseSkillMd,
   discoverSkills,
   matchSkill,
   findSkill,
@@ -12,8 +12,8 @@ import {
   BUILTIN_SKILLS,
   defaultBuiltinSkillsDir,
   type Skill,
-} from "../src/skills/skills.js";
-import { skillTool, StaticSkillStore, createSkillTool } from "../src/tools/skill.js";
+} from "@codepilot/skills/skills.js";
+import { skillTool, StaticSkillStore, createSkillTool } from "@codepilot/tools/skill.js";
 
 function writeSkill(
   dir: string,

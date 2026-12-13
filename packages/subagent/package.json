@@ -1,0 +1,180 @@
+{
+  "name": "@codepilot/subagent",
+  "version": "1.0.0",
+  "description": "Sub-agent and team primitives: specs, isolation, cost ledger, task board, merge/triage/steer machinery.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./backgroundJobs.js": {
+      "source": "./src/backgroundJobs.ts",
+      "types": "./dist/backgroundJobs.d.ts",
+      "import": "./dist/backgroundJobs.js"
+    },
+    "./detachedOwner.js": {
+      "source": "./src/detachedOwner.ts",
+      "types": "./dist/detachedOwner.d.ts",
+      "import": "./dist/detachedOwner.js"
+    },
+    "./detachedSpec.js": {
+      "source": "./src/detachedSpec.ts",
+      "types": "./dist/detachedSpec.d.ts",
+      "import": "./dist/detachedSpec.js"
+    },
+    "./forkSeed.js": {
+      "source": "./src/forkSeed.ts",
+      "types": "./dist/forkSeed.d.ts",
+      "import": "./dist/forkSeed.js"
+    },
+    "./goal.js": {
+      "source": "./src/goal.ts",
+      "types": "./dist/goal.d.ts",
+      "import": "./dist/goal.js"
+    },
+    "./goalLoopDriver.js": {
+      "source": "./src/goalLoopDriver.ts",
+      "types": "./dist/goalLoopDriver.d.ts",
+      "import": "./dist/goalLoopDriver.js"
+    },
+    "./outcome.js": {
+      "source": "./src/outcome.ts",
+      "types": "./dist/outcome.d.ts",
+      "import": "./dist/outcome.js"
+    },
+    "./outputScan.js": {
+      "source": "./src/outputScan.ts",
+      "types": "./dist/outputScan.d.ts",
+      "import": "./dist/outputScan.js"
+    },
+    "./plans.js": {
+      "source": "./src/plans.ts",
+      "types": "./dist/plans.d.ts",
+      "import": "./dist/plans.js"
+    },
+    "./prompts.js": {
+      "source": "./src/prompts.ts",
+      "types": "./dist/prompts.d.ts",
+      "import": "./dist/prompts.js"
+    },
+    "./subagentAdmission.js": {
+      "source": "./src/subagentAdmission.ts",
+      "types": "./dist/subagentAdmission.d.ts",
+      "import": "./dist/subagentAdmission.js"
+    },
+    "./subagentCostLedger.js": {
+      "source": "./src/subagentCostLedger.ts",
+      "types": "./dist/subagentCostLedger.d.ts",
+      "import": "./dist/subagentCostLedger.js"
+    },
+    "./subagentFinalize.js": {
+      "source": "./src/subagentFinalize.ts",
+      "types": "./dist/subagentFinalize.d.ts",
+      "import": "./dist/subagentFinalize.js"
+    },
+    "./subagentIsolation.js": {
+      "source": "./src/subagentIsolation.ts",
+      "types": "./dist/subagentIsolation.d.ts",
+      "import": "./dist/subagentIsolation.js"
+    },
+    "./subagentJobs.js": {
+      "source": "./src/subagentJobs.ts",
+      "types": "./dist/subagentJobs.d.ts",
+      "import": "./dist/subagentJobs.js"
+    },
+    "./subagentPrimitives.js": {
+      "source": "./src/subagentPrimitives.ts",
+      "types": "./dist/subagentPrimitives.d.ts",
+      "import": "./dist/subagentPrimitives.js"
+    },
+    "./subagentStore.js": {
+      "source": "./src/subagentStore.ts",
+      "types": "./dist/subagentStore.d.ts",
+      "import": "./dist/subagentStore.js"
+    },
+    "./taskBoard.js": {
+      "source": "./src/taskBoard.ts",
+      "types": "./dist/taskBoard.d.ts",
+      "import": "./dist/taskBoard.js"
+    },
+    "./teamMerge.js": {
+      "source": "./src/teamMerge.ts",
+      "types": "./dist/teamMerge.d.ts",
+      "import": "./dist/teamMerge.js"
+    },
+    "./teamOutcome.js": {
+      "source": "./src/teamOutcome.ts",
+      "types": "./dist/teamOutcome.d.ts",
+      "import": "./dist/teamOutcome.js"
+    },
+    "./teamPeerBus.js": {
+      "source": "./src/teamPeerBus.ts",
+      "types": "./dist/teamPeerBus.d.ts",
+      "import": "./dist/teamPeerBus.js"
+    },
+    "./teamPrompts.js": {
+      "source": "./src/teamPrompts.ts",
+      "types": "./dist/teamPrompts.d.ts",
+      "import": "./dist/teamPrompts.js"
+    },
+    "./teamRender.js": {
+      "source": "./src/teamRender.ts",
+      "types": "./dist/teamRender.d.ts",
+      "import": "./dist/teamRender.js"
+    },
+    "./teamSpec.js": {
+      "source": "./src/teamSpec.ts",
+      "types": "./dist/teamSpec.d.ts",
+      "import": "./dist/teamSpec.js"
+    },
+    "./teamSteer.js": {
+      "source": "./src/teamSteer.ts",
+      "types": "./dist/teamSteer.d.ts",
+      "import": "./dist/teamSteer.js"
+    },
+    "./teamTriage.js": {
+      "source": "./src/teamTriage.ts",
+      "types": "./dist/teamTriage.d.ts",
+      "import": "./dist/teamTriage.js"
+    },
+    "./teamWorkspace.js": {
+      "source": "./src/teamWorkspace.ts",
+      "types": "./dist/teamWorkspace.d.ts",
+      "import": "./dist/teamWorkspace.js"
+    },
+    "./teams.js": {
+      "source": "./src/teams.ts",
+      "types": "./dist/teams.d.ts",
+      "import": "./dist/teams.js"
+    },
+    "./usage.js": {
+      "source": "./src/usage.ts",
+      "types": "./dist/usage.d.ts",
+      "import": "./dist/usage.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/context": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/gitops": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/session-store": "workspace:*",
+    "@codepilot/telemetry": "workspace:*",
+    "@codepilot/workspace": "workspace:*",
+    "zod": "^3.23.8"
+  },
+  "license": "Apache-2.0"
+}

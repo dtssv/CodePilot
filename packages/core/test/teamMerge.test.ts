@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createWorktree, removeWorktree, snapshotWorktreeChanges } from "../src/workspace/worktree.js";
-import { mergeMemberWorktrees } from "../src/subagent/teamMerge.js";
+import { createWorktree, removeWorktree, snapshotWorktreeChanges } from "@codepilot/gitops/worktree.js";
+import { mergeMemberWorktrees } from "@codepilot/subagent/teamMerge.js";
 
 function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

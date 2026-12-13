@@ -3,7 +3,7 @@
 // the captured request — so multi-turn tool loops are assertable end to end
 // with no network. Every request is captured in `calls` for wire assertions.
 
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../../src/providers/types.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 export interface FauxReply {
   /** Assistant text for this step. */

@@ -20,7 +20,18 @@ import type {
   ReasoningEffort,
   ToolInvocationLedgerEntry,
   BackgroundSubagentJob,
+  SessionUsageSummary,
+  CacheWasteReport,
+  BudgetReport,
+  StatusLineConfig,
+  SessionCompactionDomain,
+  SessionContextReport,
+  SessionModelDomain,
+  SessionModesDomain,
 } from "@codepilot/core";
+import { summarizeSessionUsage, type SessionPublic } from "@codepilot/core";
+import { createRemoteCompactionDomain } from "./remoteSessionCompaction.js";
+import { createRemoteModelDomain, createRemoteModesDomain, type RemoteGenerationMirror } from "./remoteSessionModels.js";
 import {
   Peer,
   PROTOCOL_VERSION,
@@ -29,6 +40,7 @@ import {
   missingFeatures as missingFeaturesOf,
   type FeatureKey,
 } from "@codepilot/protocol/rpc";
+import { buildRemoteDomainFaces } from "./remoteSessionFaces.js";
 import { WebSocketTransport } from "@codepilot/protocol/ws";
 import { WireClient } from "@codepilot/protocol/wire-client";
 import type { SandboxStatusWire } from "@codepilot/protocol";
@@ -112,7 +124,7 @@ function isDisconnectError(err: unknown): boolean {
   );
 }
 
-export class RemoteSession {
+export class RemoteSession implements SessionPublic {
   id: string;
   private peer: Peer;
   private socket: { close(): void };
@@ -183,17 +195,49 @@ export class RemoteSession {
     } as unknown as Event);
   }
 
+  readonly compaction: SessionCompactionDomain = createRemoteCompactionDomain({
+    sessionId: () => this.id,
+    wire: this.wire,
+    hasFeature: (feature) => this.hasFeature(feature),
+    fallbackReport: () => this.localContextReport(),
+  });
+
+ /** Server-owned generation settings mirror, shared with the model/modes
+  * domain faces and updated from config snapshots, endpoint reads, events. */
+  private readonly generation: RemoteGenerationMirror = {
+    model: "",
+    providerId: undefined,
+    reasoningEffort: undefined,
+    mode: "agent",
+  };
+
+  readonly models: SessionModelDomain = createRemoteModelDomain({
+    sessionId: () => this.id,
+    wire: this.wire,
+    mirror: this.generation,
+  });
+
+  readonly modes: SessionModesDomain = createRemoteModesDomain({
+    sessionId: () => this.id,
+    wire: this.wire,
+    mirror: this.generation,
+  });
+
+  private readonly domainFaces = buildRemoteDomainFaces(this, this.wire, this.wireRetry);
+  readonly meta = this.domainFaces.meta;
+  readonly history = this.domainFaces.history;
+  readonly followups = this.domainFaces.followups;
+  readonly subagents = this.domainFaces.subagents;
+  readonly introspection = this.domainFaces.introspection;
+  readonly lifecycle = this.domainFaces.lifecycle;
+  readonly turns = this.domainFaces.turns;
+  readonly permissions = this.domainFaces.permissions;
+  readonly sandbox = this.domainFaces.sandbox;
+
   private readonly listeners = new Set<Listener>();
   private events: Event[] = [];
-  private mode: AgentMode;
-  private model = "";
-  private providerId: string | undefined;
-  /** Session-level thinking intensity, mirrored from the server so the picker
-   * and status bar can show it without another round-trip. */
-  private reasoningEffort: ReasoningEffort | undefined;
-  private usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0 };
-  private disposed = false;
-  private cwd = "";
+   private disposed = false;
+  cwd = "";
   private _busy = false;
  /** Config snapshot fetched from the server (providers / statusLine), used
  * by read-only UI like the model picker and status bar. */
@@ -236,7 +280,7 @@ export class RemoteSession {
     this.id = id;
     this.peer = peer;
     this.socket = socket;
-    this.mode = mode;
+    this.generation.mode = mode;
   }
 
  /** Connect to a serve, attach to a session, and return a ready RemoteSession. */
@@ -279,7 +323,7 @@ export class RemoteSession {
  // the first turn streams a `model` event.
     await self.fetchEndpoint();
     try {
-      const res = await self.wireRetry.sessionGetSandboxStatus({ sessionId: self.id });
+      const res = await self.wireRetry.sessionSandboxStatus({ sessionId: self.id });
       self.sandboxStatus = res.sandbox;
     } catch {
       self.sandboxStatus = null;
@@ -436,8 +480,8 @@ export class RemoteSession {
         // every launch when following a shared server.
         onboardedAt: cfg.active?.onboardedAt,
       };
-      if (cfg.active?.model) this.model = cfg.active.model;
-      if (cfg.active?.providerId) this.providerId = cfg.active.providerId;
+      if (cfg.active?.model) this.generation.model = cfg.active.model;
+      if (cfg.active?.providerId) this.generation.providerId = cfg.active.providerId;
     } catch {
  /* best-effort; UI degrades gracefully */
     }
@@ -450,10 +494,10 @@ export class RemoteSession {
   private async fetchEndpoint(): Promise<void> {
     if (!this.id) return;
     try {
-      const ep = await this.wire.sessionGetEndpoint({ sessionId: this.id });
-      if (ep.model) this.model = ep.model;
-      if (ep.providerId) this.providerId = ep.providerId;
-      this.reasoningEffort = ep.reasoningEffort;
+      const ep = await this.wire.sessionModelsGetEndpoint({ sessionId: this.id });
+      if (ep.model) this.generation.model = ep.model;
+      if (ep.providerId) this.generation.providerId = ep.providerId;
+      this.generation.reasoningEffort = ep.reasoningEffort;
     } catch {
  /* best-effort; the flat-config snapshot already seeded a fallback */
     }
@@ -536,17 +580,10 @@ export class RemoteSession {
   }
 
   private deriveState(e: Event): void {
-    if (e.type === "mode") this.mode = e.mode;
-    else if (e.type === "model") { this.model = e.model; this.providerId = e.providerId; }
+    if (e.type === "mode") this.generation.mode = e.mode;
+    else if (e.type === "model") { this.generation.model = e.model; this.generation.providerId = e.providerId; }
     else if (e.type === "status") {
       this._busy = e.status === "running" || e.status === "waiting_permission" || e.status === "compacting";
-    }
-    else if (e.type === "usage") {
-      this.usage.input += e.usage.input ?? 0;
-      this.usage.output += e.usage.output ?? 0;
-      this.usage.cacheRead += e.usage.cacheRead ?? 0;
-      this.usage.cacheWrite += e.usage.cacheWrite ?? 0;
-      this.usage.costUSD += e.usage.costUSD ?? 0;
     }
   }
 
@@ -652,12 +689,12 @@ export class RemoteSession {
 
   /** User-message fork points for the /fork picker (summaries only). */
   async forkPoints(): Promise<{ points: Array<{ index: number; text: string }> }> {
-    return await this.wire.sessionForkPoints({ sessionId: this.id });
+    return await this.wire.sessionHistoryForkPoints({ sessionId: this.id });
   }
 
   /** Fork this session into a new one at the given exclusive event index. */
   async fork(atEventIndex?: number): Promise<{ sessionId: string }> {
-    return await this.wire.sessionFork({ sessionId: this.id, atEventIndex });
+    return await this.wire.sessionHistoryFork({ sessionId: this.id, atEventIndex });
   }
 
  /** Pin/unpin a server session within its workspace. */
@@ -678,7 +715,7 @@ export class RemoteSession {
  /** Follow another server session over a fresh connection (the caller
  * disposes this one). */
   reopen(sessionId: string): Promise<RemoteSession> {
-    return RemoteSession.connect({ ...this.opts, sessionId, attachNewest: false, agentMode: this.mode });
+    return RemoteSession.connect({ ...this.opts, sessionId, attachNewest: false, agentMode: this.generation.mode });
   }
 
  /** Start a user shell command on the remote session. Resolves when the
@@ -700,7 +737,7 @@ export class RemoteSession {
   /** Reload file-backed resources (skills, agents, MCP servers) on the remote
    * session. */
   async reload(): Promise<unknown> {
-    return await this.wireRetry.sessionReload({ sessionId: this.id });
+    return await this.wireRetry.sessionLifecycleReload({ sessionId: this.id });
   }
 
   async branchFrom(nodeId: string): Promise<unknown> {
@@ -815,59 +852,11 @@ export class RemoteSession {
     return res?.delivery ?? "missing";
   }
 
-  async setModel(
-    model: string,
-    providerId?: string,
-    reasoningEffort?: ReasoningEffort | null,
-  ): Promise<void> {
-    const res = await this.wire.sessionSetModel({
-      sessionId: this.id,
-      model,
-      providerId,
-      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-    });
-    this.model = res.model ?? model;
-    this.providerId = res.providerId ?? providerId;
-    if (res.reasoningEffort !== undefined || reasoningEffort !== undefined) {
-      this.reasoningEffort = res.reasoningEffort;
-    }
-  }
-
-  /** Thinking intensity is a session setting on the server; the only RPC that
-   * carries it needs the model, so re-send the current endpoint. */
-  async setReasoningEffort(effort: ReasoningEffort | undefined): Promise<void> {
-    if (!this.model) {
-      this.reasoningEffort = effort;
-      return;
-    }
-    await this.setModel(this.model, this.providerId, effort ?? null);
-  }
-
-  getReasoningEffort(): ReasoningEffort | undefined {
-    return this.reasoningEffort;
-  }
-
-  async setAgentMode(mode: AgentMode): Promise<void> {
-    await this.wire.sessionSetMode({ sessionId: this.id, mode }).catch(() => {});
-    this.mode = mode;
-  }
-
-  getAgentMode(): AgentMode {
-    return this.mode;
-  }
-
-  getModel(): string {
-    return this.model;
-  }
-
-  getProviderId(): string | undefined {
-    return this.providerId;
-  }
 
   /** Canonical invocation ledger for the followed session. The server answers
    * from the live session when attached, or rebuilds cold sessions from JSONL. */
   async getToolInvocationLedger(): Promise<ToolInvocationLedgerEntry[]> {
-    const res = await this.wireRetry.sessionInvocationLedger({ sessionId: this.id });
+    const res = await this.wireRetry.sessionIntrospectionInvocationLedger({ sessionId: this.id });
     return res.entries ?? [];
   }
 
@@ -885,41 +874,23 @@ export class RemoteSession {
     return this.wireRetry.sessionSubagentsInterrupt({ sessionId: this.id, subagentSessionId });
   }
 
-  getUsage(): { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD: number } {
-    return { ...this.usage };
+  getUsage(): SessionUsageSummary {
+    return summarizeSessionUsage(this.events, this.generation.model);
+  }
+
+  /** Server-authoritative usage projection, including unreplayed branch spend. */
+  async fetchUsage(): Promise<SessionUsageSummary> {
+    return this.wireRetry.sessionIntrospectionUsage({ sessionId: this.id });
   }
 
   /** Cache-waste attribution is computed server-side where the per-turn usage
    * record lives; the wire client keeps the shape typed end-to-end. */
-  async getBudgetReport(): Promise<{
-    offloadCount: number;
-    totalBytes: number;
-    byTool: Array<{ tool: string; count: number; bytes: number }>;
-    byTarget: {
-      tool_result: { count: number; bytes: number };
-      tool_call_input: { count: number; bytes: number };
-      image: { count: number; bytes: number };
-    };
-    largest: Array<{ tool?: string; target: string; bytes: number; artifactRef: string }>;
-  }> {
-    return this.wireRetry.sessionGetBudgetReport({ sessionId: this.id });
+  async getBudgetReport(): Promise<BudgetReport> {
+    return this.wireRetry.sessionIntrospectionBudgetReport({ sessionId: this.id }) as Promise<BudgetReport>;
   }
 
-  async getCacheWaste(): Promise<{
-    misses: Array<{
-      turnIndex: number;
-      cause: string;
-      missedTokens: number;
-      missedCostUSD?: number;
-      idleMs: number;
-      breakFields?: string[];
-      toolBreaks?: string[];
-    }>;
-    wastedTokens: number;
-    wastedCostUSD: number;
-    expectedRebills: number;
-  }> {
-    return this.wireRetry.sessionGetCacheWaste({ sessionId: this.id });
+  async getCacheWaste(): Promise<CacheWasteReport> {
+    return this.wireRetry.sessionIntrospectionCacheWaste({ sessionId: this.id }) as Promise<CacheWasteReport>;
   }
 
  // ---- Read-only / local-concept methods used by the TUI chrome ----------
@@ -927,12 +898,12 @@ export class RemoteSession {
  // are local-only concepts that don't apply — we return safe values so the
  // UI renders and degrades gracefully rather than crashing.
 
-  getStatusLineConfig(): unknown {
-    return (this.configSnapshot as { statusLine?: unknown }).statusLine;
+  getStatusLineConfig(): StatusLineConfig | undefined {
+    return (this.configSnapshot as { statusLine?: StatusLineConfig }).statusLine;
   }
 
   getConfig(): Record<string, unknown> {
-    return { ...this.configSnapshot, model: this.model };
+    return { ...this.configSnapshot, model: this.generation.model };
   }
 
   getCwd(): string {
@@ -952,28 +923,9 @@ export class RemoteSession {
     permissionMode: PermissionMode;
     sandbox: SandboxStatusWire;
   }> {
-    const res = await this.wireRetry.sessionSetPreset({ sessionId: this.id, preset: name });
+    const res = await this.wireRetry.sessionPermissionsSetPreset({ sessionId: this.id, preset: name });
     this.sandboxStatus = res.sandbox;
     return res;
-  }
-
-  async setProvider(providerId: string, model?: string): Promise<void> {
-    const res = await this.wire
-      .sessionSetModel({
-        sessionId: this.id,
-        providerId,
-        model: model ?? this.model,
-      })
-      .catch(() => ({ model: model ?? this.model, providerId }));
-    this.model = res.model ?? model ?? this.model;
-    this.providerId = res.providerId ?? providerId;
-  }
-
-  mergeProviders(_providers: Record<string, unknown>): void {
- // Provider presets live in the server's config; a remote client can't
- // mutate them here. No-op — the model/provider picker still works via
- // setModel/setProvider over RPC.
-    void _providers;
   }
 
   setTurnOverrides(_opts: { model?: string; allowedTools?: string[] } = {}): void {
@@ -994,29 +946,23 @@ export class RemoteSession {
     return null; // hooks run on the server
   }
 
-  contextReport(): {
-    totalTokens: number;
-    window: number;
-    triggerThreshold: number;
-    triggerFraction: number;
-    usagePercent: number;
-    autoCompactEnabled: boolean;
-    byEventType: { type: string; tokens: number; count: number }[];
-    topFileReads: { path: string; reads: number; tokens: number }[];
-    duplicateReads: { path: string; reads: number }[];
-  } {
+  private localContextReport(): SessionContextReport {
  // Minimal report from what we can see client-side (usage totals). Detailed
  // per-event breakdown lives on the server; we keep the shape so the
  // /context command renders without a special case.
-    const total = this.usage.input + this.usage.output;
+    const usage = this.getUsage();
+    const total = usage.input + usage.output;
     return {
       totalTokens: total,
+      sentTokens: total,
+      providerInputTokens: usage.input,
       window: 0,
       triggerThreshold: 0,
       triggerFraction: 0.92,
       usagePercent: 0,
       autoCompactEnabled: true,
       byEventType: [],
+      byCategory: [],
       topFileReads: [],
       duplicateReads: [],
     };
@@ -1025,14 +971,6 @@ export class RemoteSession {
   /** Exact prompt token count via the server's provider count-tokens API,
    * returned when `context.preciseCount: "on-demand"` and the provider supports
    * it. `null` otherwise (fail-soft). */
-  async preciseContextCount(): Promise<{ inputTokens: number } | null> {
-    try {
-      return await this.wire.sessionContextCountPrecise({ sessionId: this.id });
-    } catch {
-      return null;
-    }
-  }
-
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;

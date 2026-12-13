@@ -28,6 +28,9 @@ describe("PermissionPrompt layout", () => {
         toolName: "bash",
         input: { command: "rm -rf /tmp/x" },
         reason: "clean up",
+        // A settleable ask: the server proposes the grant rules, so the
+        // always buttons exist.
+        alwaysProposal: { rules: ["bash(rm -rf /tmp/x)"], exact: true },
         onDecide: () => {},
       }),
     );
@@ -39,6 +42,35 @@ describe("PermissionPrompt layout", () => {
     expect(text).toContain("always (project)");
     // six vertical option rows are gone: labels must not appear padded in a column
     expect(text).not.toContain("Deny w/ feedback  ");
+  });
+  it.skipIf(!!process.env.CI)("hides the always buttons when no grant can settle the ask", () => {
+    const text = renderText(
+      React.createElement(PermissionPrompt, {
+        toolName: "bash",
+        input: { command: "sh < script.sh" },
+        reason: "indirect execution",
+        // No alwaysProposal: hard floor / invisible payload — the buttons
+        // must not render as a no-op.
+        onDecide: () => {},
+      }),
+    );
+    expect(text).toContain("Allow once");
+    expect(text).not.toContain("Always allow");
+    expect(text).not.toContain("always (project)");
+    expect(text).toContain("Deny");
+  });
+  it.skipIf(!!process.env.CI)("names the rules the always grant will record", () => {
+    const text = renderText(
+      React.createElement(PermissionPrompt, {
+        toolName: "bash",
+        input: { command: "npm test --watch" },
+        reason: "",
+        alwaysProposal: { rules: ["bash(npm test *)"], triggers: ["npm test --watch"] },
+        onDecide: () => {},
+      }),
+    );
+    // the hint for the always option names the exact coverage being granted
+    expect(text).toContain("npm test *");
   });
   it.skipIf(!!process.env.CI)("shows the explain hint only when onExplain is provided", () => {
     const withExplain = renderText(

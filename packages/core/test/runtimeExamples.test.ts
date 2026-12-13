@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { createRuntimeToolkit, runtimeRegistry } from "../src/agent/runtime.js";
+import { createRuntimeToolkit, runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import {
   AuditRuntime,
   missingAuditSections,
@@ -18,18 +18,25 @@ import {
   MCTS_RUNTIME_NAME,
   type MctsCandidate,
 } from "../src/runtimes/index.js";
-import { runAgent, type AgentDeps } from "../src/agent/agent.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { HookEngine } from "../src/hooks/hooks.js";
-import { FileObservationStore } from "../src/workspace/fsObservation.js";
+import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
 import type { Event, ToolUseBlock } from "../src/types.js";
+
+/** Hooks under test must actually run — trust is not this file's subject. */
+function inertHookEngine(config: ConstructorParameters<typeof HookEngine>[0], dir: string): HookEngine {
+  const e = new HookEngine(config, dir);
+  e.setTrustInert();
+  return e;
+}
 import type {
   ChatProvider,
   StreamChatOptions,
   StreamEvent,
-} from "../src/providers/types.js";
+} from "@codepilot/contracts/chatProvider.js";
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -152,7 +159,7 @@ describe("RuntimeToolkit", () => {
  // This is the guarantee Phase 4 is about: a custom runtime that runs
  // tools through the toolkit cannot bypass the user's hooks.
     const deps = makeDeps(cwd, new MockProvider(), {
-      hooks: new HookEngine(
+      hooks: inertHookEngine(
         { PreToolUse: [{ matcher: "write_file", command: "exit 2" }] },
         cwd,
       ),
@@ -169,7 +176,7 @@ describe("RuntimeToolkit", () => {
 
   it("runTool appends PostToolUse hook feedback", async () => {
     const deps = makeDeps(cwd, new MockProvider(), {
-      hooks: new HookEngine(
+      hooks: inertHookEngine(
         { PostToolUse: [{ matcher: "*", command: "echo reviewed-by-hook" }] },
         cwd,
       ),
@@ -187,7 +194,7 @@ describe("RuntimeToolkit", () => {
     // A redaction hook rewrites the tool output before it reaches the model.
     // The original file content must NOT survive into r.content.
     const deps = makeDeps(cwd, new MockProvider(), {
-      hooks: new HookEngine(
+      hooks: inertHookEngine(
         {
           PostToolUse: [
             { matcher: "*", command: `sh -c 'echo "{\\"updatedResult\\":\\"[REDACTED]\\"}"'` },
@@ -294,7 +301,7 @@ describe("RuntimeToolkit", () => {
     // integration seam: a verbatim-identical mutating call repeated past the
     // refuse threshold is blocked (isError + guidance) and never executed, so
     // a true no-progress loop is stopped — but earlier distinct calls ran.
-    const { REFUSE_THRESHOLD } = await import("../src/agent/doomLoop.js");
+    const { REFUSE_THRESHOLD } = await import("@codepilot/agentkernel/doomLoop.js");
     const toolkit = createRuntimeToolkit();
     const deps = makeDeps(cwd, new MockProvider());
     const identical = call("write_file", { path: "loop.ts", content: "same body" });

@@ -2,7 +2,7 @@
 // payload shape, and picker row display.
 
 import { describe, expect, it } from "vitest";
-import { buildBranchTree } from "../src/session/session-tree-path.js";
+import { buildBranchTree } from "@codepilot/session-store/treePath.js";
 import { summarizeBranchEvent, buildBranchRows } from "../src/session/branchTreeView.js";
 import type { Event } from "../src/types.js";
 

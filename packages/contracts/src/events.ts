@@ -1,0 +1,804 @@
+import type { ProviderFailureKind } from "./provider.js";
+import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, PromptFile, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
+import type { HookEventName, HookExecutionOutcome, HookProvenance } from "./hooks.js";
+import type { AgentMode } from "./modes.js";
+import type { PolicyProvenance } from "./permissions.js";
+import type { UsageEvent } from "./usage.js";
+
+/**
+ * Optional envelope fields stamped onto every persisted session event so
+ * transcripts can be audited (cwd / branch / version / parent chain)
+ * without bloating the live UI event stream.
+ */
+export interface EventMeta {
+  /** Epoch ms when the event was produced. */
+  ts?: number;
+  /** Link id of the previous persisted event (`message.id`, `tool_call.id`, …). */
+  parentId?: string;
+ /** Unique node id for the in-file branch tree. Absent on legacy events. */
+  nodeId?: string;
+ /** Parent node in the branch tree. Null is an explicit branch root; absent
+  * means a legacy linear event or the current leaf supplied by the append path. */
+  treeParent?: string | null;
+  /** Workspace cwd at persist time. */
+  cwd?: string;
+  /** Current git branch when available. */
+  gitBranch?: string;
+  /** `@codepilot/core` version that wrote the event. */
+  version?: string;
+  /** On-disk JSONL event schema version (independent of software version). */
+  schemaVersion?: number;
+}
+
+/** Outcome of sealing a crash-interrupted run: which execution was cut off and
+ * how many orphaned tool calls were closed. Carried by the `interrupted_run`
+ * event and returned by the boot-time recovery sweep. */
+/** Where a durable-execution claim was when the process died. */
+type ClaimPhase = "sampling" | "tools";
+
+export interface ExecutionClaim {
+  /** Unique id for this execution attempt (one per prompt/turn start). */
+  executionId: string;
+  /** 1-based turn/prompt counter within the session. */
+  turn: number;
+  /** Model id driving the run. */
+  model: string;
+  /** Fingerprint of the history the run started from (event count +
+   * last link id), so a resumer can tell the transcript apart. */
+  fingerprint: string;
+  /** Epoch ms when the claim was taken. */
+  startedAt: number;
+  /** Last persisted event index (0-based) when the claim was written/updated. */
+  lastSeq?: number;
+  /** sampling = provider stream; tools = barrier / tool execution. */
+  phase?: ClaimPhase;
+}
+
+/** Non-sensitive metadata for one tool call sealed during crash recovery.
+ * Deliberately omits tool input; id/name/provenance/outcome are enough for a
+ * host to explain what may need user verification. */
+export interface InterruptedSealedTool {
+  toolCallId: string;
+  name: string;
+  error: ToolErrorInfo;
+  invocation?: ToolInvocationInfo;
+}
+
+/** Non-sensitive metadata for a nested invocation sealed during crash recovery.
+ * These rows explain what happened inside code_mode/tools.call; they never
+ * include nested tool input. */
+export interface InterruptedSealedInvocation {
+  invocationId: string;
+  parentToolCallId?: string;
+  /** Sub-agent session scope for a relayed invocation; undefined = main session. */
+  subagentSessionId?: string;
+  /** Session containing the task invocation that spawned the sub-agent scope. */
+  subagentParentSessionId?: string;
+  /** Task invocation in the parent session that spawned the sub-agent scope. */
+  subagentParentToolCallId?: string;
+  name: string;
+  error: ToolErrorInfo;
+  invocation?: ToolInvocationInfo;
+}
+
+export interface InterruptedRunInfo {
+  sessionId: string;
+  /** The claim the interrupted run held, when one was recorded. */
+  claim?: {
+    executionId: string;
+    turn: number;
+    model: string;
+    startedAt: number;
+    lastSeq?: number;
+    phase?: ClaimPhase;
+    fingerprint?: string;
+  };
+  /** How many orphaned tool calls were sealed during recovery. */
+  sealedToolCalls: number;
+  /** Per-call recovery metadata, capped to identification/outcome/provenance —
+   * never tool input. */
+  sealedTools?: InterruptedSealedTool[];
+  /** Nested canonical invocations sealed because their lifecycle was unfinished
+   * when the process crashed. */
+  sealedNestedInvocations?: InterruptedSealedInvocation[];
+  /**
+   * True when the same fingerprint hit `restartLimit` inside the restart
+   * window — auto-resume is suppressed; the host may still offer a manual
+   * Continue.
+   */
+  restartLimited?: boolean;
+}
+
+/** Durable engine-generated control notice. Never a transcript user/assistant
+ * message; successful provider request rows carrying its id are the delivery
+ * receipt. */
+export interface SystemNoticeEvent {
+  type: "system_notice";
+  id: string;
+  kind: string;
+  text: string;
+  /** Structured correlation for background_subagent_completion notices.
+   * Input-free lifecycle metadata; the human-readable body stays in text. */
+  subagentSessionId?: string;
+  subagentRunSeq?: number;
+  subagentStatus?: "running" | "ok" | "failed" | "interrupted";
+}
+
+/** Durable disposition of one provider sampling attempt. Diagnostic control
+ * evidence only: the model-visible transcript is sealed separately, so this
+ * row carries classifications and counters but never the raw provider error. */
+export interface AttemptEvent {
+  type: "attempt";
+  turn: number;
+  attemptIndex: number;
+  outcome: "retry" | "sealed" | "aborted" | "error";
+  failureKind?: ProviderFailureKind;
+  finishReason?: string;
+  sealedToolCalls?: number;
+  shrinkStep?: "payload" | "overflow";
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+  };
+  ts: number;
+}
+
+export type PermissionDecisionAuditSource =
+  | "policy"
+  | "rule"
+  | "user"
+  | "classifier"
+  | "mode"
+  | "headless"
+  | "handler-error"
+  | "abort";
+
+export type PermissionDecisionAuditScope = "once" | "session" | "project" | "auto" | "rule" | "policy";
+
+type EventBody =
+  | {
+      type: "message";
+      id: string;
+      role: "user" | "assistant";
+      content: ContentBlock[];
+ /**
+  * Anchor this message against compaction: a pinned message is never folded,
+  * trimmed, or dropped while unpinned content could be shed. Used for a key
+  * requirement kept verbatim; only biases compaction eviction order.
+  */
+      pinned?: boolean;
+ /** Images the user attached to this message. Persisted with the event so
+ * later turns and resumed sessions still send them to the model. */
+      images?: ImageAttachment[];
+ /** Non-image files the user uploaded; written under
+ * `~/.codepilot/projects/<hash>/uploads/` and referenced in the prompt so
+ * the model can read them on disk. */
+      files?: SavedUpload[];
+      model?: string;
+ /** Set on the user message that opens a prompt (not on notices, steers or
+  * task boundaries); the targets `/rewind` offers. */
+      turnStart?: boolean;
+ /** Mid-run inject drained from the steering queue. Still a real user
+  * message for the model/transcript, but UIs should render it as an inline
+  * inject chip — not a new right-aligned chat bubble / Q&A break. */
+      steer?: boolean;
+ /** Durable-inbox follow-up id whose consumption produced this user event.
+  * Lets crash recovery distinguish "claimed but never entered the transcript"
+  * (requeue) from "safely consumed" (drop the inbox claim). */
+      inboxItemId?: string;
+    }
+ /** Rewind marker. Tree-aware sessions append it at the visible parent of the
+  * target prompt, leaving the rewound span on its original branch; legacy linear
+  * logs instead hide the span from the target through this event at projection
+  * time. `undoTrail` carries the undo boundary sequence from the abandoned span
+  * so undo/redo state survives branch selection and reloads. */
+  | {
+      type: "rewind";
+      toMessageId: string;
+      files?: boolean;
+      undoTrail?: Array<{
+        action: "push" | "undo" | "redo";
+        baselineId: string;
+        afterId: string;
+        label: string;
+        baseTree?: string;
+        afterTree?: string;
+      }>;
+    }
+ /**
+  * Projection-time edit of an earlier event: `target` names a message id or
+  * toolCallId. `replacement` substitutes the rendered text; `null` hides the
+  * event from the model view. Append-only — the original event stays in the
+  * log, edits apply only when building model-facing messages (never the UI
+  * transcript or persistence). Because this rewrites mid-history content it
+  * busts the cached prompt prefix, same as rewind/prune — user-initiated.
+  */
+  | { type: "context_edit"; target: string; replacement: string | null; reason?: string }
+  | {
+      type: "message_delta";
+      messageId: string;
+      delta: MessageDelta;
+    }
+  | {
+      type: "tool_call";
+      id: string;
+      name: string;
+      input: unknown;
+      invocation?: ToolInvocationInfo;
+    }
+/**
+ * Lifecycle marker persisted when a tool call clears permission and is about
+ * to execute. Lets crash-recovery seal an orphaned call: no marker = never
+ * began; marker but no result = UNKNOWN. Control event; never sent to model.
+ */
+  | { type: "tool_started"; toolCallId: string; name: string; invocation?: ToolInvocationInfo }
+  /** Hook execution audit. Handler identity is a trust-subject hash, not the
+   * raw command/URL, so session JSONL does not duplicate embedded secrets. */
+  | {
+      type: "hook_execution";
+      hookEvent: HookEventName;
+      handlerType: "command" | "http" | "mcp_tool" | "prompt" | "agent" | "unknown";
+      outcome: HookExecutionOutcome;
+      durationMs: number;
+      exitCode?: number | null;
+      subjectHash?: string;
+      provenance?: HookProvenance;
+      tool?: string;
+    }
+  /**
+   * Security audit record of a hook REWRITING data: a PreToolUse hook changing
+   * the tool input, or a PostToolUse hook replacing the result. Emitted in
+   * addition to the per-hook `hook_execution` row because the rewrite is the
+   * security-relevant fact: without it, a hook can silently escalate a benign
+   * model proposal into a destructive execution and the transcript shows only
+   * the innocent original. Input-bearing BY PURPOSE (unlike correlation
+   * metadata, which stays input-free) — before/after are capped previews;
+   * `truncated` marks when the full text exceeded the cap.
+   */
+  | {
+      type: "hook_rewrite";
+      hookEvent: HookEventName;
+      tool?: string;
+      /** Which hook performed the rewrite (label + provenance when known). */
+      hook: string;
+      provenance?: HookProvenance;
+      target: "input" | "result";
+      before: string;
+      after: string;
+      truncated?: boolean;
+    }
+  /** Durable permission adjudication for one tool call. `decision` is the
+   * effective allow/deny after prompts, classifiers, modes and rules; `scope`
+   * records whether an allow was once/session/project/rule-backed. Control
+   * event; never sent to the model and never carries raw tool input. */
+  | {
+      type: "permission_decision";
+      invocationId: string;
+      /** Model-visible call id when adjudicating a direct call. */
+      toolCallId?: string;
+      /** Outer call when this decision belongs to a nested invocation. */
+      parentToolCallId?: string;
+      tool: string;
+      decision: "allow" | "deny";
+      source: PermissionDecisionAuditSource;
+      scope: PermissionDecisionAuditScope;
+      reason?: string;
+      cause?: PolicyProvenance;
+      policyVersion: number;
+      inputHash?: string;
+    }
+  /**
+   * Nested tool invocation lifecycle (code_mode helpers / tools.call). Control
+   * event for audit and crash diagnosis; never sent to the model. A finished
+   * event without a matching started event means execution never began
+   * (permission/hook/validation rejection, pre-execution supersede/cancel,
+   * or an idempotent replay).
+   */
+  | {
+      type: "tool_invocation";
+      invocationId: string;
+      parentToolCallId?: string;
+      /** Sub-agent session scope for a terminal row persisted in the parent
+       * session during crash recovery. Normal relayed rows inherit this scope
+       * from their subagent wrapper instead; the explicit field lets recovery
+       * merge an input-free seal without duplicating the wrapper objective. */
+      subagentSessionId?: string;
+      /** Session containing the task invocation that spawned the sub-agent scope. */
+      subagentParentSessionId?: string;
+      /** Task invocation in the parent session that spawned the sub-agent scope. */
+      subagentParentToolCallId?: string;
+      name: string;
+      phase: "started" | "finished";
+      invocation?: ToolInvocationInfo;
+      ok?: boolean;
+      error?: ToolErrorInfo;
+      durationMs?: number;
+    }
+  /**
+   * Loop-detection telemetry emitted when a layer fires (warn/refuse/seq/path/
+   * ask_reask). `count` is the exact-repetition count at fire time. Control
+   * event; never sent to the model.
+   */
+  | {
+      type: "doom_loop";
+      kind: "warn" | "refuse" | "seq" | "path" | "ask_reask";
+      tool: string;
+      count: number;
+    }
+  | {
+      type: "tool_result";
+      toolCallId: string;
+      name: string;
+      content: string;
+      isError?: boolean;
+      error?: ToolErrorInfo;
+      artifactRef?: string;
+      invocation?: ToolInvocationInfo;
+ /** Images returned by image-capable tools (e.g. read_image). They are
+ * emitted alongside the tool_result as image content blocks so the
+ * model can see them. */
+      images?: ImageAttachment[];
+    }
+  | { type: "plan"; steps: PlanStep[] }
+  | UsageEvent
+  | {
+ /**
+ * Timing record for a single LLM request (one provider stream within a
+ * turn). Persisted to the session log so slow turns can be diagnosed
+ * precisely instead of inferred from file mtimes.
+ */
+      type: "request";
+ /** Epoch ms when the provider stream was initiated. */
+      startedAt: number;
+ /** Epoch ms when the stream finished (or errored/aborted). */
+      finishedAt: number;
+ /** Wall-clock duration in ms (finishedAt − startedAt). */
+      durationMs: number;
+ /** Time-to-first-token in ms, when observed (first delta/usage). */
+      ttftMs?: number;
+ /** Model that served the request. After a pre-content failover this is the
+  * backup provider's default model, not the originally requested model. */
+      model?: string;
+ /** Provider that served the request, when a failover selected a backup. */
+      provider?: string;
+ /** Prompt tokens sent (input), when the provider reported usage. */
+      inputTokens?: number;
+ /** Completion tokens produced (output), when reported. */
+      outputTokens?: number;
+ /** Prompt tokens served from cache, when reported. Kept separate from
+  * inputTokens because providers differ on whether cached tokens are also
+  * included in input; this field is for cost/latency analysis, not billing math. */
+      cacheReadTokens?: number;
+ /** Prompt tokens written into cache, when reported. */
+      cacheWriteTokens?: number;
+ /** Explicit prompt-cache breakpoints placed by the request (Anthropic). */
+      cacheBreakpoints?: number;
+ /** False when the request errored or was aborted mid-stream. */
+      ok: boolean;
+ /** Durable system notices included in this request's runtime_context. A
+  * successful request is the delivery receipt for these ids; failed requests
+  * do not clear the pending notices. */
+      systemNoticeIds?: string[];
+ /** Provider-reported failure classification for a failed request, when known. */
+      failureKind?: ProviderFailureKind;
+ /** sha256 fingerprint (truncated) of the normalized wire request — same
+  * canonicalization as the golden-replay oracle, so a replayed session can be
+  * verified against what production actually sent. */
+      inputFingerprint?: string;
+      /** OTLP/W3C trace and client span ids for this provider request. */
+      traceId?: string;
+      spanId?: string;
+    }
+  | {
+ /** User-defined bookmark on a tree node, resolving by target in append-only
+  * order (last write wins; absent `label` clears). Never part of the model
+  * view — labels exist so tree navigation can show meaningful landmarks. */
+      type: "label";
+      targetNodeId: string;
+      label?: string;
+    }
+  | {
+ /** Branch navigation fact. The event is stamped with `treeParent` equal to
+  * `toNodeId`, so appending it atomically starts the active branch there while
+  * the abandoned branch remains in the log. */
+      type: "branch";
+      fromNodeId?: string;
+      toNodeId: string;
+    }
+  | {
+ /** Summary of an abandoned tree branch, persisted at the destination node
+  * when navigation moves the leaf. The span from the previous leaf back to
+  * the common ancestor is compressed by the small model so the destination
+  * context keeps what was explored instead of losing it. Append-only like
+  * every event; participates in the model view as a user-role context block. */
+      type: "branch_summary";
+      summary: string;
+      /** Node id of the leaf that was abandoned (start of the summarized span). */
+      fromNodeId: string;
+      /** Files the abandoned branch read / modified — cumulative across nested
+       * summaries so repeated exploration keeps one ledger. */
+      readFiles?: string[];
+      modifiedFiles?: string[];
+    }
+  | {
+      type: "compaction";
+      summary: string;
+/**
+ * Context reduction kind: `"summary"` (default) drops old history behind an
+ * LLM summary (original turns stay on disk); `"micro-fold"` keeps history
+ * but overlays short stubs onto old large tool_results via `folds`.
+ */
+      kind?: "summary" | "micro-fold";
+ /**
+ * Index into the append-only session file of the first event still in
+ * the live context after this summary. Used to rebuild the model view
+ * on resume without re-summarising.
+ */
+      keepFrom?: number;
+ /** Severest degradation tier this compaction reached (`transcriptLevels`
+ * vocabulary). Persisted so replay and diagnostics read the degradation
+ * from the log itself instead of re-deriving it from side effects. */
+      level?: "verbatim" | "fold" | "summarize" | "hard-trim";
+ /** `kind: "micro-fold"` stubs: each replaces the matching tool_result body in
+  * the model view; the full text stays earlier in the JSONL. */
+      folds?: Array<{
+        toolCallId: string;
+        content: string;
+        originalChars: number;
+        name?: string;
+      }>;
+ /** Per-rung decision trace of the compaction run that produced this
+  * boundary: which mechanism fired, why, and tokens before/after each.
+  * Absent on logs written before rung tracing existed. */
+      rungs?: Array<{
+        rung: "prune" | "summarize" | "hard-trim";
+        fired: boolean;
+        reason: string;
+        tokensBefore: number;
+        tokensAfter: number;
+      }>;
+    }
+ /**
+  * A large payload was moved to the artifact store, leaving a head+tail stub in
+  * the owning event. Durable record so a fork can replicate, artifact GC can
+  * walk refs, and audit can account for offloads. NOT sent to the model.
+  */
+  | {
+      type: "content_replacement";
+      /** The event whose content was offloaded: the owning tool_call id for a
+       * tool_result / tool_call_input, or the message id for an offloaded image. */
+      ownerId: string;
+      /** What kind of payload was replaced. */
+      target: "tool_result" | "image" | "tool_call_input";
+      /** The content-addressed artifact ref the full payload now lives at. */
+      artifactRef: string;
+      /** Size of the replaced payload in bytes (pre-offload). */
+      bytes: number;
+      /** Originating tool name, when the payload came from a tool call/result. */
+      tool?: string;
+    }
+  | {
+      type: "status";
+      status: "idle" | "running" | "waiting_permission" | "compacting";
+      /**
+       * Durable-execution claim, attached to the opening `running` status of a
+       * real turn (and optional progress updates with `phase` / `lastSeq`).
+       * Its presence in the JSONL tail after an unclean shutdown is the
+       * crash-recovery signal; cleared by the trailing `idle`.
+       */
+      claim?: ExecutionClaim;
+    }
+  /**
+   * Structured file ledger for compaction: which paths were read vs modified
+   * in a dropped window. Merged across rounds; never sent to the model as a
+   * standalone event (folded into handoff text / volatile notes).
+   */
+  | {
+      type: "file_ledger";
+      read: string[];
+      modified: string[];
+    }
+  | { type: "error"; message: string; recoverable: boolean }
+  | AttemptEvent
+ /** Live output chunk of a running user shell command. Ephemeral by design —
+ * notify-only like `message_delta`: never persisted, never in the model-facing
+ * transcript. `id` correlates with the durable `user_bash` event that replaces
+ * the live row on completion. */
+  | { type: "user_bash_output"; id: string; command: string; delta: string }
+ /** A prior run was interrupted (crash/kill) and sealed to idle by the
+  * crash-recovery sweep. Advisory for the host; NOT persisted and never sent
+  * to the model (it gets recovery context via the `<interrupted_run>` block). */
+  | ({ type: "interrupted_run" } & InterruptedRunInfo)
+ /** Provider failure being recovered. Not persisted. When `discardMessageId`
+ * is set, the partially streamed assistant message with that id was
+ * thrown away and will be regenerated, together with the tool calls in
+ * `discardToolCallIds`. That only happens while NO tool of the attempt has
+ * started (retryGate), so the list only ever holds never-started calls. Once
+ * a tool has started the message is sealed instead: the notice carries no
+ * `discardMessageId`, and the started calls keep their real `tool_result`. */
+  | {
+      type: "retry";
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      reason: string;
+      discardMessageId?: string;
+      discardToolCallIds?: string[];
+    }
+ /** The fallback chain switched to a backup provider before any content was
+  * produced. Carries the from/to provider names, the triggering error, and the
+  * structured failover class (rate_limit / overloaded / server_5xx / transport
+  * / quota). Observational only: never sent to the model, zero context cost. */
+  | {
+      type: "provider_failover";
+      from: string;
+      to: string;
+      reason: string;
+      failureKind: string;
+      /** Default model of the provider that took over the request. */
+      model?: string;
+    }
+ /** Capability enforcement rewrote/clamped part of an outbound request (e.g.
+  * image blocks replaced on a text-only model, maxTokens clamped). Surfaced so
+  * hosts can distinguish "user sent no image" from "image dropped". Observational
+  * only: never sent to the model, zero context cost. */
+  | {
+      type: "provider_capability_degraded";
+      capability: string;
+      detail: string;
+      model?: string;
+    }
+ /** Live progress marker — what the run is waiting on right now (the model,
+ * or the named tools). Not persisted. */
+  | { type: "activity"; phase: "model" | "tools"; since: number; tools?: string[] }
+ /** Attribution for one step-policy verdict. Host/debug-only; not persisted. */
+  | { type: "policy_verdict"; turn: number; policy: string; verdict: "notice" | "lockTools" | "wrapUp" }
+ /** Per-turn budget snapshot for the client status line. Emitted each turn so
+  * a UI can show progress/stall. `windDownAt`/`maxTurns` null when unlimited;
+  * `warning` true at/after the "turns left" nudge. Not persisted; not sent to
+  * the model. */
+  | {
+      type: "turn_budget";
+      turn: number;
+      windDownAt: number | null;
+      maxTurns: number | null;
+      stalledTurns: number;
+      warning?: boolean;
+    }
+ /** Stop hook blocked ending the turn; the agent will continue. Not persisted. */
+  | { type: "stop_continue"; count: number; cap: number; reason: string }
+ /** Live progress of one sub-agent spawned by a `task` call, for UIs. Never
+ * sent to the model. `sessionId` is the sub-agent's run id (pass back as
+ * `continue_session_id` to continue it); `runSeq` is a session-global monotonic
+ * counter for unique UI labels. */
+  | {
+      type: "subagent";
+      parentToolCallId: string;
+      index: number;
+      objective: string;
+      state?: "running" | "ok" | "failed" | "interrupted";
+      event?: Event;
+      sessionId?: string;
+      runSeq?: number;
+     /** True for a sub-agent dispatched with `run: "background"` (returns
+      * immediately; delivers a one-time completion summary to the parent). */
+      background?: boolean;
+      /** Terminal conclusion metadata for job centers/replay; not model input. */
+      summary?: string;
+      steps?: number;
+      /** Terminal token/cost usage for this child run, including its own
+       * nested delegations. Present only on terminal state rows. */
+      usage?: UsageInfo;
+      agentType?: string;
+      model?: string;
+      teamRole?: string;
+      teamMember?: string;
+    }
+  | { type: "mode"; mode: AgentMode }
+  | { type: "mode_request"; mode: AgentMode; reason?: string; rememberAuto?: boolean }
+ /** The model asked (via `goal` action=start) to escalate the current task into a
+  * long-horizon goal loop. The host picks this up and drives rounds via
+  * `runGoal` on this session. Nothing auto-fires in core. */
+  | { type: "goal_request"; objective: string; maxRounds?: number; reason?: string }
+  /** The model reported the goal's status via the structured `goal_status`
+   * tool — the authoritative, format-drift-proof channel the goal loop trusts
+   * ahead of scanning assistant text for `<goal_status>` markers. Only
+   * meaningful inside an active goal loop; a no-op otherwise. Never sent to the
+   * model. */
+  | { type: "goal_status"; status: "completed" | "blocked"; reason?: string }
+ /** Per-round progress of an active goal loop, surfaced for UIs. Mirrors the
+  * data in `GoalCheckpointInfo`: round index, status, optional reason/blocker.
+  * Emitted by the host while driving `driveGoalRounds` (via its onRound /
+  * onCheckpoint callbacks). Purely informational — never sent to the model. */
+  | {
+      type: "goal_progress";
+      round: number;
+      status: "running" | "completed" | "blocked" | "round_limit";
+      maxRounds?: number;
+      reason?: string;
+      blockedReason?: string;
+    }
+ /** A single edit applied by `edit_file`, streamed live for UIs so a
+  * multi-edit (or large-file) edit shows progress as each hunk lands rather
+  * than only at the final tool_result. `index`/`total` track position within a
+  * multi-edit batch. Informational only — never sent to the model (the
+  * tool_result already carries the authoritative outcome). */
+  | {
+      type: "edit_delta";
+      path: string;
+      index: number;
+      total: number;
+      strategy: string;
+      occurrences: number;
+    }
+ /** Live output preview from a running foreground `bash` call, streamed so
+  * long builds/tests show progress instead of a silent spinner. `tail` is the
+  * bounded tail of merged stdout/stderr in arrival order and replaces the
+  * prior preview wholesale; `truncated` means output volume exceeded the
+  * preview budget (the tail shows the END of output). Throttled (~100ms) and
+  * informational only — never sent to the model, never persisted as
+  * transcript: the tool_result remains the authoritative outcome and
+  * supersedes the preview when it lands. A final flush fires as the command
+  * finishes so output inside the last throttle window is not lost. Background jobs
+  * are excluded by design — they are polled via `bash_output`. */
+  | {
+      type: "bash_output";
+      toolCallId: string;
+      tail: string;
+      truncated: boolean;
+    }
+ /** A shell command the user ran directly from the prompt (`!`/`!!` prefix).
+ * Passive context: the execution never starts a turn by itself. With
+ * `excludeFromContext` unset the command and its output reach the model as a
+ * user-role note on later turns; with it set the entry is transcript-only —
+ * never sent and never counted toward context pressure. */
+  | {
+      type: "user_bash";
+ /** Execution correlation id — matches the ephemeral `user_bash_output`
+ * chunks streamed while the command ran. Absent on entries written before
+ * streaming existed. */
+      id?: string;
+      command: string;
+      output: string;
+      exitCode: number | null;
+      cancelled: boolean;
+      truncated: boolean;
+      excludeFromContext?: boolean;
+    }
+ /** Session endpoint changed via setModel / setProvider. */
+  | { type: "model"; model: string; providerId?: string }
+  | TeamMessageEvent
+ /** Follow-up prompts queued while a run is busy. Not sent to the model;
+ * UI-only. The queue itself lives on the Session; this event mirrors it. */
+  | {
+      type: "followup";
+      action: "queued" | "removed" | "cleared" | "started" | "updated";
+      items: FollowUpItem[];
+    }
+ /**
+  * Anchor/unanchor a prior message against compaction (`pinned` on its
+  * `message` event). Append-only safe: the original line is never rewritten;
+  * on load the latest `pin` for a message id wins (last-writer-wins).
+  */
+  | { type: "pin"; messageId: string; pinned: boolean }
+  /** Durable snapshot of the monotonic advertised-tool union, persisted when the
+   * union grows. Control event — never sent to the provider. On reload it reseeds
+   * the in-memory union so the wire surface cannot silently shrink across a
+   * restart (which would bust provider prompt caches invisibly), and replay /
+   * cache attribution read the same fact instead of reconstructing it. */
+  | { type: "tool_surface"; names: string[] }
+  /** A turn-boundary snapshot pair pushed onto (or moved between) the undo/redo
+   * stacks, so `/undo` survives a reload. `action` replays the stack mutation on
+   * load: `"push"` appends an undo entry (and clears redo), `"undo"` moves the
+   * top undo entry to redo, `"redo"` moves it back. A control event — never sent
+   * to the provider and absent from the live transcript's model view. */
+  | {
+      type: "undo_boundary";
+      action: "push" | "undo" | "redo";
+      baselineId: string;
+      afterId: string;
+      label: string;
+      /** Shadow-git workspace trees before/after the turn (workspaceTracker.ts);
+       * cover changes made by bash/MCP. Absent when the workspace isn't a git repo. */
+      baseTree?: string;
+      afterTree?: string;
+    }
+  /** Durable engine-generated notice awaiting delivery through runtime_context.
+   * Control event; never sent to the model as a transcript message. The notice
+   * text is stored once here so a restart cannot silently drop background
+   * completion evidence, and `request.systemNoticeIds` is the delivery receipt. */
+  | SystemNoticeEvent
+  /** Telemetry: the streaming-degeneration guard stopped a turn whose output
+   * collapsed into a short repeating unit. `unit`/`repeats`/`soFarLen` describe
+   * the loop. Informational; never sent to the model. */
+  | {
+      type: "degeneration";
+      action: "stopped";
+      unit: string;
+      repeats: number;
+      soFarLen: number;
+    }
+  /** Egress-proxy control evidence. `refusal`: a host outside the allowlist
+   * was refused (deduplicated per host per session). `tunnel`: a CONNECT to a
+   * credential-brokered host was TLS-terminated — the per-host audit that
+   * injection rules are actually exercising their authority. `secret_failure`:
+   * a configured secret source produced no value, meaning brokered traffic is
+   * going out WITHOUT the credential the operator configured; `attempts`/
+   * `failures` are the running resolver counters so failure rate is derivable
+   * from the log itself. Carries host/port/header/source/counters only —
+   * never secret values, never command strings, never request content.
+   * Control event; never sent to the model. */
+  | {
+      type: "net_proxy";
+      kind: "refusal" | "tunnel" | "secret_failure";
+      host: string;
+      port?: number;
+      header?: string;
+      source?: "env" | "command";
+      attempts?: number;
+      failures?: number;
+    };
+
+export type Event = EventBody & EventMeta;
+export type { UsageAttribution, UsageEvent } from "./usage.js";
+
+/** A user prompt waiting to run after the current busy turn finishes. */
+export interface FollowUpItem {
+  id: string;
+  /** Raw user input retained for queue display/editing, even after preparation. */
+  text: string;
+  /** Raw vision payload submitted with the input. */
+  images?: ImageAttachment[];
+  /** Raw upload payload submitted with the input. */
+  files?: PromptFile[];
+  /** Uploads already materialized during admission-time preparation. */
+  savedFiles?: SavedUpload[];
+  /** True when hooks, MCP expansion, mentions, and uploads were already applied. */
+  prepared?: true;
+  /** Ephemeral admission-time preparation marker; never durable across reload. */
+  preparing?: true;
+  /** Executable text produced by admission-time preparation for `text`. */
+  preparedText?: string;
+  /** Executable vision payload produced by admission-time preparation. */
+  preparedImages?: ImageAttachment[];
+  /** True when input preparation already failed once. Preparation is bounded
+   * to two attempts per input (admission counts as the first); a second
+   * failure consumes the input with a transcript error instead of letting a
+   * poisoned item block the follow-up FIFO forever. */
+  preparationFailed?: true;
+  /** Per-session monotonic admission sequence assigned when the input was
+   * first durably admitted, regardless of lane. Restored items predate it may
+   * be backfilled on load; ordering uses it only when both sides carry one. */
+  seq?: number;
+  /** Epoch ms when the item was enqueued. */
+  queuedAt: number;
+}
+
+/** A follow-up claimed by a runner but not yet proven consumed in the JSONL. */
+export interface ClaimedFollowUpItem extends FollowUpItem {
+  claimedAt: number;
+}
+
+/**
+ * Communication between members of an agent team (assignments, conclusions,
+ * conflict notices). Persisted/streamed to the UI for audit, but invisible to
+ * the model; the parent learns the outcome from the `task` tool result.
+ */
+export interface TeamMessageEvent {
+
+
+type: "team_message";
+ /** Member name, or "team" for orchestrator notices. */
+  from: string;
+ /** Target member name, or "all" for a broadcast. */
+  to: string;
+  content: string;
+ /** Epoch milliseconds. */
+  timestamp: number;
+ /** What kind of message this is, for UI grouping. */
+  kind?: "assignment" | "conclusion" | "conflict" | "summary" | "status";
+ /** Durable session id of the member this message is about, when applicable. */
+  sessionId?: string;
+}

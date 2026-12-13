@@ -71,7 +71,7 @@ describe("MCP exposure reachability behavior", () => {
   it("codemode (default): registered in-session but absent from the provider wire", async () => {
     const { h, scratch } = await bootWithMcp();
     try {
-      await h.waitFor(() => echoToolName(h.session.getToolNames()) !== undefined, 8_000);
+      await h.waitFor(() => echoToolName(h.session.introspection.getToolNames()) !== undefined, 8_000);
       await h.prompt("hello");
       const wire = h.provider.calls.flatMap((c) => (c as { tools?: Array<{ name: string }> }).tools ?? []).map((t) => t.name);
       expect(echoToolName(wire)).toBeUndefined();
@@ -85,9 +85,9 @@ describe("MCP exposure reachability behavior", () => {
     const { h, scratch } = await bootWithMcp("hidden");
     try {
       // Give the manager time to connect; hidden must still never appear.
-      await h.waitFor(() => h.session.getMcpManager() !== null, 8_000);
+      await h.waitFor(() => h.session.introspection.getMcpManager() !== null, 8_000);
       await new Promise((r) => setTimeout(r, 800));
-      expect(echoToolName(h.session.getToolNames())).toBeUndefined();
+      expect(echoToolName(h.session.introspection.getToolNames())).toBeUndefined();
       await h.prompt("hello");
       const wire = h.provider.calls.flatMap((c) => (c as { tools?: Array<{ name: string }> }).tools ?? []).map((t) => t.name);
       expect(echoToolName(wire)).toBeUndefined();
@@ -100,7 +100,7 @@ describe("MCP exposure reachability behavior", () => {
   it("direct: rides the provider wire like a builtin", async () => {
     const { h, scratch } = await bootWithMcp("direct");
     try {
-      await h.waitFor(() => echoToolName(h.session.getToolNames()) !== undefined, 8_000);
+      await h.waitFor(() => echoToolName(h.session.introspection.getToolNames()) !== undefined, 8_000);
       await h.prompt("hello");
       const wire = h.provider.calls.flatMap((c) => (c as { tools?: Array<{ name: string }> }).tools ?? []).map((t) => t.name);
       expect(echoToolName(wire)).toBeDefined();

@@ -10,10 +10,10 @@ import {
   resolveStopVerifyMode,
   resolveStopVerifyForceContinue,
   runBuiltinStopVerify,
-} from "../src/agent/stopVerify.js";
-import { HookEngine } from "../src/hooks/hooks.js";
+} from "@codepilot/agentloop/stopVerify.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 describe("resolveStopVerifyMode", () => {
@@ -148,7 +148,7 @@ describe("runBuiltinStopVerify", () => {
   });
 
   it("prompt mode silently allows on 429 / rate-limit (no transcript warning)", async () => {
-    const { isTransientJudgeFailure } = await import("../src/agent/stopVerify.js");
+    const { isTransientJudgeFailure } = await import("@codepilot/agentloop/stopVerify.js");
     expect(
       isTransientJudgeFailure(
         'OpenAI 429: {"error":{"message":"访问限制","cause":"tokens limit for minute"}}',
@@ -315,7 +315,7 @@ describe("Session built-in stopVerify", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -352,8 +352,8 @@ describe("Session built-in stopVerify", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("sv");
+    await session.lifecycle.init();
+    await session.meta.setTitle("sv");
     // registerBuiltins already wired the default small-model judge; replace it.
     session["hooks"].setResolvers({
       prompt: async () => {
@@ -368,7 +368,7 @@ describe("Session built-in stopVerify", () => {
     const events: Event[] = [];
     session.subscribe((e) => events.push(e));
 
-    await session.prompt("ship the UI");
+    await session.turns.prompt("ship the UI");
 
     expect(streamCalls).toBe(2);
     expect(judgeCalls).toBe(2);
@@ -424,8 +424,8 @@ describe("Session built-in stopVerify", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("sv");
+    await session.lifecycle.init();
+    await session.meta.setTitle("sv");
     session["hooks"].setResolvers({
       prompt: async () => {
         judgeCalls += 1;
@@ -436,7 +436,7 @@ describe("Session built-in stopVerify", () => {
     const events: Event[] = [];
     session.subscribe((e) => events.push(e));
 
-    await session.prompt("ship the UI");
+    await session.turns.prompt("ship the UI");
 
     // The turn ended after one model pass — no forced re-run.
     expect(streamCalls).toBe(1);

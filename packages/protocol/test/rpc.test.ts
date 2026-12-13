@@ -187,6 +187,65 @@ describe("rpc / Peer", () => {
     await b.close();
   });
 
+  it("fails requests beyond the in-flight dispatch cap instead of queueing without bound", async () => {
+    const { aToB, bToA } = makeTransportPair();
+    const a = new Peer({ transport: aToB, debug: false });
+    const b = new Peer({ transport: bToA, debug: false });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let active = 0;
+    b.onRequest("slow", async () => {
+      active += 1;
+      await gate;
+      return { ok: true };
+    });
+
+    const requests = Array.from({ length: 65 }, () => a.request("slow"));
+    const busy = expect(requests[64]!).rejects.toMatchObject({ code: ErrorCode.ServerBusy });
+    await settled();
+    expect(active).toBe(64);
+    await busy;
+
+    release();
+    const settledRequests = await Promise.all(requests.slice(0, 64));
+    expect(settledRequests).toHaveLength(64);
+    await a.close();
+    await b.close();
+  });
+
+  it("lets notifications bypass a full request-dispatch gate", async () => {
+    const { aToB, bToA } = makeTransportPair();
+    const a = new Peer({ transport: aToB, debug: false });
+    const b = new Peer({ transport: bToA, debug: false });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    b.onRequest("slow", async () => {
+      await gate;
+      return { ok: true };
+    });
+    let notified = false;
+    b.onNotification("ping", () => {
+      notified = true;
+    });
+
+    const requests = Array.from({ length: 64 }, () => a.request("slow"));
+    await settled();
+    await a.notify("ping");
+    await settled();
+    expect(notified).toBe(true);
+
+    release();
+    await Promise.all(requests);
+    await a.close();
+    await b.close();
+  });
+
   it("rejects parse errors with code -32700", async () => {
     const { aToB, bToA } = makeTransportPair();
  // Only construct the *server-side* peer; the test injects a malformed

@@ -12,7 +12,7 @@ import {
   snapshotWorktreeChanges,
   attachWorktree,
   isGitAvailable,
-} from "../src/workspace/worktree.js";
+} from "@codepilot/gitops/worktree.js";
 
 /** Initialise a throwaway git repo at `dir` with one commit on `main`. */
 function initRepo(dir: string): void {

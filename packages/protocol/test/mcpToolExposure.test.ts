@@ -23,8 +23,12 @@ describe("mcp/tool-exposure-live RPC", () => {
       session: {
         id: "stub",
         getCwd: () => cwd,
-        getMcpManager: () => ({ setServerConfig }),
-        getConfig: () => ({ mcpServers: { srv: { command: "x" } } }),
+        introspection: {
+          getMcpManager: () => ({ setServerConfig }),
+        },
+        meta: {
+          getConfig: () => ({ mcpServers: { srv: { command: "x" } } }),
+        },
       } as never,
       setServerConfig,
     };

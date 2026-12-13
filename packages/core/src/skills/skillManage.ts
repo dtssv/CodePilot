@@ -6,25 +6,20 @@
  * Disable writes to `~/.codepilot/config.json` → `skills.disabled` (keeps files).
  */
 
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile, access, mkdtemp, rm, cp, readdir, realpath, lstat } from "node:fs/promises";
-import { tmpdir, homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { archiveKind, extractArchive } from "./skillArchive.js";
-import { promisify } from "node:util";
+import { mkdir, readFile, writeFile, access, cp, readdir, lstat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+
 import { listConnectors, type ConnectorRecipe } from "../config/connectors.js";
 import {
   discoverSkills,
   readDisabledSkillNames,
   type Skill,
   type SkillSource,
-} from "./skills.js";
+} from "@codepilot/skills/skills.js";
 import { getUserConfigPath } from "../config/config.js";
 
-const execFileAsync = promisify(execFile);
-
-export type ManagedSkillState = "installed" | "available";
+type ManagedSkillState = "installed" | "available";
 
 export interface ManagedSkill {
   name: string;
@@ -40,7 +35,7 @@ export interface ManagedSkill {
   when?: string;
 }
 
-function defaultSkillsDir(): string {
+export function defaultSkillsDir(): string {
   return join(homedir(), ".codepilot", "skills");
 }
 
@@ -60,7 +55,7 @@ async function writeUserConfig(cfg: Record<string, unknown>): Promise<void> {
 
 export type SkillListTab = "all" | "installed" | "available";
 
-export interface SkillListQuery {
+interface SkillListQuery {
   cwd?: string;
   q?: string;
   tab?: SkillListTab;
@@ -158,7 +153,7 @@ export async function listManagedSkills(cwd: string = process.cwd()): Promise<Ma
   return page.skills;
 }
 
-export interface InstallSkillResult {
+interface InstallSkillResult {
   skillPath: string;
   message: string;
 }
@@ -207,7 +202,7 @@ export async function setSkillEnabled(
       ? ({ ...(cfg.skills as Record<string, unknown>) } as Record<string, unknown>)
       : {};
   const prev = Array.isArray(skills.disabled)
-    ? (skills.disabled as unknown[]).filter((x): x is string => typeof x === "string")
+    ? skills.disabled.filter((x): x is string => typeof x === "string")
     : [];
   const set = new Set(prev);
   if (enabled) set.delete(trimmed);
@@ -226,18 +221,6 @@ export async function setSkillEnabled(
 }
 
 /** Whether a user skill directory exists under ~/.codepilot/skills/<name>. */
-export async function userSkillInstalled(
-  name: string,
-  skillsDir?: string,
-): Promise<boolean> {
-  try {
-    await access(join(skillsDir ?? defaultSkillsDir(), name, "SKILL.md"));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export interface SkillContent {
   name: string;
   markdown: string;
@@ -526,213 +509,5 @@ export const SKILL_CREATOR_STARTER_PROMPT =
   "请用 skill 工具加载 skill-creator 技能，按它的流程帮我创建（或改进）一个 CodePilot 技能。" +
   "先确认用途、触发场景与存放位置（默认 ~/.codepilot/skills/），再写入 SKILL.md。";
 
-
-async function walkSkillMd(dir: string, out: string[], depth = 0): Promise<void> {
-  if (depth > 6) return;
-  let entries: string[];
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return;
-  }
-  for (const name of entries) {
-    if (name === "node_modules" || name === ".git" || name === "__MACOSX") continue;
-    const full = join(dir, name);
-    let st;
-    try {
-      st = await lstat(full);
-    } catch {
-      continue;
-    }
-    if (st.isDirectory()) {
-      await walkSkillMd(full, out, depth + 1);
-    } else if (st.isFile() && name === "SKILL.md") {
-      out.push(full);
-    }
-  }
-}
-
-function skillNameFromMarkdown(md: string, fallback: string): string {
-  const m = md.match(/^---\s*\n([\s\S]*?)\n---/);
-  if (m) {
-    const nameLine = m[1].match(/^name:\s*(.+)$/m);
-    if (nameLine) {
-      const n = nameLine[1].trim().replace(/^["']|["']$/g, "");
-      if (n) return n.replace(/[^\w.\-]+/g, "-").replace(/^-+|-+$/g, "") || fallback;
-    }
-  }
-  return fallback;
-}
-
-export interface InstallSkillArchiveResult {
-  names: string[];
-  replaced: string[];
-  skillPaths: string[];
-  message: string;
-}
-
-/**
- * Install skill(s) from a uploaded archive (.zip / .7z / .tar / .tar.gz).
- * Finds every SKILL.md, copies its parent folder into ~/.codepilot/skills/<name>/,
- * replacing an existing skill of the same name.
- */
-export async function installSkillFromArchive(
-  input: { filename: string; dataBase64: string },
-  opts?: { skillsDir?: string },
-): Promise<InstallSkillArchiveResult> {
-  const filename = (input.filename || "skill.zip").trim();
-  const kind = archiveKind(filename);
-  if (!kind) {
-    throw new Error("仅支持 .zip、.7z、.tar、.tar.gz / .tgz");
-  }
-  const raw = input.dataBase64?.trim();
-  if (!raw) throw new Error("空文件");
-  const buf = Buffer.from(raw.replace(/^data:[^;]+;base64,/, ""), "base64");
-  if (buf.length === 0) throw new Error("空文件");
-  if (buf.length > 40 * 1024 * 1024) throw new Error("压缩包过大（上限 40MB）");
-
-  const work = await mkdtemp(join(tmpdir(), "cp-skill-"));
-  const archivePath = join(work, basename(filename).replace(/[^\w.\-]+/g, "_") || `skill${extname(filename)}`);
-  const extractDir = join(work, "out");
-  try {
-    await writeFile(archivePath, buf);
-    await mkdir(extractDir, { recursive: true });
-    await extractArchive(archivePath, extractDir, kind);
-
-    return await installSkillsFromExtractedTree(extractDir, opts?.skillsDir);
-  } finally {
-    await rm(work, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-/**
- * Copy every SKILL.md folder found under `extractDir` into the skills root,
- * replacing any existing skill of the same name. Shared by the archive-upload
- * and remote-source install vectors so both derive names, dedup and report
- * identically. Throws when the tree contains no SKILL.md (not a skill package).
- */
-async function installSkillsFromExtractedTree(
-  extractDir: string,
-  skillsDir?: string,
-): Promise<InstallSkillArchiveResult> {
-  const skillMds: string[] = [];
-  await walkSkillMd(extractDir, skillMds);
-  if (skillMds.length === 0) {
-    throw new Error("来源内未找到 SKILL.md");
-  }
-
-  const root = skillsDir ?? defaultSkillsDir();
-  await mkdir(root, { recursive: true });
-  const names: string[] = [];
-  const replaced: string[] = [];
-  const skillPaths: string[] = [];
-
-  for (const mdPath of skillMds) {
-    const folder = join(mdPath, "..");
-    const md = await readFile(mdPath, "utf-8");
-    const fallback = basename(folder) || "skill";
-    const name = skillNameFromMarkdown(md, fallback);
-    const dest = join(root, name);
-    const existed = await userSkillInstalled(name, root);
-    await rm(dest, { recursive: true, force: true });
-    await cp(folder, dest, { recursive: true });
-    names.push(name);
-    skillPaths.push(join(dest, "SKILL.md"));
-    if (existed) replaced.push(name);
-  }
-
-  const unique = [...new Set(names)];
-  return {
-    names: unique,
-    replaced: [...new Set(replaced)],
-    skillPaths,
-    message:
-      replaced.length > 0
-        ? `已安装技能：${unique.join(", ")}（替换：${[...new Set(replaced)].join(", ")}）`
-        : `已安装技能：${unique.join(", ")}`,
-  };
-}
-
-/** Whether a source string is a remote URL / git URL rather than a local path. */
-function isRemoteSkillSource(source: string): boolean {
-  return (
-    source.startsWith("http://") ||
-    source.startsWith("https://") ||
-    source.startsWith("git@") ||
-    source.startsWith("git://") ||
-    source.startsWith("ssh://")
-  );
-}
-
-/**
- * Install skill(s) from a SOURCE — a git repo URL, a downloadable archive URL,
- * or a local directory / archive path. This mirrors CodePilot's own plugin
- * install vector (`installPlugin` in `plugins.ts`) so the two feel the same:
- *
- * - `https://…/repo.git`, `git@…`, `git://…`, `ssh://…`, or any `https://…`
- *   that does not end in a known archive extension → `git clone --depth 1`.
- * - `https://…/pack.zip|.tar|.tar.gz|.tgz|.7z` → download the bytes and extract
- *   through the same archive path as an uploaded archive.
- * - A local directory → copy its tree.
- * - A local archive file → extract it.
- *
- * Every discovered SKILL.md folder is installed into the skills root. Unlike
- * `installPlugin`, remote fetches run through the normal network path (not the
- * sandbox): skill install is an explicit, host-initiated Settings action, the
- * same trust level as uploading an archive.
- */
-export async function installSkillFromSource(
-  source: string,
-  opts?: { skillsDir?: string },
-): Promise<InstallSkillArchiveResult> {
-  const src = (source || "").trim();
-  if (!src) throw new Error("空来源");
-
-  const work = await mkdtemp(join(tmpdir(), "cp-skill-src-"));
-  const extractDir = join(work, "out");
-  try {
-    await mkdir(extractDir, { recursive: true });
-
-    if (isRemoteSkillSource(src)) {
-      const kind = archiveKind(src);
-      if (kind) {
-        // Remote archive: download the bytes, then extract like an upload.
-        const res = await globalThis.fetch(src);
-        if (!res.ok) {
-          throw new Error(`下载失败：${res.status} ${res.statusText}`);
-        }
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length === 0) throw new Error("空文件");
-        if (buf.length > 40 * 1024 * 1024) throw new Error("压缩包过大（上限 40MB）");
-        const archivePath = join(work, basename(src).replace(/[^\w.\-]+/g, "_") || `skill${extname(src)}`);
-        await writeFile(archivePath, buf);
-        await extractArchive(archivePath, extractDir, kind);
-      } else {
-        // Remote repo: shallow clone. `--depth 1` keeps it cheap; 120s cap
-        // matches the archive extraction timeout.
-        await execFileAsync("git", ["clone", "--depth", "1", src, extractDir], { timeout: 120_000 });
-      }
-    } else {
-      // Local path: a directory tree or an archive file.
-      const abs = isAbsolute(src) ? src : resolve(process.cwd(), src);
-      if (!existsSync(abs)) throw new Error(`来源不存在：${abs}`);
-      const kind = archiveKind(abs);
-      if (kind) {
-        await extractArchive(abs, extractDir, kind);
-      } else {
-        await cp(abs, extractDir, { recursive: true });
-      }
-    }
-
-    return await installSkillsFromExtractedTree(extractDir, opts?.skillsDir);
-  } finally {
-    await rm(work, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-/** @internal — kept for callers that may want to validate extensions client-side. */
-export function supportedSkillArchiveExts(): string[] {
-  return [".zip", ".7z", ".tar", ".tar.gz", ".tgz"];
-}
 
 export type { Skill };

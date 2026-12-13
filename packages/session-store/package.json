@@ -1,0 +1,128 @@
+{
+  "name": "@codepilot/session-store",
+  "version": "1.0.0",
+  "description": "Append-only JSONL session storage, branch-tree reads, compression, and derived indexes.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./append.js": {
+      "source": "./src/append.ts",
+      "types": "./dist/append.d.ts",
+      "import": "./dist/append.js"
+    },
+    "./checkpointFile.js": {
+      "source": "./src/checkpointFile.ts",
+      "types": "./dist/checkpointFile.d.ts",
+      "import": "./dist/checkpointFile.js"
+    },
+    "./compression.js": {
+      "source": "./src/compression.ts",
+      "types": "./dist/compression.d.ts",
+      "import": "./dist/compression.js"
+    },
+    "./cwdSidecar.js": {
+      "source": "./src/cwdSidecar.ts",
+      "types": "./dist/cwdSidecar.d.ts",
+      "import": "./dist/cwdSidecar.js"
+    },
+    "./derivedIndex.js": {
+      "source": "./src/derivedIndex.ts",
+      "types": "./dist/derivedIndex.d.ts",
+      "import": "./dist/derivedIndex.js"
+    },
+    "./eventMeta.js": {
+      "source": "./src/eventMeta.ts",
+      "types": "./dist/eventMeta.d.ts",
+      "import": "./dist/eventMeta.js"
+    },
+    "./forkChain.js": {
+      "source": "./src/forkChain.ts",
+      "types": "./dist/forkChain.d.ts",
+      "import": "./dist/forkChain.js"
+    },
+    "./format.js": {
+      "source": "./src/format.ts",
+      "types": "./dist/format.d.ts",
+      "import": "./dist/format.js"
+    },
+    "./hostTypes.js": {
+      "source": "./src/hostTypes.ts",
+      "types": "./dist/hostTypes.d.ts",
+      "import": "./dist/hostTypes.js"
+    },
+    "./images.js": {
+      "source": "./src/images.ts",
+      "types": "./dist/images.d.ts",
+      "import": "./dist/images.js"
+    },
+    "./migrate.js": {
+      "source": "./src/migrate.ts",
+      "types": "./dist/migrate.d.ts",
+      "import": "./dist/migrate.js"
+    },
+    "./paths.js": {
+      "source": "./src/paths.ts",
+      "types": "./dist/paths.d.ts",
+      "import": "./dist/paths.js"
+    },
+    "./read.js": {
+      "source": "./src/read.ts",
+      "types": "./dist/read.d.ts",
+      "import": "./dist/read.js"
+    },
+    "./readEvents.js": {
+      "source": "./src/readEvents.ts",
+      "types": "./dist/readEvents.d.ts",
+      "import": "./dist/readEvents.js"
+    },
+    "./sink.js": {
+      "source": "./src/sink.ts",
+      "types": "./dist/sink.d.ts",
+      "import": "./dist/sink.js"
+    },
+    "./treePath.js": {
+      "source": "./src/treePath.ts",
+      "types": "./dist/treePath.d.ts",
+      "import": "./dist/treePath.js"
+    },
+    "./package.json": "./package.json",
+    "./invocationLedger.js": {
+      "source": "./src/invocationLedger.ts",
+      "types": "./dist/invocationLedger.d.ts",
+      "import": "./dist/invocationLedger.js"
+    },
+    "./branchTreeView.js": {
+      "source": "./src/branchTreeView.ts",
+      "types": "./dist/branchTreeView.d.ts",
+      "import": "./dist/branchTreeView.js"
+    },
+    "./snapshots.js": {
+      "source": "./src/snapshots.ts",
+      "types": "./dist/snapshots.d.ts",
+      "import": "./dist/snapshots.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "better-sqlite3": "^12.4.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0"
+  },
+  "license": "Apache-2.0"
+}

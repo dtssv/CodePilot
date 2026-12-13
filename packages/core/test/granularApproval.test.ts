@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { PermissionEngine } from "../src/permissions/permissions.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { PermissionRulesSchema } from "../src/config/schema.js";
-import type { ToolDef } from "../src/tools/types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 function tool(name: string, permission: ToolDef["permission"], source?: ToolDef["source"]): ToolDef {
   return {

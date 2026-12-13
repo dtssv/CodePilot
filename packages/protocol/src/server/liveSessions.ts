@@ -7,9 +7,9 @@ import type {
   QuestionRequest as CoreQuestionRequest,
   Session,
 } from "@codepilot/core";
-import { driveGoalRounds } from "@codepilot/core";
+import { driveGoalRounds, GoalLoopDriver } from "@codepilot/core";
 import type { ServerContext } from "./context.js";
-import { clientAcceptsPrompts } from "../rpc.js";
+import { clientAcceptsPrompts, type Peer } from "../rpc.js";
 import type {
   EventParams,
   PermissionRequestParams,
@@ -20,7 +20,7 @@ import type {
 
 /** A reverse request shown on every client following the session; the first
  * answer wins and the others are told to dismiss it. */
-export type PendingPrompt =
+type PendingPrompt =
   | {
       kind: "permission";
       params: PermissionRequestParams;
@@ -62,14 +62,14 @@ export const liveSessions = new Map<string, LiveSession>();
 
 function isBusySession(session: Session): boolean {
   try {
-    return typeof session.isBusy === "function" && session.isBusy();
+    return typeof session.turns.isBusy === "function" && session.turns.isBusy();
   } catch {
     return false;
   }
 }
 
 /** Record that `ctx` now holds `session` (idempotent per connection). */
-export function retainSession(ctx: ServerContext, session: Session): void {
+function retainSession(ctx: ServerContext, session: Session): void {
   ctx.sessions.set(session.id, session);
   const live = liveSessions.get(session.id);
   if (live) live.holders.add(ctx);
@@ -87,8 +87,7 @@ export async function releaseSession(
   if (!ctx.sessions.delete(sessionId)) return; // this connection didn't hold it
   const unsub = ctx.sessionSubs.get(sessionId);
   if (unsub) { try { unsub(); } catch { /* ignore */ } ctx.sessionSubs.delete(sessionId); }
-  ctx.pendingGoals.delete(sessionId);
-  ctx.activeGoalLoops.delete(sessionId);
+  ctx.goalDriver.discard(sessionId);
   const live = liveSessions.get(sessionId);
   if (!live) return;
   live.holders.delete(ctx);
@@ -102,7 +101,7 @@ export async function releaseSession(
     for (const p of Array.from(live.prompts.values())) failClosed(live, p, ctx.defaultPermissionMode);
     liveSessions.delete(sessionId);
     if (live.relay) { try { live.relay(); } catch { /* ignore */ } live.relay = undefined; }
-    try { await live.session.dispose(); } catch { /* ignore */ }
+    try { await live.session.lifecycle.dispose(); } catch { /* ignore */ }
   } else {
  // Another client may still answer; only give up if every remaining
  // holder has already declined.
@@ -178,11 +177,7 @@ export function recordPendingGoal(
   sessionId: string,
   req: { objective: string; maxRounds?: number },
 ): boolean {
-  ctx.pendingGoals.set(sessionId, {
-    objective: req.objective,
-    ...(req.maxRounds ? { maxRounds: req.maxRounds } : {}),
-  });
-  return true;
+  return ctx.goalDriver.record(sessionId, req);
 }
 
 /** Queue a goal on a live session: start now when idle, else run at the next
@@ -192,15 +187,7 @@ export function queueSessionGoal(
   session: Session,
   req: { objective: string; maxRounds?: number },
 ): { accepted: true; running: boolean } {
-  if (ctx.activeGoalLoops.has(session.id)) {
-    // Replace any pending objective so the next idle takes the latest ask.
-    recordPendingGoal(ctx, session.id, req);
-    return { accepted: true, running: true };
-  }
-  recordPendingGoal(ctx, session.id, req);
-  const busy = typeof session.isBusy === "function" && session.isBusy();
-  if (!busy) maybeStartGoalLoop(ctx, session);
-  return { accepted: true, running: ctx.activeGoalLoops.has(session.id) };
+  return ctx.goalDriver.queue(session, req);
 }
 
 /**
@@ -209,39 +196,7 @@ export function queueSessionGoal(
  * against re-entry (one loop at a time).
  */
 function maybeStartGoalLoop(ctx: ServerContext, session: Session): void {
-  const sessionId = session.id;
-  if (ctx.activeGoalLoops.has(sessionId)) return;
-  const pending = ctx.pendingGoals.get(sessionId);
-  if (!pending) return;
-  ctx.pendingGoals.delete(sessionId);
-  ctx.activeGoalLoops.add(sessionId);
-  void driveGoalRounds(session, {
-    objective: pending.objective,
-    maxRounds: pending.maxRounds,
-    // Surface per-round progress to UIs via the session's event stream (which
-    // `attachSessionEvents` already relays to this connection as `event`
-    // notifications). The checkpoint file remains the authoritative record.
-    onCheckpoint: (info) =>
-      session.emitGoalProgress({
-        round: info.round,
-        status: info.status,
-        maxRounds: pending.maxRounds,
-        reason: info.reason,
-        blockedReason: info.blockedReason,
-      }),
-  })
-    .catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      void ctx.peer
-        .notify<EventParams>("event", {
-          sessionId,
-          event: { type: "error", message, recoverable: false },
-        })
-        .catch(() => {});
-    })
-    .finally(() => {
-      ctx.activeGoalLoops.delete(sessionId);
-    });
+  ctx.goalDriver.maybeStart(session);
 }
 
 /** Backlog cap per live session. A turn emits tens of events; 2000 covers even
@@ -323,6 +278,21 @@ export function registerSession(
   return { sessionId: session.id };
 }
 
+/** Build the per-connection goal-loop driver: loop failures surface to this
+ * connection's client as error events. */
+export function createGoalDriver(peer: Pick<Peer, "notify">): GoalLoopDriver {
+  return new GoalLoopDriver({
+    onError: (sessionId, message) => {
+      void peer
+        .notify<EventParams>("event", {
+          sessionId,
+          event: { type: "error", message, recoverable: false },
+        })
+        .catch(() => {});
+    },
+  });
+}
+
 /** Wire request ids are `<sessionId>#<coreId>`. */
 export function liveForRequest(requestId: string): LiveSession | undefined {
   const hash = requestId.indexOf("#");
@@ -331,7 +301,7 @@ export function liveForRequest(requestId: string): LiveSession | undefined {
 
 /** The shared live entry for `session`, or a private one for a session that
  * is not (or no longer) registered — then only `ctx` is asked. */
-export function liveFor(ctx: ServerContext, session: Session): LiveSession {
+function liveFor(ctx: ServerContext, session: Session): LiveSession {
   return liveSessions.get(session.id) ?? { session, holders: new Set([ctx]), prompts: new Map(), seq: 0, backlog: [] };
 }
 
@@ -349,7 +319,7 @@ export function toResolution(
   return decision;
 }
 
-export function defaultDecision(mode: PermissionMode): PermissionDecision {
+function defaultDecision(mode: PermissionMode): PermissionDecision {
   switch (mode) {
     case "yolo":
     case "auto-edit":
@@ -386,6 +356,7 @@ export async function requestPermissionFromClient(
     ...(req.sandboxEscalation ? { sandboxEscalation: true as const } : {}),
     ...(req.preview ? { preview: req.preview } : {}),
     ...(req.networkDomain ? { networkDomain: req.networkDomain } : {}),
+    ...(req.alwaysProposal ? { alwaysProposal: req.alwaysProposal } : {}),
   };
   return new Promise<PermissionResolution>((settle) => {
     const p: PendingPrompt = { kind: "permission", params, settle, declined: new Set() };

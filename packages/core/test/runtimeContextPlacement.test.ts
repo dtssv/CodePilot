@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { streamOnce } from "../src/agent/agent-messages.js";
-import { buildOpenAIMessages } from "../src/providers/openai.js";
-import type { ChatProvider, ProviderMessage, StreamChatOptions } from "../src/providers/types.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+import { streamOnce } from "@codepilot/agentloop/streamOnce.js";
+import { buildOpenAIMessages } from "@codepilot/providers/openai.js";
+import type { ChatProvider, ProviderMessage, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 
 function captureProvider(): { provider: ChatProvider; sent: () => ProviderMessage[] } {
   let sent: ProviderMessage[] = [];

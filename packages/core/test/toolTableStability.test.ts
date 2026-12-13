@@ -4,17 +4,16 @@ import {
   buildProviderToolDefs,
   listAdvertisedToolNames,
   rememberAdvertisedToolNames,
-  sortToolsForCache,
-} from "../src/agent/agent-messages.js";
-import { runOneTool } from "../src/agent/agent-tools.js";
-import type { AgentDeps } from "../src/agent/agent-types.js";
+  sortToolsForCache} from "@codepilot/agentloop/toolSelection.js";
+import { runOneTool } from "@codepilot/agentloop/agent-tools.js";
+import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 import {
   clearProviderToolDefMemo,
   compactToolSchema,
   toProviderToolDef,
   DEFAULT_COMPACT_TOOL_SCHEMA_BYTES,
-} from "../src/tools/schemaCache.js";
-import { ToolRegistry, type ToolDef } from "../src/tools/types.js";
+} from "@codepilot/toolkernel/schemaCache.js";
+import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
 
 function builtin(name: string): ToolDef {
   return {

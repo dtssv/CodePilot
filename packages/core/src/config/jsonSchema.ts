@@ -15,7 +15,7 @@ import { z } from "zod";
 
 const DRAFT = "http://json-schema.org/draft-07/schema#";
 
-export interface PublishedSchema {
+interface PublishedSchema {
   $schema: string;
   $id: string;
   title: string;

@@ -3,9 +3,9 @@
 // the body-retry machinery treats it as retryable.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AnthropicProvider } from "../src/providers/anthropic.js";
-import { isTransientError } from "../src/providers/failure.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import { AnthropicProvider } from "@codepilot/providers/anthropic.js";
+import { isTransientError } from "@codepilot/providers/failure.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 const enc = new TextEncoder();
 

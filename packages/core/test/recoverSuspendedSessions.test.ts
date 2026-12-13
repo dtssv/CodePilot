@@ -1,4 +1,4 @@
-// Boot-time crash-recovery sweep + durable-execution claim (K-A1-2).
+// Boot-time crash-recovery sweep + durable-execution claim.
 //
 // recoverSuspendedSessions() enumerates sessions whose JSONL tail is an
 // in-flight status (a run interrupted by a crash / daemon kill) and seals each
@@ -25,7 +25,7 @@ import {
   SESSIONS_DIR,
   recoverSuspendedSessions,
 } from "../src/session/session-utils.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -66,7 +66,7 @@ describe("durable-execution claim written at prompt start", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids) cleanup(id);
@@ -101,7 +101,7 @@ describe("durable-execution claim written at prompt start", () => {
       provider: countingProvider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     const mutable = session as unknown as { persistEvent(event: Event): Promise<void> };
     const original = mutable.persistEvent.bind(session);
     mutable.persistEvent = async (event: Event): Promise<void> => {
@@ -110,7 +110,7 @@ describe("durable-execution claim written at prompt start", () => {
       }
       return original(event);
     };
-    await expect(session.prompt("hello")).rejects.toThrow("claim write-ahead unavailable");
+    await expect(session.turns.prompt("hello")).rejects.toThrow("claim write-ahead unavailable");
     expect(streamCalls).toBe(0);
     expect(readPersisted(id).some((e) =>
       e.type === "message" && e.role === "user" &&
@@ -138,7 +138,7 @@ describe("durable-execution claim written at prompt start", () => {
       provider: silentProvider,
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     const claimSeen = new Promise<Extract<Event, { type: "status" }>>((resolve) => {
       session!.subscribe((e) => {
         if (e.type === "status" && e.status === "running" && e.claim) {
@@ -146,9 +146,9 @@ describe("durable-execution claim written at prompt start", () => {
         }
       });
     });
-    void session.prompt("hello");
+    void session.turns.prompt("hello");
     const claimStatus = await claimSeen;
-    session.cancel();
+    session.lifecycle.cancel();
     // Let the cancelled turn settle so the trailing idle is written.
     await new Promise((r) => setTimeout(r, 50));
 

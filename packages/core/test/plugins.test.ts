@@ -23,9 +23,9 @@ import {
   type PluginManifest,
   type MarketplaceEntry,
 } from "../src/plugins/plugins.js";
-import { RuntimeRegistry } from "../src/agent/runtime.js";
-import { PluginTrustStore, pluginContentHash } from "../src/plugins/plugins-trust.js";
-import { pluginSensitiveTrusted } from "../src/plugins/capabilities.js";
+import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { PluginTrustStore, pluginContentHash, ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
+import { pluginSensitiveTrusted } from "@codepilot/plugins/capabilities.js";
 import { resetCatalogMemoryForTests } from "../src/config/remoteCatalog.js";
 
 // ---------------------------------------------------------------------------
@@ -430,7 +430,7 @@ describe("mergePluginConfig", () => {
       ],
     ]);
 
-    const merged = mergePluginConfig(config, plugins);
+    const merged = mergePluginConfig(config, plugins, () => {}, ALWAYS_TRUSTING_GATE);
     const hooks = merged.hooks as Record<string, unknown[]>;
 
     expect(hooks.PreToolUse).toHaveLength(2);
@@ -465,7 +465,7 @@ describe("mergePluginConfig", () => {
       ],
     ]);
 
-    const merged = mergePluginConfig(config, plugins);
+    const merged = mergePluginConfig(config, plugins, () => {}, ALWAYS_TRUSTING_GATE);
     const mcp = merged.mcpServers as Record<string, unknown>;
 
     expect(Object.keys(mcp)).toHaveLength(2);
@@ -488,7 +488,7 @@ describe("mergePluginConfig", () => {
       ],
     ]);
 
-    const merged = mergePluginConfig(config, plugins);
+    const merged = mergePluginConfig(config, plugins, () => {}, ALWAYS_TRUSTING_GATE);
 
  // Original references should be untouched
     expect(originalHooks.PreToolUse).toHaveLength(1);
@@ -504,7 +504,7 @@ describe("mergePluginConfig", () => {
     const config = { hooks: { PreToolUse: [] }, other: "value" };
     const plugins = new Map<string, Plugin>([["p1", fakePlugin("p1")]]);
 
-    const merged = mergePluginConfig(config, plugins);
+    const merged = mergePluginConfig(config, plugins, () => {}, ALWAYS_TRUSTING_GATE);
     expect(merged).toEqual(config);
   });
 
@@ -525,7 +525,7 @@ describe("mergePluginConfig", () => {
       ],
     ]);
 
-    const merged = mergePluginConfig(config, plugins);
+    const merged = mergePluginConfig(config, plugins, () => {}, ALWAYS_TRUSTING_GATE);
     const hooks = merged.hooks as Record<string, unknown[]>;
     expect(hooks.PreToolUse).toHaveLength(2);
   });
@@ -1288,7 +1288,7 @@ describe("plugin permissions", () => {
     it("merges hooks for a legacy plugin (no permissions field)", () => {
       const plugins = new Map<string, Plugin>([["p", fakePlugin("p", { hooks: { PreToolUse: [{ a: 1 }] } })]]);
       const warnings: string[] = [];
-      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m));
+      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE);
       expect((merged.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
       expect(warnings).toHaveLength(0);
     });
@@ -1298,7 +1298,7 @@ describe("plugin permissions", () => {
         ["p", fakePlugin("p", { permissions: ["network"], hooks: { PreToolUse: [{ a: 1 }] } })],
       ]);
       const warnings: string[] = [];
-      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m));
+      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE);
       expect(merged.hooks).toBeUndefined();
       expect(warnings.join("\n")).toMatch(/did not declare the "hooks" permission/);
     });
@@ -1308,7 +1308,7 @@ describe("plugin permissions", () => {
         ["p", fakePlugin("p", { permissions: ["hooks"], hooks: { PreToolUse: [{ a: 1 }] }, mcpServers: { srv: { command: "x" } } })],
       ]);
       const warnings: string[] = [];
-      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m));
+      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE);
       expect((merged.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
       expect(merged.mcpServers).toBeUndefined();
       expect(warnings.join("\n")).toMatch(/MCP servers.*"mcp" permission/);
@@ -1319,7 +1319,7 @@ describe("plugin permissions", () => {
         ["p", fakePlugin("p", { permissions: [], runtime: { module: "r.mjs", name: "rt", default: true } })],
       ]);
       const warnings: string[] = [];
-      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m));
+      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE);
       expect(merged.runtime).toBeUndefined();
       expect(warnings.join("\n")).toMatch(/did not declare the "runtime" permission/);
     });
@@ -1328,7 +1328,7 @@ describe("plugin permissions", () => {
       const plugins = new Map<string, Plugin>([
         ["p", fakePlugin("p", { permissions: ["runtime"], runtime: { module: "r.mjs", name: "rt", default: true } })],
       ]);
-      const merged = mergePluginConfig({}, plugins);
+      const merged = mergePluginConfig({}, plugins, () => {}, ALWAYS_TRUSTING_GATE);
       expect(merged.runtime).toBe("rt");
     });
   });
@@ -1358,8 +1358,9 @@ describe("PluginTrustStore", () => {
     expect(s2.recorded("p")).toBe("hash-1");
     expect(s2.isTrusted("p", "hash-1")).toBe(true);
     expect(s2.isTrusted("p", "hash-2")).toBe(false);
-    // An un-recorded plugin is trusted (not gated).
-    expect(s2.isTrusted("other", "anything")).toBe(true);
+    // An un-recorded plugin is NOT trusted: directory drop is not consent —
+    // execution surfaces wait for explicit approval.
+    expect(s2.isTrusted("other", "anything")).toBe(false);
   });
 
   it("forget drops a recorded hash", async () => {
@@ -1375,6 +1376,6 @@ describe("PluginTrustStore", () => {
     const s = new PluginTrustStore(join(dir, "does-not-exist.json"));
     await s.load();
     expect(s.recorded("p")).toBeNull();
-    expect(s.isTrusted("p", "x")).toBe(true);
+    expect(s.isTrusted("p", "x")).toBe(false); // unrecorded ⇒ untrusted, even fail-soft
   });
 });

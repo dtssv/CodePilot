@@ -83,7 +83,7 @@ describe("inbound channels (session end-to-end)", () => {
       expect(notice).toBeTruthy();
       expect(notice!.text).toContain("mock");
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 
@@ -101,7 +101,7 @@ describe("inbound channels (session end-to-end)", () => {
       const queue = steerQueue(session);
       expect(queue.some((i) => i.source === "system" && i.text.includes("external-event"))).toBe(false);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 
@@ -119,7 +119,7 @@ describe("inbound channels (session end-to-end)", () => {
       const queue = steerQueue(session);
       expect(queue.some((i) => i.source === "system" && i.text.includes("external-event"))).toBe(false);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 });

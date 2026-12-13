@@ -18,7 +18,7 @@ export interface RateLimitSnapshot {
   resets_in_seconds?: number;
 }
 
-export interface StatusLinePayload {
+interface StatusLinePayload {
   session_id: string;
   session_name?: string;
   transcript_path?: string;
@@ -49,50 +49,25 @@ export interface StatusLinePayload {
   rate_limit?: RateLimitSnapshot;
 }
 
-/** The declarative items a preset status line can show, in render order. */
-export type StatusLineItem =
-  | "model"
-  | "mode"
-  | "context"
-  | "branch"
-  | "cwd"
-  | "session"
-  | "rate";
+import {
+  STATUS_LINE_PRESETS,
+  type StatusLineCommandConfig,
+  type StatusLineItem,
+  type StatusLinePresetConfig,
+} from "@codepilot/contracts/statusLine.js";
 
-/** Named built-in presets → the item list they render. */
-export const STATUS_LINE_PRESETS: Readonly<Record<string, readonly StatusLineItem[]>> = {
-  minimal: ["model", "context"],
-  default: ["model", "mode", "context", "branch"],
-  verbose: ["model", "mode", "context", "branch", "cwd", "rate"],
-};
+export {
+  STATUS_LINE_PRESETS,
+} from "@codepilot/contracts/statusLine.js";
+export type {
+  StatusLineCommandConfig,
+  StatusLineConfig,
+  StatusLineItem,
+  StatusLinePresetConfig,
+  StatusLinePresetName,
+} from "@codepilot/contracts/statusLine.js";
 
-export type StatusLinePresetName = keyof typeof STATUS_LINE_PRESETS;
-
-/** A declarative, built-in status line. Renders in-process from the payload —
- * no subprocess. `preset` picks a named item list; `items` overrides it. */
-export interface StatusLinePresetConfig {
-  type: "preset";
-  /** Named preset; ignored when `items` is given. Default "default". */
-  preset?: StatusLinePresetName;
-  /** Explicit item list (overrides `preset`). */
-  items?: StatusLineItem[];
-  padding?: number;
-  updateIntervalMs?: number;
-}
-
-/** A custom status-line script. The TUI spawns it per update and renders its
- * stdout; the session payload is piped on stdin as JSON. */
-export interface StatusLineCommandConfig {
-  type: "command";
-  command: string;
-  padding?: number;
-  updateIntervalMs?: number;
-  timeoutMs?: number;
-}
-
-export type StatusLineConfig = StatusLinePresetConfig | StatusLineCommandConfig;
-
-export interface StatusLineResult {
+interface StatusLineResult {
  /** The raw stdout text (may contain ANSI codes, may be multi-line). */
   text: string;
  /** True if the command exited 0 with non-empty stdout. */

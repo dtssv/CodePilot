@@ -2,10 +2,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export function getUserConfigPath(): string {
-  return join(homedir(), ".codepilot", "config.json");
+  const home = process.env.CODEPILOT_HOME?.trim() || homedir();
+  return join(home, ".codepilot", "config.json");
 }
 
-export const REPO_CONFIG_PATH = ".codepilot/config.json";
+const REPO_CONFIG_PATH = ".codepilot/config.json";
 
 export function getRepoConfigPath(cwd: string): string {
   return join(cwd, REPO_CONFIG_PATH);

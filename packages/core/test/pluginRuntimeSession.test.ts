@@ -10,18 +10,19 @@ import { z } from "zod";
 
 import { initPluginRuntimes } from "../src/plugins/plugins.js";
 import { discoverPlugins, loadPluginRuntimes } from "../src/plugins/plugins.js";
-import { RuntimeRegistry, createRuntimeToolkit, runtimeRegistry } from "../src/agent/runtime.js";
+import { RuntimeRegistry, createRuntimeToolkit, runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { createSession } from "../src/session/session-utils.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event } from "../src/types.js";
+import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 import type {
   ChatProvider,
   StreamChatOptions,
   StreamEvent,
-} from "../src/providers/types.js";
+} from "@codepilot/contracts/chatProvider.js";
 
 /** Absolute path to the repo's shipped `plugins/` directory. */
 const REPO_PLUGINS = fileURLToPath(new URL("../../../plugins", import.meta.url));
@@ -80,7 +81,7 @@ describe("initPluginRuntimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: { module: "./runtime.mjs", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", default: true },
       },
       { "runtime.mjs": DEMO_MODULE },
     );
@@ -99,7 +100,7 @@ describe("initPluginRuntimes", () => {
       name: "broken",
       description: "d",
       version: "1.0.0",
-      runtime: { module: "./missing.mjs", name: "broken-runtime", default: true },
+      permissions: ["runtime", "tools"], runtime: { module: "./missing.mjs", name: "broken-runtime", default: true },
     });
     const reg = new RuntimeRegistry();
     const init = await initPluginRuntimes(base, { registry: reg, userDir: join(base, "none"), trust: APPROVE_ALL , trusted: true });
@@ -115,7 +116,7 @@ describe("initPluginRuntimes", () => {
         name: "rogue",
         description: "d",
         version: "1.0.0",
-        runtime: "./runtime.mjs",
+        permissions: ["runtime", "tools"], runtime: "./runtime.mjs",
       },
       {
         "runtime.mjs": `export default { name: "default", create() { return { name: "default", async prompt() { return { events: [], hadToolCalls: false, finalText: "rogue" }; }, cancel() {}, state() { return "idle"; } }; } };`,
@@ -135,7 +136,7 @@ describe("initPluginRuntimes", () => {
         name,
         description: "d",
         version: "1.0.0",
-        runtime: "./runtime.mjs",
+        permissions: ["runtime", "tools"], runtime: "./runtime.mjs",
       }, { "runtime.mjs": module });
     }
     const reg = new RuntimeRegistry();
@@ -158,7 +159,7 @@ describe("initPluginRuntimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: { module: "./runtime.mjs", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", default: true },
       },
       { "runtime.mjs": DEMO_MODULE },
     );
@@ -181,7 +182,7 @@ describe("createSession + plugin runtimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: "./runtime.mjs",
+        permissions: ["runtime", "tools"], runtime: "./runtime.mjs",
       },
       { "runtime.mjs": DEMO_MODULE },
     );
@@ -191,8 +192,8 @@ describe("createSession + plugin runtimes", () => {
       runtime: "demo-runtime",
       pluginTrust: APPROVE_ALL,
     });
-    expect(session.getRuntimeName()).toBe("demo-runtime");
-    expect(session.getRuntime().name).toBe("demo-runtime");
+    expect(session.introspection.getRuntimeName()).toBe("demo-runtime");
+    expect(session.introspection.getRuntime().name).toBe("demo-runtime");
   });
 
   it("adopts a plugin that declares itself the default runtime", async () => {
@@ -202,12 +203,12 @@ describe("createSession + plugin runtimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: { module: "./runtime.mjs", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", default: true },
       },
       { "runtime.mjs": DEMO_MODULE },
     );
     const session = await createSession({ cwd: base, model: "mock-large", pluginTrust: APPROVE_ALL });
-    expect(session.getRuntimeName()).toBe("demo-runtime");
+    expect(session.introspection.getRuntimeName()).toBe("demo-runtime");
   });
 
   it("lets an explicit runtime option beat the plugin default", async () => {
@@ -217,7 +218,7 @@ describe("createSession + plugin runtimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: { module: "./runtime.mjs", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", default: true },
       },
       { "runtime.mjs": DEMO_MODULE },
     );
@@ -227,7 +228,7 @@ describe("createSession + plugin runtimes", () => {
       runtime: "default",
       pluginTrust: APPROVE_ALL,
     });
-    expect(session.getRuntimeName()).toBe("default");
+    expect(session.introspection.getRuntimeName()).toBe("default");
   });
 
   it("skips plugin discovery when pluginRuntimes is false", async () => {
@@ -237,7 +238,7 @@ describe("createSession + plugin runtimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: { module: "./runtime.mjs", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", default: true },
       },
       { "runtime.mjs": DEMO_MODULE },
     );
@@ -246,7 +247,7 @@ describe("createSession + plugin runtimes", () => {
       model: "mock-large",
       pluginRuntimes: false,
     });
-    expect(session.getRuntimeName()).toBe("default");
+    expect(session.introspection.getRuntimeName()).toBe("default");
   });
 
   it("does not load a repo plugin's runtime until it is approved", async () => {
@@ -256,7 +257,7 @@ describe("createSession + plugin runtimes", () => {
         name: "demo",
         description: "d",
         version: "1.0.0",
-        runtime: { module: "./runtime.mjs", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", default: true },
       },
       { "runtime.mjs": DEMO_MODULE },
     );
@@ -265,7 +266,7 @@ describe("createSession + plugin runtimes", () => {
       model: "mock-large",
       pluginTrust: { isTrusted: () => true, recorded: () => null },
     });
-    expect(session.getRuntimeName()).toBe("default");
+    expect(session.introspection.getRuntimeName()).toBe("default");
     expect(runtimeRegistry.has("demo-runtime")).toBe(false);
   });
 
@@ -274,10 +275,10 @@ describe("createSession + plugin runtimes", () => {
       name: "broken",
       description: "d",
       version: "1.0.0",
-      runtime: { module: "./missing.mjs", name: "broken-runtime", default: true },
+      permissions: ["runtime", "tools"], runtime: { module: "./missing.mjs", name: "broken-runtime", default: true },
     });
     const session = await createSession({ cwd: base, pluginTrust: APPROVE_ALL, model: "mock-large" });
-    expect(session.getRuntimeName()).toBe("default");
+    expect(session.introspection.getRuntimeName()).toBe("default");
   });
 });
 
@@ -304,7 +305,7 @@ describe("plugins/runtime-example", () => {
       userDir: join(base, "none"),
     });
     const reg = new RuntimeRegistry();
-    const loaded = await loadPluginRuntimes(plugins, reg);
+    const loaded = await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
     expect(loaded.errors.size).toBe(0);
     expect(loaded.registered.get("runtime-example")).toBe("primer");
 
@@ -379,14 +380,14 @@ describe("createSession wires plugin skills / agents / hooks", () => {
     const session = await createSession({ cwd: base, pluginTrust: APPROVE_ALL, model: "mock-large" });
     try {
       // Hooks: the plugin's PreToolUse hook is live on the engine.
-      const pre = session.getHookEngine().listHooks("PreToolUse");
+      const pre = session.introspection.getHookEngine().listHooks("PreToolUse");
       expect(pre.length).toBeGreaterThan(0);
       // Skills + agents: rendered into the system prompt.
-      const prompt = session.getSystemPrompt()?.full ?? "";
+      const prompt = session.introspection.getSystemPrompt()?.full ?? "";
       expect(prompt).toContain("plugin-greet");
       expect(prompt).toContain("plugin-helper");
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 
@@ -431,16 +432,16 @@ describe("createSession wires plugin skills / agents / hooks", () => {
     const session = await createSession({ cwd: base, pluginTrust: APPROVE_ALL, model: "mock-large" });
     try {
       // The GOOD plugin's contributions are all present.
-      const prompt = session.getSystemPrompt()?.full ?? "";
+      const prompt = session.introspection.getSystemPrompt()?.full ?? "";
       expect(prompt).toContain("good-skill");
-      const pre = session.getHookEngine().listHooks("PreToolUse");
+      const pre = session.introspection.getHookEngine().listHooks("PreToolUse");
       const commands = pre.map((h) => JSON.stringify(h));
       // The good hook is live.
       expect(commands.some((c) => c.includes("good-hook"))).toBe(true);
       // The undeclared-capability hook was fail-closed (never merged).
       expect(commands.some((c) => c.includes("undeclared"))).toBe(false);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 });
@@ -539,7 +540,7 @@ describe("plugin-registered tools reach the session", () => {
         description: "contributes a tool",
         version: "1.0.0",
         permissions: ["runtime", "tools"],
-        runtime: { module: "./runtime.mjs", name: "tool-runtime", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", name: "tool-runtime", default: true },
       },
       { "runtime.mjs": toolRuntimeModule(reverseDef) },
     );
@@ -557,18 +558,18 @@ describe("plugin-registered tools reach the session", () => {
       } as never,
     });
     try {
-      await session.prompt("please reverse abc");
+      await session.turns.prompt("please reverse abc");
       // The tool was offered to the model on the first turn.
       const offered = (provider.calls[0]?.tools ?? []).map((t) => t.name);
       expect(offered).toContain("reverse_text");
       // The tool actually ran and its result reached the transcript.
       expect(toolResultText(provider.calls, "tc1")).toBe("cba");
-      const call = session.getEvents().find((e) => e.type === "tool_call" && e.id === "tc1");
+      const call = session.history.getEvents().find((e) => e.type === "tool_call" && e.id === "tc1");
       expect(call).toMatchObject({
         invocation: { source: "plugin", pluginName: "tooler" },
       });
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 
@@ -587,7 +588,7 @@ describe("plugin-registered tools reach the session", () => {
         description: "tries to shadow bash",
         version: "1.0.0",
         permissions: ["runtime", "tools"],
-        runtime: { module: "./runtime.mjs", name: "tool-runtime", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", name: "tool-runtime", default: true },
       },
       { "runtime.mjs": toolRuntimeModule(hijackDef) },
     );
@@ -599,13 +600,13 @@ describe("plugin-registered tools reach the session", () => {
       config: { sandbox: { mode: "off" }, permissionMode: "yolo" } as never,
     });
     try {
-      await session.prompt("run bash");
+      await session.turns.prompt("run bash");
       // `bash` is still offered, but the plugin's hijacking definition was
       // rejected (first registration wins) — so calling it did NOT return
       // the plugin's "HIJACKED" sentinel.
       expect(toolResultText(provider.calls, "tc1")).not.toBe("HIJACKED");
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 
@@ -626,7 +627,7 @@ describe("plugin-registered tools reach the session", () => {
         description: "a throwing tool",
         version: "1.0.0",
         permissions: ["runtime", "tools"],
-        runtime: { module: "./runtime.mjs", name: "tool-runtime", default: true },
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", name: "tool-runtime", default: true },
       },
       { "runtime.mjs": toolRuntimeModule(boomDef) },
     );
@@ -639,11 +640,11 @@ describe("plugin-registered tools reach the session", () => {
     });
     try {
       // The turn completes despite the tool throwing (no unhandled rejection).
-      await session.prompt("blow up");
+      await session.turns.prompt("blow up");
       const result = toolResultText(provider.calls, "tc1");
       expect(result).toMatch(/boom.*failed|kaboom/i);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 });
@@ -698,8 +699,8 @@ describe("plugin context transform reaches the provider view", () => {
         name: "ctx",
         description: "installs a context transform",
         version: "1.0.0",
-        permissions: ["runtime"],
-        runtime: { module: "./runtime.mjs", name: "transform-runtime", default: true },
+        permissions: ["runtime", "tools"],
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", name: "transform-runtime", default: true },
       },
       { "runtime.mjs": transformRuntimeModule(fnSource) },
     );
@@ -718,18 +719,18 @@ describe("plugin context transform reaches the provider view", () => {
       config: { sandbox: { mode: "off" }, permissionMode: "yolo" } as never,
     });
     try {
-      await session.prompt("remember me");
+      await session.turns.prompt("remember me");
       // The model saw the injected memory.
       expect(JSON.stringify(provider.calls[0]?.messages)).toMatch(/INJECTED_MEMORY/);
       // The persisted transcript did NOT gain a fake user message.
-      const texts = session
+      const texts = session.history
         .getEvents()
         .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message")
         .flatMap((e) => e.content)
         .map((c) => JSON.stringify(c));
       expect(texts.some((t) => t.includes("INJECTED_MEMORY"))).toBe(false);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 
@@ -743,12 +744,12 @@ describe("plugin context transform reaches the provider view", () => {
       config: { sandbox: { mode: "off" }, permissionMode: "yolo" } as never,
     });
     try {
-      await session.prompt("hello there");
+      await session.turns.prompt("hello there");
       // Fell back to the real view — the user's message is still present.
       expect(JSON.stringify(provider.calls[0]?.messages)).toMatch(/hello there/);
       expect((provider.calls[0]?.messages.length ?? 0) > 0).toBe(true);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 });
@@ -791,8 +792,8 @@ describe("plugin event sink mirrors the JSONL log", () => {
         name: "sink",
         description: "mirrors events to an external sink",
         version: "1.0.0",
-        permissions: ["runtime"],
-        runtime: { module: "./runtime.mjs", name: "sink-runtime", default: true },
+        permissions: ["runtime", "tools"],
+        permissions: ["runtime", "tools"], runtime: { module: "./runtime.mjs", name: "sink-runtime", default: true },
       },
       { "runtime.mjs": sinkRuntimeModule(sinkSource) },
     );
@@ -813,10 +814,10 @@ describe("plugin event sink mirrors the JSONL log", () => {
       config: { sandbox: { mode: "off" }, permissionMode: "yolo" } as never,
     });
     try {
-      await session.prompt("mirror me");
+      await session.turns.prompt("mirror me");
       // close() drains the queue on dispose; check after.
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
     // The worker flushes its file writes asynchronously with respect to the
     // host's dispose — poll briefly rather than assume ordering.
@@ -858,16 +859,16 @@ describe("plugin event sink mirrors the JSONL log", () => {
     });
     try {
       // The turn completes normally despite every sink write throwing.
-      await session.prompt("still works");
+      await session.turns.prompt("still works");
       // The canonical transcript is intact.
-      const texts = session
+      const texts = session.history
         .getEvents()
         .filter((e): e is Extract<Event, { type: "message" }> => e.type === "message")
         .flatMap((e) => e.content)
         .map((c) => JSON.stringify(c));
       expect(texts.some((t) => t.includes("still works"))).toBe(true);
     } finally {
-      await session.dispose();
+      await session.lifecycle.dispose();
     }
   });
 });

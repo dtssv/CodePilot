@@ -3,9 +3,9 @@ import {
   CORE_VERSION,
   linkIdForEvent,
   stampEventMeta,
-} from "../src/telemetry/eventMeta.js";
+} from "@codepilot/session-store/eventMeta.js";
 import type { Event } from "../src/types.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import { renderMarkdownTranscript } from "../src/session/session-utils.js";
 
 describe("eventMeta", () => {

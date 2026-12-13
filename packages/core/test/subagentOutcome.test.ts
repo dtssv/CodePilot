@@ -321,7 +321,7 @@ describe("task tool scale guards", () => {
       { cwd: "/tmp", subagentDepth: 3 } as never,
     );
     expect(r.isError).toBe(true);
-    expect(r.content).toMatch(/nesting depth 3 would exceed/);
+    expect(r.content).toMatch(/depth 3 would exceed the max delegation depth/);
   });
 
   it("trims a fan-out that would exceed the total-spawn cap", async () => {

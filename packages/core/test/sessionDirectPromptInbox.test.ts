@@ -6,10 +6,10 @@ import { randomUUID } from "node:crypto";
 
 import { Session } from "../src/session/session.js";
 import { clearSessionInbox, inboxSidecarPath } from "../src/session/session-inbox.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
-import { uploadsDir } from "../src/workspace/promptFiles.js";
-import { projectStateRoot } from "../src/paths/projectState.js";
+import { uploadsDir } from "@codepilot/workspace/promptFiles.js";
+import { projectStateRoot } from "@codepilot/paths/projectState.js";
 
 const instantProvider: ChatProvider = {
   name: "mock",
@@ -52,7 +52,7 @@ describe("direct prompt durable admission", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (session) await clearSessionInbox(session.id).catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
@@ -74,8 +74,8 @@ describe("direct prompt durable admission", () => {
       provider: instantProvider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("test");
+    await session.lifecycle.init();
+    await session.meta.setTitle("test");
     return session;
   }
 
@@ -94,9 +94,9 @@ describe("direct prompt durable admission", () => {
       return originalHook(text);
     };
 
-    expect(await s.prompt("direct input")).toBe("started");
+    expect(await s.turns.prompt("direct input")).toBe("started");
     expect(typeof claimedAtPreprocessing).toBe("string");
-    const linked = s.getEvents().filter(
+    const linked = s.history.getEvents().filter(
       (e) => e.type === "message" && e.role === "user" && e.inboxItemId === claimedAtPreprocessing,
     );
     expect(linked).toHaveLength(1);
@@ -114,7 +114,7 @@ describe("direct prompt durable admission", () => {
       return originalPersist(e);
     };
 
-    expect(await s.prompt("must not be lost")).toBe("started");
+    expect(await s.turns.prompt("must not be lost")).toBe("started");
     const sidecar = JSON.parse(readFileSync(inboxSidecarPath(s.id), "utf8")) as {
       followUps?: Array<{ text?: string }>;
       claimedFollowUps?: unknown[];
@@ -133,7 +133,7 @@ describe("direct prompt durable admission", () => {
     mkdirSync(dirname(blockedUploadsDir), { recursive: true });
     writeFileSync(blockedUploadsDir, "not a directory");
     try {
-      expect(await s.prompt("attachment input", undefined, [
+      expect(await s.turns.prompt("attachment input", undefined, [
         { name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" },
       ])).toBe("started");
       const sidecar = JSON.parse(readFileSync(inboxSidecarPath(s.id), "utf8")) as {
@@ -169,11 +169,11 @@ describe("direct prompt durable admission", () => {
     mkdirSync(dirname(blockedUploadsDir), { recursive: true });
     writeFileSync(blockedUploadsDir, "not a directory");
     try {
-      const original = s.prompt("attachment input", undefined, [
+      const original = s.turns.prompt("attachment input", undefined, [
         { name: "note.txt", mediaType: "text/plain", base64: "aGVsbG8=" },
       ]);
       await waitFor(() => originalHookStarted);
-      expect(await s.prompt("later input", undefined, undefined, { delivery: "queue" })).toBe("queued");
+      expect(await s.turns.prompt("later input", undefined, undefined, { delivery: "queue" })).toBe("queued");
       releaseOriginal();
       expect(await original).toBe("started");
 
@@ -181,7 +181,7 @@ describe("direct prompt durable admission", () => {
         followUps?: Array<{ text?: string }>;
       };
       expect(sidecar.followUps?.map((i) => i.text)).toEqual(["attachment input", "later input"]);
-      expect(s.getEvents().some((e) => userText(e) === "later input")).toBe(false);
+      expect(s.history.getEvents().some((e) => userText(e) === "later input")).toBe(false);
     } finally {
       rmSync(projectStateRoot(dir), { recursive: true, force: true });
     }
@@ -196,9 +196,9 @@ describe("direct prompt durable admission", () => {
       warnings: [],
     });
 
-    expect(await s.prompt("blocked input")).toBe("started");
+    expect(await s.turns.prompt("blocked input")).toBe("started");
     expect(existsSync(inboxSidecarPath(s.id))).toBe(false);
-    expect(s.getEvents().some(
+    expect(s.history.getEvents().some(
       (e) => e.type === "error" && e.message.includes("prompt blocked by UserPromptSubmit hook"),
     )).toBe(true);
   });
@@ -223,25 +223,25 @@ describe("direct prompt durable admission", () => {
       pluginRuntimes: false,
     };
     session = new Session(id, options);
-    await session.init();
-    await session.setTitle("test");
-    expect(session.steer("restored correction")).toBe("steered");
-    session.enqueueFollowUp({ text: "ordinary restored" });
-    await session.dispose();
+    await session.lifecycle.init();
+    await session.meta.setTitle("test");
+    expect(session.turns.steer("restored correction")).toBe("steered");
+    session.followups.enqueueFollowUp({ text: "ordinary restored" });
+    await session.lifecycle.dispose();
 
     session = new Session(id, options);
-    await session.init();
+    await session.lifecycle.init();
     expect((session as unknown as { steeringQueue: unknown[] }).steeringQueue).toEqual([]);
-    expect(session.listFollowUps().map((i) => [i.text, i.preparedText, i.prepared === true])).toEqual([
+    expect(session.followups.listFollowUps().map((i) => [i.text, i.preparedText, i.prepared === true])).toEqual([
       ["restored correction", "restored correction", true],
       ["ordinary restored", undefined, false],
     ]);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(session.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
+    expect(session.history.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
 
-    expect(await session.prompt("waking input")).toBe("queued");
+    expect(await session.turns.prompt("waking input")).toBe("queued");
     await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
-    const texts = session.getEvents()
+    const texts = session.history.getEvents()
       .filter((e) => e.type === "message" && e.role === "user")
       .map(userText);
     expect(texts).toEqual(["restored correction", "ordinary restored", "waking input"]);
@@ -280,8 +280,8 @@ describe("direct prompt durable admission", () => {
     })}\n`);
 
     session = new Session(id, options);
-    await session.init();
-    const items = session.listFollowUps();
+    await session.lifecycle.init();
+    const items = session.followups.listFollowUps();
     expect(items.map((i) => i.text)).toEqual(["legacy one", "legacy two"]);
     expect(items.every((i) => typeof i.seq === "number")).toBe(true);
     expect(items[0]!.seq!).toBeLessThan(items[1]!.seq!);
@@ -294,8 +294,8 @@ describe("direct prompt durable admission", () => {
 
     // New admissions continue above the restored floor instead of colliding
     // with pre-restart sequence values.
-    session.enqueueFollowUp({ text: "fresh" });
-    const fresh = session.listFollowUps().find((i) => i.text === "fresh");
+    session.followups.enqueueFollowUp({ text: "fresh" });
+    const fresh = session.followups.listFollowUps().find((i) => i.text === "fresh");
     expect(fresh!.seq!).toBeGreaterThan(items[1]!.seq!);
   });
 
@@ -318,21 +318,21 @@ describe("direct prompt durable admission", () => {
       pluginRuntimes: false,
     };
     session = new Session(id, options);
-    await session.init();
-    await session.setTitle("test");
-    session.enqueueFollowUp({ text: "first restored" });
-    session.enqueueFollowUp({ text: "second restored" });
-    await session.dispose();
+    await session.lifecycle.init();
+    await session.meta.setTitle("test");
+    session.followups.enqueueFollowUp({ text: "first restored" });
+    session.followups.enqueueFollowUp({ text: "second restored" });
+    await session.lifecycle.dispose();
 
     session = new Session(id, options);
-    await session.init();
-    expect(session.listFollowUps().map((i) => i.text)).toEqual(["first restored", "second restored"]);
+    await session.lifecycle.init();
+    expect(session.followups.listFollowUps().map((i) => i.text)).toEqual(["first restored", "second restored"]);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(session.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
+    expect(session.history.getEvents().filter((e) => e.type === "message" && e.role === "user")).toHaveLength(0);
 
-    expect(await session.prompt("waking input")).toBe("queued");
+    expect(await session.turns.prompt("waking input")).toBe("queued");
     await waitFor(() => !existsSync(inboxSidecarPath(session.id)));
-    const texts = session.getEvents()
+    const texts = session.history.getEvents()
       .filter((e) => e.type === "message" && e.role === "user")
       .map(userText);
     expect(texts).toEqual(["first restored", "second restored", "waking input"]);

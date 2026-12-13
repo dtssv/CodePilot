@@ -60,7 +60,7 @@ describe("WS11 capability consumption", () => {
     expect(remote.hasFeature("team")).toBe(true);
     expect(remote.missingFeatures(["team", "hooks"])).toEqual([]);
     expect(capabilityNotices(remote)).toHaveLength(0);
-    await remote.dispose();
+    await remote.lifecycle.dispose();
   });
 
   it("degraded server: notice names exactly the missing features", async () => {
@@ -78,7 +78,7 @@ describe("WS11 capability consumption", () => {
     expect(text).toContain("team");
     expect(text).toContain("hooks");
     expect(text).not.toContain("backgroundSubagents");
-    await remote.dispose();
+    await remote.lifecycle.dispose();
   });
 
   it("pre-features server: every exercised feature reported missing", async () => {
@@ -93,7 +93,7 @@ describe("WS11 capability consumption", () => {
     for (const f of ["task", "team", "backgroundSubagents", "mcp", "hooks"]) {
       expect(text).toContain(f);
     }
-    await remote.dispose();
+    await remote.lifecycle.dispose();
   });
 
   it("reconnect to the same server does not duplicate the notice", async () => {
@@ -112,6 +112,6 @@ describe("WS11 capability consumption", () => {
     await new Promise((r) => setTimeout(r, 200));
 
     expect(capabilityNotices(remote)).toHaveLength(1);
-    await remote.dispose();
+    await remote.lifecycle.dispose();
   });
 });

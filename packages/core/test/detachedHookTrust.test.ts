@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { runDetachedSubagent } from "../src/subagent/detachedRunner.js";
-import { hashCommand } from "../src/hooks/hooks-trust.js";
-import { projectStatePath } from "../src/paths/projectState.js";
+import { runDetachedSubagent } from "../src/session/detachedRunner.js";
+import { hashCommand } from "@codepilot/hooks/hooks-trust.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 
 function sse(payload: object): string {
   return `data: ${JSON.stringify(payload)}\n\n`;

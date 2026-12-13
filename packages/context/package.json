@@ -1,0 +1,141 @@
+{
+  "name": "@codepilot/context",
+  "version": "1.0.0",
+  "description": "Context measurement and management: token estimation, cost/window resolution, compaction geometry, pruning/folding, summarization.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./budgetStats.js": {
+      "source": "./src/budgetStats.ts",
+      "types": "./dist/budgetStats.d.ts",
+      "import": "./dist/budgetStats.js"
+    },
+    "./cacheStats.js": {
+      "source": "./src/cacheStats.ts",
+      "types": "./dist/cacheStats.d.ts",
+      "import": "./dist/cacheStats.js"
+    },
+    "./cacheWarmer.js": {
+      "source": "./src/cacheWarmer.ts",
+      "types": "./dist/cacheWarmer.d.ts",
+      "import": "./dist/cacheWarmer.js"
+    },
+    "./compactRun.js": {
+      "source": "./src/compactRun.ts",
+      "types": "./dist/compactRun.d.ts",
+      "import": "./dist/compactRun.js"
+    },
+    "./compaction.js": {
+      "source": "./src/compaction.ts",
+      "types": "./dist/compaction.d.ts",
+      "import": "./dist/compaction.js"
+    },
+    "./compactionRestore.js": {
+      "source": "./src/compactionRestore.ts",
+      "types": "./dist/compactionRestore.d.ts",
+      "import": "./dist/compactionRestore.js"
+    },
+    "./contextTransform.js": {
+      "source": "./src/contextTransform.ts",
+      "types": "./dist/contextTransform.d.ts",
+      "import": "./dist/contextTransform.js"
+    },
+    "./fileLedger.js": {
+      "source": "./src/fileLedger.ts",
+      "types": "./dist/fileLedger.d.ts",
+      "import": "./dist/fileLedger.js"
+    },
+    "./fold.js": {
+      "source": "./src/fold.ts",
+      "types": "./dist/fold.d.ts",
+      "import": "./dist/fold.js"
+    },
+    "./geometry.js": {
+      "source": "./src/geometry.ts",
+      "types": "./dist/geometry.d.ts",
+      "import": "./dist/geometry.js"
+    },
+    "./handoffContract.js": {
+      "source": "./src/handoffContract.ts",
+      "types": "./dist/handoffContract.d.ts",
+      "import": "./dist/handoffContract.js"
+    },
+    "./hardTrim.js": {
+      "source": "./src/hardTrim.ts",
+      "types": "./dist/hardTrim.d.ts",
+      "import": "./dist/hardTrim.js"
+    },
+    "./prune.js": {
+      "source": "./src/prune.ts",
+      "types": "./dist/prune.d.ts",
+      "import": "./dist/prune.js"
+    },
+    "./stripThinking.js": {
+      "source": "./src/stripThinking.ts",
+      "types": "./dist/stripThinking.d.ts",
+      "import": "./dist/stripThinking.js"
+    },
+    "./summarize.js": {
+      "source": "./src/summarize.ts",
+      "types": "./dist/summarize.d.ts",
+      "import": "./dist/summarize.js"
+    },
+    "./summaryPrompt.js": {
+      "source": "./src/summaryPrompt.ts",
+      "types": "./dist/summaryPrompt.d.ts",
+      "import": "./dist/summaryPrompt.js"
+    },
+    "./summarySerialize.js": {
+      "source": "./src/summarySerialize.ts",
+      "types": "./dist/summarySerialize.d.ts",
+      "import": "./dist/summarySerialize.js"
+    },
+    "./textDegeneration.js": {
+      "source": "./src/textDegeneration.ts",
+      "types": "./dist/textDegeneration.d.ts",
+      "import": "./dist/textDegeneration.js"
+    },
+    "./tokens.js": {
+      "source": "./src/tokens.ts",
+      "types": "./dist/tokens.d.ts",
+      "import": "./dist/tokens.js"
+    },
+    "./toolInput.js": {
+      "source": "./src/toolInput.ts",
+      "types": "./dist/toolInput.d.ts",
+      "import": "./dist/toolInput.js"
+    },
+    "./transcriptLevels.js": {
+      "source": "./src/transcriptLevels.ts",
+      "types": "./dist/transcriptLevels.d.ts",
+      "import": "./dist/transcriptLevels.js"
+    },
+    "./transcriptView.js": {
+      "source": "./src/transcriptView.ts",
+      "types": "./dist/transcriptView.d.ts",
+      "import": "./dist/transcriptView.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "gpt-tokenizer": "^4.1.2"
+  },
+  "license": "Apache-2.0"
+}

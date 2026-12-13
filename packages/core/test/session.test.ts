@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -31,7 +31,7 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir });
-    const prompt = session.getSystemPrompt()?.full ?? "";
+    const prompt = session.introspection.getSystemPrompt()?.full ?? "";
     // Advertised in the prompt...
     expect(prompt).toContain("<skills>");
     expect(prompt).toContain("`commit`");
@@ -49,7 +49,7 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir, config: { skills: { enabled: false } } });
-    const prompt = session.getSystemPrompt()?.full ?? "";
+    const prompt = session.introspection.getSystemPrompt()?.full ?? "";
     // Discovery disabled entirely — no skills catalog at all.
     expect(prompt).not.toContain("<skills>");
     expect(prompt).not.toContain("`commit`");
@@ -65,7 +65,7 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir, config: { skills: { dirs: ["./team-skills"] } } });
-    const prompt = session.getSystemPrompt()?.full ?? "";
+    const prompt = session.introspection.getSystemPrompt()?.full ?? "";
     expect(prompt).toContain("`deploy`");
     expect(prompt).toContain("ship the build");
   });
@@ -90,6 +90,116 @@ describe("Session", () => {
     expect(existsSync(path)).toBe(true);
     const text = readFileSync(path, "utf-8");
     expect(text).toContain("hello");
+  });
+
+  it("derives usage totals and sub-agent attribution from persisted usage rows", async () => {
+    const id = "usage-accounting-test";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    mkdirSync(getSessionsDir(), { recursive: true });
+    writeFileSync(
+      path,
+      [
+        JSON.stringify({ type: "usage", usage: { input: 100, output: 10, costUSD: 0.01 }, model: "parent-model" }),
+        JSON.stringify({
+          type: "usage",
+          usage: { input: 200, output: 20, costUSD: 0.02 },
+          rollup: true,
+          attribution: {
+            kind: "subagent",
+            parentToolCallId: "call_1",
+            subagentSessionId: "sub_1",
+            agentType: "worker",
+            model: "child-model",
+          },
+        }),
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    const session = await createSession({ cwd: workDir, sessionId: id });
+    const usage = session.introspection.getUsage();
+    expect(usage.input).toBe(300);
+    expect(usage.output).toBe(30);
+    expect(usage.costUSD).toBeCloseTo(0.03);
+    expect(usage.direct.input).toBe(100);
+    expect(usage.subagents.input).toBe(200);
+    expect(usage.subagentRows).toHaveLength(1);
+    expect(usage.subagentRows[0]).toMatchObject({
+      parentToolCallId: "call_1",
+      subagentSessionId: "sub_1",
+      agentType: "worker",
+      model: "child-model",
+    });
+    await session.lifecycle.dispose();
+  });
+
+  it("registers a shared tree pool on the session when subagentTreeMaxCostUSD is configured", async () => {
+    const wired = await createSession({ cwd: workDir, sessionId: "treewiring-on", config: { subagentTreeMaxCostUSD: 5 } });
+    expect(wired.treeCostLedger?.budgetUsd).toBe(5);
+    expect(wired.treeCostLedger?.exceeded).toBe(false);
+    expect(wired.getUsage().treeBudget).toEqual({ budgetUsd: 5, usd: 0, exceeded: false });
+    const plain = await createSession({ cwd: workDir, sessionId: "treewiring-off" });
+    expect(plain.treeCostLedger).toBeUndefined();
+    expect(plain.getUsage().treeBudget).toBeUndefined();
+  });
+
+  it("seeds the tree pool from prior sub-agent usage when a session resumes", async () => {
+    const id = "treeseed-resume";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    mkdirSync(getSessionsDir(), { recursive: true });
+    writeFileSync(
+      path,
+      [
+        JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }),
+        JSON.stringify({
+          type: "usage",
+          usage: { input: 100, output: 50, costUSD: 3.5 },
+          rollup: true,
+          attribution: { kind: "subagent", parentToolCallId: "call_1", subagentSessionId: "sub_1" },
+          ts: Date.now(),
+        }),
+        JSON.stringify({
+          type: "usage",
+          usage: { input: 999, output: 999, costUSD: 9.99 },
+          ts: Date.now(),
+        }),
+      ].join("\n") + "\n",
+      "utf-8"
+    );
+    const wired = await createSession({ cwd: workDir, sessionId: id, config: { subagentTreeMaxCostUSD: 5 } });
+    // The unattributed direct row is not sub-agent spend; only the rollup seeds.
+    expect(wired.treeCostLedger?.usd).toBeCloseTo(3.5);
+    expect(wired.treeCostLedger?.exceeded).toBe(false);
+  });
+
+  it("a resumed session whose prior spend crossed the budget starts exhausted", async () => {
+    const id = "treeseed-exhausted";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    mkdirSync(getSessionsDir(), { recursive: true });
+    writeFileSync(
+      path,
+      [
+        JSON.stringify({
+          type: "usage",
+          usage: { input: 100, output: 50, costUSD: 6 },
+          rollup: true,
+          attribution: { kind: "subagent", parentToolCallId: "call_1", subagentSessionId: "sub_1" },
+          ts: Date.now(),
+        }),
+      ].join("\n") + "\n",
+      "utf-8"
+    );
+    const wired = await createSession({ cwd: workDir, sessionId: id, config: { subagentTreeMaxCostUSD: 5 } });
+    expect(wired.treeCostLedger?.exceeded).toBe(true);
+    expect(wired.getUsage().treeBudget?.exceeded).toBe(true);
+  });
+
+  it("exposes the live tree budget pool state when a tree ledger is registered", async () => {
+    const session = await createSession({ cwd: workDir, sessionId: "treebudgetmerge" });
+    expect(session.introspection.getUsage().treeBudget).toBeUndefined();
+    session.treeCostLedger = { budgetUsd: 5, usd: 1.25, exceeded: false };
+    expect(session.introspection.getUsage().treeBudget).toEqual({ budgetUsd: 5, usd: 1.25, exceeded: false });
+    session.treeCostLedger = { budgetUsd: 5, usd: 5.5, exceeded: true };
+    expect(session.introspection.getUsage().treeBudget?.exceeded).toBe(true);
   });
 
   it("replays events on subscribe", async () => {
@@ -152,10 +262,10 @@ describe("Session", () => {
     // estimate so the test isn't brittle to estimator tweaks. With
     // maxTokens=1024, hardTrigger = window − 1024 for a small window, so
     // picking hardTrigger = histTokens/0.92 puts history at ~92% of the band.
-    const { estimateEventTokens } = await import("../src/compaction/compaction.js");
-    const { estimateTokens } = await import("../src/compaction/tokens.js");
+    const { estimateEventTokens } = await import("@codepilot/context/compaction.js");
+    const { estimateTokens } = await import("@codepilot/context/tokens.js");
     const probe = await createSession({ cwd: workDir, sessionId: id, config: { provider: "openai", apiKey: "k", baseURL: "https://example.com/v1", model: "gpt-4o" } });
-    const histTokens = estimateEventTokens(probe.getHistory(), estimateTokens);
+    const histTokens = estimateEventTokens(probe.history.getHistory(), estimateTokens);
     const hardTrigger = Math.ceil(histTokens / 0.92);
     const window = hardTrigger + 1024;
 
@@ -222,14 +332,14 @@ describe("Session", () => {
     mkdirSync(getSessionsDir(), { recursive: true });
     writeFileSync(join(getSessionsDir(), `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
 
-    const { estimateEventTokens } = await import("../src/compaction/compaction.js");
-    const { estimateTokens } = await import("../src/compaction/tokens.js");
+    const { estimateEventTokens } = await import("@codepilot/context/compaction.js");
+    const { estimateTokens } = await import("@codepilot/context/tokens.js");
     const probe = await createSession({
       cwd: workDir,
       sessionId: id,
       config: { provider: "anthropic", apiKey: "k", baseURL: "https://example.com/v1", model: "claude-sonnet-4" },
     });
-    const histTokens = estimateEventTokens(probe.getHistory(), estimateTokens);
+    const histTokens = estimateEventTokens(probe.history.getHistory(), estimateTokens);
     const hardTrigger = Math.ceil(histTokens / 0.92);
     const window = hardTrigger + 1024;
 
@@ -275,8 +385,8 @@ describe("Session", () => {
   });
 
   it("rehydrates offloaded image refs from the artifact store on resume", async () => {
-    const { ArtifactStore } = await import("../src/tools/artifacts.js");
-    const { projectStatePath } = await import("../src/paths/projectState.js");
+    const { ArtifactStore } = await import("@codepilot/workspace/artifacts.js");
+    const { projectStatePath } = await import("@codepilot/paths/projectState.js");
     const id = "img-rehydrate";
     // Seed a large base64 as a content-addressed artifact (as persistEvent would).
     const base64 = "QUJD".repeat(4000); // ~16 KB, over the 8 KB offload threshold
@@ -300,7 +410,7 @@ describe("Session", () => {
     expect(readFileSync(path, "utf-8")).not.toContain(base64);
 
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const msg = session
+    const msg = session.history
       .getHistory()
       .find((e) => e.type === "message" && (e as { images?: unknown[] }).images) as
       | { images: Array<{ mediaType: string; base64?: string }> }
@@ -311,8 +421,8 @@ describe("Session", () => {
   });
 
   it("preserves displayOnly through image offload/rehydrate", async () => {
-    const { ArtifactStore } = await import("../src/tools/artifacts.js");
-    const { projectStatePath } = await import("../src/paths/projectState.js");
+    const { ArtifactStore } = await import("@codepilot/workspace/artifacts.js");
+    const { projectStatePath } = await import("@codepilot/paths/projectState.js");
     const id = "img-display-only";
     const base64 = "QUJD".repeat(4000);
     const store = new ArtifactStore(projectStatePath(workDir, "artifacts"));
@@ -332,7 +442,7 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const tr = session.getHistory().find((e) => e.type === "tool_result") as
+    const tr = session.history.getHistory().find((e) => e.type === "tool_result") as
       | { images?: Array<{ mediaType: string; base64?: string; displayOnly?: boolean }> }
       | undefined;
     expect(tr?.images?.[0]?.base64).toBe(base64);
@@ -354,19 +464,19 @@ describe("Session", () => {
     );
 
     const session = await createSession({ cwd: workDir, sessionId: id });
-    expect(await session.pinMessage("u-anchor", true)).toBe(true);
-    expect(session.pinnedMessageIds()).toEqual(["u-anchor"]);
+    expect(await session.compaction.pinMessage("u-anchor", true)).toBe(true);
+    expect(session.compaction.pinnedMessageIds()).toEqual(["u-anchor"]);
     // Unknown id is a no-op.
-    expect(await session.pinMessage("nope", true)).toBe(false);
+    expect(await session.compaction.pinMessage("nope", true)).toBe(false);
 
     // Resume in a fresh instance: the `pin` control event replays the anchor
     // back onto the message (append-only — the original line is untouched).
     const resumed = await createSession({ cwd: workDir, sessionId: id });
-    expect(resumed.pinnedMessageIds()).toEqual(["u-anchor"]);
+    expect(resumed.compaction.pinnedMessageIds()).toEqual(["u-anchor"]);
     // A later unpin wins on reload.
-    expect(await resumed.pinMessage("u-anchor", false)).toBe(true);
+    expect(await resumed.compaction.pinMessage("u-anchor", false)).toBe(true);
     const again = await createSession({ cwd: workDir, sessionId: id });
-    expect(again.pinnedMessageIds()).toEqual([]);
+    expect(again.compaction.pinnedMessageIds()).toEqual([]);
   });
 
   it("prefers a model remembered from same-cwd session history over the config default", async () => {
@@ -389,7 +499,7 @@ describe("Session", () => {
       cwd: workDir,
       config: { model: "some-default-model" },
     });
-    expect(session.getModel()).toBe("glm-5.3");
+    expect(session.models.getModel()).toBe("glm-5.3");
   });
 
   it("on resume, reads the resumed session's own model directly (resume fast path)", async () => {
@@ -424,7 +534,7 @@ describe("Session", () => {
       sessionId: resumeId,
       config: { model: "some-default-model" },
     });
-    expect(session.getModel()).toBe("glm-5.7");
+    expect(session.models.getModel()).toBe("glm-5.7");
   });
 
   it("setModel applies the new model's configured context window (not just the name)", async () => {
@@ -455,13 +565,13 @@ describe("Session", () => {
         },
       },
     });
-    await session.setProvider("work", "model-small");
-    expect(session.contextReport().window).toBe(32_000);
+    await session.models.setProvider("work", "model-small");
+    expect((await session.compaction.contextReport()).window).toBe(32_000);
 
     // Model-only switch (no providerId) must still pick up model-big's window.
-    await session.setModel("model-big");
-    expect(session.getModel()).toBe("model-big");
-    expect(session.contextReport().window).toBe(262_144);
+    await session.models.setModel("model-big");
+    expect(session.models.getModel()).toBe("model-big");
+    expect((await session.compaction.contextReport()).window).toBe(262_144);
   });
 
   it("reconciles a stale 'running' status to idle on resume", async () => {
@@ -506,7 +616,7 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const prompt = session.getSystemPrompt();
+    const prompt = session.introspection.getSystemPrompt();
     expect(prompt?.full).toContain("<interrupted_run>");
     expect(prompt?.full).toMatch(/do NOT repeat completed work/i);
   });
@@ -522,7 +632,7 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir, sessionId: id });
-    expect(session.getSystemPrompt()?.full ?? "").not.toContain("<interrupted_run>");
+    expect(session.introspection.getSystemPrompt()?.full ?? "").not.toContain("<interrupted_run>");
   });
 
   it("cancel() with no active run notifies idle so the stop button always works", async () => {
@@ -530,7 +640,7 @@ describe("Session", () => {
     const seen: Event[] = [];
     session.subscribe((e) => seen.push(e));
     seen.length = 0; // ignore any replay
-    session.cancel(); // no prompt in flight
+    session.lifecycle.cancel(); // no prompt in flight
     const idle = seen.find((e) => e.type === "status" && e.status === "idle");
     expect(idle).toBeTruthy();
   });
@@ -555,7 +665,7 @@ describe("Session", () => {
     expect(requests.length).toBe(1);
     expect(requests[0]!.sandboxExpand?.path).toContain(outside);
     // On allow, the dir is now writable in the jail — not silently blocked.
-    expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(true);
+    expect(session.sandbox.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(true);
   });
 
   it("sandbox still asks for a user-named dir in yolo mode (prose ≠ tool yolo)", async () => {
@@ -575,7 +685,7 @@ describe("Session", () => {
       grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
     }).grantSandboxForMentionedRoots([outside]);
     expect(asked).toBe(1);
-    expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(true);
+    expect(session.sandbox.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(true);
   });
 
   it("sandbox does not silently widen the jail under yolo when no permission handler", async () => {
@@ -588,7 +698,7 @@ describe("Session", () => {
     await (session as unknown as {
       grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
     }).grantSandboxForMentionedRoots([outside]);
-    expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
+    expect(session.sandbox.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
   });
 
   it("sandbox feeds a decline-with-feedback back to the model and does not widen the jail", async () => {
@@ -605,7 +715,7 @@ describe("Session", () => {
       grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
     }).grantSandboxForMentionedRoots([outside]);
     // The jail is NOT widened on a deny.
-    expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
+    expect(session.sandbox.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
     // The feedback rides into the per-turn steering queue as a system notice.
     const queue = (session as unknown as {
       steeringQueue: Array<{ source: string; text: string }>;
@@ -625,7 +735,7 @@ describe("Session", () => {
     await (session as unknown as {
       grantSandboxForMentionedRoots(dirs: string[]): Promise<void>;
     }).grantSandboxForMentionedRoots([outside]);
-    expect(session.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
+    expect(session.sandbox.getSandbox().writablePaths.some((p) => p.includes(outside))).toBe(false);
     const queue = (session as unknown as {
       steeringQueue: Array<{ source: string; text: string }>;
     }).steeringQueue;
@@ -645,12 +755,12 @@ describe("Session", () => {
       "utf-8"
     );
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const forked = await session.fork(1);
+    const forked = await session.history.fork(1);
     expect(forked.id).not.toBe(session.id);
-    expect(forked.getEvents().length).toBe(1);
-    expect(session.getEvents().length).toBe(2);
-    await forked.dispose();
-    await session.dispose();
+    expect(forked.history.getEvents().length).toBe(1);
+    expect(session.history.getEvents().length).toBe(2);
+    await forked.lifecycle.dispose();
+    await session.lifecycle.dispose();
   });
 
   it("fork copies the live view by default and the full log with { fullHistory: true }", async () => {
@@ -673,33 +783,62 @@ describe("Session", () => {
 
     const session = await createSession({ cwd: workDir, sessionId: id });
     // Live view drops the two pre-compaction turns (only summary + new turn).
-    const liveTexts = (session.getEvents() as Event[])
+    const liveTexts = (session.history.getEvents() as Event[])
       .filter((e) => e.type === "message")
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(liveTexts).toEqual(["new question"]);
 
-    const defaultFork = await session.fork();
-    const defaultTexts = (defaultFork.getEvents() as Event[])
+    const defaultFork = await session.history.fork();
+    const defaultTexts = (defaultFork.history.getEvents() as Event[])
       .filter((e) => e.type === "message")
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(defaultTexts).toEqual(["new question"]); // mirrors parent's live view
 
-    const fullFork = await session.fork(undefined, { fullHistory: true });
-    const fullTexts = (fullFork.getEvents() as Event[])
+    const fullFork = await session.history.fork(undefined, { fullHistory: true });
+    const fullTexts = (fullFork.history.getEvents() as Event[])
       .filter((e) => e.type === "message")
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(fullTexts).toEqual(["old question", "old answer", "new question"]);
 
     const resumedFull = await createSession({ cwd: workDir, sessionId: fullFork.id });
-    const resumedTexts = (resumedFull.getEvents() as Event[])
+    const resumedTexts = (resumedFull.history.getEvents() as Event[])
       .filter((e) => e.type === "message")
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(resumedTexts).toEqual(["old question", "old answer", "new question"]);
 
-    await resumedFull.dispose();
-    await defaultFork.dispose();
-    await fullFork.dispose();
-    await session.dispose();
+    await resumedFull.lifecycle.dispose();
+    await defaultFork.lifecycle.dispose();
+    await fullFork.lifecycle.dispose();
+  });
+
+  it("fork freezes the inherited prefix: later parent events never leak into the child", async () => {
+    // Audit-grade immutability: forkedFrom records atEventIndex at fork time.
+    // Before the freeze, an omitted cutoff made the load-time merge fall back
+    // to the parent's LIVE length, so every reload of the child silently
+    // re-absorbed whatever the parent did after the fork.
+    const id = "fork-freeze-test";
+    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const msg = (mid: string, role: string, text: string) =>
+      JSON.stringify({ type: "message", id: mid, role, content: [{ type: "text", text }] });
+    writeFileSync(path, msg("u1", "user", "before fork") + "\n" + msg("a1", "assistant", "reply") + "\n", "utf-8");
+
+    const parent = await createSession({ cwd: workDir, sessionId: id });
+    const forked = await parent.history.fork();
+    const childId = forked.id;
+    await forked.lifecycle.dispose();
+
+    // The parent keeps working after the fork.
+    appendFileSync(path, msg("u2", "user", "after fork") + "\n" + msg("a2", "assistant", "later reply") + "\n", "utf-8");
+
+    // A fresh load of the child must see ONLY the fork-time prefix.
+    const reloaded = await createSession({ cwd: workDir, sessionId: childId });
+    const texts = (reloaded.history.getEvents() as Event[])
+      .filter((e) => e.type === "message")
+      .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
+    expect(texts).toEqual(["before fork", "reply"]);
+    expect(texts).not.toContain("after fork");
+    await reloaded.lifecycle.dispose();
+    await parent.lifecycle.dispose();
   });
 
   it("fork stores only its own events and replays the parent prefix", async () => {
@@ -713,14 +852,14 @@ describe("Session", () => {
       "utf-8",
     );
     const parent = await createSession({ cwd: workDir, sessionId: parentId });
-    const child = await parent.fork();
+    const child = await parent.history.fork();
     const texts = (events: Event[]) =>
       events
         .filter((e) => e.type === "message")
         .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
-    expect(texts(child.getEvents())).toEqual(["first", "ans"]);
+    expect(texts(child.history.getEvents())).toEqual(["first", "ans"]);
 
-    await child.setAgentMode("plan");
+    await child.modes.setAgentMode("plan");
 
     // The child file is a header + its own new event, not a copy of the prefix.
     const childLines = readFileSync(join(getSessionsDir(), `${child.id}.jsonl`), "utf-8")
@@ -741,18 +880,19 @@ describe("Session", () => {
 
     // Reopening from disk merges the parent prefix back in.
     const resumed = await createSession({ cwd: workDir, sessionId: child.id });
-    expect(texts(resumed.getEvents())).toEqual(["first", "ans"]);
-    const resumedEvents = resumed.getEvents();
+    expect(texts(resumed.history.getEvents())).toEqual(["first", "ans"]);
+    const resumedEvents = resumed.history.getEvents();
     expect(resumedEvents[resumedEvents.length - 1]).toMatchObject({ type: "mode", mode: "plan" });
 
-    await resumed.dispose();
-    await child.dispose();
-    await parent.dispose();
+    await resumed.lifecycle.dispose();
+    await child.lifecycle.dispose();
+    await parent.lifecycle.dispose();
   });
 
   it("branches in one append-only file and projects only the leaf path", async () => {
     const id = "branch-tree-test";
     const path = join(getSessionsDir(), `${id}.jsonl`);
+    mkdirSync(getSessionsDir(), { recursive: true });
     const lines = [
       { type: "message", id: "b1", role: "user", content: [{ type: "text", text: "first" }] },
       { type: "message", id: "b2", role: "assistant", content: [{ type: "text", text: "old answer" }] },
@@ -760,32 +900,33 @@ describe("Session", () => {
     ];
     writeFileSync(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf-8");
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const root = session.getBranchTree().roots[0]!;
-    expect(session.getEvents()).toHaveLength(3);
+    const root = (await session.history.getBranchTree()).roots[0]!;
+    expect(session.history.getEvents()).toHaveLength(3);
 
     // Move the leaf back to the first message, then continue on a new branch.
-    await session.branchFrom(root);
-    expect(session.getEvents()).toHaveLength(1);
-    await session.setAgentMode("plan");
+    await session.history.branchFrom(root);
+    expect(session.history.getEvents()).toHaveLength(2);
+    expect(session.history.getEvents().map((e) => e.type)).toEqual(["message", "branch"]);
+    await session.modes.setAgentMode("plan");
 
-    const texts = (session.getEvents() as Event[])
+    const texts = (session.history.getEvents() as Event[])
       .filter((e) => e.type === "message")
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(texts).toEqual(["first"]);
 
     // The old branch is still in the file and visible as siblings in the tree.
-    const tree = session.getBranchTree();
-    expect(tree.nodes.size).toBe(4); // b1,b2,b3 + mode
+    const tree = await session.history.getBranchTree();
+    expect(tree.nodes.size).toBe(5); // b1,b2,b3 + branch + mode
     expect(tree.nodes.get(root)?.event.type).toBe("message");
 
-    // A reload follows the persisted leaf sidecar, not file order.
+    // A reload follows the durable branch fact, not file order.
     const resumed = await createSession({ cwd: workDir, sessionId: id });
     expect(
-      (resumed.getEvents() as Event[])
+      (resumed.history.getEvents() as Event[])
         .filter((e) => e.type === "message")
         .map((e) => (e as { content: { text: string }[] }).content[0]?.text),
     ).toEqual(["first"]);
-    expect(resumed.getLeafNodeId()).toBeTruthy();
+    expect(resumed.history.getLeafNodeId()).toBeTruthy();
 
     // Export/index views use the same path projection.
     const exported = await exportSession(id, "jsonl");
@@ -796,8 +937,8 @@ describe("Session", () => {
     const listed = (await listSessions(workDir)).find((s) => s.id === id);
     expect(listed?.messageCount).toBe(1);
 
-    await resumed.dispose();
-    await session.dispose();
+    await resumed.lifecycle.dispose();
+    await session.lifecycle.dispose();
   });
 
   it("nested forks resolve the ancestor chain", async () => {
@@ -811,17 +952,17 @@ describe("Session", () => {
       "utf-8",
     );
     const parent = await createSession({ cwd: workDir, sessionId: parentId });
-    const child = await parent.fork();
-    const grandchild = await child.fork(1);
+    const child = await parent.history.fork();
+    const grandchild = await child.history.fork(1);
     const texts = (events: Event[]) =>
       events
         .filter((e) => e.type === "message")
         .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
-    expect(texts(grandchild.getEvents())).toEqual(["first"]);
+    expect(texts(grandchild.history.getEvents())).toEqual(["first"]);
 
-    await grandchild.dispose();
-    await child.dispose();
-    await parent.dispose();
+    await grandchild.lifecycle.dispose();
+    await child.lifecycle.dispose();
+    await parent.lifecycle.dispose();
   });
 
   it("fork with a missing parent still loads its own events", async () => {
@@ -835,11 +976,11 @@ describe("Session", () => {
       "utf-8",
     );
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const texts = (session.getEvents() as Event[])
+    const texts = (session.history.getEvents() as Event[])
       .filter((e) => e.type === "message")
       .map((e) => (e as { content: { text: string }[] }).content[0]?.text);
     expect(texts).toEqual(["only"]);
-    await session.dispose();
+    await session.lifecycle.dispose();
   });
 
   it("getEvents returns the transcript", async () => {
@@ -851,7 +992,7 @@ describe("Session", () => {
       "utf-8"
     );
     const session = await createSession({ cwd: workDir, sessionId: id });
-    const events = session.getEvents();
+    const events = session.history.getEvents();
     expect(events.length).toBe(1);
     expect((events[0] as { content: { text: string }[] }).content[0]?.text).toBe("abc");
   });
@@ -1003,7 +1144,7 @@ describe("Session async checkpoint", () => {
 
     // Release the model call, then dispose() must flush the pending write.
     releaseFetch();
-    await session.dispose();
+    await session.lifecycle.dispose();
     expect(internal.pendingCheckpoint).toBeNull();
     expect(await checkpointExists(workDir, id)).toBe(true);
 

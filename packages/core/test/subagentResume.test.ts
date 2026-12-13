@@ -10,8 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { SubagentStore } from "../src/subagent/subagentStore.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { openTrustStore } from "@codepilot/trust/projectTrust.js";
+import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -55,6 +56,11 @@ describe("sub-agent continuation (resume)", () => {
   });
   afterAll(() => {
     model.close();
+    // Revoke the trust decision written by the AGENTS.md injection test — the
+    // store is the real one under HOME and must not accumulate temp entries.
+    try {
+      openTrustStore().set(dir, null);
+    } catch { /* best-effort cleanup */ }
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -92,11 +98,14 @@ describe("sub-agent continuation (resume)", () => {
     };
     const firstUser = firstBody.messages.find((m) => m.role === "user");
     expect(JSON.stringify(firstUser!.content)).toMatch(/analyze module X/);
-    expect(JSON.stringify(firstUser!.content)).toMatch(/### Findings/);
+    expect(JSON.stringify(firstUser!.content)).toMatch(/This is your only task/);
     expect(JSON.stringify(firstUser!.content)).not.toMatch(/OBJECTIVE:/);
-    // OpenAI-compat cache affinity must be the sub-agent owner id — otherwise
-    // later turns of the same child never report cache hits (CCR cache_read=0).
-    expect(firstBody.prompt_cache_key).toBe(id);
+    // OpenAI-compat cache affinity rides the profile-scoped key: constant
+    // across this child's own turns (CCR cache_read warms up) AND shared with
+    // same-profile siblings whose specialist template prefix is byte-identical.
+    // Implicit caching matches on prefix bytes, never on the key — sharing is
+    // pure upside.
+    expect(firstBody.prompt_cache_key).toBe("cp-sub:explore");
 
     // The transcript was persisted under the owner id.
     const store = new SubagentStore(dir);
@@ -126,10 +135,12 @@ describe("sub-agent continuation (resume)", () => {
     const userMsgs = resumeBody.messages.filter((m) => m.role === "user");
     const followUp = userMsgs.find((m) => /now also check module Y/.test(JSON.stringify(m.content)));
     expect(followUp).toBeTruthy();
-    expect(JSON.stringify(followUp!.content)).not.toMatch(/### Findings/);
+    expect(JSON.stringify(followUp!.content)).not.toMatch(/This is your only task/);
     expect(JSON.stringify(userMsgs[userMsgs.length - 1]!.content)).toMatch(/runtime_context/);
     expect(resumeBody.messages.some((m) => m.role === "assistant")).toBe(true);
-    expect(resumeBody.prompt_cache_key).toBe(id);
+    // Key continuity across the resume: same profile key as the first run,
+    // so the child's own multi-turn affinity survives continuation.
+    expect(resumeBody.prompt_cache_key).toBe(firstBody.prompt_cache_key);
 
     // The store now holds both runs' events (appended, not replaced).
     const after = await store.load(id);
@@ -148,7 +159,7 @@ describe("sub-agent continuation (resume)", () => {
     // Provider request still carries the full footer for the model.
     const req = bodies[before] as { messages: Array<{ role: string; content: unknown }> };
     expect(JSON.stringify(req.messages)).toMatch(/ping baidu\.com/);
-    expect(JSON.stringify(req.messages)).toMatch(/### Findings/);
+    expect(JSON.stringify(req.messages)).toMatch(/This is your only task/);
     expect(JSON.stringify(req.messages)).not.toMatch(/OBJECTIVE:/);
     // Nested UI stream: first live message is bare task only (no Findings footer).
     const firstUser = live.find(
@@ -166,6 +177,11 @@ describe("sub-agent continuation (resume)", () => {
   it("bash-only worker skips AGENTS.md; file-mutating worker keeps it", async () => {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(join(dir, "AGENTS.md"), "WORKER_AGENTS_MARKER: run pnpm test\n", "utf-8");
+    // AGENTS.md is a trust-requiring resource: project instructions are
+    // system-prompt-level injection and load only for trusted projects. Grant
+    // the temp dir trust the way a user would, then verify injection — the
+    // untrusted negative path is covered by folderTrust tests.
+    openTrustStore().set(dir, true);
     const { buildSubagentToolRegistry } = await import("../src/tools/subagentTools.js");
     const config = {
       sandbox: { mode: "off" },

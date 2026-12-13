@@ -9,9 +9,9 @@ import {
   matchRule,
   persistRule,
   stripLeadingCd,
-} from "../src/permissions/permissions.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import type { ToolDef } from "../src/tools/types.js";
+} from "@codepilot/permissions/permissions.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
 
 function makeTool(name: string, permission: "read" | "write" | "execute" | "network"): ToolDef {
@@ -75,6 +75,27 @@ describe("scoped rules", () => {
   it("scoped rules match on path for file tools", () => {
     expect(matchRule("read_file(src/*)", "read_file", { path: "src/a.ts" })).toBe(true);
     expect(matchRule("read_file(src/*)", "read_file", { path: "docs/a.md" })).toBe(false);
+  });
+
+  it("exact scoped rules do not prefix-match longer commands", () => {
+    expect(matchRule("bash(npm)", "bash", { command: "npm" })).toBe(true);
+    expect(matchRule("bash(npm)", "bash", { command: "npmx" })).toBe(false);
+    expect(matchRule("bash(git status)", "bash", { command: "git statusx" })).toBe(false);
+  });
+
+  it("a trailing-star prefix rule also covers the bare prefix itself", () => {
+    expect(matchRule("bash(npm test *)", "bash", { command: "npm test" })).toBe(true);
+    expect(matchRule("bash(npm test *)", "bash", { command: "npm test --watch" })).toBe(true);
+    expect(matchRule("bash(npm test *)", "bash", { command: "npm testx" })).toBe(false);
+ // non-bash tools have no argv arm: bare-prefix coverage rests on exact equality
+    expect(matchRule("read_file(src/foo *)", "read_file", { path: "src/foo" })).toBe(true);
+    expect(matchRule("read_file(src/foo *)", "read_file", { path: "src/foox" })).toBe(false);
+  });
+
+  it("legacy bare-regex rules anchor at start or after whitespace only", () => {
+    expect(matchRule("/git status/", "bash", { command: "git status" })).toBe(true);
+    expect(matchRule("/git status/", "bash", { command: "sudo git status" })).toBe(true);
+    expect(matchRule("/git status/", "bash", { command: "xgit status" })).toBe(false);
   });
 });
 
@@ -309,5 +330,70 @@ describe("persistRule", () => {
     expect(next.preflight(t, { command: "npm test -- --watch" })).toMatchObject({ decision: "allow" });
     expect(next.preflight(t, { command: "npm test" })).toBe("ask");
     expect(next.preflight(t, { command: "npm run build" })).toBe("ask");
+  });
+});
+
+describe("persistRule atomicity + concurrency", () => {
+  it("concurrent persistRule calls never lose rules (in-process mutex)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cpperm-"));
+    // Twenty parallel read-modify-write cycles: without serialization the
+    // interleaving read→write→read→write drops most of them.
+    const rules = Array.from({ length: 20 }, (_, i) => `bash(cmd${i} *)`);
+    await Promise.all(rules.map((r) => persistRule(dir, r, "allow")));
+    const json = JSON.parse(
+      await readFile(join(dir, ".codepilot", "config.json"), "utf-8"),
+    );
+    for (const r of rules) {
+      expect(json.permissions.allow).toContain(r);
+    }
+  });
+
+  it("persisted config carries restrictive file permissions (0600)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cpperm-"));
+    await persistRule(dir, "bash(npm test *)", "allow");
+    const { stat } = await import("node:fs/promises");
+    const st = await stat(join(dir, ".codepilot", "config.json"));
+    // Owner read/write only — the file grants tool allowances, same sensitivity
+    // class as the session JSONL (world-readable rules leak what the user runs).
+    expect(st.mode & 0o777).toBe(0o600);
+  });
+
+  it("persist + remove interleaved concurrently stay consistent", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cpperm-"));
+    const { removePersistedRule, listPersistedRules } = await import("@codepilot/permissions/persist.js");
+    await persistRule(dir, "bash(stay *)", "allow");
+    await persistRule(dir, "bash(go *)", "allow");
+    await Promise.all([
+      persistRule(dir, "bash(new1 *)", "allow"),
+      removePersistedRule(dir, "bash(go *)", "allow"),
+      persistRule(dir, "bash(new2 *)", "allow"),
+    ]);
+    const buckets = await listPersistedRules(dir);
+    expect(buckets.allow).toContain("bash(stay *)");
+    expect(buckets.allow).toContain("bash(new1 *)");
+    expect(buckets.allow).toContain("bash(new2 *)");
+    expect(buckets.allow).not.toContain("bash(go *)");
+  });
+
+  it("malformed config JSON throws instead of overwriting rules", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cpperm-"));
+    const { removePersistedRule, listPersistedRules } = await import("@codepilot/permissions/persist.js");
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(dir, ".codepilot"), { recursive: true });
+    await writeFile(join(dir, ".codepilot", "config.json"), "{not json", "utf-8");
+    await expect(persistRule(dir, "bash(x *)", "allow")).rejects.toThrow("not valid JSON");
+    await expect(removePersistedRule(dir, "bash(x *)", "allow")).rejects.toThrow("not valid JSON");
+    await expect(listPersistedRules(dir)).rejects.toThrow("not valid JSON");
+  });
+
+  it("removing a missing rule returns false; missing file lists empty buckets", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cpperm-"));
+    const { removePersistedRule, listPersistedRules } = await import("@codepilot/permissions/persist.js");
+    expect(await removePersistedRule(dir, "bash(nope *)", "allow")).toBe(false);
+    await persistRule(dir, "bash(stay *)", "allow");
+    expect(await removePersistedRule(dir, "bash(nope *)", "allow")).toBe(false);
+    expect(await removePersistedRule(dir, "bash(stay *)", "allow")).toBe(true);
+    const empty = await listPersistedRules(await mkdtemp(join(tmpdir(), "cpperm-")));
+    expect(empty).toEqual({ allow: [], ask: [], deny: [] });
   });
 });

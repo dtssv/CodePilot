@@ -1,7 +1,7 @@
 // Compact Instructions: the user-controllable "what the summary MUST preserve"
 // surface. Covers the pure helpers (compose / merge / section extraction), the
 // PreCompact-hook additionalInstructions parse, and that the merged block
-// actually reaches the summariser's system prompt during a real compact() run.
+// actually reaches the summariser's trailing user instruction during a real compact() run.
 
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
@@ -12,12 +12,12 @@ import {
   composeSummaryPrompt,
   mergeCompactInstructions,
   SUMMARY_SYSTEM_PROMPT,
-} from "../src/compaction/compaction.js";
-import { extractCompactInstructions } from "../src/memory/memory.js";
-import { interpretDecision } from "../src/hooks/hooks-handlers.js";
-import { HookEngine } from "../src/hooks/hooks.js";
+} from "@codepilot/context/compaction.js";
+import { extractCompactInstructions } from "@codepilot/memory/memory.js";
+import { interpretDecision } from "@codepilot/hooks/hooks-handlers.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
-import type { ChatProvider } from "../src/providers/types.js";
+import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
 function makeEvents(): Event[] {
   const events: Event[] = [];
@@ -190,14 +190,24 @@ describe("runPreCompact collects a hook's additionalInstructions", () => {
 });
 
 describe("compact() threads extraInstructions into the summariser prompt", () => {
-  /** A fake summariser that records the system prompt it was called with. */
-  function capturingSummariser(capture: { systemPrompt?: string }): ChatProvider {
+  /** A fake summariser that records the request shape it was called with. */
+  function capturingSummariser(capture: {
+    systemPrompt?: string;
+    userText?: string;
+  }): ChatProvider {
     return {
       name: "fake",
       defaultModel: "m",
       smallModel: "s",
-      async *stream(req: { systemPrompt?: string }) {
+      async *stream(req: {
+        systemPrompt?: string;
+        messages?: Array<{ role: string; content: Array<{ type: string; text?: string }> | string }>;
+      }) {
         capture.systemPrompt = req.systemPrompt;
+        const last = req.messages?.[req.messages.length - 1];
+        if (last && typeof last.content !== "string") {
+          capture.userText = last.content.map((b) => b.text ?? "").join("\n");
+        }
         yield { kind: "text_delta", messageId: "m", text: "tiny handoff summary" };
         yield { kind: "done", finishReason: "stop" };
       },
@@ -215,9 +225,12 @@ describe("compact() threads extraInstructions into the summariser prompt", () =>
       summaryModel: "s",
       extraInstructions: "Preserve the exact error codes.",
     });
-    expect(capture.systemPrompt).toBeDefined();
-    expect(capture.systemPrompt!).toContain("## Additional Instructions");
-    expect(capture.systemPrompt!).toContain("Preserve the exact error codes.");
+    // Trailing-instruction shape: the template and its Additional
+    // Instructions ride inside the user turn — no summariser system persona.
+    expect(capture.systemPrompt).toBeUndefined();
+    expect(capture.userText).toBeDefined();
+    expect(capture.userText!).toContain("## Additional Instructions");
+    expect(capture.userText!).toContain("Preserve the exact error codes.");
   });
 
   it("uses the base prompt (no Additional Instructions) when none is set", async () => {
@@ -230,7 +243,8 @@ describe("compact() threads extraInstructions into the summariser prompt", () =>
       summariser: capturingSummariser(capture),
       summaryModel: "s",
     });
-    expect(capture.systemPrompt).toBeDefined();
-    expect(capture.systemPrompt!).not.toContain("## Additional Instructions");
+    expect(capture.systemPrompt).toBeUndefined();
+    expect(capture.userText).toBeDefined();
+    expect(capture.userText!).not.toContain("## Additional Instructions");
   });
 });

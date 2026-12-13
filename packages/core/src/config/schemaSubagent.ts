@@ -16,6 +16,10 @@ export const subagentConfigFields = {
   // at usage granularity — the run aborts at the next checkpoint once spent
   // cost crosses it. Unset = unlimited. Best-effort for unpriced models.
   subagentMaxCostUSD: z.number().positive().max(10_000).optional(),
+  // subagentTreeMaxCostUSD: tree-wide cost ceiling shared across every
+  // in-process sub-agent run in the delegation tree. Enforcement is
+  // in-process only — detached children keep their per-run ceiling.
+  subagentTreeMaxCostUSD: z.number().positive().max(100_000).optional(),
   // subagentPermissions: whether a built-in sub-agent shares the parent's
   // live PermissionEngine ("inherit", default) or gets a fresh independent
   // one ("independent") so a mid-session parent grant doesn't widen it.

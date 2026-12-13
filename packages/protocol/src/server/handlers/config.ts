@@ -152,7 +152,7 @@ export async function handleConfigSetSandbox(
   let status: SandboxStatusWire;
   if (params.sessionId) {
     const session = requireSession(ctx, params.sessionId);
-    status = toSandboxStatusWire(session.setSandboxMode(mode));
+    status = toSandboxStatusWire(session.sandbox.setSandboxMode(mode));
   } else {
     status = probeSandboxStatusWire(mode, prev, ctx.defaultCwd);
   }
@@ -200,9 +200,9 @@ export async function handleConfigUpsertProvider(
     if (params.sessionId) {
       const session = ctx.sessions.get(params.sessionId);
       if (session) {
-        await session.setEndpoint({
+        await session.models.setEndpoint({
           providerId: params.id,
-          model: activeModel ?? session.getModel(),
+          model: activeModel ?? session.models.getModel(),
         });
       }
     }
@@ -465,8 +465,8 @@ export async function handleConfigSetActive(
   }
   if (params.sessionId) {
     const session = requireSession(ctx, params.sessionId);
-    await session.setEndpoint({ providerId: params.providerId, model });
-    return { model: session.getModel(), providerId: params.providerId };
+    await session.models.setEndpoint({ providerId: params.providerId, model });
+    return { model: session.models.getModel(), providerId: params.providerId };
   }
   return { model, providerId: params.providerId };
 }

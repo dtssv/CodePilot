@@ -61,7 +61,7 @@ describe("RemoteSession auto-reconnect", () => {
     expect(states).toContain("reconnecting");
     expect(states[states.length - 1]).toBe("connected");
 
-    await remote.dispose();
+    await remote.lifecycle.dispose();
   });
 
   it("seeds the model from the session endpoint on connect (not 'no model yet')", async () => {
@@ -71,8 +71,8 @@ describe("RemoteSession auto-reconnect", () => {
       cwd: process.cwd(),
       ...noopBridges,
     });
-    await a.setModel("test-model-xyz");
-    expect(a.getModel()).toBe("test-model-xyz");
+    await a.models.setModel("test-model-xyz");
+    expect(a.models.getModel()).toBe("test-model-xyz");
 
     // Second client ATTACHES to the same session id. It must seed its model
     // from the session's resolved endpoint, not show an empty model.
@@ -82,10 +82,10 @@ describe("RemoteSession auto-reconnect", () => {
       sessionId: a.id,
       ...noopBridges,
     });
-    expect(b.getModel()).toBe("test-model-xyz");
+    expect(b.models.getModel()).toBe("test-model-xyz");
 
-    await a.dispose();
-    await b.dispose();
+    await a.lifecycle.dispose();
+    await b.lifecycle.dispose();
   });
 
   it("fetches sandbox status and refreshes it when applying a preset", async () => {
@@ -95,16 +95,16 @@ describe("RemoteSession auto-reconnect", () => {
       ...noopBridges,
     });
 
-    const initial = remote.getSandboxStatus();
+    const initial = remote.sandbox.getSandboxStatus();
     expect(initial).not.toBeNull();
     expect(initial!.missing).toBeInstanceOf(Array);
     expect(initial!.network.mode).toMatch(/^(off|full|proxy)$/);
 
-    const out = await remote.setPreset("full-access");
+    const out = await remote.permissions.setPreset("full-access");
     expect(out.sandbox.mode).toBe("off");
-    expect(remote.getSandboxStatus()?.mode).toBe("off");
+    expect(remote.sandbox.getSandboxStatus()?.mode).toBe("off");
 
-    await remote.dispose();
+    await remote.lifecycle.dispose();
   });
 
   it("does not reconnect after an intentional dispose", async () => {
@@ -115,7 +115,7 @@ describe("RemoteSession auto-reconnect", () => {
       ...noopBridges,
       onConnectionChange: (s) => states.push(s),
     });
-    await remote.dispose();
+    await remote.lifecycle.dispose();
     const before = states.length;
     // Dropping after dispose must not kick off a reconnect.
     remote.__dropSocketForTest();
@@ -158,6 +158,64 @@ describe("RemoteSession auto-reconnect", () => {
     await new Promise((r) => setTimeout(r, 120));
     expect(banners.length).toBe(count);
 
-    await remote.dispose();
+    await remote.lifecycle.dispose();
+  });
+});
+
+
+describe("RemoteSession wire-backed domain faces", () => {
+  let server: WebSocketServerHandle;
+
+  beforeEach(async () => {
+    server = await startWebSocketServer({
+      port: 0,
+      auth: "none",
+      defaultCwd: process.cwd(),
+      allowedOrigins: ["*"],
+      heartbeatMs: 0,
+    } as never);
+  });
+
+  afterEach(async () => {
+    await server.close().catch(() => {});
+  });
+
+  it("lifecycle.reload round-trips to the server instead of degrading", async () => {
+    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    const report = await remote.lifecycle.reload();
+    expect(typeof report).toBe("object");
+    await remote.lifecycle.dispose();
+  });
+
+  it("history.undo delegates to the wire — failures are server answers, not degrades", async () => {
+    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    const outcome = await remote.history.undo().then(
+      (r) => ({ ok: true as const, r }),
+      (e: unknown) => ({ ok: false as const, e }),
+    );
+    if (!outcome.ok) {
+      expect((outcome.e as Error).message).not.toMatch(/not supported on a remote session/);
+    }
+    await remote.lifecycle.dispose();
+  });
+
+  it("history.rewindConversation delegates to the wire", async () => {
+    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    const outcome = await remote.history.rewindConversation().then(
+      (r) => ({ ok: true as const, r }),
+      (e: unknown) => ({ ok: false as const, e }),
+    );
+    if (!outcome.ok) {
+      expect((outcome.e as Error).message).not.toMatch(/not supported on a remote session/);
+    }
+    await remote.lifecycle.dispose();
+  });
+
+  it("history.editContext delegates to the wire and surfaces the server rejection", async () => {
+    const remote = await RemoteSession.connect({ url: server.url, cwd: process.cwd(), ...noopBridges });
+    await expect(remote.history.editContext("no-such-target", null)).rejects.toThrow(
+      /^(?!.*not supported on a remote session).+$/,
+    );
+    await remote.lifecycle.dispose();
   });
 });

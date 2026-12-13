@@ -21,6 +21,7 @@ export type SettingsExtraSection =
   | "invocations"
   | "subagents"
   | "gateway"
+  | "permissions"
   | "general";
 
 export type ConnectorStatus = {

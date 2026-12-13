@@ -4,8 +4,8 @@
 // second request, no degraded summary-less application.
 
 import { describe, expect, it } from "vitest";
-import { compact } from "../src/compaction/compaction.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import { compact } from "@codepilot/context/compaction.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 function bigTranscript(turns: number): Event[] {

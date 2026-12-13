@@ -1,26 +1,23 @@
 // Agent runtime wiring: persistent shell, diagnostics chain, background notices,
 // batch permissions, and hook resolvers. Extracted from Session (move-only split).
 
-import { type AgentDeps } from "../agent/agent.js";
+import { type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { createSubagentRunner } from "../subagent/subagent.js";
-import type { CodepilotConfig } from "../types.js";
-import type {
-  PermissionResolution,
-  PermissionRequest,
-  SessionOptions,
-  SystemNoticeEvent,
-} from "../types.js";
-import type { HookEngine } from "../hooks/hooks.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { SystemNoticeEvent } from "@codepilot/contracts/events.js";
+import type { PermissionResolution, PermissionRequest } from "@codepilot/contracts/permissions.js";
+import type { SessionOptions } from "@codepilot/contracts/session.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { McpManager } from "../mcp/mcp.js";
-import type { McpServerRequestHandler } from "../mcp/mcp-types.js";
-import { PersistentShell } from "../sandbox/persistentShell.js";
-import { wrapCommand, type ResolvedSandbox } from "../sandbox/sandbox.js";
-import { chainDiagnostics } from "../tools/diagnostics.js";
+import type { McpServerRequestHandler } from "@codepilot/mcp/mcp-types.js";
+import { PersistentShell } from "@codepilot/sandbox/persistentShell.js";
+import { wrapCommand, type ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
+import { chainDiagnostics } from "@codepilot/tools/diagnostics.js";
 import type { BackgroundSubagentMeta } from "../tools/index.js";
-import type { ToolDef, ToolRegistry } from "../tools/types.js";
-import type { PermissionEngine } from "../permissions/permissions.js";
-import type { LspManager } from "../workspace/lsp.js";
-import { buildSmallProvider } from "./session-utils.js";
+import type { ToolDef, ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { LspManager } from "@codepilot/workspace/lsp.js";
+import { prepareCall } from "./session-utils.js";
 
 type DiagnosticsProvider = SessionOptions["diagnosticsProvider"];
 
@@ -28,7 +25,7 @@ export type RuntimeHost = {
   cwd: string;
   config: CodepilotConfig;
   model: string;
-  sandbox: ResolvedSandbox;
+  sandboxResolution: ResolvedSandbox;
   persistentShell: PersistentShell | null;
   lspManager: LspManager | null;
   diagnosticsProvider: DiagnosticsProvider;
@@ -39,7 +36,7 @@ export type RuntimeHost = {
   pendingPermissionWaiters: Map<
     string,
     {
-      tool: ToolDef;
+      tool: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionDescriptor;
       input: unknown;
       resolve: (r: PermissionResolution) => void;
     }
@@ -58,10 +55,10 @@ export type RuntimeHost = {
  * one-shot, where the sandbox fallback (deny / warn) applies. */
 export function startPersistentShell(host: RuntimeHost): PersistentShell | null {
   const shellEnv = host.config.shellEnv;
-  if (host.sandbox.mode === "off")
+  if (host.sandboxResolution.mode === "off")
     return new PersistentShell({ cwd: host.cwd, shellEnv });
   const shell = process.env.SHELL || "/bin/bash";
-  const wrapped = wrapCommand(`exec ${shell} -i`, host.sandbox);
+  const wrapped = wrapCommand(`exec ${shell} -i`, host.sandboxResolution);
   if (!wrapped.sandboxed) return null;
   return new PersistentShell({
     cwd: host.cwd,
@@ -201,7 +198,7 @@ export function wireHookResolvers(
   (host as { hookSubagentRunner?: typeof subagentRunner }).hookSubagentRunner = subagentRunner;
   host.hooks.setResolvers({
     prompt: async (prompt, payload) => {
-      const provider = buildSmallProvider(host.config);
+      const provider = prepareCall(host.config, "small").adapter;
       const model = host.config.smallModel ?? provider.smallModel ?? host.model;
       const body =
         `${prompt}\n\n` +

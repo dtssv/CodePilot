@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { resolveRunConfig } from "../src/agent/agent-run/runConfig.js";
-import type { AgentDeps } from "../src/agent/agent-types.js";
+import { resolveRunConfig } from "@codepilot/agentloop/agent-run/runConfig.js";
+import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 
 function deps(overrides: {
   config?: Record<string, unknown>;
@@ -70,5 +70,52 @@ describe("resolveRunConfig", () => {
     expect(r.noProgressSoft).toBe(9);
     expect(r.hardSlack).toBe(7);
     expect(r.noProgressStrong).toBeGreaterThan(0);
+  });
+
+  it("uses the bound preparation for window metadata when it matches the adapter", () => {
+    const adapter = {
+      name: "stub",
+      defaultModel: "prepared-model",
+      smallModel: "prepared-model",
+      async *stream() {},
+    };
+    const d = deps({ config: { model: "prepared-model" } });
+    d.provider = adapter;
+    d.providerCall = {
+      purpose: "primary",
+      adapter,
+      model: "prepared-model",
+      wireModel: "prepared-model",
+      contextWindow: 64_000,
+      defaults: { maxOutputTokens: 2_048 },
+      headers: {},
+    };
+    const r = resolveRunConfig(d);
+    expect(r.contextWindow).toBe(64_000);
+    expect(r.autoTrigger).not.toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("ignores window metadata from a preparation bound to another adapter", () => {
+    const adapter = {
+      name: "stub",
+      defaultModel: "unlisted-model",
+      smallModel: "unlisted-model",
+      async *stream() {},
+    };
+    const other = { ...adapter, name: "other" };
+    const d = deps({ config: { model: "definitely-unlisted-model-xyz" } });
+    d.provider = adapter;
+    d.providerCall = {
+      purpose: "primary",
+      adapter: other,
+      model: "prepared-model",
+      wireModel: "prepared-model",
+      contextWindow: 64_000,
+      defaults: {},
+      headers: {},
+    };
+    const r = resolveRunConfig(d);
+    expect(r.contextWindow).toBe(200_000);
+    expect(r.autoTrigger).toBe(Number.MAX_SAFE_INTEGER);
   });
 });

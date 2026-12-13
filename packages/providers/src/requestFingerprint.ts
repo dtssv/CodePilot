@@ -1,0 +1,114 @@
+// Provider request fingerprinting: canonical normalization + sha256 of what
+// the loop SENT (not what it persisted). Shared by the golden-replay oracle
+// (cross-run determinism) and runtime session fingerprint persistence (—
+// replay verifies production inputs, so both sides normalize volatile fields
+// identically: wall-clock timestamps, random ids, machine paths).
+
+import { createHash } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
+import { projectStateRoot } from "@codepilot/paths/projectState.js";
+
+const EMBEDDED_ID =
+  /(?:msg_|tc_|call_|perm_|sub_|inv_|hook_|inbox_|node_)[0-9A-Za-z_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+const VOLATILE_KEYS = new Set([
+  "ts",
+  "timestamp",
+  "createdAt",
+  "updatedAt",
+  "enqueuedAt",
+  "startedAt",
+  "completedAt",
+  "finishedAt",
+  "endedAt",
+  "durationMs",
+  "ms",
+]);
+
+export function normalizeValue(
+  value: unknown,
+  ids: Map<string, string>,
+  paths: ReadonlyArray<[string, string]>,
+): unknown {
+  if (typeof value === "string") {
+    // Machine-specific absolute paths (scenario cwd, per-project state root)
+    // → placeholders, so goldens are identical across machines and runs.
+    let text = value;
+    for (const [actual, placeholder] of paths) {
+      if (actual && text.includes(actual)) text = text.split(actual).join(placeholder);
+    }
+    // Session/message/tool ids and uuids → stable placeholders, whether the
+    // whole value is an id or ids are embedded in a composite string.
+    return text.replace(EMBEDDED_ID, (fragment) => {
+      if (!ids.has(fragment)) ids.set(fragment, `<id${ids.size}>`);
+      return ids.get(fragment)!;
+    });
+  }
+  if (Array.isArray(value)) return value.map((v) => normalizeValue(v, ids, paths));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      // Exact volatile keys, plus any *Ms duration-shaped field (ttftMs,
+      // latencyMs, elapsedMs, …): timings can never be golden-stable.
+      if (VOLATILE_KEYS.has(k) || /Ms$/.test(k)) {
+        out[k] = "<ts>";
+        continue;
+      }
+      // ids inside known id-shaped fields normalize even without prefix matches.
+      if (typeof v === "string" && /(^id$|Id$|_id$|sessionId|toolCallId|messageId|invocationId)/.test(k)) {
+        if (!ids.has(v)) ids.set(v, `<id${ids.size}>`);
+        out[k] = ids.get(v);
+        continue;
+      }
+      out[k] = normalizeValue(v, ids, paths);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** One fingerprint per provider call: sha256 of the canonical normalized
+ * request, truncated. Ordering inside messages/tools arrays is significant
+ * (it is part of what the provider sees); object key order is not. */
+export function fingerprintProviderCalls(calls: readonly StreamChatOptions[], cwd = ""): string[] {
+  const ids = new Map<string, string>();
+  // Longest-first: the per-project state root and the random-per-run agent
+  // home both embed the machine home; the system prompt renders global paths
+  // (scratch, project_state_dir) that the transcript itself never carries.
+  const paths: Array<[string, string]> = cwd
+    ? [
+        [projectStateRoot(cwd), "<project-state>"],
+        [join(homedir(), ".codepilot"), "<cp-home>"],
+        [cwd, "<cwd>"],
+        [homedir(), "<home>"],
+      ]
+    : [];
+  return calls.map((call, idx) => {
+    const normalized = normalizeValue(call as unknown, ids, paths);
+    // Wall-clock embedded in runtime_context strings (`now: <iso>`) is real
+    // request content but volatile noise for drift detection — normalize to a
+    // placeholder just like ids/timestamps in structural fields.
+    const canonical = stableStringify(normalized).replace(
+      /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g,
+      "<iso-ts>",
+    );
+    if (process.env.FP_DEBUG === "1") {
+      writeFileSync(`/tmp/fpdebug-call${idx}.json`, canonical, "utf8");
+    }
+    return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+  });
+}

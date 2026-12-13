@@ -3,8 +3,8 @@
 // fail-soft. Fetch is stubbed — no real endpoints.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { refreshChatGptIfExpiring } from "../src/providers/chatgptRefresh.js";
-import { saveChatGptCredential, loadChatGptCredential, clearChatGptCredential } from "../src/providers/chatgptStore.js";
+import { refreshChatGptIfExpiring } from "@codepilot/providers/chatgptRefresh.js";
+import { saveChatGptCredential, loadChatGptCredential, clearChatGptCredential } from "@codepilot/providers/chatgptStore.js";
 
 function expiringBundle() {
   return { access: "old-at", refresh: "rt", expiresAt: Date.now() - 1000, clientId: "cid", scopes: [] };

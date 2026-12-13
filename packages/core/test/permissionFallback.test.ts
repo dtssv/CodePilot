@@ -8,8 +8,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ToolDef } from "../src/tools/types.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 function makeTool(name: string, permission: "read" | "write" | "execute" | "network"): ToolDef {
   return {

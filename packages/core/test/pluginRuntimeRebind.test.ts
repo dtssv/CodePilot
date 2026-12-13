@@ -11,9 +11,9 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { createSession } from "../src/session/session-utils.js";
-import { runtimeRegistry } from "../src/agent/runtime.js";
-import { rebindPluginRuntime, unwirePluginSurface } from "../src/plugins/runtimeRebind.js";
-import { ToolRegistry } from "../src/tools/types.js";
+import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { rebindPluginRuntime, unwirePluginSurface } from "@codepilot/plugins/runtimeRebind.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 
 /** Approves every plugin (tests exercise rebinding, not the consent gate). */
 const APPROVE_ALL = { isTrusted: () => true };
@@ -81,7 +81,7 @@ function writeEvolving(version: string): void {
       name: "evolving",
       description: "d",
       version: "1.0.0",
-      runtime: "./runtime.mjs",
+      permissions: ["runtime", "tools"], runtime: "./runtime.mjs",
     },
     { "runtime.mjs": evolvingModule(version, evalLogPath()) },
   );
@@ -108,14 +108,14 @@ describe("plugin runtime hot rebind", () => {
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    const first = session.getRuntime();
+    const first = session.introspection.getRuntime();
     expect(session.toolRegistry.get("evolving_probe")?.description).toBe("v1");
 
     writeEvolving("v2");
-    const report = await session.reload();
+    const report = await session.lifecycle.reload();
     expect(report.runtimeNote).toContain("rebound");
 
-    const second = session.getRuntime();
+    const second = session.introspection.getRuntime();
     expect(second).not.toBe(first); // fresh instance, not the cached one
     expect(session.toolRegistry.get("evolving_probe")?.description).toBe("v2");
   });
@@ -125,16 +125,16 @@ describe("plugin runtime hot rebind", () => {
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    session.getRuntime();
+    session.introspection.getRuntime();
     expect(evalCount()).toBe(1);
 
-    await session.reload();
+    await session.lifecycle.reload();
     // The reload re-imported through the identical content-addressed path —
     // the module cache returned the existing instance instead of re-evaluating.
     expect(evalCount()).toBe(1);
 
     writeEvolving("v2");
-    await session.reload();
+    await session.lifecycle.reload();
     expect(evalCount()).toBe(2);
   });
 
@@ -143,16 +143,16 @@ describe("plugin runtime hot rebind", () => {
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    const first = session.getRuntime();
+    const first = session.introspection.getRuntime();
 
     writePlugin(
       "evolving",
-      { name: "evolving", description: "d", version: "1.0.0", runtime: "./runtime.mjs" },
+      { name: "evolving", description: "d", version: "1.0.0", permissions: ["runtime", "tools"], runtime: "./runtime.mjs" },
       { "runtime.mjs": "export default { this is not valid javascript" },
     );
-    const report = await session.reload();
+    const report = await session.lifecycle.reload();
     expect(report.runtimeNote).toContain("keeping the in-memory runtime");
-    expect(session.getRuntime()).toBe(first); // untouched
+    expect(session.introspection.getRuntime()).toBe(first); // untouched
     expect(session.toolRegistry.get("evolving_probe")?.description).toBe("v1");
   });
 
@@ -161,15 +161,15 @@ describe("plugin runtime hot rebind", () => {
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    session.getRuntime();
+    session.introspection.getRuntime();
     expect(session.toolRegistry.get("evolving_probe")).toBeDefined();
 
     rmSync(join(base, ".codepilot", "plugins", "evolving"), { recursive: true, force: true });
-    const report = await session.reload();
+    const report = await session.lifecycle.reload();
     expect(report.runtimeNote).toContain("fell back to the default runtime");
     expect(session.runtimeName).toBeUndefined();
     expect(session.toolRegistry.get("evolving_probe")).toBeUndefined();
-    expect(session.getRuntime().name).toBe("default");
+    expect(session.introspection.getRuntime().name).toBe("default");
   });
 
   it("a v2 that wires nothing leaves no stale tools behind", async () => {
@@ -177,13 +177,13 @@ describe("plugin runtime hot rebind", () => {
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    session.getRuntime();
+    session.introspection.getRuntime();
     expect(session.toolRegistry.get("evolving_probe")).toBeDefined();
 
     // v2 keeps the runtime but wires no tools at all.
     writePlugin(
       "evolving",
-      { name: "evolving", description: "d", version: "1.0.0", runtime: "./runtime.mjs" },
+      { name: "evolving", description: "d", version: "1.0.0", permissions: ["runtime", "tools"], runtime: "./runtime.mjs" },
       {
         "runtime.mjs": `
 export default {
@@ -200,8 +200,8 @@ export default {
 `,
       },
     );
-    await session.reload();
-    session.getRuntime(); // re-resolve through the v2 factory
+    await session.lifecycle.reload();
+    session.introspection.getRuntime(); // re-resolve through the v2 factory
     expect(session.toolRegistry.get("evolving_probe")).toBeUndefined();
   });
 
@@ -232,22 +232,22 @@ export default {
 `;
     writePlugin(
       "evolving",
-      { name: "evolving", description: "d", version: "1.0.0", runtime: "./runtime.mjs" },
+      { name: "evolving", description: "d", version: "1.0.0", permissions: ["runtime", "tools"], runtime: "./runtime.mjs" },
       { "runtime.mjs": entry, "answer.mjs": 'export const answer = "sibling-v1";' },
     );
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    session.getRuntime();
+    session.introspection.getRuntime();
     expect(session.toolRegistry.get("evolving_probe")?.description).toBe("sibling-v1");
 
     writePlugin(
       "evolving",
-      { name: "evolving", description: "d", version: "1.0.0", runtime: "./runtime.mjs" },
+      { name: "evolving", description: "d", version: "1.0.0", permissions: ["runtime", "tools"], runtime: "./runtime.mjs" },
       { "runtime.mjs": entry, "answer.mjs": 'export const answer = "sibling-v2";' },
     );
-    await session.reload();
-    session.getRuntime();
+    await session.lifecycle.reload();
+    session.introspection.getRuntime();
     expect(session.toolRegistry.get("evolving_probe")?.description).toBe("sibling-v2");
   });
 
@@ -256,7 +256,7 @@ export default {
     const session = (await createSession({
       cwd: base, model: "mock-large", runtime: "evolving-runtime", pluginTrust: APPROVE_ALL,
     })) as unknown as SessionSurface;
-    session.getRuntime();
+    session.introspection.getRuntime();
 
     mkdirSync(join(base, ".codepilot"), { recursive: true });
     writeFileSync(
@@ -264,7 +264,7 @@ export default {
       JSON.stringify({ runtime: "default" }),
       "utf-8",
     );
-    const report = await session.reload();
+    const report = await session.lifecycle.reload();
     expect(report.runtimeNote).toContain('switched to "default"');
     expect(session.runtimeName).toBe("default");
     expect(session.toolRegistry.get("evolving_probe")).toBeUndefined();

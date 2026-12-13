@@ -10,10 +10,10 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { hashCommand } from "../src/hooks/hooks.js";
+import { bindScriptContent, hashCommand } from "@codepilot/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
-import { projectStatePath, projectStateRoot } from "../src/paths/projectState.js";
+import { projectStatePath, projectStateRoot } from "@codepilot/paths/projectState.js";
 import {
   readPersistedEvents,
   textTurn,
@@ -27,7 +27,7 @@ function setupHook(dir: string, name: string, body: string): string {
   chmodSync(script, 0o755);
   const trustFile = projectStatePath(dir, "hook_trust.json");
   mkdirSync(dirname(trustFile), { recursive: true });
-  writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(script)] }), "utf8");
+  writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script))] }), "utf8");
   return script;
 }
 
@@ -36,7 +36,7 @@ describe("hook rewrite audit", () => {
   let session: Session | undefined;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) {
       rmSync(projectStateRoot(dir), { recursive: true, force: true });
@@ -78,8 +78,8 @@ describe("hook rewrite audit", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    expect(await session.prompt("go")).toBe("started");
+    await session.lifecycle.init();
+    expect(await session.turns.prompt("go")).toBe("started");
     for (let i = 0; i < 100 && !existsSync(join(dir, "rewritten.txt")); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -129,8 +129,8 @@ describe("hook rewrite audit", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    expect(await session.prompt("go")).toBe("started");
+    await session.lifecycle.init();
+    expect(await session.turns.prompt("go")).toBe("started");
     for (let i = 0; i < 100 && !existsSync(join(dir, "plain.txt")); i++) {
       await new Promise((r) => setTimeout(r, 50));
     }

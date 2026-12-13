@@ -1,9 +1,9 @@
 // Vision input sizing for user-attached images at prompt admission: one
 // posture for idle, steering and follow-up turns.
 
-import type { ImageAttachment } from "../types.js";
-import { maybeDownsampleImage, mediaTypeForImageBuffer } from "../tools/imageDownsample.js";
-import { MAX_IMAGE_BYTES } from "../tools/read_image.js";
+import type { ImageAttachment } from "@codepilot/contracts/blocks.js";
+import { maybeDownsampleImage, mediaTypeForImageBuffer } from "@codepilot/tools/imageDownsample.js";
+import { MAX_IMAGE_BYTES } from "@codepilot/tools/read_image.js";
 
 /** Vision input sizing for user-attached images, applied once at prompt
  * admission so idle, steering and follow-up turns share one posture: pixels

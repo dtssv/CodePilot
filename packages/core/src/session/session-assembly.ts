@@ -2,24 +2,33 @@
 
 import { existsSync } from "node:fs";
 import { resolve as pathResolve } from "node:path";
-import type { AgentFactory } from "../agent/agent.js";
-import { type AgentRuntime, type PluginContextTransform, type PluginEventSink, type PluginToolDef, runtimeRegistry } from "../agent/runtime.js";
-import { HookEngine } from "../hooks/hooks.js";
+import type { AgentFactory } from "@codepilot/agentloop/agent.js";
+import { type AgentRuntime, type PluginContextTransform, type PluginEventSink, type PluginToolDef, runtimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
 import {
   createPromptPermissionClassifier,
+  ESCALATION_CLASSIFIER_POLICY,
   type PermissionClassifier,
-} from "../permissions/permissionClassifier.js";
-import { PermissionEngine } from "../permissions/permissionEngine.js";
-import { resolveSandbox } from "../sandbox/policy.js";
-import { detectSandboxBackend } from "../sandbox/sandbox.js";
-import type { ResolvedSandbox } from "../sandbox/types.js";
-import { ArtifactStore } from "../tools/artifacts.js";
-import { ToolRegistry } from "../tools/types.js";
-import type { CodepilotConfig, Event } from "../types.js";
-import { projectStatePath } from "../paths/projectState.js";
+} from "@codepilot/permissions/permissionClassifier.js";
+import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
+import { setDisplayEnrichmentDeps } from "@codepilot/permissions/enrichForDisplay.js";
+import { pathsFromApplyPatch } from "@codepilot/tools/apply_patch_parse.js";
+import { applyEditsOnOriginal } from "@codepilot/tools/edit_file.js";
+import { attachJobCommandForDisplay } from "@codepilot/tools/bashJobs.js";
+import { stripUtf8Bom } from "@codepilot/tools/utf8Bom.js";
+import { previewTextDiff } from "@codepilot/tools/previewDiff.js";
+import { resolveSandbox } from "@codepilot/sandbox/policy.js";
+import { detectSandboxBackend } from "@codepilot/sandbox/sandbox.js";
+import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
 import { applyHighRiskModelGate } from "./session-config.js";
 import { registerPluginTool as registerPluginToolImpl } from "../plugins/sessionBind.js";
-import { buildSmallProvider } from "./session-utils.js";
+import { prepareCall } from "./session-utils.js";
+import { undeclaredFailClosedHooks } from "@codepilot/hooks/failClosedAudit.js";
 
 export interface UndoEntry {
   baselineId: string;
@@ -30,29 +39,30 @@ export interface UndoEntry {
 }
 
 export interface AssemblyHost {
-  providerOverride?: import("../providers/types.js").ChatProvider;
+  providerOverride?: import("@codepilot/contracts/chatProvider.js").ChatProvider;
   cwd: string;
   config: CodepilotConfig;
   model: string;
   toolRegistry: ToolRegistry;
   artifacts: ArtifactStore;
-  permissions: PermissionEngine;
-  sandbox: ResolvedSandbox;
+  permissionEngine: PermissionEngine;
+  sandboxResolution: ResolvedSandbox;
   hooks: HookEngine;
   deliveryRoots: string[];
   events: Event[];
   autoAcceptModeSuggestions: boolean;
   _sandboxUnavailable: boolean;
-  fileObservations: import("../workspace/fsObservation.js").FileObservationStore;
+  fileObservations: import("@codepilot/workspace/fsObservation.js").FileObservationStore;
   compactedDroppedPaths: Set<string>;
   unlockPendingPermissions(): void;
   persistEvent(ev: Event): Promise<void>;
   notify(ev: Event): void;
   persisted: Event[];
-  runtime: AgentRuntime | undefined;
+  runtime: AgentRuntime | null;
   runtimeName: string | undefined;
   agentFactory: AgentFactory;
   permissionClassifier: PermissionClassifier | undefined;
+  escalationClassifier: PermissionClassifier | undefined;
   undoStack: UndoEntry[];
   redoStack: UndoEntry[];
   pluginRuntimeOwners?: Record<string, string>;
@@ -68,7 +78,7 @@ export interface AssemblyHost {
 function pluginToolRegistrar(host: AssemblyHost, pluginName: string | undefined): (def: PluginToolDef) => void {
   return (def) => {
     registerPluginToolImpl(
-      host as unknown as Parameters<typeof registerPluginToolImpl>[0],
+      host as AssemblyHost & import("../plugins/sessionBind.js").PluginHost,
       def,
       pluginName ? { pluginName } : {},
     );
@@ -108,7 +118,7 @@ export function getPermissionClassifier(host: AssemblyHost): PermissionClassifie
   if (host.permissionClassifier) return host.permissionClassifier;
   host.permissionClassifier = createPromptPermissionClassifier(
     async (policy, payload, signal) => {
-      const provider = host.providerOverride ?? buildSmallProvider(host.config);
+      const provider = host.providerOverride ?? prepareCall(host.config, "small").adapter;
       const model = host.config.smallModel ?? provider.smallModel ?? host.model;
       const body =
         `${policy}\n\n` +
@@ -131,6 +141,37 @@ export function getPermissionClassifier(host: AssemblyHost): PermissionClassifie
   return host.permissionClassifier;
 }
 
+/** Escalation-policy twin of the permission classifier: same small-model
+ * wiring, but prompted to adjudicate jail-widening retries (the failure-driven
+ * sandbox escalation loop in bash). Memoized on the host like its sibling. */
+export function getEscalationClassifier(host: AssemblyHost): PermissionClassifier {
+  if (host.escalationClassifier) return host.escalationClassifier;
+  host.escalationClassifier = createPromptPermissionClassifier(
+    async (policy, payload, signal) => {
+      const provider = host.providerOverride ?? prepareCall(host.config, "small").adapter;
+      const model = host.config.smallModel ?? provider.smallModel ?? host.model;
+      const body =
+        `${policy}\n\n` +
+        `Respond with a single JSON object only.\n\n` +
+        `Call:\n${JSON.stringify(payload).slice(0, 8_000)}`;
+      let out = "";
+      for await (const ev of provider.stream({
+        model,
+        messages: [{ role: "user", content: [{ type: "text", text: body }] }],
+        maxTokens: 512,
+        signal,
+        auxiliary: true,
+      })) {
+        if (ev.kind === "text_delta") out += ev.text;
+        if (ev.kind === "error") throw new Error(ev.message);
+      }
+      return out.trim();
+    },
+    ESCALATION_CLASSIFIER_POLICY,
+  );
+  return host.escalationClassifier;
+}
+
 /**
  * Rebuild the undo/redo stacks from persisted `undo_boundary` events so
  * `/undo` works after a reload. Replays each action in order (push appends an
@@ -144,24 +185,38 @@ export function rebuildUndoStacks(host: AssemblyHost): void {
     existsSync(pathResolve(snapshotsDir, id, "manifest.json"));
   const undo: Array<UndoEntry> = [];
   const redo: Array<UndoEntry> = [];
-  for (const e of host.persisted) {
-    if (e.type !== "undo_boundary") continue;
-    const entry: UndoEntry = {
-      baselineId: e.baselineId,
-      afterId: e.afterId,
-      label: e.label,
-      ...(e.baseTree && e.afterTree ? { baseTree: e.baseTree, afterTree: e.afterTree } : {}),
-    };
-    if (e.action === "push") {
+  const applyBoundary = (
+    action: "push" | "undo" | "redo",
+    entry: UndoEntry,
+  ): void => {
+    if (action === "push") {
       undo.push(entry);
       redo.length = 0;
-    } else if (e.action === "undo") {
+    } else if (action === "undo") {
       if (undo.length > 0) undo.pop();
       redo.push(entry);
     } else {
-      // redo
       if (redo.length > 0) redo.pop();
       undo.push(entry);
+    }
+  };
+  const entryFrom = (e: {
+    baselineId: string;
+    afterId: string;
+    label: string;
+    baseTree?: string;
+    afterTree?: string;
+  }): UndoEntry => ({
+    baselineId: e.baselineId,
+    afterId: e.afterId,
+    label: e.label,
+    ...(e.baseTree && e.afterTree ? { baseTree: e.baseTree, afterTree: e.afterTree } : {}),
+  });
+  for (const e of host.persisted) {
+    if (e.type === "undo_boundary") {
+      applyBoundary(e.action, entryFrom(e));
+    } else if (e.type === "rewind" && e.undoTrail) {
+      for (const item of e.undoTrail) applyBoundary(item.action, entryFrom(item));
     }
   }
   // Drop entries whose snapshots are gone (both ids must be restorable).
@@ -182,7 +237,17 @@ export function constructSessionTooling(host: AssemblyHost): void {
  * that the engine exists before the sandbox policy is attached, and the
  * high-risk model gate runs last over the fully wired engine. */
 export function wireSessionPermissions(host: AssemblyHost): void {
-  host.permissions = new PermissionEngine({
+  // Tool-owned display enrichment for approval cards: injected here at the
+  // composition root so permissions never imports tool modules (direction is
+  // strictly tools -> permissions).
+  setDisplayEnrichmentDeps({
+    pathsFromApplyPatch,
+    applyEditsOnOriginal,
+    attachJobCommandForDisplay,
+    stripUtf8Bom,
+    previewTextDiff,
+  });
+  host.permissionEngine = new PermissionEngine({
     permissionMode: host.config.permissionMode,
     autoApprove: host.config.autoApprove,
     permissions: host.config.permissions,
@@ -194,23 +259,23 @@ export function wireSessionPermissions(host: AssemblyHost): void {
     sandbox: host.config.sandbox,
     webSearch: host.config.webSearch,
   });
-  host.permissions.setAutoAcceptModeSuggestions(host.autoAcceptModeSuggestions);
-  host.sandbox = resolveSandbox(host.config.sandbox, host.cwd);
+  host.permissionEngine.setAutoAcceptModeSuggestions(host.autoAcceptModeSuggestions);
+  host.sandboxResolution = resolveSandbox(host.config.sandbox, host.cwd);
   // Determine whether an OS sandbox backend actually enforces the policy.
   // When the mode is active but no backend exists, bash is NOT truly jailed
   // (it runs unsandboxed or is refused) — so the permission engine must not
   // treat it as sandbox-confined.
   const osEnforced =
-    host.sandbox.mode !== "off" && detectSandboxBackend() !== "none";
-  if (host.sandbox.mode !== "off" && detectSandboxBackend() === "none" && host.sandbox.fallback === "deny") {
+    host.sandboxResolution.mode !== "off" && detectSandboxBackend() !== "none";
+  if (host.sandboxResolution.mode !== "off" && detectSandboxBackend() === "none" && host.sandboxResolution.fallback === "deny") {
     host._sandboxUnavailable = true;
   }
   // Auto-allow sandbox-confined actions (writable-root writes, ordinary bash)
   // since the OS jail already contains them; wire policy so out-of-root writes
   // can prompt to expand writablePaths. Bash auto-allow needs OS enforcement
   // (osEnforced flag in PermissionEngine).
-  host.permissions.setSandbox(host.sandbox, host.cwd);
-  host.permissions.setUnreadWriteProbe((p) => {
+  host.permissionEngine.setSandbox(host.sandboxResolution, host.cwd);
+  host.permissionEngine.setUnreadWriteProbe((p) => {
     const abs = pathResolve(host.cwd, p);
     if (!existsSync(abs)) return false;
     if (host.compactedDroppedPaths.has(abs)) return true;
@@ -219,13 +284,13 @@ export function wireSessionPermissions(host: AssemblyHost): void {
   // Seed the engine's view of the in-boundary working set: delivery roots and
   // any configured extra working directories (the boundary policy itself is
   // read from config in the engine constructor).
-  host.permissions.setDeliveryRoots(host.deliveryRoots);
+  host.permissionEngine.setDeliveryRoots(host.deliveryRoots);
   for (const d of host.config.permissions?.additionalWorkingDirectories ?? []) {
-    host.permissions.addWorkingDirectory(d);
+    host.permissionEngine.addWorkingDirectory(d);
   }
   // Pending-batch unlock: when an always grant (or CRUD hot-load) adds a
   // session rule, re-preflight the other in-flight permission prompts.
-  host.permissions.setOnRuleAdded(() => host.unlockPendingPermissions());
+  host.permissionEngine.setOnRuleAdded(() => host.unlockPendingPermissions());
   // High-risk model gate: a risky active model ignores persisted allow rules.
   applyHighRiskModelGate(host as never);
 }
@@ -234,10 +299,23 @@ export function wireSessionPermissions(host: AssemblyHost): void {
  * hook warnings/executions into the session event stream. */
 export function wireSessionHooks(host: AssemblyHost): void {
   host.hooks = new HookEngine(host.config.hooks, host.cwd);
+  {
+    // Post-flip migration notice: decision-gate hooks without explicit
+    // declarations now FAIL CLOSED. Operators relying on legacy leniency must
+    // see which hooks changed behavior and how to restore it.
+    const undeclared = undeclaredFailClosedHooks(host.config.hooks);
+    if (undeclared.length > 0) {
+      const names = undeclared.map((u) => `${u.event}${u.matcher ? `(${u.matcher})` : ""}`).join(", ");
+      process.stderr.write(
+        `[hooks] ${undeclared.length} decision-gate hook(s) have no explicit failClosed declaration and now fail CLOSED (blocking on error): ${names} — ` +
+          `declare failClosed: false or hooks.failPolicy { <event>: "open" } to restore lenient behavior\n`,
+      );
+    }
+  }
   // Run command hooks under the same OS sandbox as `bash` by default;
   // set `hookSandbox: false` to explicitly opt out.
   if (host.config.hookSandbox !== false) {
-    host.hooks.setCommandSandbox(host.sandbox);
+    host.hooks.setCommandSandbox(host.sandboxResolution);
   }
   // Wire hook trust (hash-based review for command hooks, ).
   host.hooks.setTrustFile(projectStatePath(host.cwd, "hook_trust.json"));

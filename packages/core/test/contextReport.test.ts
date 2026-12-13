@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function textProvider(reply: string): ChatProvider {
   return {
@@ -28,7 +28,7 @@ describe("Session.contextReport", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -51,15 +51,15 @@ describe("Session.contextReport", () => {
       provider: textProvider("hello there"),
       pluginRuntimes: false,
     });
-    await s.init();
-    await s.setTitle("ctx");
+    await s.lifecycle.init();
+    await s.meta.setTitle("ctx");
     return s;
   }
 
   it("reports an accurate send total above the event-log total and a valid percent", async () => {
     session = await makeSession();
-    await session.prompt("explain the repository layout in detail");
-    const r = session.contextReport();
+    await session.turns.prompt("explain the repository layout in detail");
+    const r = await session.compaction.contextReport();
 
     // Grand total includes the fixed system-prompt / tool-schema cost that
     // rides every turn, so it must be >= the event-log-only total.
@@ -74,8 +74,8 @@ describe("Session.contextReport", () => {
 
   it("surfaces the current user message as its own category", async () => {
     session = await makeSession();
-    await session.prompt("a distinctive user message for the breakdown");
-    const r = session.contextReport();
+    await session.turns.prompt("a distinctive user message for the breakdown");
+    const r = await session.compaction.contextReport();
     const last = r.byCategory.find((c) => c.category === "lastMessage");
     expect(last).toBeTruthy();
     expect(last!.tokens).toBeGreaterThan(0);
@@ -88,8 +88,8 @@ describe("Session.contextReport", () => {
 
   it("derives the trigger from the shared compaction geometry (output-reserved)", async () => {
     session = await makeSession();
-    await session.prompt("hi");
-    const r = session.contextReport();
+    await session.turns.prompt("hi");
+    const r = await session.compaction.contextReport();
     // With a 200k window and the default fraction, the trigger sits at/below
     // the plain window * fraction (geometry additionally reserves output).
     expect(r.triggerThreshold).toBeGreaterThan(0);
@@ -104,7 +104,7 @@ describe("Session.contextReport hybrid estimate", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -150,17 +150,17 @@ describe("Session.contextReport hybrid estimate", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("ctxh");
+    await session.lifecycle.init();
+    await session.meta.setTitle("ctxh");
 
-    await session.prompt("hi");
-    const afterAnchor = session.contextReport();
+    await session.turns.prompt("hi");
+    const afterAnchor = await session.compaction.contextReport();
     // Right after the measured turn the effective total equals the anchor.
     expect(afterAnchor.providerInputTokens).toBe(10_000);
     const anchorPercent = afterAnchor.usagePercent;
 
-    await session.prompt("say a lot");
-    const afterTool = session.contextReport();
+    await session.turns.prompt("say a lot");
+    const afterTool = await session.compaction.contextReport();
     // The anchor is unchanged (no new usage), but the large trailing reply
     // pushes the effective estimate above the bare 10k anchor and the gauge
     // percentage up with it.
@@ -202,15 +202,15 @@ describe("Session.contextReport hybrid estimate", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    await session.setTitle("ctxm");
-    await session.prompt("hi");
-    expect(session.contextReport().providerInputTokens).toBe(10_000);
+    await session.lifecycle.init();
+    await session.meta.setTitle("ctxm");
+    await session.turns.prompt("hi");
+    expect((await session.compaction.contextReport()).providerInputTokens).toBe(10_000);
 
     // A different model re-bills the whole prompt, so the measured anchor must
     // drop and the estimate fall back to the event-log estimate.
-    await session.setModel("mock-model-2");
-    const after = session.contextReport();
+    await session.models.setModel("mock-model-2");
+    const after = await session.compaction.contextReport();
     expect(after.providerInputTokens).toBe(0);
     // Effective total now reflects only the transcript estimate, not the old
     // 10k anchor.
@@ -225,7 +225,7 @@ describe("Session.preciseContextCount", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -269,24 +269,24 @@ describe("Session.preciseContextCount", () => {
       provider: provider(opts.withCount),
       pluginRuntimes: false,
     });
-    await s.init();
-    await s.setTitle("ctxp");
-    await s.prompt("hi");
+    await s.lifecycle.init();
+    await s.meta.setTitle("ctxp");
+    await s.turns.prompt("hi");
     return s;
   }
 
   it("returns null when precise counting is off (default)", async () => {
     session = await makeSession({ withCount: true });
-    expect(await session.preciseContextCount()).toBeNull();
+    expect(await session.compaction.preciseContextCount()).toBeNull();
   });
 
   it("returns null when the provider has no count API even on-demand", async () => {
     session = await makeSession({ preciseCount: "on-demand", withCount: false });
-    expect(await session.preciseContextCount()).toBeNull();
+    expect(await session.compaction.preciseContextCount()).toBeNull();
   });
 
   it("returns the provider count when on-demand and supported", async () => {
     session = await makeSession({ preciseCount: "on-demand", withCount: true });
-    expect(await session.preciseContextCount()).toEqual({ inputTokens: 7777 });
+    expect(await session.compaction.preciseContextCount()).toEqual({ inputTokens: 7777 });
   });
 });

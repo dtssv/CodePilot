@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { assertConsistency, ConsistencyError } from "../src/agent/consistency.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
+import { assertConsistency, ConsistencyError } from "@codepilot/agentloop/consistency.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
 import type { Event } from "../src/types.js";
@@ -14,7 +14,7 @@ import {
   textTurn,
   type ScriptedChatProvider as ScriptedProvider,
 } from "./helpers/sessionTestkit.js";
-import type { StreamEvent } from "../src/providers/types.js";
+import type { StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 function attemptRows(events: readonly Event[]): Array<Extract<Event, { type: "attempt" }>> {
   return events.filter((e): e is Extract<Event, { type: "attempt" }> => e.type === "attempt");
@@ -25,7 +25,7 @@ describe("attempt event persistence", () => {
   let session: Session | undefined;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = "";
@@ -34,8 +34,10 @@ describe("attempt event persistence", () => {
   async function runSession(
     name: string,
     script: StreamEvent[][],
+    prewrite?: Array<[string, string]>,
   ): Promise<{ provider: ScriptedProvider; events: Event[] }> {
     dir = mkdtempSync(join(tmpdir(), `attempt-${name}-`));
+    for (const [rel, content] of prewrite ?? []) writeFileSync(join(dir, rel), content);
     const id = `attempt_${name}_${Math.random().toString(16).slice(2)}`;
     const provider = new ScriptedChatProvider(script);
     session = new Session(id, {
@@ -54,8 +56,8 @@ describe("attempt event persistence", () => {
       provider,
       pluginRuntimes: false,
     });
-    await session.init();
-    expect(await session.prompt("go")).toBe("started");
+    await session.lifecycle.init();
+    expect(await session.turns.prompt("go")).toBe("started");
     for (let i = 0; i < 240; i++) {
       await new Promise((resolve) => setTimeout(resolve, 25));
       if (!existsSync(sessionPath(id))) continue;
@@ -99,23 +101,25 @@ describe("attempt event persistence", () => {
   }, 15_000);
 
   it("records a sealed attempt with started-tool count, failure kind, shrink step, and usage", async () => {
+    // read_file is used because only read/network tools still start mid-stream;
+    // writes wait for the seal, so a write scenario here would regenerate instead.
     const { events } = await runSession("sealed", [
       [
         {
           kind: "tool_call",
-          messageId: "m_write",
+          messageId: "m_read",
           toolCall: {
             type: "tool_use",
-            id: "write_1",
-            name: "write_file",
-            input: { path: "sealed.txt", content: "kept" },
+            id: "read_1",
+            name: "read_file",
+            input: { path: "kept.txt" },
           },
         },
         { kind: "usage", usage: { input: 17, output: 3 } },
         { kind: "error", message: "413 Payload Too Large" },
       ],
       textTurn("recovered"),
-    ]);
+    ], [["kept.txt", "kept-content"]]);
 
     const attempts = attemptRows(events);
     expect(attempts).toHaveLength(1);
@@ -131,10 +135,10 @@ describe("attempt event persistence", () => {
     });
     const result = events.find(
       (e): e is Extract<Event, { type: "tool_result" }> =>
-        e.type === "tool_result" && e.toolCallId === "write_1",
+        e.type === "tool_result" && e.toolCallId === "read_1",
     );
     expect(result?.isError).toBeFalsy();
-    expect(result?.content).toContain("wrote");
+    expect(result?.content).toContain("kept-content");
   }, 15_000);
 
   it("I7: consistency treats attempt rows as deliberately outside provider messages", () => {

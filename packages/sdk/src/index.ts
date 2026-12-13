@@ -160,15 +160,15 @@ export class Agent {
       provider: provider,
     });
 
-    await session.init();
+    await session.lifecycle.init();
  // Restrict the tool surface the model sees, when requested.
     if (opts.allowedTools && opts.allowedTools.length > 0) {
-      session.filterToolRegistry(opts.allowedTools);
+      session.introspection.filterToolRegistry(opts.allowedTools);
     }
     const agent = new Agent(session);
  // Wire the abort signal to cancel the in-flight run.
     if (opts.signal) {
-      if (opts.signal.aborted) session.cancel();
+      if (opts.signal.aborted) session.lifecycle.cancel();
       else opts.signal.addEventListener("abort", () => agent.cancel(), { once: true });
     }
     return agent;
@@ -178,7 +178,7 @@ export class Agent {
   * dispose (a no-op then). */
   cancel(): void {
     if (this.disposed) return;
-    this.session.cancel();
+    this.session.lifecycle.cancel();
   }
 
  /**
@@ -190,7 +190,7 @@ export class Agent {
     // `prompt` is a request/response API. Silently enqueueing would make the
     // caller observe only the currently finishing run and return an empty or
     // unrelated result, so fail loudly instead of accepting hidden work.
-    if (this.session.isBusy()) {
+    if (this.session.turns.isBusy()) {
       throw new Error("agent is busy; wait for the current prompt to finish before prompting again");
     }
 
@@ -211,7 +211,7 @@ export class Agent {
     });
 
     try {
-      const admission = await this.session.prompt(text, images);
+      const admission = await this.session.turns.prompt(text, images);
       if (admission !== "started") {
         throw new Error(`prompt was not started (admission: ${admission})`);
       }
@@ -219,7 +219,7 @@ export class Agent {
       unsub();
     }
 
-    const usage = this.session.getUsage();
+    const usage = this.session.introspection.getUsage();
     return {
       text: finalText,
       hadErrors,
@@ -241,7 +241,7 @@ export class Agent {
  */
   async *stream(text: string, images?: ImageAttachment[]): AsyncGenerator<StreamEvent> {
     if (this.disposed) throw new Error("agent disposed");
-    if (this.session.isBusy()) {
+    if (this.session.turns.isBusy()) {
       throw new Error("agent is busy; wait for the current prompt to finish before streaming again");
     }
 
@@ -278,7 +278,7 @@ export class Agent {
     });
 
  // Start the prompt in the background.
-    const promptPromise = this.session.prompt(text, images);
+    const promptPromise = this.session.turns.prompt(text, images);
     promptPromise.then((admission) => {
       if (admission !== "started") {
         throw new Error(`prompt was not started (admission: ${admission})`);
@@ -318,32 +318,32 @@ export class Agent {
   * it is rebuilt on demand and is not a second authoritative store. */
   getToolInvocationLedger(): ToolInvocationLedgerEntry[] {
     if (this.disposed) throw new Error("agent disposed");
-    return this.session.getToolInvocationLedger();
+    return this.session.introspection.getToolInvocationLedger() as ToolInvocationLedgerEntry[];
   }
 
  /** Crash-recovery advisory captured when this session was loaded, if any. */
   getInterruptedRecovery(): InterruptedRunInfo | undefined {
     if (this.disposed) throw new Error("agent disposed");
-    return this.session.getInterruptedRecovery();
+    return this.session.lifecycle.getInterruptedRecovery();
   }
 
  /** Whether the interrupted prior run can be auto-resumed. */
   canResumeInterrupted(): boolean {
     if (this.disposed) throw new Error("agent disposed");
-    return this.session.canResumeInterrupted();
+    return this.session.lifecycle.canResumeInterrupted();
   }
 
  /** Resume the interrupted prior run, when recovery policy allows it. */
   async resumeInterrupted(): Promise<"started" | "queued" | "noop"> {
     if (this.disposed) throw new Error("agent disposed");
-    return this.session.resumeInterrupted();
+    return this.session.lifecycle.resumeInterrupted();
   }
 
  /** Clean up the agent. Always call this when done. */
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    await this.session.dispose();
+    await this.session.lifecycle.dispose();
   }
 }
 
@@ -372,3 +372,11 @@ export async function run(opts: RunOptions): Promise<AgentResult> {
     await agent.dispose();
   }
 }
+
+export { RpcClient } from "./rpc.js";
+export type {
+  RpcClientOptions,
+  RpcPeerFactory,
+  PermissionWireRequest,
+  PermissionResolution,
+} from "./rpc.js";

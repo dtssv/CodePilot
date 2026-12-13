@@ -1,0 +1,88 @@
+{
+  "name": "@codepilot/toolkernel",
+  "version": "1.0.0",
+  "description": "Tool execution kernel: registry, spill, modes, output envelopes, scheduling primitives.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./backstop.js": {
+      "source": "./src/backstop.ts",
+      "types": "./dist/backstop.d.ts",
+      "import": "./dist/backstop.js"
+    },
+    "./jobDisplay.js": {
+      "source": "./src/jobDisplay.ts",
+      "types": "./dist/jobDisplay.d.ts",
+      "import": "./dist/jobDisplay.js"
+    },
+    "./leafExecute.js": {
+      "source": "./src/leafExecute.ts",
+      "types": "./dist/leafExecute.d.ts",
+      "import": "./dist/leafExecute.js"
+    },
+    "./modes.js": {
+      "source": "./src/modes.ts",
+      "types": "./dist/modes.d.ts",
+      "import": "./dist/modes.js"
+    },
+    "./narrowRegistry.js": {
+      "source": "./src/narrowRegistry.ts",
+      "types": "./dist/narrowRegistry.d.ts",
+      "import": "./dist/narrowRegistry.js"
+    },
+    "./schemaCache.js": {
+      "source": "./src/schemaCache.ts",
+      "types": "./dist/schemaCache.d.ts",
+      "import": "./dist/schemaCache.js"
+    },
+    "./schemaCacheMemo.js": {
+      "source": "./src/schemaCacheMemo.ts",
+      "types": "./dist/schemaCacheMemo.d.ts",
+      "import": "./dist/schemaCacheMemo.js"
+    },
+    "./spill.js": {
+      "source": "./src/spill.ts",
+      "types": "./dist/spill.d.ts",
+      "import": "./dist/spill.js"
+    },
+    "./toolInvocation.js": {
+      "source": "./src/toolInvocation.ts",
+      "types": "./dist/toolInvocation.d.ts",
+      "import": "./dist/toolInvocation.js"
+    },
+    "./types.js": {
+      "source": "./src/types.ts",
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    },
+    "./wirePolicy.js": {
+      "source": "./src/wirePolicy.ts",
+      "types": "./dist/wirePolicy.d.ts",
+      "import": "./dist/wirePolicy.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/permissions": "workspace:*",
+    "@codepilot/providers": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/telemetry": "workspace:*",
+    "@codepilot/workspace": "workspace:*",
+    "zod": "^3.23.8",
+    "zod-to-json-schema": "^3.25.2"
+  },
+  "license": "Apache-2.0"
+}

@@ -59,4 +59,33 @@ describe("provider credential lifecycle", () => {
   it("clearProviderCredential is a truthful no-op for unknown providers", async () => {
     expect(await clearProviderCredential("never-configured")).toBe(false);
   });
+
+  it("credential churn preserves sibling providers and the stripped copilot preset shape", async () => {
+    await upsertUserProvider("openai-main", {
+      provider: "openai",
+      displayName: "OpenAI main",
+      apiKey: "sk-openai",
+      model: "gpt-5.2",
+      models: [{ id: "gpt-5.2", name: "gpt-5.2" }],
+    } as ProviderPreset);
+    await upsertUserProvider("copilot", {
+      provider: "copilot",
+      apiKey: "tok",
+      model: "gpt-4.1",
+      models: [{ id: "gpt-4.1", name: "gpt-4.1" }],
+      modelCapabilities: { "gpt-4.1": { contextWindow: 128000, modalities: ["text"] } },
+    } as ProviderPreset);
+
+    expect(await clearProviderCredential("copilot")).toBe(true);
+
+    const { raw } = await readUserConfigFile();
+    const providers = raw.providers as Record<string, Record<string, unknown>>;
+    expect(providers["openai-main"]?.apiKey).toBe("sk-openai");
+    expect(providers["openai-main"]?.model).toBe("gpt-5.2");
+    expect(providers.copilot?.apiKey).toBeUndefined();
+    expect(providers.copilot?.model).toBe("gpt-4.1");
+    expect(providers.copilot?.modelCapabilities).toEqual({
+      "gpt-4.1": { contextWindow: 128000, modalities: ["text"] },
+    });
+  });
 });

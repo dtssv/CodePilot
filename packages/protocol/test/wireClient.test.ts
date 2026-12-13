@@ -31,8 +31,8 @@ describe("generated WireClient", () => {
   it("camelizes multi-segment wire paths into method names", async () => {
     const { peer, calls } = recordingPeer();
     const client = new WireClient(peer);
-    await client.sessionSetPermissionMode({ sessionId: "s", mode: "ask" });
-    expect(calls[0]?.method).toBe("session/setPermissionMode");
+    await client.sessionPermissionsSetMode({ sessionId: "s", mode: "ask" });
+    expect(calls[0]?.method).toBe("session/permissions/setMode");
   });
 
   it("types every registered RPC — the untyped list is empty and stays empty", () => {

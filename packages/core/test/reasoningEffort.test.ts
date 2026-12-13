@@ -156,6 +156,14 @@ describe("reasoningEffortChoicesForModel", () => {
     expect(reasoningEffortFromChoice("high")).toBe("high");
     expect(reasoningEffortFromChoice("max")).toBe("max");
   });
+  it("covers plain GPT and Gemini version-id heuristics", () => {
+    expect(reasoningEffortChoicesForModel("gpt-4")).toEqual([]);
+    expect(reasoningEffortChoicesForModel("gpt-5")).toContain("high");
+    expect(reasoningEffortChoicesForModel("gemini-2-5-flash")).toContain("off");
+    expect(reasoningEffortChoicesForModel("gemini-2.0-flash")).toEqual([]);
+    expect(reasoningEffortChoicesForModel("gemini-3-pro")).toContain("off");
+  });
+
 });
 
 describe("resolveModelCapabilities without a static catalog", () => {

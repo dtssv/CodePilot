@@ -12,7 +12,7 @@ import {
   parseAcceptanceCriteria,
   parseTasks,
   specCoverage,
-} from "../src/workspace/specs.js";
+} from "@codepilot/workspace/specs.js";
 
 describe("specsDir", () => {
   it("defaults to <cwd>/.codepilot/specs", () => {

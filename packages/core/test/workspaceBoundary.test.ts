@@ -5,11 +5,11 @@
 // same check covers file tools and bash output redirections.
 
 import { describe, expect, it } from "vitest";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
-import { extractRedirectWriteTargets } from "../src/permissions/commandSafety.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { extractRedirectWriteTargets } from "@codepilot/permissions/commandSafety.js";
 import { z } from "zod";
-import type { ToolDef } from "../src/tools/types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 
 const CWD = "/repo/project";
 

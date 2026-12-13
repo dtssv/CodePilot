@@ -19,24 +19,25 @@ import {
   listProjectMcpServers,
   approveProjectMcpServer,
   type ProjectMcpServer,
-} from "./mcpTrust.js";
+} from "@codepilot/mcp/mcpTrust.js";
 import { loadConfigWithSources } from "../config/config.js";
-import { projectStatePath } from "../paths/projectState.js";
-import type { McpServerRequestHandler } from "./mcp-types.js";
-import type { ToolRegistry } from "../tools/types.js";
-import { spillHeadTail } from "../tools/_shared.js";
+import { projectStatePath } from "@codepilot/paths/projectState.js";
+import type { McpServerRequestHandler } from "@codepilot/mcp/mcp-types.js";
+import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
 import {
   sanitizeMcpSchemaDescriptions,
   sanitizeUntrustedMcpText,
-} from "./mcpResultSanitize.js";
+} from "@codepilot/mcp/mcpResultSanitize.js";
 import {
   diffToolSurface,
   formatToolDriftNotice,
   McpToolSurfaceStore,
   mcpToolFingerprint,
-} from "./mcpToolSurface.js";
-import { mcpReachability, resolveMcpToolExposure } from "./mcpExposure.js";
-import type { CodepilotConfig, SessionOptions } from "../types.js";
+} from "@codepilot/mcp/mcpToolSurface.js";
+import { mcpReachability, resolveMcpToolExposure } from "@codepilot/mcp/mcpExposure.js";
+import type { CodepilotConfig } from "@codepilot/contracts/config.js";
+import type { SessionOptions } from "@codepilot/contracts/session.js";
 
 /** Server names defined in PROJECT-scoped files (`<cwd>/.codepilot/config.json`
  * and `<cwd>/.mcp.json`). These can arrive with someone else's code, so they
@@ -45,7 +46,7 @@ import type { CodepilotConfig, SessionOptions } from "../types.js";
  * gate: a name that cannot be read simply isn't matched, and a project server
  * only ever starts after an explicit approval, so a parse miss never opens the
  * gate. */
-export function projectSourcedMcpServerNames(cwd: string): Set<string> {
+function projectSourcedMcpServerNames(cwd: string): Set<string> {
   const names = new Set<string>();
   const addFrom = (path: string, pick: (parsed: Record<string, unknown>) => unknown) => {
     if (!existsSync(path)) return;
@@ -69,7 +70,7 @@ export function projectSourcedMcpServerNames(cwd: string): Set<string> {
 /** Per-project trust-file path for the MCP TOFU gate. Matches what the Session
  * passes to `startMcp`, so an approval made via the RPC surface is the same
  * record the gate later checks. */
-export function mcpTrustFileForCwd(cwd: string): string {
+function mcpTrustFileForCwd(cwd: string): string {
   return projectStatePath(cwd, "mcp-trust.json");
 }
 
@@ -356,7 +357,7 @@ type McpToolForRegistration = {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  annotations?: import("../mcp/mcp-types.js").McpToolAnnotations;
+  annotations?: import("@codepilot/mcp/mcp-types.js").McpToolAnnotations;
 };
 
 /** Diff one server's live tool surface against its persisted baseline, warn
@@ -495,7 +496,7 @@ export function compileJsonSchema(schema: Record<string, unknown>): import("zod"
   // constraint — checking it after the type branches silently dropped it for
   // every typed schema, which is how real MCP servers write enums.
   if (Array.isArray(schema.enum)) {
-    const values = schema.enum as unknown[];
+    const values = schema.enum;
     if (values.length === 0) return z.any();
  // Cast through unknown so TS doesn't reject the heterogeneous literal array.
     const literals = values.map((v) => z.literal(v as never));

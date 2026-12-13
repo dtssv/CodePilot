@@ -6,7 +6,7 @@
 // are user-facing publications, not compressed tool output.
 
 import { z } from "zod";
-import type { ToolDef } from "./types.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import {
   ArtifactError,
   ArtifactStore,
@@ -52,6 +52,7 @@ export const artifactCreateTool: ToolDef<typeof createSchema> = {
   // Write tier: publishing creates world-visible content (to anyone reaching
   // the daemon), not just internal state.
   permission: "write",
+  interrupt: { behavior: "block" },
   replay: "never",
   async execute(input, ctx) {
     try {
@@ -89,6 +90,7 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
     "atomically — include every file the new version needs, not just changed ones.",
   inputSchema: updateSchema,
   permission: "write",
+  interrupt: { behavior: "block" },
   replay: "never",
   async execute(input, ctx) {
     try {
@@ -115,21 +117,45 @@ const listSchema = z.object({
     .describe("List artifacts across all projects instead of only the current one."),
 });
 
+const listOutputSchema = z.object({
+  artifacts: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      entry: z.string(),
+      updatedAt: z.number(),
+      url: z.string(),
+    }),
+  ),
+});
+
 export const artifactListTool: ToolDef<typeof listSchema> = {
   name: "artifact_list",
   description: "List published artifacts — newest first — with ids, titles, entries, and URLs.",
   inputSchema: listSchema,
+  outputSchema: listOutputSchema,
   permission: "read",
   async execute(input, ctx) {
     const store = new ArtifactStore();
     const items = await store.list(input.all_projects ? {} : { cwd: ctx.cwd });
     if (items.length === 0) {
-      return { content: input.all_projects ? "No artifacts published yet." : "No artifacts published from this project yet." };
+      return {
+        content: input.all_projects ? "No artifacts published yet." : "No artifacts published from this project yet.",
+        structuredContent: { artifacts: [] },
+      };
     }
-    const lines = await Promise.all(
-      items.map(async (i) => `- ${i.id} — "${i.title}" (entry ${i.entry}, updated ${new Date(i.updatedAt).toISOString()}) ${await urlFor(i.id)}`),
+    const rows = await Promise.all(
+      items.map(async (i) => ({ ...i, url: await urlFor(i.id) })),
     );
-    return { content: lines.join("\n") };
+    const lines = rows.map(
+      (i) => `- ${i.id} — "${i.title}" (entry ${i.entry}, updated ${new Date(i.updatedAt).toISOString()}) ${i.url}`,
+    );
+    return {
+      content: lines.join("\n"),
+      structuredContent: {
+        artifacts: rows.map((i) => ({ id: i.id, title: i.title, entry: i.entry, updatedAt: i.updatedAt, url: i.url })),
+      },
+    };
   },
 };
 
@@ -142,6 +168,7 @@ export const artifactDeleteTool: ToolDef<typeof deleteSchema> = {
   description: "Delete a published artifact. Its URL stops serving immediately.",
   inputSchema: deleteSchema,
   permission: "write",
+  interrupt: { behavior: "block" },
   replay: "never",
   async execute(input) {
     try {

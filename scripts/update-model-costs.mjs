@@ -9,7 +9,7 @@
  * Writes:
  *   catalog/model-costs.json                (GitHub catalog source)
  *   packages/core/catalog/model-costs.json  (offline seed)
- *   packages/core/src/config/modelCosts.ts  (BUNDLED_MODEL_COSTS models block)
+ *   packages/providers/src/modelCosts.ts  (BUNDLED_MODEL_COSTS models block)
  *
  * Usage: node scripts/update-model-costs.mjs [--input path/to/models.json]
  */
@@ -20,7 +20,7 @@ const ROOT = new URL("..", import.meta.url).pathname;
 const SOURCE = process.env.OPENROUTER_MODELS_URL || "https://openrouter.ai/api/v1/models";
 const CATALOG = join(ROOT, "catalog", "model-costs.json");
 const SEED = join(ROOT, "packages", "core", "catalog", "model-costs.json");
-const TS = join(ROOT, "packages", "core", "src", "config", "modelCosts.ts");
+const TS = join(ROOT, "packages", "providers", "src", "modelCosts.ts");
 
 const PROVIDER_RANK = new Map(
   [
@@ -123,8 +123,6 @@ const doc = {
   models,
 };
 const json = JSON.stringify(doc, null, 2) + "\n";
-writeFileSync(CATALOG, json);
-writeFileSync(SEED, json);
 
 const tsLines = models.map((m) => {
   const parts = [
@@ -162,6 +160,8 @@ const next = withDate.replace(
   modelsRe,
   `models: [\n${tsLines.join("\n")}\n  ],\n};`,
 );
+writeFileSync(CATALOG, json);
+writeFileSync(SEED, json);
 writeFileSync(TS, next);
 
 console.log(

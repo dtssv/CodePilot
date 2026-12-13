@@ -1,0 +1,128 @@
+{
+  "name": "@codepilot/workspace",
+  "version": "1.0.0",
+  "description": "Workspace/project detection, state layout, and worktree primitives.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./artifactGc.js": {
+      "source": "./src/artifactGc.ts",
+      "types": "./dist/artifactGc.d.ts",
+      "import": "./dist/artifactGc.js"
+    },
+    "./artifacts.js": {
+      "source": "./src/artifacts.ts",
+      "types": "./dist/artifacts.d.ts",
+      "import": "./dist/artifacts.js"
+    },
+    "./formattersBuiltin.js": {
+      "source": "./src/formattersBuiltin.ts",
+      "types": "./dist/formattersBuiltin.d.ts",
+      "import": "./dist/formattersBuiltin.js"
+    },
+    "./fsObservation.js": {
+      "source": "./src/fsObservation.ts",
+      "types": "./dist/fsObservation.d.ts",
+      "import": "./dist/fsObservation.js"
+    },
+    "./imageMedia.js": {
+      "source": "./src/imageMedia.ts",
+      "types": "./dist/imageMedia.d.ts",
+      "import": "./dist/imageMedia.js"
+    },
+    "./imageMentions.js": {
+      "source": "./src/imageMentions.ts",
+      "types": "./dist/imageMentions.d.ts",
+      "import": "./dist/imageMentions.js"
+    },
+    "./lsp.js": {
+      "source": "./src/lsp.ts",
+      "types": "./dist/lsp.d.ts",
+      "import": "./dist/lsp.js"
+    },
+    "./mitmCa.js": {
+      "source": "./src/mitmCa.ts",
+      "types": "./dist/mitmCa.d.ts",
+      "import": "./dist/mitmCa.js"
+    },
+    "./mitmConnect.js": {
+      "source": "./src/mitmConnect.ts",
+      "types": "./dist/mitmConnect.d.ts",
+      "import": "./dist/mitmConnect.js"
+    },
+    "./netAdvertise.js": {
+      "source": "./src/netAdvertise.ts",
+      "types": "./dist/netAdvertise.d.ts",
+      "import": "./dist/netAdvertise.js"
+    },
+    "./netLookup.js": {
+      "source": "./src/netLookup.ts",
+      "types": "./dist/netLookup.d.ts",
+      "import": "./dist/netLookup.js"
+    },
+    "./netProxy.js": {
+      "source": "./src/netProxy.ts",
+      "types": "./dist/netProxy.d.ts",
+      "import": "./dist/netProxy.js"
+    },
+    "./postWrite.js": {
+      "source": "./src/postWrite.ts",
+      "types": "./dist/postWrite.d.ts",
+      "import": "./dist/postWrite.js"
+    },
+    "./privateIp.js": {
+      "source": "./src/privateIp.ts",
+      "types": "./dist/privateIp.d.ts",
+      "import": "./dist/privateIp.js"
+    },
+    "./promptFiles.js": {
+      "source": "./src/promptFiles.ts",
+      "types": "./dist/promptFiles.d.ts",
+      "import": "./dist/promptFiles.js"
+    },
+    "./remoteControl.js": {
+      "source": "./src/remoteControl.ts",
+      "types": "./dist/remoteControl.d.ts",
+      "import": "./dist/remoteControl.js"
+    },
+    "./sessionNetProxy.js": {
+      "source": "./src/sessionNetProxy.ts",
+      "types": "./dist/sessionNetProxy.d.ts",
+      "import": "./dist/sessionNetProxy.js"
+    },
+    "./specs.js": {
+      "source": "./src/specs.ts",
+      "types": "./dist/specs.d.ts",
+      "import": "./dist/specs.js"
+    },
+    "./workspaceTracker.js": {
+      "source": "./src/workspaceTracker.ts",
+      "types": "./dist/workspaceTracker.d.ts",
+      "import": "./dist/workspaceTracker.js"
+    },
+    "./package.json": "./package.json",
+    "./publishables.js": {
+      "source": "./src/publishables.ts",
+      "types": "./dist/publishables.d.ts",
+      "import": "./dist/publishables.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/sandbox": "workspace:*",
+    "@codepilot/session-store": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

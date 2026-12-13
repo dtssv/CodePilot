@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Session } from "../src/session/session.js";
 import { sessionPath, SESSIONS_DIR } from "../src/session/session-utils.js";
 import { mkdirSync } from "node:fs";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 const silentProvider: ChatProvider = {
@@ -47,7 +47,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids) cleanup(id);
     ids.length = 0;
@@ -91,7 +91,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ]);
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
     const persisted = readPersisted(id);
     const sealed = persisted.filter((e) => e.type === "tool_result" && e.toolCallId === "call_1");
@@ -124,7 +124,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ]);
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
     const sealed = readPersisted(id).find(
       (e) => e.type === "tool_result" && e.toolCallId === "call_1",
@@ -157,7 +157,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ]);
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
     const sealed = readPersisted(id).find(
       (e) => e.type === "tool_result" && e.toolCallId === "call_1",
@@ -187,7 +187,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ]);
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
     const sealed = readPersisted(id).find(
       (e) => e.type === "tool_result" && e.toolCallId === "call_mcp",
@@ -212,7 +212,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ]);
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
     const results = readPersisted(id).filter(
       (e) => e.type === "tool_result" && e.toolCallId === "call_1",
@@ -245,7 +245,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     const before = readPersisted(id).length;
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
     const after = readPersisted(id);
     const resultOf = (callId: string) =>
@@ -261,12 +261,12 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     expect(after.length).toBe(before + 2);
     // Not a crash: no idle re-appended, no interrupted-run recovery.
     expect(after.filter((e) => e.type === "status")).toHaveLength(1);
-    expect(session.getInterruptedRecovery()).toBeUndefined();
+    expect(session.lifecycle.getInterruptedRecovery()).toBeUndefined();
 
     // Idempotent: a second load seals nothing more.
-    await session.dispose();
+    await session.lifecycle.dispose();
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
     expect(readPersisted(id)).toHaveLength(after.length);
   });
 
@@ -302,9 +302,9 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
     ]);
 
     session = makeSession(id);
-    await session.init();
+    await session.lifecycle.init();
 
-    const recovery = session.getInterruptedRecovery();
+    const recovery = session.lifecycle.getInterruptedRecovery();
     expect(recovery).toBeDefined();
     expect(recovery!.sessionId).toBe(id);
     expect(recovery!.sealedToolCalls).toBe(2);
@@ -338,7 +338,7 @@ describe("Session seals orphaned tool_calls on crash recovery", () => {
       { type: "status", status: "idle" },
     ]);
     session = makeSession(id);
-    await session.init();
-    expect(session.getInterruptedRecovery()).toBeUndefined();
+    await session.lifecycle.init();
+    expect(session.lifecycle.getInterruptedRecovery()).toBeUndefined();
   });
 });

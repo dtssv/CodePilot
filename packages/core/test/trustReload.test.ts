@@ -7,8 +7,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSession } from "../src/session/session.js";
-import { openTrustStore } from "../src/trust/projectTrust.js";
-import { discoverCustomAgents } from "../src/skills/customAgents.js";
+import { openTrustStore } from "@codepilot/trust/projectTrust.js";
+import { discoverCustomAgents } from "@codepilot/skills/customAgents.js";
 
 // This file exercises the trust gate itself — strip the suite-wide
 // trust-everything escape hatch (forked workers are file-scoped).
@@ -60,7 +60,7 @@ describe("custom agents trust gate", () => {
     const proj = tmp();
     mkdirSync(join(proj, ".codepilot", "agents"), { recursive: true });
     writeFileSync(join(proj, ".codepilot", "agents", "a.md"), "---\nname: a\ndescription: a\n---\nx");
-    const { hasTrustRequiringResources } = await import("../src/trust/projectTrust.js");
+    const { hasTrustRequiringResources } = await import("@codepilot/trust/projectTrust.js");
     expect(hasTrustRequiringResources(proj)).toBe(true);
   });
 });
@@ -92,7 +92,7 @@ describe("trust grant reload end-to-end", () => {
 
     // The grant persists and reloads — everything activates in the live session.
     store.set(proj, true);
-    await host.setProjectTrust(true);
+    await host.meta.setProjectTrust(true);
 
     expect(host.customAgents.has("reviewer")).toBe(true);
     expect(host.discoveredSkills.some((s) => s.name === "proj-skill")).toBe(true);
@@ -113,7 +113,7 @@ describe("trust grant reload end-to-end", () => {
     const host = session as unknown as Host;
     expect(host.customAgents.has("reviewer")).toBe(true);
 
-    await host.setProjectTrust(false);
+    await host.meta.setProjectTrust(false);
     expect(host.customAgents.has("reviewer")).toBe(false);
   }, 20_000);
 
@@ -132,7 +132,7 @@ describe("trust grant reload end-to-end", () => {
     const originalModel = host.model;
     host.model = "user-picked-model";
     writeFileSync(join(proj, ".codepilot", "config.json"), JSON.stringify({ preciseTokens: true }));
-    await host.reload();
+    await host.lifecycle.reload();
     expect(host.config.preciseTokens).toBe(true); // fresh file config applied
     expect(host.model).toBe("user-picked-model"); // session mutation survives
     void originalModel;

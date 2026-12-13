@@ -6,10 +6,8 @@ import { mkdirSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
-import {
-  sessionPersistEvent,
-  type PersistHost,
-} from "../src/session/session-persist.js";
+import { sessionPersistEvent } from "@codepilot/session-store/append.js";
+import type { PersistHost } from "../src/session/session-rehydrate.js";
 import { sessionPath } from "../src/session/session-utils.js";
 
 function fakeHost(id: string): PersistHost {

@@ -22,6 +22,7 @@ function configHelp(): string {
 
 Usage:
   codepilot config show
+  codepilot config doctor [--json]
   codepilot config providers
   codepilot config templates
   codepilot config add <id> --provider openai|anthropic|copilot
@@ -79,6 +80,96 @@ export async function cmdConfig(
         "at runtime and intentionally do not appear in the JSON schemas.\n",
       );
       return 0;
+    }
+    case "doctor": {
+      type Row = {
+        level: "ok" | "warn" | "error";
+        name: string;
+        detail: string;
+        remediation?: string;
+      };
+      const rows: Row[] = [];
+      let loaded: Awaited<ReturnType<typeof loadConfigWithSources>> | null = null;
+      try {
+        loaded = await loadConfigWithSources(cwd);
+      } catch (err) {
+        rows.push({
+          level: "error",
+          name: "config",
+          detail: err instanceof Error ? err.message : String(err),
+          remediation: "fix the reported config layer, then rerun `codepilot config doctor`",
+        });
+      }
+      if (loaded) {
+        const { config, sources, projectTrust } = loaded;
+        rows.push({
+          level: "ok",
+          name: "config",
+          detail: `valid · provider=${config.provider ?? "-"} · model=${config.model ?? "-"}`,
+        });
+        rows.push({
+          level: "ok",
+          name: "sources",
+          detail: sources.map((s) => s.source ? `${s.name}=${s.source}` : s.name).join(" · "),
+        });
+        if (projectTrust?.resourcesPresent) {
+          rows.push({
+            level: projectTrust.trusted ? "ok" : "warn",
+            name: "project-trust",
+            detail: projectTrust.trusted
+              ? "trusted; project config/resources are loaded"
+              : projectTrust.undecided
+                ? "undecided; project config/resources are not loaded"
+                : "not trusted; project config/resources are skipped",
+            ...(!projectTrust.trusted
+              ? { remediation: "approve this project in the interactive trust prompt or remove project-local config/resources" }
+              : {}),
+          });
+        }
+        if (!config.provider || !config.model) {
+          rows.push({
+            level: "error",
+            name: "active-model",
+            detail: `provider=${config.provider ?? "missing"} · model=${config.model ?? "missing"}`,
+            remediation: "run `codepilot config templates` and `codepilot config add <id> --from-template <template> --use`",
+          });
+        } else {
+          rows.push({
+            level: "ok",
+            name: "active-model",
+            detail: `${config.provider} · ${config.model}`,
+          });
+        }
+        const activeId = (config as ResolvedCodepilotConfig & { activeProvider?: string }).activeProvider;
+        const activePreset = activeId ? config.providers?.[activeId] : undefined;
+        const hasCredential = Boolean(config.apiKey || activePreset?.apiKey);
+        rows.push({
+          level: hasCredential ? "ok" : "warn",
+          name: "credentials",
+          detail: hasCredential
+            ? `credential present${activeId ? ` for ${activeId}` : " for flattened active provider"}`
+            : "no api key visible on the active flattened provider",
+          ...(hasCredential ? {} : { remediation: "set apiKey through `codepilot config add` or an env interpolation supported by your config" }),
+        });
+        rows.push({
+          level: "ok",
+          name: "extensions",
+          detail: `mcpServers=${Object.keys(config.mcpServers ?? {}).length} · hooks=${Object.keys(config.hooks ?? {}).length} · providers=${Object.keys(config.providers ?? {}).length}`,
+        });
+      }
+      const errors = rows.filter((r) => r.level === "error").length;
+      const warnings = rows.filter((r) => r.level === "warn").length;
+      if (flags["json"] === true) {
+        process.stdout.write(JSON.stringify({ ok: errors === 0, errors, warnings, rows }, null, 2) + "\n");
+      } else {
+        for (const row of rows) {
+          const mark = row.level === "ok" ? "✓" : row.level === "warn" ? "!" : "✗";
+          process.stdout.write(`${mark} ${row.name}: ${row.detail}\n`);
+          if (row.remediation) process.stdout.write(`  fix: ${row.remediation}\n`);
+        }
+        process.stdout.write(`doctor: ${errors} error(s), ${warnings} warning(s)\n`);
+      }
+      return errors === 0 ? 0 : 1;
     }
     case "show": {
       const { config, sources } = await loadConfigWithSources(cwd);

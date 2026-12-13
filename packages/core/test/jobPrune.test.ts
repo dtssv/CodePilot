@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { jobsDir, pruneOldJobs } from "../src/tools/bashJobs.js";
+import { jobsDir } from "@codepilot/tools/bashJobs.js";
+import { pruneOldJobs } from "@codepilot/tools/bashJobLogs.js";
 
 describe("pruneOldJobs", () => {
   it("removes finished job files older than retention", async () => {

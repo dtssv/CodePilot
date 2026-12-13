@@ -3,9 +3,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { listRemoteModels } from "../src/config/providerCatalog.js";
-import "../src/providers/sessionProviders.js";
-import { resetAwsCredentialCache } from "../src/providers/awsSigV4.js";
-import { resetVertexTokenCache } from "../src/providers/vertexAuth.js";
+import "@codepilot/providers/sessionProviders.js";
+import { resetAwsCredentialCache } from "@codepilot/providers/awsSigV4.js";
+import { resetVertexTokenCache } from "@codepilot/providers/vertexAuth.js";
 
 describe("cloud model listing", () => {
   afterEach(() => {

@@ -8,11 +8,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LspManager, nativeTypeScriptServer, type LspServerConfig } from "../src/workspace/lsp.js";
-import { createPostWrite } from "../src/workspace/postWrite.js";
-import { chainDiagnostics, type Diagnostic, type DiagnosticsProvider } from "../src/tools/diagnostics.js";
-import { writeFileTool } from "../src/tools/write_file.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { LspManager, nativeTypeScriptServer, type LspServerConfig } from "@codepilot/workspace/lsp.js";
+import { createPostWrite } from "@codepilot/workspace/postWrite.js";
+import { chainDiagnostics, type Diagnostic, type DiagnosticsProvider } from "@codepilot/tools/diagnostics.js";
+import { writeFileTool } from "@codepilot/tools/write_file.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 const FAKE_SERVER = fileURLToPath(new URL("./fixtures/fake-lsp.cjs", import.meta.url));
 

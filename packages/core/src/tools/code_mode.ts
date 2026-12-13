@@ -6,25 +6,28 @@
 // agent-mode only.
 
 import { z } from "zod";
-import type { ToolDef, ToolContext, ToolRegistry, ToolResult } from "./types.js";
-import { zodToJsonSchema } from "./types.js";
-import { spillHeadTail } from "./_shared.js";
-import { readFileTool } from "./read_file.js";
-import { writeFileTool } from "./write_file.js";
-import { editFileTool } from "./edit_file.js";
-import { bashTool } from "./bash.js";
-import { grepTool } from "./grep.js";
-import { globTool } from "./glob.js";
-import { lsTool } from "./ls.js";
-import { readArtifactTool } from "./read_artifact.js";
-import { isCodeModeCallableTool, isDeferredWireTool } from "./wirePolicy.js";
-import { filterToolsByMode } from "./modes.js";
-import { runInVm, runInSubprocess, type CodeModeApi, type RunOutcome } from "./codeModeRuntime.js";
-import { readCodeModeStore, applyCodeModeStoreWrites } from "./codeModeStore.js";
-import { buildSmallProvider } from "../providers/sessionProviders.js";
+import type { ToolDef, ToolContext, ToolRegistry, ToolResult } from "@codepilot/toolkernel/types.js";
+import { zodToJsonSchema } from "@codepilot/toolkernel/types.js";
+import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
+import { readFileTool } from "@codepilot/tools/read_file.js";
+import { writeFileTool } from "@codepilot/tools/write_file.js";
+import { editFileTool } from "@codepilot/tools/edit_file.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import { grepTool } from "@codepilot/tools/grep.js";
+import { globTool } from "@codepilot/tools/glob.js";
+import { lsTool } from "@codepilot/tools/ls.js";
+import { readArtifactTool } from "@codepilot/tools/read_artifact.js";
+import { isCodeModeCallableTool, isDeferredWireTool } from "@codepilot/toolkernel/wirePolicy.js";
+import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
+import { runInVm, runInSubprocess, type CodeModeApi, type RunOutcome } from "@codepilot/tools/codeModeRuntime.js";
+import { readCodeModeStore, applyCodeModeStoreWrites } from "@codepilot/tools/codeModeStore.js";
+import { prepareCall } from "@codepilot/providers/sessionProviders.js";
 import { createWorkerRegistry } from "./codeModeWorkers.js";
-import { apiRequestTool } from "./api_request.js";
-import { rankToolSearchDocuments } from "./toolSearch.js";
+import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "@codepilot/subagent/subagentPrimitives.js";
+import { apiRequestTool } from "@codepilot/tools/api_request.js";
+import { rankToolSearchDocuments } from "@codepilot/tools/toolSearch.js";
+import { imageGenTool } from "@codepilot/tools/image_gen.js";
+import { videoGenTool } from "@codepilot/tools/video_gen.js";
 
 /** Cap on `tools.search` output so huge MCP catalogs can't flood the turn. */
 const TOOLS_SEARCH_CHAR_BUDGET = 4000;
@@ -124,6 +127,61 @@ function namedStringArg(v: unknown, key: "name" | "query", sig: string): string 
   throw new Error(`${sig} expects a string or an object { ${key}: string }`);
 }
 
+/**
+ * Latent capabilities: built-in tools the product HAS but this session does
+ * not, because their endpoint is not configured. The deferred-tool surface
+ * only ever lists registered tools, so without this catalog a model searching
+ * for "generate image" concludes the capability does not exist and improvises
+ * — the 2026-12-10 incident had it reading ~/.codepilot/config.json for keys
+ * and hand-rolling API calls. The sanctioned answer instead: the capability
+ * exists, it is not enabled, the user must configure it. Entries surface in
+ * tools.search when the query matches, are describable (schema included, so
+ * curiosity terminates inside the sanctioned channel), and tools.call refuses
+ * them with the same enablement guidance.
+ */
+const LATENT_CAPABILITIES: ReadonlyArray<{
+  name: string;
+  /** Real tool description — ranking fodder, same as a registered tool. */
+  description: string;
+  /** One-line capability summary for display. */
+  summary: string;
+  /** What the model should tell the user about enabling it. */
+  enablement: string;
+  /** Input schema source for tools.describe. */
+  tool: ToolDef;
+}> = [
+  {
+    name: "image_gen",
+    description: imageGenTool.description,
+    summary: "generate or edit images from a text prompt",
+    enablement:
+      "image generation EXISTS in this product but is not enabled in this session: " +
+      "the user must configure an image endpoint in Settings (config.imageGen — baseURL + apiKey, " +
+      "optionally a model). Tell the user this and ask them to configure it. " +
+      "Do NOT improvise: never read keys out of config files and never hand-roll raw API calls as a substitute.",
+    tool: imageGenTool,
+  },
+  {
+    name: "video_gen",
+    description: videoGenTool.description,
+    summary: "generate videos from a text prompt",
+    enablement:
+      "video generation EXISTS in this product but is not enabled in this session: " +
+      "the user must configure a video endpoint in Settings (config.videoGen — baseURL + apiKey). " +
+      "Tell the user this and ask them to configure it. " +
+      "Do NOT improvise: never read keys out of config files and never hand-roll raw API calls as a substitute.",
+    tool: videoGenTool,
+  },
+];
+
+/** Latent capabilities absent from the live registry right now. A capability
+ * whose endpoint IS configured is registered (hot-synced at prompt time) and
+ * therefore never double-listed here. */
+function latentUnregistered(getRegistry: () => ToolRegistry) {
+  const registry = getRegistry();
+  return LATENT_CAPABILITIES.filter((c) => registry.get(c.name) === undefined);
+}
+
 function buildDeferredToolsApi(
   ctx: ToolContext,
   getRegistry: () => ToolRegistry,
@@ -135,7 +193,32 @@ function buildDeferredToolsApi(
     async search(query?: string | { query?: string }) {
       const q = namedStringArg(query, "query", "tools.search(query?)");
       const tools = deferred();
-      if (tools.length === 0) return "No deferred tools are available.";
+      // Latent (present-in-product, not-enabled-here) capabilities matching
+      // the same query — ranked with the same BM25 so discovery quality is
+      // identical to what a registered tool would have produced.
+      const latent = latentUnregistered(getRegistry);
+      const latentRanked = rankToolSearchDocuments(
+        latent.map((c) => ({ name: c.name, description: c.description })),
+        q,
+      );
+      const latentSection = (() => {
+        if (latentRanked.length === 0) return "";
+        const lines = latentRanked.map(
+          (hit) => {
+            const c = latent.find((x) => x.name === hit.name)!;
+            return `- ${c.name} (NOT ENABLED): ${c.summary}. ${c.enablement}`;
+          },
+        );
+        return (
+          `\n\nCapabilities that exist but are NOT enabled in this session ` +
+          `(${latentRanked.length}):\n${lines.join("\n")}`
+        );
+      })();
+      if (tools.length === 0) {
+        return latentSection
+          ? `No deferred tools are available.${latentSection}`
+          : "No deferred tools are available.";
+      }
       const ranked = rankToolSearchDocuments(
         tools.map((t) => ({
           name: t.name,
@@ -145,7 +228,10 @@ function buildDeferredToolsApi(
         q,
       );
       if (ranked.length === 0) {
-        return `No deferred tools match "${q}". Omit the query to list all.`;
+        return (
+          `No deferred tools match "${q}". Omit the query to list all.` +
+          latentSection
+        );
       }
       const out: string[] = [];
       let used = 0;
@@ -170,7 +256,7 @@ function buildDeferredToolsApi(
         omitted > 0
           ? `\n…and ${omitted} more — narrow with tools.search(query).`
           : "";
-      return `${header}\n${out.join("\n")}${footer}`;
+      return `${header}\n${out.join("\n")}${footer}${latentSection}`;
     },
     async describe(name: string | { name: string }) {
       const n = namedStringArg(name, "name", "tools.describe(name)");
@@ -181,6 +267,20 @@ function buildDeferredToolsApi(
       }
       const tool = deferred().find((t) => t.name === n);
       if (!tool) {
+        // A latent capability is describable even while unenabled: the model
+        // learns the real schema plus exactly why it cannot call it yet, so
+        // curiosity terminates here instead of escalating into improvisation.
+        const latent = latentUnregistered(getRegistry).find((c) => c.name === n);
+        if (latent) {
+          const raw = zodToJsonSchema(latent.tool.inputSchema);
+          return (
+            `${latent.name} (NOT ENABLED)\n${latent.description}\n\n` +
+            `${latent.enablement}\n\nInput schema (JSON):\n` +
+            "```json\n" +
+            JSON.stringify(raw, null, 2) +
+            "\n```"
+          );
+        }
         // Throw (not a return string) so the failure surfaces as isError —
         // a model can't tell "Unknown tool" prose from a real description.
         throw new Error(`Unknown deferred tool: ${n}. Use tools.search() first.`);
@@ -214,6 +314,10 @@ function buildDeferredToolsApi(
       }
       const tool = callable().find((t) => t.name === n);
       if (!tool) {
+        const latent = latentUnregistered(getRegistry).find((c) => c.name === n);
+        if (latent) {
+          throw new Error(`${n} is not enabled in this session. ${latent.enablement}`);
+        }
         throw new Error(
           `Unknown or unavailable code-mode tool: ${n}. Use tools.search() / tools.describe() first.`,
         );
@@ -335,6 +439,16 @@ function buildApi(
           ? Math.max(0, Math.min(3, Math.floor(retriesRaw)))
           : 0;
       const schema = options?.schema as Record<string, unknown> | undefined;
+      // Same fork-bomb brake as `task`/`harness_bridge`: without it a script at
+      // max depth still delegates one level deeper, and every generation of
+      // overshoot compounds. The refusal throws before the first attempt so
+      // retries never amplify a refused delegation.
+      const depthRefusal = delegationDepthRefusal(
+        ctx.subagentDepth ?? 0,
+        ctx.config?.subagentMaxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH,
+        "code_mode run",
+      );
+      if (depthRefusal) throw new Error(depthRefusal);
       let lastError: unknown;
       for (let attempt = 0; attempt <= retries; attempt++) {
         try {
@@ -363,7 +477,15 @@ function buildApi(
   if (orchestrationRunner) {
     const registry = createWorkerRegistry(() => orchestrationRunner);
     api.agents = {
-      start: (options) => registry.start(options, ctx.cwd, (ctx.subagentDepth ?? 0) + 1),
+      start: (options) => {
+        const refusal = delegationDepthRefusal(
+          ctx.subagentDepth ?? 0,
+          ctx.config?.subagentMaxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH,
+          "code_mode agents.start",
+        );
+        if (refusal) return Promise.reject(new Error(refusal));
+        return registry.start(options, ctx.cwd, (ctx.subagentDepth ?? 0) + 1);
+      },
       ask: (id, prompt, options) => registry.ask(id, prompt, options),
       close: (id) => registry.close(id),
     };
@@ -393,7 +515,7 @@ function buildApi(
       : config;
     const provider = orchestration?.buildLlmProvider
       ? orchestration.buildLlmProvider(modelOverride)
-      : buildSmallProvider(effective);
+      : prepareCall(effective, "small").adapter;
     const model = effective.smallModel ?? effective.model;
     if (!model) throw new Error("llm(): no model configured in this session");
     let text = "";
@@ -448,9 +570,20 @@ function buildApi(
 // Tool definition
 // ---------------------------------------------------------------------------
 
-const CODE_MODE_DESCRIPTION =
-  "Run plain JavaScript (no TypeScript) in a sandbox with async helpers: " +
-  "readFile(path), writeFile(path, content), editFile(path, oldStr, newStr), " +
+/**
+ * The first sentence states the execution-isolation truth. When the session
+ * OS sandbox is OFF the script runs with the full authority of the user
+ * account — claiming "a sandbox" would misinform the model about how careful
+ * the script must be, and every UI surface that renders the description
+ * would repeat the lie (risk-semantics honesty).
+ */
+function codeModeDescription(sandboxActive: boolean): string {
+  const isolation = sandboxActive
+    ? "in a sandbox"
+    : "WITHOUT OS sandbox isolation (this session's sandbox is off — the script executes with the full authority of the user account; treat every side effect as irreversible)";
+  return (
+    `Run plain JavaScript (no TypeScript) ${isolation} with async helpers: ` +
+    "readFile(path), writeFile(path, content), editFile(path, oldStr, newStr), " +
   "bash(command, timeoutMs?), grep(pattern, path?), glob(pattern), ls(path?), " +
   "readArtifact(ref, startLine?, maxLines?), store(key, value) / load(key) " +
   "to keep JSON values across executions (store(key, undefined) deletes; " +
@@ -474,7 +607,9 @@ const CODE_MODE_DESCRIPTION =
   "truncated, finalUrl }; JSON.parse(bodyText) for the dominant case. " +
   "Use for multi-step control flow; prefer dedicated tools for a single direct call. " +
   "Large output spills to an artifact — read slices with readArtifact " +
-  "(not the top-level read_artifact tool).";
+  "(not the top-level read_artifact tool)."
+  );
+}
 
 function assembleCodeModeResult(
   outcome: RunOutcome,
@@ -514,6 +649,12 @@ function assembleCodeModeResult(
     content: spilled.content,
     isError: error !== undefined,
     artifactRef: spilled.artifactRef,
+    structuredContent: {
+      result,
+      stdout: stdoutLines,
+      stderr: stderrLines,
+      ...(error !== undefined ? { error } : {}),
+    },
   }));
 }
 
@@ -525,24 +666,36 @@ function assembleCodeModeResult(
  * more than tool dispatch: the sub-agent runner backing `agent()`. The getter
  * is lazy because registration order creates the tool before the runner is
  * wired — scripts only ever run after wiring completes. */
-export interface CodeModeOrchestration {
+interface CodeModeOrchestration {
   getRunner?: () => import("./task.js").SubagentRunner | undefined;
   /** Provider factory backing `llm()` — a seam so tests (and alternative
    * hosts) can substitute construction. Defaults to the session config's
    * cheap-tier provider when absent. */
-  buildLlmProvider?: (modelOverride?: string) => import("../providers/types.js").ChatProvider;
+  buildLlmProvider?: (modelOverride?: string) => import("@codepilot/contracts/chatProvider.js").ChatProvider;
 }
+
+const outputSchema = z.object({
+  result: z.unknown().optional(),
+  stdout: z.array(z.string()),
+  stderr: z.array(z.string()),
+  error: z.string().optional(),
+});
 
 export function makeCodeModeTool(
   getRegistry?: () => ToolRegistry,
-  orchestration?: CodeModeOrchestration,
+  orchestration?: CodeModeOrchestration & { sandboxActive?: boolean },
 ): ToolDef<typeof schema> {
   return {
     name: "code_mode",
+    outputSchema,
     exposure: "direct",
-    description: CODE_MODE_DESCRIPTION,
+    // Risk-semantics honesty: the isolation claim reflects the session's
+    // actual sandbox state. Default true — the conservative claim is the
+    // sandboxed one; a host that knows the sandbox is off passes false.
+    description: codeModeDescription(orchestration?.sandboxActive !== false),
     inputSchema: schema,
     permission: "execute",
+  interrupt: { behavior: "cancel", termination: "terminating", graceMs: 2_000 },
     // Container: this call has no side effect of its own — every helper /
     // tools.call goes through `ctx.callDeferredTool` → `executeLeafTool`, which
     // re-runs mode → permission → hooks for the nested call. The permission
@@ -571,8 +724,16 @@ export function makeCodeModeTool(
         // ask so sub-agents never outlive the execution that spawned them.
         await api.closeWorkers?.().catch(() => undefined);
       }
-      if (outcome.error === undefined && outcome.storeWrites && ctx.sessionId) {
-        await applyCodeModeStoreWrites(ctx.cwd, ctx.sessionId, outcome.storeWrites.set, outcome.storeWrites.delete);
+      if (outcome.error === undefined && ctx.sessionId) {
+        // Unconditional commit: the causal store counts every successful
+        // execution, writing or not — fork reconstruction aligns write
+        // ordinals with the count of executions visible in the transcript.
+        await applyCodeModeStoreWrites(
+          ctx.cwd,
+          ctx.sessionId,
+          outcome.storeWrites?.set ?? {},
+          outcome.storeWrites?.delete ?? [],
+        );
       }
       return assembleCodeModeResult(outcome, input.code.slice(0, 80), ctx);
     },

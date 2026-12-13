@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { adoptDetachedSubagents } from "../src/subagent/detachedAdopt.js";
 import { spawnDetachedSubagent, verifyDetachedChildProcess } from "../src/subagent/detachedSpawn.js";
-import { BackgroundSubagentRegistry } from "../src/tools/subagentJobs.js";
+import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 
 const CLI = resolve(__dirname, "../../protocol/dist/cli.js");
 const haveCli = existsSync(CLI);
@@ -84,6 +84,41 @@ describe("adoptDetachedSubagents", () => {
     deliveries.length = 0;
     await adoptDetachedSubagents({ stateDir: state, parentSessionId: "parent_a", registry, deliver });
     expect(deliveries).toHaveLength(0);
+  });
+
+  it("restart-window completion usage reaches the onUsage hook exactly once", async () => {
+    const state = stateRoot();
+    const dir = writeSpecFixture(state, "sub_fin_usage", "parent_a");
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        sessionId: "sub_fin_usage",
+        outcome: "completed",
+        conclusion: "spent while daemon down",
+        usage: { inputTokens: 4200, outputTokens: 900 },
+        finishedAt: Date.now(),
+      }),
+    );
+    const registry = new BackgroundSubagentRegistry();
+    const usageCalls: Array<{ sessionId: string; usage: { input: number; output: number } }> = [];
+    const args = {
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver: () => undefined,
+      onUsage: (info: { sessionId: string; usage: { input: number; output: number } }) => usageCalls.push(info),
+    };
+
+    await adoptDetachedSubagents(args);
+    expect(usageCalls).toHaveLength(1);
+    expect(usageCalls[0]!.sessionId).toBe("sub_fin_usage");
+    expect(usageCalls[0]!.usage.input).toBe(4200);
+    expect(usageCalls[0]!.usage.output).toBe(900);
+
+    // Next restart: the delivered marker fences re-emission.
+    usageCalls.length = 0;
+    await adoptDetachedSubagents(args);
+    expect(usageCalls).toHaveLength(0);
   });
 
   it("records a crash for dead pid without result, once", async () => {
@@ -179,6 +214,117 @@ describe("adoptDetachedSubagents", () => {
     expect(settled.summary).toContain("reattached completion observed");
   }, 60_000);
 
+  it("adopted completion usage reaches the onUsage hook exactly once", async () => {
+    if (!haveCli) return;
+    const fake = await fakeOpenAi("usage probe done");
+    cleanups.push(() => fake.server.close());
+    const state = stateRoot();
+    mkdirSync(join(state, ".codepilot"), { recursive: true });
+    writeFileSync(
+      join(state, ".codepilot", "config.json"),
+      JSON.stringify({ provider: "openai", model: "gpt-5", baseURL: fake.url, apiKey: "x", sandbox: { mode: "off" } }),
+    );
+    const spawned = await spawnDetachedSubagent({
+      stateDir: state,
+      spec: {
+        version: 1,
+        cwd: state,
+        objective: "echo probe — answer briefly",
+        agentType: "explore",
+        permissions: { mode: "auto", rules: [] },
+        sandbox: { mode: "off" },
+        deliveryRoots: [],
+        sessionId: "sub_usage",
+        parentSessionId: "parent_a",
+        ownerId: "sub_usage",
+        depth: 1,
+        isolation: "none",
+        context: "fresh",
+        omitMemory: false,
+      },
+      launch: { command: process.execPath, args: [CLI] },
+    });
+    void spawned.done.catch(() => undefined);
+
+    const registry = new BackgroundSubagentRegistry();
+    const usageCalls: Array<{ sessionId: string; usage: { input: number; output: number } }> = [];
+    await adoptDetachedSubagents({
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver: () => undefined,
+      onUsage: (info) => usageCalls.push(info),
+    });
+    await new Promise<void>((resolve) => {
+      registry.onCompletion((meta) => {
+        if (meta.sessionId === "sub_usage") resolve();
+      });
+    });
+    expect(usageCalls).toHaveLength(1);
+    expect(usageCalls[0]!.sessionId).toBe("sub_usage");
+    expect(usageCalls[0]!.usage.input).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("skips adoption with attribution when another live daemon owns the child", async () => {
+    if (!haveCli) return;
+    const fake = await fakeOpenAi("should never be delivered here");
+    cleanups.push(() => fake.server.close());
+    const state = stateRoot();
+    mkdirSync(join(state, ".codepilot"), { recursive: true });
+    writeFileSync(
+      join(state, ".codepilot", "config.json"),
+      JSON.stringify({ provider: "openai", model: "gpt-5", baseURL: fake.url, apiKey: "x", sandbox: { mode: "off" } }),
+    );
+    const spawned = await spawnDetachedSubagent({
+      stateDir: state,
+      spec: {
+        version: 1,
+        cwd: state,
+        objective: "echo probe — answer briefly",
+        agentType: "explore",
+        permissions: { mode: "auto", rules: [] },
+        sandbox: { mode: "off" },
+        deliveryRoots: [],
+        sessionId: "sub_foreign",
+        parentSessionId: "parent_a",
+        ownerId: "sub_foreign",
+        depth: 1,
+        isolation: "none",
+        context: "fresh",
+        omitMemory: false,
+      },
+      launch: { command: process.execPath, args: [CLI] },
+    });
+    void spawned.done.catch(() => undefined);
+
+    // A second live daemon owns this child: overwrite the claim with a live
+    // foreign pid (a real sleeper stands in for the other daemon).
+    const foreignDaemon = spawn("sleep", ["30"], { stdio: "ignore" });
+    cleanups.push(() => { try { foreignDaemon.kill(); } catch { /* reaped */ } });
+    writeFileSync(
+      join(state, "detached", "sub_foreign", "owner.json"),
+      JSON.stringify({ pid: foreignDaemon.pid, leaseId: "foreign-daemon-lease", claimedAt: Date.now() }),
+    );
+
+    const registry = new BackgroundSubagentRegistry();
+    const skips: Array<{ sessionId: string; reason: string }> = [];
+    const adopted = await adoptDetachedSubagents({
+      stateDir: state,
+      parentSessionId: "parent_a",
+      registry,
+      deliver: () => undefined,
+      onSkip: (info) => skips.push(info),
+    });
+    // Explicit non-takeover: not adopted, not registered, and the skip is
+    // attributed — never silent.
+    expect(adopted).toBe(0);
+    expect(registry.list()).toHaveLength(0);
+    expect(skips).toHaveLength(1);
+    expect(skips[0]!.sessionId).toBe("sub_foreign");
+    expect(skips[0]!.reason).toContain("another live daemon");
+    spawned.kill();
+  }, 30_000);
+
   it("never adopts or kills a recycled pid owned by a foreign process", async () => {
     const state = stateRoot();
     const dir = writeSpecFixture(state, "sub_decoy", "parent_a");
@@ -211,17 +357,51 @@ function sse(payload: object): string {
 }
 
 async function fakeOpenAi(answer: string): Promise<{ server: Server; url: string }> {
+  // Two-round choreography: the first response issues a tool call so the run
+  // records a real step — a 0-tool-step run is a failure by the runner's own
+  // outcome classification, which the detached result contract propagates.
+  let calls = 0;
   const server = createServer((req, res) => {
     req.on("data", () => {});
     req.on("end", () => {
+      calls += 1;
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      res.end(
-        sse({
-          id: "final",
-          object: "chat.completion.chunk",
-          choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
-        }) + "data: [DONE]\n\n",
-      );
+      if (calls === 1) {
+        res.end(
+          sse({
+            id: "tool",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [{ index: 0, id: "tc_1", type: "function", function: { name: "ls", arguments: "{}" } }],
+                },
+                finish_reason: "tool_calls",
+              },
+            ],
+          }) + sse({
+            id: "u",
+            object: "chat.completion.chunk",
+            choices: [],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          }) + "data: [DONE]\n\n",
+        );
+      } else {
+        res.end(
+          sse({
+            id: "final",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: answer }, finish_reason: "stop" }],
+          }) + sse({
+            id: "u",
+            object: "chat.completion.chunk",
+            choices: [],
+            usage: { prompt_tokens: 120, completion_tokens: 30 },
+          }) + "data: [DONE]\n\n",
+        );
+      }
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

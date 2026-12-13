@@ -8,7 +8,7 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { downsamplePromptImages } from "../src/session/promptImages.js";
-import { probeImageDimensions, IMAGE_MAX_DIMENSION } from "../src/tools/imageDownsample.js";
+import { probeImageDimensions, IMAGE_MAX_DIMENSION } from "@codepilot/tools/imageDownsample.js";
 import type { ImageAttachment } from "../src/types.js";
 
 // Minimal CRC32 (PNG chunk integrity) — zlib.crc32 is too new to assume.

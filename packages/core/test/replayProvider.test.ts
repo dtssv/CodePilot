@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ReplayProvider, extractReplayTurns } from "../src/agent/replayProvider.js";
+import { ReplayProvider, extractReplayTurns } from "@codepilot/agentloop/replayProvider.js";
 import type { ContentBlock, Event, ToolUseBlock } from "../src/types.js";
-import type { StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import type { StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -269,6 +269,27 @@ describe("ReplayProvider", () => {
     expect(doneOf(await collectStream(provider))).toEqual({
       kind: "done",
       finishReason: "tool_use",
+    });
+  });
+
+  it("rejects auxiliary calls explicitly", async () => {
+    const provider = providerFromEvents([
+      assistantMessage("a1", [{ type: "text", text: "main" }]),
+    ]);
+    const events: StreamEvent[] = [];
+    for await (const e of provider.stream({ ...STREAM_OPTS, auxiliary: true })) events.push(e);
+    expect(events).toEqual([
+      { kind: "error", message: "keyless replay does not model auxiliary host model calls" },
+    ]);
+  });
+
+  it("surfaces transcript load failure instead of reporting exhaustion", async () => {
+    const provider = new ReplayProvider("/path/that/does/not/exist.jsonl");
+    const events = await collectStream(provider);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.kind).toBe("error");
+    expect(events[0]).toMatchObject({
+      message: expect.stringContaining("replay transcript failed to load:"),
     });
   });
 });

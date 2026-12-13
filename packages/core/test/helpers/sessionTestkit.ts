@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../../src/providers/types.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { sessionPath } from "../../src/session/session-utils.js";
 import type { Event, ToolUseBlock } from "../../src/types.js";
 

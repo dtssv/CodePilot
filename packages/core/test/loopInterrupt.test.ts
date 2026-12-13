@@ -9,12 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-import { runAgent } from "../src/agent/agent.js";
-import type { AgentDeps } from "../src/agent/agent.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
+import { runAgent } from "@codepilot/agentloop/agent.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -81,10 +81,23 @@ function setup(opts: { toolDelayMs?: number; toolHang?: boolean; turnRetries?: n
     name: "append_log",
     description: "mock non-idempotent side-effect tool",
     inputSchema: z.object({ x: z.string() }),
-    permission: "write" as const,
+    permission: "read" as const, // 读系保早启路径覆盖；写工具现已永不早启
     async execute(input: { x: string }) {
       if (opts.toolHang) await new Promise(() => {}); // ignores abort on purpose
       if (opts.toolDelayMs) await sleep(opts.toolDelayMs); // ignores abort on purpose
+      counter.n += 1;
+      log.push(input.x);
+      return { content: `appended:${input.x}#${counter.n}` };
+    },
+   });
+  tools.register({
+    name: "append_log_write",
+    description: "mock write-permission tool (never starts before the batch is sealed)",
+    inputSchema: z.object({ x: z.string() }),
+    permission: "write" as const,
+    async execute(input: { x: string }) {
+      if (opts.toolHang) await new Promise(() => {}); // ignores abort on purpose
+      if (opts.toolDelayMs) await sleep(opts.toolDelayMs);
       counter.n += 1;
       log.push(input.x);
       return { content: `appended:${input.x}#${counter.n}` };
@@ -116,10 +129,10 @@ function setup(opts: { toolDelayMs?: number; toolHang?: boolean; turnRetries?: n
   return { dir, counter, log, aux, h, provider, deps, cleanup };
 }
 
-const call = (messageId: string, id: string, input: unknown): StreamEvent => ({
+const call = (messageId: string, id: string, input: unknown, name = "append_log"): StreamEvent => ({
   kind: "tool_call",
   messageId,
-  toolCall: { type: "tool_use", id, name: "append_log", input } as never,
+  toolCall: { type: "tool_use", id, name, input } as never,
 });
 
 const resultOf = (events: readonly Event[], id: string) =>
@@ -148,9 +161,9 @@ describe("M2 user stop mid-stream seals the batch instead of dropping it", () =>
     const s = setup();
     s.provider.responses = [
       [
-        call("m1", "t1", { x: "A" }), // early-starts and settles
+        call("m1", "t1", { x: "A" }), // read: early-starts and settles
         { kind: "__sleep", ms: 80 },
-        call("m1", "t2", { x: "B" }), // second exclusive: waits, never starts
+        call("m1", "t2", { x: "B" }, "append_log_write"), // write: never starts pre-seal
         { kind: "__abort" },
       ],
     ];
@@ -237,9 +250,9 @@ describe("M2 mid-stream steer keeps started results", () => {
     const s = setup();
     s.provider.responses = [
       [
-        call("m1", "t1", { x: "A" }),
+        call("m1", "t1", { x: "A" }), // read: early-starts and settles
         { kind: "__sleep", ms: 80 },
-        call("m1", "t2", { x: "B" }),
+        call("m1", "t2", { x: "B" }, "append_log_write"), // write: never starts pre-seal
         { kind: "__steer", text: "use C instead" },
       ],
       [

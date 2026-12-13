@@ -2,10 +2,11 @@
 // The point is adapter-normalized semantics — text, tool assembly, malformed
 // arguments, and truncation surface through the same StreamEvent vocabulary.
 
+import { readUnparsedInput } from "@codepilot/contracts/unparsedInput.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AnthropicProvider } from "../src/providers/anthropic.js";
-import { OpenAIProvider } from "../src/providers/openai.js";
-import type { StreamOptions } from "../src/providers/types.js";
+import { AnthropicProvider } from "@codepilot/providers/anthropic.js";
+import { OpenAIProvider } from "@codepilot/providers/openai.js";
+import type { StreamOptions } from "@codepilot/contracts/chatProvider.js";
 import {
   collectStream,
   errors,
@@ -283,7 +284,11 @@ describe("provider stream contract", () => {
         const events = await collectStream(providerCase.make().stream(streamOpts));
         expect(errors(events)).toEqual([]);
         expect(toolCalls(events)).toHaveLength(1);
-        expect(toolCalls(events)[0]!.input).toEqual({ __raw: '{"path":' });
+        expect(toolCalls(events)[0]!.input).toEqual({
+          $type: "codepilot.unparsed_tool_input",
+          raw: '{"path":',
+        });
+        expect(readUnparsedInput(toolCalls(events)[0]!.input)).toBe('{"path":');
         expect(hasDone(events)).toBe(true);
       });
 

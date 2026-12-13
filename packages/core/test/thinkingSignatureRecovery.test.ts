@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { buildProviderMessages } from "../src/agent/agent-messages.js";
-import { isInvalidThinkingSignatureError } from "../src/agent/agent-run/streamAttempt.js";
+import { buildProviderMessages } from "@codepilot/agentloop/agent-messages.js";
+import { isInvalidThinkingSignatureError } from "@codepilot/agentloop/agent-run/streamAttempt.js";
 import type { Event } from "../src/types.js";
 
 function assistantWithReasoning(id: string): Event {

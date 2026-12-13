@@ -3,14 +3,14 @@
 // inside the plugin — all invisible to a manifest-only fingerprint. Probes in
 // development showed sibling/hook-script edits undetectable before the fix.
 
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { pluginSensitiveTrusted } from "../src/plugins/capabilities.js";
-import { pluginContentHash } from "../src/plugins/plugins-trust.js";
-import type { Plugin, PluginManifest } from "../src/plugins/types.js";
+import { pluginSensitiveTrusted } from "@codepilot/plugins/capabilities.js";
+import { pluginContentHash } from "@codepilot/plugins/plugins-trust.js";
+import type { Plugin, PluginManifest } from "@codepilot/plugins/types.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {
@@ -92,5 +92,33 @@ describe("plugin tree content trust", () => {
     expect(pluginSensitiveTrusted(plugin, gate)).toBe(true);
     writeFileSync(join(dir, "sibling.js"), "export const x = 2;\n");
     expect(pluginSensitiveTrusted(plugin, gate)).toBe(false);
+  });
+
+  it("resolves object-form runtime modules and tolerates unreadable entries", () => {
+    const dir = fixture();
+    const objectForm = { name: "p3", runtime: { module: "entry.js" } } as unknown as PluginManifest;
+    const hash = pluginContentHash(objectForm, dir);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    const noRuntime = pluginContentHash({ name: "p4" } as unknown as PluginManifest, dir);
+    expect(noRuntime).not.toBe(hash);
+  });
+
+  it("unreadable bytes hash as their absence rather than throwing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cp-plugtrust-unread-"));
+    try {
+      writeFileSync(join(dir, "plugin.json"), JSON.stringify({ name: "x" }), "utf-8");
+      const secret = join(dir, "secret.bin");
+      writeFileSync(secret, "bytes", "utf-8");
+      chmodSync(secret, 0o000);
+      try {
+        const h = pluginContentHash({ name: "x" } as never, dir);
+        expect(typeof h).toBe("string");
+        expect(h.length).toBeGreaterThan(0);
+      } finally {
+        chmodSync(secret, 0o644);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

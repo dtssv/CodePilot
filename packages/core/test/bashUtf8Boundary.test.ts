@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { bashTool } from "../src/tools/bash.js";
-import type { ToolContext } from "../src/tools/types.js";
+import { bashTool } from "@codepilot/tools/bash.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function makeCtx(cwd: string): ToolContext {
   return { cwd } as unknown as ToolContext;

@@ -9,20 +9,20 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { runAgent } from "../src/agent/agent.js";
-import type { AgentDeps } from "../src/agent/agent.js";
+import { runAgent } from "@codepilot/agentloop/agent.js";
+import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import {
   ConsistencyError,
   assertConsistency,
   assertNoAttemptLeak,
   assertNoForgedUserMessages,
-} from "../src/agent/consistency.js";
-import type { ProviderMessage } from "../src/providers/types.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { ToolRegistry } from "../src/tools/types.js";
-import { compactTranscriptToProviderMessages } from "../src/agent/agent-messages.js";
+} from "@codepilot/agentloop/consistency.js";
+import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
+import { compactTranscriptToProviderMessages } from "@codepilot/agentloop/agent-messages.js";
 import type { Event } from "../src/types.js";
 import { transcriptViolations, unansweredAfterReconcile } from "./helpers/transcriptInvariants.js";
 

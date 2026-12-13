@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scanAskSeverity } from "../src/permissions/policyDecision.js";
+import { scanAskSeverity } from "@codepilot/permissions/policyDecision.js";
 
 function severity(command: string): "hard" | "soft" {
   const tool = { name: "bash", permission: "write" as never, inputSchema: {} as never, execute: async () => ({ content: "" }), description: "" };

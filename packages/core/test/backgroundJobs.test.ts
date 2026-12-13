@@ -10,7 +10,7 @@ import { clearSessionInbox } from "../src/session/session-inbox.js";
 import {
   mergeLiveBackgroundSubagentJobs,
   projectBackgroundSubagentJobs,
-} from "../src/subagent/backgroundJobs.js";
+} from "@codepilot/subagent/backgroundJobs.js";
 import type { Event } from "../src/types.js";
 
 function bg(partial: {
@@ -98,7 +98,7 @@ describe("background sub-agent reload reconciliation", () => {
   const ids: string[] = [];
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     session = undefined;
     if (dir) rmSync(dir, { recursive: true, force: true });
     for (const id of ids.splice(0)) {
@@ -139,7 +139,7 @@ describe("background sub-agent reload reconciliation", () => {
       model: "mock",
       pluginRuntimes: false,
     });
-    await session.init();
+    await session.lifecycle.init();
     return session;
   }
 
@@ -148,7 +148,7 @@ describe("background sub-agent reload reconciliation", () => {
     ids.push(id);
     seed(id, [bg({ sessionId: "sub_dead", state: "running", ts: 100 })]);
     const s = await open(id);
-    const jobs = s.listBackgroundSubagents();
+    const jobs = await s.subagents.listBackgroundSubagents();
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ sessionId: "sub_dead", status: "interrupted", live: false });
     const terminal = persisted(id).filter((e) =>
@@ -174,7 +174,7 @@ describe("background sub-agent reload reconciliation", () => {
       },
     ]);
     const s = await open(id);
-    expect(s.listBackgroundSubagents()[0]?.status).toBe("ok");
+    expect((await s.subagents.listBackgroundSubagents())[0]?.status).toBe("ok");
     const terminal = persisted(id).filter((e) =>
       e.type === "subagent" && e.sessionId === "sub_done" && e.state === "interrupted"
     );

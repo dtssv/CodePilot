@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Session } from "../src/session/session.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
 
 // Distinct user bubbles by message id. A fresh prompt notifies the same id
@@ -30,7 +30,7 @@ describe("Session.resumeLastTurn", () => {
   let session: Session;
 
   afterEach(async () => {
-    await session?.dispose().catch(() => undefined);
+    await session?.lifecycle.dispose().catch(() => undefined);
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -75,19 +75,19 @@ describe("Session.resumeLastTurn", () => {
     };
 
     session = makeSession(provider, `resume_${Date.now()}`);
-    await session.init();
-    await session.setTitle("resume-test"); // skip small-model title fetch
+    await session.lifecycle.init();
+    await session.meta.setTitle("resume-test"); // skip small-model title fetch
 
     const events: Event[] = [];
     session.subscribe((e) => events.push(e));
 
-    await session.prompt("do the thing");
+    await session.turns.prompt("do the thing");
     expect(streamCalls).toBe(1);
     // The last turn ended in an error → resumable.
-    expect(session.canResumeLastTurn()).toBe(true);
+    expect(session.lifecycle.canResumeLastTurn()).toBe(true);
     expect(userTexts(events)).toEqual(["do the thing"]);
 
-    const result = await session.resumeLastTurn();
+    const result = await session.lifecycle.resumeLastTurn();
     expect(result).toBe("started");
     // The provider was called a SECOND time — the turn actually resumed.
     expect(streamCalls).toBe(2);
@@ -119,12 +119,12 @@ describe("Session.resumeLastTurn", () => {
       },
     };
     session = makeSession(provider, `resume_ok_${Date.now()}`);
-    await session.init();
-    await session.setTitle("resume-ok");
-    await session.prompt("finish cleanly");
+    await session.lifecycle.init();
+    await session.meta.setTitle("resume-ok");
+    await session.turns.prompt("finish cleanly");
     expect(streamCalls).toBe(1);
-    expect(session.canResumeLastTurn()).toBe(false);
-    expect(await session.resumeLastTurn()).toBe("noop");
+    expect(session.lifecycle.canResumeLastTurn()).toBe(false);
+    expect(await session.lifecycle.resumeLastTurn()).toBe("noop");
     // No extra provider call for a no-op resume.
     expect(streamCalls).toBe(1);
   });
@@ -140,9 +140,9 @@ describe("Session.resumeLastTurn", () => {
       },
     };
     session = makeSession(provider, `resume_empty_${Date.now()}`);
-    await session.init();
-    expect(session.canResumeLastTurn()).toBe(false);
-    expect(await session.resumeLastTurn()).toBe("noop");
+    await session.lifecycle.init();
+    expect(session.lifecycle.canResumeLastTurn()).toBe(false);
+    expect(await session.lifecycle.resumeLastTurn()).toBe("noop");
   });
 
   it("still resumes when a model event follows the error (bookkeeping)", async () => {
@@ -163,14 +163,14 @@ describe("Session.resumeLastTurn", () => {
       },
     };
     session = makeSession(provider, `resume_model_${Date.now()}`);
-    await session.init();
-    await session.setTitle("resume-model");
-    await session.prompt("go");
+    await session.lifecycle.init();
+    await session.meta.setTitle("resume-model");
+    await session.turns.prompt("go");
     // Simulate a post-error model sync (as the UI syncEndpoint does).
-    await session.setEndpoint({ model: "mock-model" });
-    expect(session.canResumeLastTurn()).toBe(true);
-    expect(await session.resumeLastTurn()).toBe("started");
+    await session.models.setEndpoint({ model: "mock-model" });
+    expect(session.lifecycle.canResumeLastTurn()).toBe(true);
+    expect(await session.lifecycle.resumeLastTurn()).toBe("started");
     expect(streamCalls).toBe(2);
-    expect(userTexts(session.getHistory())).toEqual(["go"]);
+    expect(userTexts(session.history.getHistory())).toEqual(["go"]);
   });
 });

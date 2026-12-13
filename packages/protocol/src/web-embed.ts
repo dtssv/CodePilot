@@ -44,7 +44,7 @@ export function materializeEmbeddedWeb(): string | undefined {
 }
 
 /** Internal: used only by the generator's self-check in tests. */
-export function __writeProbe(dir: string, name: string, content: string): void {
+function __writeProbe(dir: string, name: string, content: string): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, name), content);
 }

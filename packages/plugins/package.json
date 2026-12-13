@@ -1,0 +1,89 @@
+{
+  "name": "@codepilot/plugins",
+  "version": "1.0.0",
+  "description": "Plugin discovery, manifest validation, trust tiers, runtime isolation, and capability wiring primitives.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./capabilities.js": {
+      "source": "./src/capabilities.ts",
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js"
+    },
+    "./declarativeTools.js": {
+      "source": "./src/declarativeTools.ts",
+      "types": "./dist/declarativeTools.d.ts",
+      "import": "./dist/declarativeTools.js"
+    },
+    "./gating.js": {
+      "source": "./src/gating.ts",
+      "types": "./dist/gating.d.ts",
+      "import": "./dist/gating.js"
+    },
+    "./install.js": {
+      "source": "./src/install.ts",
+      "types": "./dist/install.d.ts",
+      "import": "./dist/install.js"
+    },
+    "./isolatedRuntime.js": {
+      "source": "./src/isolatedRuntime.ts",
+      "types": "./dist/isolatedRuntime.d.ts",
+      "import": "./dist/isolatedRuntime.js"
+    },
+    "./plugins-trust.js": {
+      "source": "./src/plugins-trust.ts",
+      "types": "./dist/plugins-trust.d.ts",
+      "import": "./dist/plugins-trust.js"
+    },
+    "./runtimeIpc.js": {
+      "source": "./src/runtimeIpc.ts",
+      "types": "./dist/runtimeIpc.d.ts",
+      "import": "./dist/runtimeIpc.js"
+    },
+    "./runtimeRebind.js": {
+      "source": "./src/runtimeRebind.ts",
+      "types": "./dist/runtimeRebind.d.ts",
+      "import": "./dist/runtimeRebind.js"
+    },
+    "./runtimeWorker.js": {
+      "source": "./src/runtimeWorker.ts",
+      "types": "./dist/runtimeWorker.d.ts",
+      "import": "./dist/runtimeWorker.js"
+    },
+    "./toolDefValidation.js": {
+      "source": "./src/toolDefValidation.ts",
+      "types": "./dist/toolDefValidation.d.ts",
+      "import": "./dist/toolDefValidation.js"
+    },
+    "./types.js": {
+      "source": "./src/types.ts",
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    },
+    "./workerEmbed.js": {
+      "source": "./src/workerEmbed.ts",
+      "types": "./dist/workerEmbed.d.ts",
+      "import": "./dist/workerEmbed.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/agentkernel": "workspace:*",
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/session-store": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/trust": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

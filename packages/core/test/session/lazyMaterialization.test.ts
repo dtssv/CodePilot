@@ -33,17 +33,17 @@ describe("lazy session materialization", () => {
 
   it("create + init + setModel without a prompt writes no files", async () => {
     const session = await createSession({ cwd: workDir, config: { skills: { enabled: false } } });
-    await session.init();
-    await session.setModel("deepseek-v4.1-flash").catch(() => undefined);
+    await session.lifecycle.init();
+    await session.models.setModel("deepseek-v4.1-flash").catch(() => undefined);
     await new Promise((r) => setTimeout(r, 200));
     expect(sessionFiles()).toEqual([]);
-    await session.dispose().catch(() => undefined);
+    await session.lifecycle.dispose().catch(() => undefined);
   });
 
   it("the first substantive event materializes the file with header → noise → content order", async () => {
     const session = await createSession({ cwd: workDir, config: { skills: { enabled: false } } });
-    await session.init();
-    await session.setModel("deepseek-v4.1-flash").catch(() => undefined);
+    await session.lifecycle.init();
+    await session.models.setModel("deepseek-v4.1-flash").catch(() => undefined);
     const ev = {
       type: "message",
       role: "user",
@@ -60,6 +60,6 @@ describe("lazy session materialization", () => {
     expect(types).toEqual(["format", "model", "message"]);
     // The workspace sidecar materializes with the file, not before.
     expect(sessionFiles()).toContain(`${jsonl!.replace(/\.jsonl$/, "")}.cwd`);
-    await session.dispose().catch(() => undefined);
+    await session.lifecycle.dispose().catch(() => undefined);
   });
 });

@@ -58,7 +58,10 @@ export function rowsFromRpcPayload(
 }
 
 type SessionShape = {
-  getBranchTree?: () => LocalTree;
+  history?: {
+    getBranchTree?: () => Promise<LocalTree> | LocalTree;
+    getLeafNodeId?: () => string | undefined;
+  };
   branchNodes?: () => Promise<{
     nodes: Array<{ id: string; index: number; category: string; text: string; userLabel?: string }>;
     leafId?: string;
@@ -74,11 +77,11 @@ export interface BranchListing {
  * null when branching is unavailable. Local wins when both exist — the sync
  * read is free and exactly matches the live tree. */
 export async function resolveBranchRows(session: unknown): Promise<BranchListing | null> {
-  const s = session as SessionShape & { getLeafNodeId?: () => string | undefined };
-  if (typeof s.getBranchTree === "function") {
+  const s = session as SessionShape;
+  if (typeof s.history?.getBranchTree === "function") {
     try {
-      const rows = rowsFromLocalTree(s.getBranchTree());
-      const leafId = typeof s.getLeafNodeId === "function" ? s.getLeafNodeId() : undefined;
+      const rows = rowsFromLocalTree(await s.history.getBranchTree());
+      const leafId = typeof s.history?.getLeafNodeId === "function" ? s.history.getLeafNodeId() : undefined;
       return { rows, ...(leafId !== undefined ? { leafId } : {}) };
     } catch {
       /* fall through to RPC */
@@ -100,9 +103,9 @@ export async function resolveBranchRows(session: unknown): Promise<BranchListing
  * navigation rows. Local reads the whole tree; remote filters the payload. */
 export async function resolveBookmarks(session: unknown): Promise<Array<{ id: string; label: string }> | null> {
   const s = session as SessionShape;
-  if (typeof s.getBranchTree === "function") {
+  if (typeof s.history?.getBranchTree === "function") {
     try {
-      const tree = s.getBranchTree();
+      const tree = await s.history.getBranchTree();
       return [...tree.nodes.values()]
         .filter((n) => n.label)
         .map((n) => ({ id: n.id, label: n.label! }));

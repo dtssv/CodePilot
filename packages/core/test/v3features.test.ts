@@ -5,22 +5,22 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { redactSecrets, containsSecretShape, compileRedactionPatterns } from "../src/permissions/redact.js";
+import { redactSecrets, containsSecretShape, compileRedactionPatterns } from "@codepilot/trust/redact.js";
 
 const collect = async (it: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> => {
   const out: StreamEvent[] = [];
   for await (const e of it) out.push(e);
   return out;
 };
-import { FallbackProvider, isFailoverError } from "../src/providers/fallback.js";
-import { HookEngine } from "../src/hooks/hooks.js";
-import { askUserQuestionTool } from "../src/tools/ask_user.js";
-import { planTool } from "../src/tools/plan.js";
+import { FallbackProvider, isFailoverError } from "@codepilot/providers/fallback.js";
+import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
+import { planTool } from "@codepilot/tools/plan.js";
 import { taskTool } from "../src/tools/task.js";
-import { zodToJsonSchema } from "../src/tools/types.js";
-import type { ChatProvider, StreamEvent } from "../src/providers/types.js";
-import type { ToolContext } from "../src/tools/types.js";
-import { resolveSandbox } from "../src/sandbox/sandbox.js";
+import { zodToJsonSchema } from "@codepilot/toolkernel/types.js";
+import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import type { ToolContext } from "@codepilot/toolkernel/types.js";
+import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 describe("redactSecrets", () => {
   it("masks cloud and provider keys", () => {
@@ -262,6 +262,7 @@ describe("HookEngine", () => {
       "#!/bin/sh\ncat > /dev/null\necho 'not allowed' >&2\nexit 2\n"
     );
     const h = new HookEngine({ PreToolUse: [{ matcher: "write_file", command: "sh hooks/deny.sh" }] }, dir);
+    h.setTrustInert();
     const r = await h.runPreToolUse("write_file", { path: "x" });
     expect(r.action).toBe("block");
     expect(r.reason).toContain("not allowed");
@@ -272,6 +273,7 @@ describe("HookEngine", () => {
       { PreToolUse: [{ matcher: "^write_.*", command: "sh -c 'echo ok'" }] },
       dir
     );
+    h.setTrustInert();
     expect(h.hasHooks("PreToolUse")).toBe(true);
     const ok = await h.runPreToolUse("write_file", {});
     expect(ok.action).toBe("allow");
@@ -282,6 +284,7 @@ describe("HookEngine", () => {
       { PostToolUse: [{ matcher: "*", command: "sh -c 'echo lint-fix-needed'" }] },
       dir
     );
+    h.setTrustInert();
     const r = await h.runPostToolUse("bash", {}, "output", false);
     expect(r.feedback).toContain("lint-fix-needed");
   });
@@ -295,6 +298,7 @@ describe("HookEngine", () => {
       },
       dir
     );
+    h.setTrustInert();
     const r = await h.runPostToolUse("bash", {}, "sk-SECRET-TOKEN-12345", false);
     expect(r.updatedResult).toBe("[redacted]");
     // The raw JSON is NOT also pushed as feedback when it carried a rewrite.
@@ -314,6 +318,7 @@ describe("HookEngine", () => {
       },
       dir
     );
+    h.setTrustInert();
     const r = await h.runPostToolUse("bash", {}, "ORIGINAL", false);
     expect(r.updatedResult).toBe("ONE");
     // The second hook's stdout (the payload JSON it was fed) contains the
@@ -334,6 +339,7 @@ describe("HookEngine", () => {
       },
       dir
     );
+    h.setTrustInert();
     const r = await h.runPostToolUse("bash", {}, "dirty", false);
     expect(r.updatedResult).toBe("clean");
     expect(r.feedback).toBe("note");
@@ -379,7 +385,7 @@ describe("ask_user_question / plan action=done", () => {
     expect(parsed.data.action).toBe("update");
     const r = await planTool.execute(parsed.data, ctx());
     expect(r.isError).toBeFalsy();
-    expect(r.content).toContain("plan updated: 1");
+    expect(r.content).toMatch(/plan updated: 0\/1 completed, 1 in progress/);
   });
 
   it("plan JSON schema keeps action required (nudges the model)", () => {

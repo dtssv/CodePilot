@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server, request as httpRequest } from "node:http";
-import { startNetProxy, parseAuthority, type RunningNetProxy } from "../src/workspace/netProxy.js";
-import { resolveSandbox, wrapCommand } from "../src/sandbox/sandbox.js";
+import { startNetProxy, parseAuthority, type RunningNetProxy } from "@codepilot/workspace/netProxy.js";
+import { resolveSandbox, wrapCommand } from "@codepilot/sandbox/sandbox.js";
 
 describe("parseAuthority", () => {
   it("splits host:port and defaults the port", () => {
@@ -19,13 +19,13 @@ describe("parseAuthority", () => {
 describe("resolveSandbox network normalization", () => {
   const cwd = process.cwd();
 
-  it("maps boolean true/false to full/off; undefined to the proxy default (full on Landlock)", () => {
+  it("maps boolean true/false to full/off; undefined to the full-egress default", () => {
     expect(resolveSandbox({ network: true }, cwd).networkPolicy.mode).toBe("full");
     expect(resolveSandbox({ network: false }, cwd).networkPolicy.mode).toBe("off");
-    // Unset → proxy with an empty allowlist; Landlock cannot restrict egress
-    // (it would refuse every command), so it keeps full there.
+    // Unset → full direct egress on every backend (convenience-first posture;
+    // egress filtering is opt-in via explicit "proxy"/allowlist config).
     const def = resolveSandbox(undefined, cwd, { backend: "seatbelt" }).networkPolicy;
-    expect(def).toMatchObject({ mode: "proxy", allow: [], defaulted: true });
+    expect(def).toMatchObject({ mode: "full", defaulted: true });
     expect(resolveSandbox(undefined, cwd, { backend: "landlock" }).networkPolicy.mode).toBe("full");
     expect(resolveSandbox({ mode: "off" }, cwd).networkPolicy.mode).toBe("full");
     // String shorthands.

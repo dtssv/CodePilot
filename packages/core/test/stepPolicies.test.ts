@@ -15,12 +15,12 @@ import {
   type AgentDeps,
   type PolicyContext,
   type StepOutcomeSummary,
-} from "../src/agent/agent.js";
-import type { TurnProgressState } from "../src/agent/agent-run/executeTurnTools.js";
-import { PermissionEngine } from "../src/permissions/permissions.js";
-import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/providers/types.js";
-import { ArtifactStore } from "../src/tools/artifacts.js";
-import { ToolRegistry } from "../src/tools/types.js";
+} from "@codepilot/agentloop/agent.js";
+import type { TurnProgressState } from "@codepilot/agentloop/agent-run/executeTurnTools.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 
 function progress(overrides: Partial<TurnProgressState> = {}): TurnProgressState {

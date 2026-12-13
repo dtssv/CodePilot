@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   COMPLETION_MARKERS,
   goalPromptBody,
-} from "../src/subagent/goal.js";
+} from "@codepilot/subagent/goal.js";
 import {
   SUBAGENT_ROLE_BLOCK,
   SUBAGENT_PLAN_ROLE_BLOCK,
   subagentStaticBody,
 } from "../src/subagent/subagent.js";
-import { SUMMARY_SYSTEM_PROMPT } from "../src/compaction/compaction.js";
+import { SUMMARY_SYSTEM_PROMPT } from "@codepilot/context/compaction.js";
 
 describe("goal prompt contract", () => {
   it("goalPromptBody contains the 6-step protocol", () => {

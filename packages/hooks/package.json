@@ -1,0 +1,86 @@
+{
+  "name": "@codepilot/hooks",
+  "version": "1.0.0",
+  "description": "Lifecycle hook discovery, matching, and execution primitives.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./failClosedAudit.js": {
+      "source": "./src/failClosedAudit.ts",
+      "types": "./dist/failClosedAudit.d.ts",
+      "import": "./dist/failClosedAudit.js"
+    },
+    "./hookEngine.js": {
+      "source": "./src/hookEngine.ts",
+      "types": "./dist/hookEngine.d.ts",
+      "import": "./dist/hookEngine.js"
+    },
+    "./hookEventContext.js": {
+      "source": "./src/hookEventContext.ts",
+      "types": "./dist/hookEventContext.d.ts",
+      "import": "./dist/hookEventContext.js"
+    },
+    "./hookEvents.js": {
+      "source": "./src/hookEvents.ts",
+      "types": "./dist/hookEvents.d.ts",
+      "import": "./dist/hookEvents.js"
+    },
+    "./hookGateEvents.js": {
+      "source": "./src/hookGateEvents.ts",
+      "types": "./dist/hookGateEvents.d.ts",
+      "import": "./dist/hookGateEvents.js"
+    },
+    "./hookObservationEvents.js": {
+      "source": "./src/hookObservationEvents.ts",
+      "types": "./dist/hookObservationEvents.d.ts",
+      "import": "./dist/hookObservationEvents.js"
+    },
+    "./hookProvenance.js": {
+      "source": "./src/hookProvenance.ts",
+      "types": "./dist/hookProvenance.d.ts",
+      "import": "./dist/hookProvenance.js"
+    },
+    "./hookRunner.js": {
+      "source": "./src/hookRunner.ts",
+      "types": "./dist/hookRunner.d.ts",
+      "import": "./dist/hookRunner.js"
+    },
+    "./hookToolEvents.js": {
+      "source": "./src/hookToolEvents.ts",
+      "types": "./dist/hookToolEvents.d.ts",
+      "import": "./dist/hookToolEvents.js"
+    },
+    "./hooks.js": {
+      "source": "./src/hooks.ts",
+      "types": "./dist/hooks.d.ts",
+      "import": "./dist/hooks.js"
+    },
+    "./hooks-handlers.js": {
+      "source": "./src/hooks-handlers.ts",
+      "types": "./dist/hooks-handlers.d.ts",
+      "import": "./dist/hooks-handlers.js"
+    },
+    "./hooks-trust.js": {
+      "source": "./src/hooks-trust.ts",
+      "types": "./dist/hooks-trust.d.ts",
+      "import": "./dist/hooks-trust.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/sandbox": "workspace:*"
+  },
+  "license": "Apache-2.0"
+}

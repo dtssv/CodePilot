@@ -10,7 +10,7 @@ import {
   generatePkce,
   isChatGptCredentialExpiring,
   refreshChatGptCredential,
-} from "../src/providers/chatgptAuth.js";
+} from "@codepilot/providers/chatgptAuth.js";
 
 describe("chatgpt oauth", () => {
   afterEach(() => {
