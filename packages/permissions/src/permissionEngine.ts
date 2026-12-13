@@ -372,21 +372,6 @@ export class PermissionEngine {
     return this.escalationSessionAllowed(command, parseCommand(command));
   }
 
-  /** Commands genuinely attempted inside the OS jail this session. Evidence
-   * for the try-first gate: `escalate_sandbox` is honored only for commands
-   * with a recorded sandboxed attempt (or an escalation-scoped Always grant);
-   * preemptive escalation is stripped so the failure-driven retry loop sees
-   * the real jail failure first. Session-scoped, never persisted. */
-  private readonly sandboxedBashAttempts = new Set<string>();
-
-  recordSandboxedBashAttempt(command: string): void {
-    const key = command.trim();
-    if (key) this.sandboxedBashAttempts.add(key);
-  }
-
-  hasSandboxedBashAttempt(command: string): boolean {
-    return this.sandboxedBashAttempts.has(command.trim());
-  }
 
   setOnRuleAdded(fn: ((rule: string, effect: RuleEffect) => void) | undefined): void {
     this.ruleStore.setOnRuleAdded(fn);

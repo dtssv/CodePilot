@@ -24,7 +24,6 @@ import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";
 import { effectiveToolInterrupt } from "@codepilot/toolkernel/types.js";
 import { PermissionEngine, permissionDenialContent } from "@codepilot/permissions/permissions.js";
-import { stripPreemptiveEscalation } from "@codepilot/permissions/bashEscalation.js";
 import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/trust/permissionResolution.js";
 import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
@@ -216,7 +215,6 @@ function buildToolContext(
  // blocks to the assistant message.
     emitEvent: deps.onEvent ? (e) => deps.onEvent!(e) : undefined,
     toolCallId: tc.id,
-    recordSandboxedBashAttempt: (command) => deps.permissions.recordSandboxedBashAttempt(command),
     evaluateSandboxEscalation: async (escReq) => {
       const { evaluateSandboxEscalation } = await import("@codepilot/permissions/bashEscalation.js");
       const bashTool = deps.tools.get("bash");
@@ -444,22 +442,6 @@ async function runOneToolImpl(
       if (next !== undefined) preparedInput = next;
     } catch {
       preparedInput = tc.input;
-    }
-  }
-
- // Try-first escalation gate: a preemptive `escalate_sandbox` — no prior
- // sandboxed attempt of this exact command and no covering escalation-scoped
- // Always grant — is stripped before preflight so the command runs inside the
- // jail first. Genuine jail failures re-enter through the failure-driven
- // retry loop inside bash, which adjudicates the widening itself; stripping
- // only ever makes a command more confined, never less.
-  if (tc.name === "bash") {
-    const rec = preparedInput as Record<string, unknown> | null;
-    if (rec && rec.escalate_sandbox === true && typeof rec.command === "string") {
-      preparedInput = stripPreemptiveEscalation(preparedInput, {
-        covered: deps.permissions.escalationCovers(rec.command),
-        evidenced: deps.permissions.hasSandboxedBashAttempt(rec.command),
-      }).input;
     }
   }
 

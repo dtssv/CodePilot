@@ -87,11 +87,6 @@ export interface ToolContext {
     denialKind: "network" | "write" | "other";
     outputEvidence: string;
   }) => Promise<{ approved: boolean; source: string; reason?: string }>;
-  /** Record that a bash command line was genuinely attempted inside the OS
-   * jail. bash calls this after every sandboxed (non-escalated) run; the
-   * permission layer uses it as evidence for the try-first escalation gate —
-   * only attempted commands may carry `escalate_sandbox` through preflight. */
-  recordSandboxedBashAttempt?: (command: string) => void;
   /**
    * Directories where intentional project deliverables should land for this
    * task (defaults to cwd; extended from path tokens in user prompts).

@@ -64,12 +64,14 @@ const schema = z.object({
     .boolean()
     .optional()
     .describe(
-      "LAST RESORT: run THIS ONE command without OS sandbox (user must approve). " +
-        "Do NOT use preemptively — always run sandboxed first; the system automatically " +
-        "offers a widened retry when the jail genuinely blocks the command. A preemptive " +
-        "request with no prior sandboxed failure of this exact command is discarded and " +
-        "the command runs inside the sandbox instead. Pair with `justification`; does not " +
-        "change session policy.",
+      "LAST RESORT: run THIS ONE command without OS sandbox. The escalation is " +
+        "adjudicated before execution — a session Always grant allows it, otherwise it " +
+        "prompts a human where one is reachable and is denied where none is. Prefer " +
+        "running sandboxed first: the system automatically offers a widened retry when " +
+        "the jail genuinely blocks the command, and that failure evidence makes " +
+        "approval far more likely than a bare preemptive request. When escalation is " +
+        "denied, retry the same command without this flag to run it inside the sandbox. " +
+        "Pair with `justification`; does not change session policy.",
     ),
   justification: z
     .string()
@@ -282,11 +284,6 @@ export const bashTool: ToolDef<typeof schema> = {
     // commands, and the "tail shows the END" contract depends on it. The
     // tool_result still supersedes in the UI a frame later.
     if (previewDirty) emitPreview();
-
-    // Try-first evidence: a genuinely sandboxed attempt is recorded so a
-    // later `escalate_sandbox` for the same command passes the preflight
-    // gate (preemptive escalation without evidence is stripped upstream).
-    if (wrapped.sandboxed && !escalated) ctx.recordSandboxedBashAttempt?.(input.command);
 
     // Failure-driven sandbox escalation: the command completed
     // but failed with a jail-denial signature. Adjudicate a jail-widened retry

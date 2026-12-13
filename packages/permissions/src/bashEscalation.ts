@@ -43,29 +43,6 @@ export interface EscalationEvalDeps {
 
 const OUTPUT_EVIDENCE_CAP = 1_500;
 
-/** Try-first gate for model-initiated escalation. `escalate_sandbox` is a
- * last resort, not a shortcut: it is honored only when the same command was
- * already attempted inside the OS jail this session (evidence) or a prior
- * escalation-scoped Always grant covers it. Otherwise the escalation fields
- * are stripped before preflight so the command runs sandboxed first — a
- * genuine jail failure then re-enters through the failure-driven retry loop,
- * which adjudicates the widening itself. This kills the preemptive-escalation
- * essay without weakening any floor: stripping only ever makes a command
- * MORE confined, never less. */
-export function stripPreemptiveEscalation(
-  input: unknown,
-  probes: { covered: boolean; evidenced: boolean },
-): { input: unknown; stripped: boolean } {
-  if (!input || typeof input !== "object") return { input, stripped: false };
-  const rec = input as Record<string, unknown>;
-  if (rec.escalate_sandbox !== true) return { input, stripped: false };
-  if (probes.covered || probes.evidenced) return { input, stripped: false };
-  const next = { ...rec };
-  delete next.escalate_sandbox;
-  delete next.justification;
-  return { input: next, stripped: true };
-}
-
 /** True when a retry-with-widened-jail is even worth adjudicating: the command
  * is not independently dangerous in a way no escalation should ever auto-run.
  * Mirrors the hard-floor half of the preflight escalation gate. */

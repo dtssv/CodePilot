@@ -151,6 +151,7 @@
       "surface": "stable",
       "origin": "packages/core/src/index.ts",
       "consumers": [
+        "apps/tui/src/remoteSession.ts",
         "packages/protocol/src/server.ts",
         "packages/protocol/src/server/sessionMethods.ts",
         "packages/protocol/src/server/wireTypes.ts"
@@ -220,6 +221,7 @@
       "surface": "stable",
       "origin": "packages/core/src/index.ts",
       "consumers": [
+        "apps/tui/src/remoteSession.ts",
         "packages/protocol/src/server.ts",
         "packages/protocol/src/server/sessionMethods.ts",
         "packages/protocol/src/server/wireTypes.ts"
@@ -2467,6 +2469,7 @@
       "origin": "packages/core/src/index.ts",
       "consumers": [
         "apps/tui/src/dev/mockSession.ts",
+        "apps/tui/src/remoteSession.ts",
         "apps/tui/src/ui/app/handlersWork.ts",
         "apps/tui/src/ui/app/slashTypes.ts",
         "apps/tui/src/ui/app/types.ts",
@@ -2759,6 +2762,7 @@
       "surface": "stable",
       "origin": "packages/core/src/index.ts",
       "consumers": [
+        "apps/tui/src/remoteSession.ts",
         "apps/tui/src/ui/StatusBar.tsx"
       ]
     },
@@ -10398,12 +10402,6 @@
       "kind": "value",
       "surface": "internal",
       "origin": "packages/permissions/src/bashRules.ts",
-      "consumers": []
-    },
-    "stripPreemptiveEscalation": {
-      "kind": "value",
-      "surface": "internal",
-      "origin": "packages/permissions/src/bashEscalation.ts",
       "consumers": []
     },
     "stripSimpleWrappers": {

@@ -73,7 +73,9 @@ export async function resolveToolPermission(args: {
         denyFeedback =
           `This session is configured to run without permission prompts (dont-ask mode). ` +
           `\`${tc.name}\` has no matching allow rule, so it was refused. ` +
-          `Work with what is already permitted, or report that an allow rule is needed.`;
+          (check.provenance.kind === "escalation"
+            ? `Retry the same command without \`escalate_sandbox\` to run it inside the OS sandbox.`
+            : `Work with what is already permitted, or report that an allow rule is needed.`);
         denyFeedbackIsSystem = true;
       }
       resolvedWithoutPrompt = true;
@@ -397,8 +399,16 @@ export async function resolveToolPermission(args: {
         error: { code: "permission_denied", retryable: false, origin: "user" },
       } };
     }
+    // A denied sandbox escalation is not a denied command: the model can
+    // almost always still run it inside the jail, so say so explicitly —
+    // headless runs otherwise dead-end on a refusal that was only ever
+    // about stepping out of the sandbox.
+    const escalationRecovery =
+      check.provenance.kind === "escalation"
+        ? " You may retry the same command without `escalate_sandbox` to run it inside the OS sandbox."
+        : "";
     return { kind: "short", result: {
-      content: permissionDenialContent(tc.name, permScope, permReason),
+      content: permissionDenialContent(tc.name, permScope, permReason) + escalationRecovery,
       isError: true,
       error: { code: "permission_denied", retryable: false, origin: "permission" },
     } };
