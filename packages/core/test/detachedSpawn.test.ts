@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { spawnDetachedSubagent } from "../src/subagent/detachedSpawn.js";
+import { spawnDetachedSubagent } from "@codepilot/subagent/detachedSpawn.js";
 
 const CLI = resolve(__dirname, "../../protocol/dist/cli.js");
 const haveCli = existsSync(CLI);

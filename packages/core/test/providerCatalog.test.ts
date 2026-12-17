@@ -17,7 +17,7 @@ import {
   templateToPreset,
   nextProviderId,
   listProviderTemplates,
-} from "../src/config/providerCatalog.js";
+} from "@codepilot/providers/providerCatalog.js";
 import type { ResolvedCodepilotConfig } from "../src/config/config.js";
 
 describe("listSelectableModels", () => {
@@ -388,7 +388,7 @@ describe("resolveModelTarget", () => {
   });
 
   it("resolves the flat config.model with alias and provider attribution", async () => {
-    const { resolveDefaultModel } = await import("../src/config/providerCatalog.js");
+    const { resolveDefaultModel } = await import("@codepilot/providers/providerCatalog.js");
     const flat = resolveDefaultModel({ model: "gpt-5", provider: "openai" } as never);
     expect(flat?.model).toBe("gpt-5");
     const aliased = resolveDefaultModel({

@@ -130,11 +130,21 @@ export async function buildSubagentSystemPrompt(
   ctx: SystemPromptContext,
 ): Promise<SystemPromptResult> {
   const profile: SubagentPromptProfile = ctx.subagentProfile ?? "explore";
-  let staticPrefix = subagentStaticBody(profile, ctx.toolNames);
+  // Byte-order is a cache contract, not prose style: the parent's assembled
+  // static prefix leads verbatim, then per-agent divergent content in
+  // decreasing sharing scope — custom identity (per-agent), specialist
+  // behaviour (per-type), structured-output addon (per-run). Anything
+  // divergent placed ahead of shared bytes zeroes the provider's prefix
+  // cache for every parallel sibling behind it.
+  const parts: string[] = [];
+  const parentHead = ctx.parentStaticPrefix?.trim();
+  if (parentHead) parts.push(ctx.parentStaticPrefix as string);
   const custom = ctx.subagentCustomBody?.trim();
-  if (custom) staticPrefix = `${custom}\n\n---\n\n${staticPrefix}`;
+  if (custom) parts.push(custom);
+  parts.push(subagentStaticBody(profile, ctx.toolNames));
   const addon = ctx.subagentRoleAddon?.trim();
-  if (addon) staticPrefix = `${staticPrefix}\n\n${addon}`;
+  if (addon) parts.push(addon);
+  const staticPrefix = parts.join("\n\n");
 
   const { stable, volatile } = await buildHarnessSuffix(ctx, { mode: "subagent" });
   const full =

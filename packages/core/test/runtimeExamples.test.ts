@@ -1,5 +1,5 @@
 // Tests for the runtime toolkit and the two
-// example runtimes (Phase 3).
+// example runtimes.
 
 import { describe, expect, it, beforeEach } from "vitest";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { createRuntimeToolkit, runtimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import {
   AuditRuntime,
   missingAuditSections,
@@ -17,14 +18,15 @@ import {
   AUDIT_RUNTIME_NAME,
   MCTS_RUNTIME_NAME,
   type MctsCandidate,
-} from "../src/runtimes/index.js";
+} from "@codepilot/agentloop/runtimes/index.js";
 import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
-import type { Event, ToolUseBlock } from "../src/types.js";
+import type { Event } from "@codepilot/contracts/events.js";
+import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 
 /** Hooks under test must actually run — trust is not this file's subject. */
 function inertHookEngine(config: ConstructorParameters<typeof HookEngine>[0], dir: string): HookEngine {
@@ -101,6 +103,7 @@ function makeDeps(cwd: string, provider: MockProvider, extra: Partial<AgentDeps>
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "yolo" }),
+    redactText: redactSecrets,
     config: { model: "mock-large" } as never,
     cwd,
     ...extra,
@@ -156,8 +159,8 @@ describe("RuntimeToolkit", () => {
   });
 
   it("runTool honours a blocking PreToolUse hook", async () => {
- // This is the guarantee Phase 4 is about: a custom runtime that runs
- // tools through the toolkit cannot bypass the user's hooks.
+ // The guarantee: a custom runtime that runs tools through the toolkit
+ // cannot bypass the user's hooks.
     const deps = makeDeps(cwd, new MockProvider(), {
       hooks: inertHookEngine(
         { PreToolUse: [{ matcher: "write_file", command: "exit 2" }] },
@@ -363,7 +366,7 @@ describe("RuntimeToolkit", () => {
   });
 
   it("redactToolOutput strips credentials", () => {
-    const out = createRuntimeToolkit().redactToolOutput(
+    const out = createRuntimeToolkit({ redactToolOutput: (text) => redactSecrets(text) }).redactToolOutput(
       "token=ghp_abcdefghijklmnopqrstuvwxyz0123",
     );
     expect(out).not.toMatch(/ghp_abcdefghij/);

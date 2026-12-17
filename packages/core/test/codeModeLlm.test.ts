@@ -2,7 +2,7 @@
 // accumulation, model override routing, validation, both runtimes.
 
 import { describe, it, expect } from "vitest";
-import { makeCodeModeTool } from "../src/tools/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";

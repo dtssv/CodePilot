@@ -16,6 +16,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 /**
  * First stream emits text, queues a steer mid-stream via `onFirstDelta`, then
@@ -50,6 +51,7 @@ function deps(cwd: string, provider: ChatProvider, extra: Partial<AgentDeps> = {
     tools: new ToolRegistry(),
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd,
     maxTurns: 5,

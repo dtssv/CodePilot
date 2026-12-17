@@ -251,6 +251,12 @@
     "name": "write_file",
     "content": "wrote <cwd>/a.txt (9 bytes, 1 lines)",
     "isError": false,
+    "structuredContent": {
+      "path": "<cwd>/a.txt",
+      "bytes": 9,
+      "lines": 1,
+      "mode": "create"
+    },
     "invocation": {
       "source": "builtin"
     },

@@ -16,7 +16,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
-export interface UserBashSessionHost {
+interface UserBashSessionHost {
   turns: Pick<import("./sessionDomains.js").SessionTurnsDomain, "isBusy">;
   cwd: string;
   config: CodepilotConfig;

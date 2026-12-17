@@ -250,6 +250,10 @@ export interface CodepilotConfig {
   * `manifest.permissions` keep their hooks/MCP/runtime. When true, undeclared
   * gated capabilities are refused. Plugins declaring `permissions` are always
   * enforced regardless of this flag. */
+ /** Plugin capability gating posture. Default strict: a plugin that omits
+  * `manifest.permissions` is denied gated capabilities (hooks/mcp/runtime/
+  * tools). Set false only as a migration window for legacy plugins — the
+  * fail-closed default matches mcpTrust/hooks-trust. */
   pluginStrictPermissions?: boolean;
  /** Tool-count threshold for plugin `auto` to switch to lazy. Default 8. */
   pluginLazyThreshold?: number;
@@ -313,6 +317,20 @@ export interface CodepilotConfig {
   * number for headless/CI cost bounds.
    */
   maxTurns?: number;
+ /** Session cost ceiling in USD, checked at every turn boundary against the
+  * cumulative provider-reported spend. Breach ends the run with an explicit
+  * `budget_exceeded` audit frame — never a silent truncation. Unset = no cost
+  * cap. Enforcement depends on the provider reporting costUSD; a provider
+  * that never reports cost cannot trip this gate (use maxTokens as the
+  * provider-independent backstop). */
+  maxCostUSD?: number;
+ /** Session token ceiling: cumulative input+output tokens across all turns of
+  * one prompt, checked at every turn boundary. Cache tokens are not added
+  * again — providers already meter them inside `input`. Breach ends the run
+  * with an explicit `budget_exceeded` audit frame. Unset = no token cap.
+  * Distinct from the sibling `maxTokens`, which caps one request's OUTPUT
+  * generation; this caps the session's cumulative spend. */
+  maxTotalTokens?: number;
  /** Soft convergence ceiling that applies even when `maxTurns` is unlimited.
   * After this many turns the loop winds down: urges synthesis and hard-disables
   * tool calls for the final turn. Catches a weak model re-verifying with variant
@@ -324,7 +342,7 @@ export interface CodepilotConfig {
   * for the soft convergence ceiling (0 disables it); the no-progress gradient
   * and wind-down offsets let a long task raise or relax the backstops. */
   convergence?: ConvergenceConfig;
-  /** Model gateway: one endpoint serving every wire dialect (D13). */
+  /** Model gateway: one endpoint serving every wire dialect. */
   gateway?: GatewayConfig;
  /** Loop-detection thresholds + exclusions. Every field defaults to a built-in
   * constant, so an unset/empty object changes nothing. `exclude` lists tool

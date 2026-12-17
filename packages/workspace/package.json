@@ -72,6 +72,7 @@
       "types": "./dist/netProxy.d.ts",
       "import": "./dist/netProxy.js"
     },
+    "./package.json": "./package.json",
     "./postWrite.js": {
       "source": "./src/postWrite.ts",
       "types": "./dist/postWrite.d.ts",
@@ -87,10 +88,25 @@
       "types": "./dist/promptFiles.d.ts",
       "import": "./dist/promptFiles.js"
     },
+    "./publishables.js": {
+      "source": "./src/publishables.ts",
+      "types": "./dist/publishables.d.ts",
+      "import": "./dist/publishables.js"
+    },
     "./remoteControl.js": {
       "source": "./src/remoteControl.ts",
       "types": "./dist/remoteControl.d.ts",
       "import": "./dist/remoteControl.js"
+    },
+    "./scheduledShell.js": {
+      "types": "./dist/scheduledShell.d.ts",
+      "source": "./src/scheduledShell.ts",
+      "default": "./dist/scheduledShell.js"
+    },
+    "./scheduledTasks.js": {
+      "types": "./dist/scheduledTasks.d.ts",
+      "source": "./src/scheduledTasks.ts",
+      "default": "./dist/scheduledTasks.js"
     },
     "./sessionNetProxy.js": {
       "source": "./src/sessionNetProxy.ts",
@@ -106,17 +122,12 @@
       "source": "./src/workspaceTracker.ts",
       "types": "./dist/workspaceTracker.d.ts",
       "import": "./dist/workspaceTracker.js"
-    },
-    "./package.json": "./package.json",
-    "./publishables.js": {
-      "source": "./src/publishables.ts",
-      "types": "./dist/publishables.d.ts",
-      "import": "./dist/publishables.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",

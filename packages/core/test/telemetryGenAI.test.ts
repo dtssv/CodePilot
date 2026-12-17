@@ -14,6 +14,7 @@ import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { getTracer, setTracer, Tracer, type Span, type TelemetryConfig } from "@codepilot/telemetry/telemetry.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
   readonly name = "mock";
@@ -80,6 +81,7 @@ describe("GenAI telemetry semantics", () => {
         tools,
         artifacts,
         permissions: new PermissionEngine({ permissionMode: "auto" }),
+        redactText: redactSecrets,
         config: { provider: "anthropic" },
         cwd: dir,
         sessionId: "sess-telemetry",

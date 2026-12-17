@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { McpManager } from "../src/mcp/mcp.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 import { reconcileMcpServers, sessionReload, type ReloadHost } from "../src/session/sessionReload.js";
 
 /** Minimal fake manager recording the reconcile calls in order. */

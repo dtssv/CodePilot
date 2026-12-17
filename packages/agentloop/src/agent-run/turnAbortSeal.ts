@@ -7,7 +7,7 @@
 
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";
-import { redactSecrets } from "@codepilot/trust/redact.js";
+import { redactForTranscript } from "../redaction.js";
 import { type ToolExecResult } from "../agent-tools.js";
 import {
   ToolScheduler,
@@ -82,7 +82,7 @@ export async function sealUserAbortedTurn(args: {
     return { tc, r };
   });
   const items = sealed.map(({ tc, r }) => ({
-    content: redactSecrets(r.content, deps.redactPatterns),
+    content: redactForTranscript(deps, r.content),
     artifactRef: r.artifactRef,
     name: tc.name,
   }));

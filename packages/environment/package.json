@@ -17,11 +17,17 @@
       "source": "./src/env.ts",
       "types": "./dist/env.d.ts",
       "import": "./dist/env.js"
+    },
+    "./exitReason.js": {
+      "source": "./src/exitReason.ts",
+      "types": "./dist/exitReason.d.ts",
+      "import": "./dist/exitReason.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "license": "Apache-2.0"
 }

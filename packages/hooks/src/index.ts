@@ -14,3 +14,4 @@ export * from "./hookToolEvents.js";
 export * from "./hooks-handlers.js";
 export * from "./hooks-trust.js";
 export * from "./hooks.js";
+export * from "./claudeCompatHooks.js";

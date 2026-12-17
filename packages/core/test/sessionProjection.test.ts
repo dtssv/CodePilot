@@ -2,7 +2,7 @@
 // no sessions on disk, no providers, no clocks.
 
 import { describe, expect, it } from "vitest";
-import { foldSessionProjection } from "../src/session/projection.js";
+import { foldSessionProjection } from "@codepilot/session-store/projection.js";
 import type { Event } from "../src/types.js";
 
 function user(id: string, text = "q"): Event {

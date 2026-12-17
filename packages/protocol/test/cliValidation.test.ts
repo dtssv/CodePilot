@@ -75,6 +75,21 @@ describe("cmdServeWeb validation arms", () => {
     expect(await cmdServeWeb({ "web-root": "/tmp" })).toBe(2);
     expect(captured.join("")).toContain("no index.html");
   });
+
+  it("--socket combined with --port/--host is a usage error, not a dual bind", async () => {
+    captureStderr();
+    expect(await cmdServeWeb({ socket: "/tmp/x.sock", port: "18765" })).toBe(2);
+    expect(captured.join("")).toContain("cannot be combined");
+    captureStderr();
+    expect(await cmdServeWeb({ socket: "/tmp/x.sock", host: "127.0.0.1" })).toBe(2);
+    expect(captured.join("")).toContain("cannot be combined");
+  });
+
+  it("--socket with a relative path is a usage error", async () => {
+    captureStderr();
+    expect(await cmdServeWeb({ socket: "relative.sock" })).toBe(2);
+    expect(captured.join("")).toContain("must be absolute");
+  });
 });
 
 describe("cmdConfig validation arms", () => {

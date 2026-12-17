@@ -13,7 +13,7 @@ import {
   extractHarnessOutput,
   scrubChildEnv,
   isSecretEnvKey,
-} from "../src/tools/harnessBridge.js";
+} from "@codepilot/subagent/harnessBridge.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 

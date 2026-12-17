@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSubagentToolRegistry, narrowSubagentTools } from "../src/tools/subagentTools.js";
+import { buildSubagentToolRegistry, narrowSubagentTools } from "@codepilot/subagent/subagentTools.js";
 
 describe("buildSubagentToolRegistry", () => {
   it("gives explore sub-agents read + network research tools (incl. web_fetch)", () => {

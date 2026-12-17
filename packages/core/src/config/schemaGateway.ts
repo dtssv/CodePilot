@@ -5,7 +5,7 @@ import type { GatewayConfig as GatewayConfigContract, GatewayToken as GatewayTok
 
 /** Wire dialects the gateway accepts on its single endpoint. The dialect is a
  * property of each request body, never of the URL — one endpoint serves all
- * three (see docs/design/L-local-models-and-gateway.md, D13). */
+ * three. */
 export const GATEWAY_PROTOCOLS = ["openai-chat", "anthropic", "openai-responses"] as const;
 
 export type GatewayProtocol = (typeof GATEWAY_PROTOCOLS)[number];

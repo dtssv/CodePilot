@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync, unlinkSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { McpManager } from "../src/mcp/mcp.js";
+import { McpManager } from "@codepilot/mcp/mcp.js";
 
 // ---------------------------------------------------------------------------
 // Controllable mock server: speaks MCP initialize/tools-list, answers `ping`

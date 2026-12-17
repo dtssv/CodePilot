@@ -1,6 +1,6 @@
 // Post-execution result finalization: doom-loop warnings, PostToolUse /
 // PostToolUseFailure hook rewriting, and the backstop output envelope. Lives
-// outside agent-tools so the scheduler file keeps shrinking (ws7 gate).
+// outside agent-tools to keep the scheduler focused on scheduling.
 
 import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";

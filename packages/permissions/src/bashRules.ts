@@ -436,7 +436,7 @@ export function stripSimpleWrappers(argv: readonly string[]): string[] {
 
 function token0Equals(a: string, b: string): boolean {
   if (a === b) return true;
-  // Host-executable equivalence (codex): `/usr/bin/git` and `git` name the same
+  // Host-executable equivalence: `/usr/bin/git` and `git` name the same
   // program for rule purposes, so a path-typed invocation still matches the
   // basename rule. Only the executable token is compared this way.
   const base = (t: string) => t.replace(/\\/g, "/").split("/").pop()!;

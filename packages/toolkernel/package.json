@@ -12,7 +12,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./backstop.js": {
       "source": "./src/backstop.ts",
       "types": "./dist/backstop.d.ts",
@@ -28,6 +27,11 @@
       "types": "./dist/leafExecute.d.ts",
       "import": "./dist/leafExecute.js"
     },
+    "./mcpSessionBind.js": {
+      "types": "./dist/mcpSessionBind.d.ts",
+      "source": "./src/mcpSessionBind.ts",
+      "default": "./dist/mcpSessionBind.js"
+    },
     "./modes.js": {
       "source": "./src/modes.ts",
       "types": "./dist/modes.d.ts",
@@ -38,6 +42,7 @@
       "types": "./dist/narrowRegistry.d.ts",
       "import": "./dist/narrowRegistry.js"
     },
+    "./package.json": "./package.json",
     "./schemaCache.js": {
       "source": "./src/schemaCache.ts",
       "types": "./dist/schemaCache.d.ts",
@@ -58,6 +63,11 @@
       "types": "./dist/toolInvocation.d.ts",
       "import": "./dist/toolInvocation.js"
     },
+    "./toolTimeout.js": {
+      "source": "./src/toolTimeout.ts",
+      "types": "./dist/toolTimeout.d.ts",
+      "import": "./dist/toolTimeout.js"
+    },
     "./types.js": {
       "source": "./src/types.ts",
       "types": "./dist/types.d.ts",
@@ -71,11 +81,14 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
     "@codepilot/hooks": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
+    "@codepilot/paths": "workspace:*",
     "@codepilot/permissions": "workspace:*",
     "@codepilot/providers": "workspace:*",
     "@codepilot/sandbox": "workspace:*",

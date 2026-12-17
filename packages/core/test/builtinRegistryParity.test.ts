@@ -13,7 +13,7 @@ import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import * as barrel from "../src/tools/index.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import { registerBuiltinsForTest, MAX_GATE_CONFIG } from "./builtinHostHarness.js";
-import { buildSubagentToolRegistry } from "../src/tools/subagentTools.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 
 function isToolDef(v: unknown): v is { name: string } {
   return (

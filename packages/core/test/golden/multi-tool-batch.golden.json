@@ -351,6 +351,12 @@
     "name": "write_file",
     "content": "wrote <cwd>/x.txt (1 bytes, 1 lines)",
     "isError": false,
+    "structuredContent": {
+      "path": "<cwd>/x.txt",
+      "bytes": 1,
+      "lines": 1,
+      "mode": "create"
+    },
     "invocation": {
       "source": "builtin"
     },
@@ -368,6 +374,12 @@
     "name": "write_file",
     "content": "wrote <cwd>/y.txt (1 bytes, 1 lines)",
     "isError": false,
+    "structuredContent": {
+      "path": "<cwd>/y.txt",
+      "bytes": 1,
+      "lines": 1,
+      "mode": "create"
+    },
     "invocation": {
       "source": "builtin"
     },

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSession } from "../src/session/session.js";
-import { createSnapshotFromContents, rewindToSnapshot } from "../src/session/snapshots.js";
+import { createSnapshotFromContents, rewindToSnapshot } from "@codepilot/session-store/snapshots.js";
 
 // Undo baselines are pre-images captured right before each file write, so a
 // file that existed before the turn is restored (not deleted) and bytes

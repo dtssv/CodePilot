@@ -1030,7 +1030,7 @@ describe("Session", () => {
 
 describe("Session tool wiring", () => {
   it("gives each session its own task / plan / goal / memory_write wiring", async () => {
-    const { taskTool } = await import("../src/tools/task.js");
+    const { taskTool } = await import("@codepilot/subagent/task.js");
     const before = taskTool.runner;
     const dirA = mkdtempSync(join(tempHome, "work-a-"));
     const dirB = mkdtempSync(join(tempHome, "work-b-"));
@@ -1127,7 +1127,7 @@ describe("Session async checkpoint", () => {
       events: unknown[];
     };
 
-    const { checkpointExists } = await import("../src/session/checkpoints.js");
+    const { checkpointExists } = await import("@codepilot/context/checkpoints.js");
 
     // Sanity: the hook exists and the seeded history is loaded (so the turns
     // threshold of 6 is crossed and a checkpoint is warranted).

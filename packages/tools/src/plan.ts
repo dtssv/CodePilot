@@ -208,6 +208,9 @@ export const planTool: PlanTool = {
     "multi-round alternative.",
   inputSchema: schema,
   permission: "read",
+  // update rewrites shared plan state and done ends plan mode through the
+  // user channel — control mutations that must not overlap peers.
+  concurrencySafe: () => false,
   async execute(input, ctx) {
     if (input.action === "update") {
       return executePlanUpdate(input.steps!, input.explanation);

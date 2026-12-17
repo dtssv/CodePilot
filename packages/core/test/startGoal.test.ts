@@ -1,7 +1,7 @@
 // goal action=start: model escalates the current task into a long-horizon goal loop.
 
 import { describe, it, expect, vi } from "vitest";
-import { goalTool } from "../src/tools/goal.js";
+import { goalTool } from "@codepilot/subagent/goalTool.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {

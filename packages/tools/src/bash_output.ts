@@ -51,6 +51,9 @@ export const bashOutputTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   outputSchema,
   permission: "read",
+  // Incremental polling advances the shared per-job consumption cursor — a
+  // mutation; concurrent polls of one job would skip or duplicate output.
+  concurrencySafe: () => false,
   async execute(input, ctx) {
     const job = await getJob(ctx.cwd, input.job_id);
     if (!job) {

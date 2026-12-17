@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { McpStdioClient } from "../src/mcp/mcp.js";
+import { McpStdioClient } from "@codepilot/mcp/mcp.js";
 import type { McpStdioServerConfig } from "@codepilot/mcp/mcp-types.js";
 
 /**

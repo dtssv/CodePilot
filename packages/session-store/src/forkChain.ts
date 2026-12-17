@@ -1,6 +1,10 @@
 // Read-time resolution of fork lineage for metadata consumers (list, search,
-// retention). The authoritative loader in session-store/read.ts applies the
-// model-facing view; these helpers only need the raw merged events.
+// retention). Header- and id-level walkers (forkParentId, forkChainStamp,
+// forkChildrenIds, referencedSessionIds) scan only what they need; the full
+// event merge shares the pure kernel in forkMerge.ts with the authoritative
+// async pipeline, so cutoff/migration/branch semantics cannot drift between
+// the two readers. IO here is synchronous because its callers are batch
+// index/housekeeping scans built on the synchronous SQLite API.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -8,6 +12,7 @@ import { brotliDecompressSync } from "node:zlib";
 import type { Event } from "@codepilot/contracts/events.js";
 import { parseSessionForkOrigin, parseSessionFormatHeader } from "./format.js";
 import { buildBranchPath } from "./treePath.js";
+import { assembleForkChain, parseSessionLines, type ChainLink } from "./forkMerge.js";
 import { getSessionsDir } from "./paths.js";
 
 /** Read a session's JSONL whether live (`.jsonl`) or cold (`.jsonl.br`). */
@@ -24,40 +29,38 @@ export function readSessionTextSync(dir: string, id: string): string {
   }
 }
 
-/** Raw merged events for a session, parent prefix first. Cycle-guarded. */
-export function loadSessionEventsSync(
-  dir: string,
-  id: string,
-  seen: Set<string> = new Set(),
-): Event[] {
-  if (seen.has(id) || seen.size > 32) return [];
-  seen.add(id);
-  const events: Event[] = [];
-  let parentId: string | undefined;
-  for (const line of readSessionTextSync(dir, id).split("\n")) {
-    if (!line.trim()) continue;
+/** Walk the fork chain upward from `id` with synchronous IO, collecting
+ * parsed links root-first (own session last). Stops at the first missing
+ * ancestor or non-forking header; cycles and depth are capped. */
+function readChainLinksSync(dir: string, id: string): ChainLink[] {
+  const ownParsed = parseSessionLines(readSessionTextSync(dir, id));
+  const readLeaf = (linkId: string): string => {
     try {
-      const parsed = JSON.parse(line) as Event;
-      if (parseSessionFormatHeader(parsed) !== null) {
-        parentId = parseSessionForkOrigin(parsed)?.sessionId;
-        continue;
-      }
-      events.push(parsed);
-    } catch {
-      /* skip malformed */
-    }
-  }
-  const base = parentId
-    ? [...loadSessionEventsSync(dir, parentId, seen), ...events]
-    : events;
-  const leaf = (() => {
-    try {
-      return readFileSync(join(dir, `${id}.leaf`), "utf-8").trim();
+      return readFileSync(join(dir, `${linkId}.leaf`), "utf-8").trim();
     } catch {
       return "";
     }
-  })();
-  return buildBranchPath(base, leaf || undefined);
+  };
+  const links: ChainLink[] = [{ id, parsed: ownParsed, leaf: readLeaf(id) }];
+  const seen = new Set<string>([id]);
+  let origin = ownParsed.forkOrigin;
+  while (origin && !seen.has(origin.sessionId) && seen.size <= 32) {
+    seen.add(origin.sessionId);
+    const text = readSessionTextSync(dir, origin.sessionId);
+    if (!text) break;
+    const parsed = parseSessionLines(text);
+    links.unshift({ id: origin.sessionId, parsed, leaf: readLeaf(origin.sessionId) });
+    origin = parsed.forkOrigin;
+  }
+  return links;
+}
+
+/** Visible-branch events for a session with the fork prefix merged in —
+ * the same kernel semantics as the async pipeline: migration applied,
+ * atEventIndex cutoffs honoured, branch-filtered to the selected leaf. */
+export function loadSessionEventsSync(dir: string, id: string): Event[] {
+  const assembled = assembleForkChain(readChainLinksSync(dir, id), (events) => events);
+  return buildBranchPath(assembled.events, assembled.leafNodeId);
 }
 
 /** The session's fork parent id from its format header line, or undefined

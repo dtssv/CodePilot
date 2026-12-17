@@ -18,7 +18,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 describe("catalog loaders fall back to inlined seeds when files are unreadable", () => {
   it("connectors catalog survives without the bundled file", async () => {
-    const { CONNECTOR_CATALOG } = await import("../src/config/connectors.js");
+    const { CONNECTOR_CATALOG } = await import("@codepilot/providers/connectors.js");
     expect(CONNECTOR_CATALOG.length).toBeGreaterThan(0);
     expect(CONNECTOR_CATALOG.every((c) => typeof c.id === "string" && c.id.length > 0)).toBe(true);
   });

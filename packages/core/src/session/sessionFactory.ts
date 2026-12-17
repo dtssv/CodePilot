@@ -1,8 +1,16 @@
 // Session factory + repository: createSession, list/search/export, recovery.
 // Loads the concrete Session class lazily to avoid a session.ts cycle.
 
+import { existsSync } from "node:fs";
 import { mkdir, mkdir as mkdirIo, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { registerSessionDeleteArtifactsGc } from "@codepilot/session-store/sessionIo.js";
+import { gcProjectArtifacts } from "@codepilot/workspace/artifactGc.js";
+import { registerPluginCatalogLoader } from "@codepilot/plugins/marketplace.js";
+import { registerMcpCatalogLoader } from "@codepilot/mcp/mcpRegistry.js";
+import { wireDetachedChildEntry } from "@codepilot/subagent/detachedSpawn.js";
+import { loadCatalogDocument } from "@codepilot/providers/remoteCatalog.js";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event, InterruptedRunInfo } from "@codepilot/contracts/events.js";
@@ -12,25 +20,34 @@ import { loadConfig, type TelemetryConfig } from "../config/config.js";
 import { tryLoadRealTokenizer } from "@codepilot/context/tokens.js";
 import type { Session } from "./session.js";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
-import { initPluginRuntimes, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
+import { initPluginRuntimes, mergePluginConfig, pluginResourcePaths } from "@codepilot/plugins/plugins.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import { initTelemetry } from "@codepilot/telemetry/telemetry.js";
-import { resolveDefaultModel, resolveModelTarget, applyProviderAndModel } from "../config/providerCatalog.js";
+import { resolveDefaultModel, resolveModelTarget, applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
 import { openSessionIndex, getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
 import {
   loadSessionState,
   readSessionSearchCorpus,
   type SessionState,
-} from "./sessionIo.js";
+} from "@codepilot/session-store/sessionIo.js";
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
 import { forkParentIdSync } from "@codepilot/session-store/forkChain.js";
 import { buildSingleProvider } from "@codepilot/providers/sessionProviders.js";
 import { SESSIONS_DIR, sameCwd, sessionPath, stateSidecarPath } from "@codepilot/session-store/paths.js";
-import { extractTitleAndMeta } from "./sessionTitle.js";
+import { extractTitleAndMeta } from "@codepilot/context/sessionTitle.js";
 
 export type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
 import type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
 import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
+
+registerSessionDeleteArtifactsGc(async (cwd) => { await gcProjectArtifacts(cwd); });
+registerPluginCatalogLoader(<T,>(kind: string, opts?: { force?: boolean }) => loadCatalogDocument<T>(kind as never, opts));
+registerMcpCatalogLoader(<T,>(kind: string, opts?: { force?: boolean }) => loadCatalogDocument<T>(kind as never, opts));
+{
+  // Under vitest's source condition the sibling .js exists only in dist — probe both.
+  const sibling = fileURLToPath(new URL("./detachedChild.js", import.meta.url));
+  wireDetachedChildEntry(existsSync(sibling) ? sibling : fileURLToPath(new URL("../../dist/session/detachedChild.js", import.meta.url)));
+}
 
 export function countMessages(events: ReadonlyArray<Event>): number {
   let n = 0;

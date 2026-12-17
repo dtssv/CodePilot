@@ -179,6 +179,7 @@ export function resolveSandbox(
     (config?.writablePaths ?? []).map((p) => resolve(p)),
     cwd,
   );
+  const readableRoots = [...new Set((config?.readablePaths ?? []).map((p) => resolve(p)))];
   const tmpWrite = config?.tmpWrite ?? "private";
   const privateTmpDir = projectStatePath(cwd, "tmp");
   const scratchDir = projectStatePath(cwd, "scratch");
@@ -219,9 +220,12 @@ export function resolveSandbox(
   const protectGitMetadata = gitWrite === "protect-metadata" || gitWrite === "ask";
   return {
     mode,
-    // Host-readable by default (workspace-write means "read host, write
-    // workspace"); deny-default reads remain available as explicit hardening.
-    strictReadModel: config?.strictReadModel === true,
+    // Deny-default reads are the default posture: the jail sees the workspace,
+    // the system/toolchain allowlist, and configured readablePaths — not the
+    // host. `strictReadModel: false` restores host-readable legacy semantics
+    // for environments whose toolchains the allowlist cannot anticipate.
+    strictReadModel: config?.strictReadModel !== false,
+    readableRoots,
     network: networkPolicy.mode !== "off",
     networkPolicy,
     writablePaths: cleanedExtras,
@@ -419,9 +423,9 @@ function resolveProtectedGitMetadataPaths(writableRoots: string[]): string[] {
  * stay stable. */
 /**
  * Credential-bearing metadata directories that must stay read-only inside the
- * jail even when a writable root contains them (the codex `.aws` lesson: an
- * AWS profile can name a credential_process — a writeable `.aws` is RCE, and
- * a writeable `.ssh`/`authorized_keys` or `.gnupg` is account takeover). The
+ * jail even when a writable root contains them (an AWS profile can name a
+ * credential_process — a writeable `.aws` is RCE, and a writeable
+ * `.ssh`/`authorized_keys` or `.gnupg` is account takeover). The
  * file-tool/bash floor already forces interactive confirmation for these; the
  * carve-out matters for the case that floor cannot see — a sandboxed command
  * writing through shell redirection or a compiler output when the workspace
@@ -476,7 +480,7 @@ export function defaultNetworkMode(
 ): ResolvedSandbox["networkPolicy"]["mode"] {
   void backend;
   void slirpAvailable;
-  // Convenience-first default (user directive, competitor-aligned): direct
+  // Convenience-first default: direct
   // network egress — curl/ping/package registries just work. The jail's real
   // defense is the CONTENT layer (sensitive read/write paths, workspace write
   // geometry, git-metadata protection), none of which depends on egress

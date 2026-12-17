@@ -6,7 +6,7 @@
 
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import TurndownService from "turndown";
@@ -15,12 +15,14 @@ import * as dnsPromises from "node:dns/promises";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import type { WebFetchConfig } from "@codepilot/contracts/config.js";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
 import { ARTIFACT_THRESHOLD } from "@codepilot/toolkernel/spill.js";
 import { sanitizeUntrustedMcpText } from "@codepilot/mcp/mcpResultSanitize.js";
 import { isBlockedDestinationIp, isLiteralIpHost } from "@codepilot/workspace/privateIp.js";
 import { Agent } from "undici";
 import { makeValidatingLookup } from "@codepilot/workspace/netLookup.js";
 import { resolveNetworkApproval, urlHost } from "@codepilot/permissions/networkDomains.js";
+import { linkedAbortController } from "./abortController.js";
 
 const schema = z.object({
   url: z.string().url().describe("http(s) URL to fetch."),
@@ -113,7 +115,9 @@ async function readCache(cwd: string, url: string, ttlMs: number): Promise<Cache
 async function writeCache(cwd: string, entry: CacheEntry): Promise<void> {
   try {
     await mkdir(cacheDir(cwd), { recursive: true });
-    await writeFile(cachePath(cwd, entry.url), JSON.stringify(entry), "utf-8");
+    // Atomic tmp+rename: concurrent fetches of one URL write the same cache
+    // path, and a torn read would otherwise be a corrupt entry.
+    await atomicWriteFile(cachePath(cwd, entry.url), JSON.stringify(entry));
     await pruneCache(cwd);
   } catch {
  /* best-effort */
@@ -183,6 +187,7 @@ export const webFetchTool: ToolDef<typeof schema> = {
     "Cached ~15m unless `no_cache`; blocked domains refused.",
   inputSchema: schema,
   permission: "network",
+  timeoutMs: FETCH_TIMEOUT_MS,
   spillThreshold: 20_000,
   // Approval is per host (permissions/networkDomains.ts): a GET of a
   // pre-approved docs / registry host runs, any other host asks once.
@@ -213,13 +218,7 @@ export const webFetchTool: ToolDef<typeof schema> = {
     }
     // 3. Fetch with manual redirects — re-run domainGate on every hop so an
     // allowlist cannot be bypassed via 302.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    const onAbort = () => controller.abort();
-    if (ctx.signal) {
-      if (ctx.signal.aborted) controller.abort();
-      else ctx.signal.addEventListener("abort", onAbort, { once: true });
-    }
+    const { controller, release: releaseAbortLink } = linkedAbortController(ctx.signal);
     try {
       let fetched = await fetchWithRedirectGate(input.url, cfg, controller.signal, format, DEFAULT_UA, {
         sameHostRedirects,
@@ -283,8 +282,7 @@ export const webFetchTool: ToolDef<typeof schema> = {
         : (err as Error).message;
       return { content: `web_fetch failed for ${input.url}: ${msg}`, isError: true };
     } finally {
-      clearTimeout(timer);
-      if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);
+      releaseAbortLink();
     }
   },
 };

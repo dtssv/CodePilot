@@ -18,6 +18,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 const ran: string[] = [];
 
@@ -66,6 +67,7 @@ function makeDeps(
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: mode }),
+    redactText: redactSecrets,
     config: { model: "m", permissionMode: mode } as never,
     cwd,
     ...extra,
@@ -237,6 +239,7 @@ describe("rule-scope denial reasons reach the model", () => {
           permissionMode: "auto",
           permissions: { deny: ["bash(rm *)"] },
         }),
+        redactText: redactSecrets,
         config: { model: "m", permissionMode: "auto" } as never,
         cwd,
       },

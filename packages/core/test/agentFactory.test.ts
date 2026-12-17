@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 vi.mock("node:crypto", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:crypto")>();
@@ -45,6 +46,7 @@ describe("agent factory contract", () => {
       tools: new ToolRegistry(),
       artifacts: new ArtifactStore(join(dir, "artifacts")),
       permissions: new PermissionEngine({ permissionMode: "yolo" }),
+      redactText: redactSecrets,
       config: { provider: "openai", model: "mock" },
       cwd: dir,
       maxTurns: 2,

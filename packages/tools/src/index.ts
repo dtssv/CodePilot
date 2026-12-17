@@ -67,3 +67,6 @@ export * from "./writeLock.js";
 export * from "./writeLockCrossProcess.js";
 export * from "./write_file.js";
 export * from "./write_stdin.js";
+export * from "./artifact.js";
+export * from "./mcp_tool.js";
+export * from "./schedule.js";

@@ -19,8 +19,8 @@ import { execFileSync } from "node:child_process";
 import {
   setSkillEnabled, saveSkillContent, saveSkillFile, getSkillContent,
   queryManagedSkills, listManagedSkills, installSkillFromConnector,
-} from "../src/skills/skillManage.js";
-import { installSkillFromArchive, installSkillFromSource } from "../src/skills/skillInstall.js";
+} from "@codepilot/skills/skillManage.js";
+import { installSkillFromArchive, installSkillFromSource } from "@codepilot/skills/skillInstall.js";
 import { getUserConfigPath } from "../src/config/config.js";
 
 // getUserConfigPath()/defaultSkillsDir() are home-anchored; HOME is a temp dir

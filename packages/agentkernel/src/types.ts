@@ -160,7 +160,7 @@ export interface AgentDeps {
   permissionClassifier?: import("@codepilot/permissions/permissionClassifier.js").PermissionClassifier;
   /** Escalation-policy adjudicator for the failure-driven sandbox retry loop.
    * Same small-model wiring as `permissionClassifier` but prompted for
-   * jail-widening verdicts (codex Guardian-equivalent). */
+   * jail-widening verdicts. */
   escalationClassifier?: import("@codepilot/permissions/permissionClassifier.js").PermissionClassifier;
  /** Maximum number of assistant turns per prompt. */
   maxTurns?: number;
@@ -279,12 +279,22 @@ export interface AgentDeps {
   fileObservations?: import("@codepilot/workspace/fsObservation.js").FileObservationStore;
   /** Paths whose prior reads were dropped by compaction (cleared on re-read). */
   compactedDroppedPaths?: Set<string>;
+  /** Startup instruction-file chain already visible in the system prompt.
+   * Owned by the composition root so the loop does not import memory discovery. */
+  startupInstructionSources?: () => Promise<Set<string>>;
   /** Post-write formatting + diagnostics for the file-writing tools. */
   postWrite?: import("@codepilot/workspace/postWrite.js").PostWrite;
   /**
+   * Secret-redaction implementation injected by the composition root. The loop
+   * owns when redaction must happen; the host owns the policy floor and any
+   * deployment-specific patterns. Required so the kernel never imports the
+   * trust-policy implementation package.
+   */
+  redactText: (text: string, extra?: readonly RedactionPattern[]) => string;
+  /**
    * Deployment-configured extra redaction patterns (`redact.patterns` in
-   * config), already compiled. Applied to tool output AFTER the built-in
-   * secret floor — never instead of it. Omitted in tests/sub-agents.
+   * config), already compiled. Supplied as the second argument to
+   * {@link redactText}; the injected implementation owns the built-in floor.
    */
   redactPatterns?: readonly RedactionPattern[];
   /** Plugin context transform applied to the provider message view before each
@@ -345,6 +355,10 @@ export interface AgentRunResult {
 export interface ToolExecResult {
   content: string;
   isError: boolean;
+  /** Server/tool-produced structured payload for programmatic consumers
+   * (SDK, nested tools.call). Never enters the model transcript — the model
+   * only ever sees `content`. */
+  structuredContent?: unknown;
   artifactRef?: string;
   blocks?: import("@codepilot/contracts/blocks.js").ContentBlock[];
   images?: { mediaType: string; base64: string }[];

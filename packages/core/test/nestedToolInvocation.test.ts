@@ -6,12 +6,13 @@ import { z } from "zod";
 
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { runAgent, type AgentDeps } from "@codepilot/agentloop/agent.js";
-import { makeCodeModeTool } from "../src/tools/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
 import { ToolRegistry, type ToolContext } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 function makeCtx(dir: string, events: Event[]): ToolContext {
   return {
@@ -148,6 +149,7 @@ describe("nested tool invocation audit", () => {
         tools,
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "yolo" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,
         maxTurns: 3,

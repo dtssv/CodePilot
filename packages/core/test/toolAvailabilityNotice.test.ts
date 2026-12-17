@@ -16,6 +16,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
   readonly name = "mock";
@@ -64,6 +65,7 @@ function deps(cwd: string, provider: MockProvider, extra: Partial<AgentDeps> = {
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd,
     maxTurns: 3,

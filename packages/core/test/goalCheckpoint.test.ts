@@ -14,8 +14,8 @@ import type {
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
 import { runAgent } from "@codepilot/agentloop/agent.js";
-import { readCheckpoint, checkpointPath } from "../src/session/checkpoints.js";
-import { writeCheckpoint } from "../src/session/checkpoints.js";
+import { readCheckpoint, checkpointPath } from "@codepilot/context/checkpoints.js";
+import { writeCheckpoint } from "@codepilot/context/checkpoints.js";
 import { mkdirSync } from "node:fs";
 
 /** A mock provider that emits a single assistant message and then a
@@ -67,7 +67,7 @@ describe("runGoal — checkpoint integration", () => {
  // + the file system.
     const sessionId = "test-cb-completed";
     await writeCheckpoint(workDir, sessionId, []);
-    const { appendCheckpointRound } = await import("../src/session/checkpoints.js");
+    const { appendCheckpointRound } = await import("@codepilot/context/checkpoints.js");
     await appendCheckpointRound(workDir, sessionId, 1, "running", undefined, undefined);
     await appendCheckpointRound(workDir, sessionId, 2, "completed", "all done", undefined);
     const text = await readCheckpoint(workDir, sessionId);
@@ -79,7 +79,7 @@ describe("runGoal — checkpoint integration", () => {
   it("writes a structured blocked_reason into the checkpoint", async () => {
     const sessionId = "test-cb-blocked";
     await writeCheckpoint(workDir, sessionId, []);
-    const { appendCheckpointRound } = await import("../src/session/checkpoints.js");
+    const { appendCheckpointRound } = await import("@codepilot/context/checkpoints.js");
     await appendCheckpointRound(
       workDir,
       sessionId,
@@ -181,7 +181,7 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
   it("continues after the last recorded round instead of replaying 1..N", async () => {
     const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
     const { appendCheckpointRound, lastCheckpointRound } = await import(
-      "../src/session/checkpoints.js"
+      "@codepilot/context/checkpoints.js"
     );
     const sessionId = "resume-goal-session";
     await writeCheckpoint(workDir, sessionId, []);
@@ -229,7 +229,7 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
   });
 
   it("counts legacy round headers glued onto the previous timestamp", async () => {
-    const { lastCheckpointRound } = await import("../src/session/checkpoints.js");
+    const { lastCheckpointRound } = await import("@codepilot/context/checkpoints.js");
     const text =
       "## Active intent\n\nx\n" +
       "### Round 1 — running @ 2026-11-29T00:00:00.000Z" +
@@ -239,7 +239,7 @@ describe("driveGoalRounds — resumes round numbering from the checkpoint", () =
 
   it("stays inside the total budget: no new round when prior rounds hit the cap", async () => {
     const { driveGoalRounds } = await import("@codepilot/subagent/goal.js");
-    const { appendCheckpointRound } = await import("../src/session/checkpoints.js");
+    const { appendCheckpointRound } = await import("@codepilot/context/checkpoints.js");
     const sessionId = "exhausted-goal-session";
     await writeCheckpoint(workDir, sessionId, []);
     await appendCheckpointRound(workDir, sessionId, 1, "running");

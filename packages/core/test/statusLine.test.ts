@@ -141,7 +141,11 @@ describe("runStatusLine (command)", () => {
     writeFileSync(script, "#!/bin/sh\ncat > /dev/null\nprintf 'custom bar'\n", "utf-8");
     chmodSync(script, 0o755);
     const cfg: StatusLineCommandConfig = { type: "command", command: script };
-    const r = await runStatusLine(cfg, samplePayload(), { cwd: dir });
+    // Generous wall-clock budget: the default 2s is a latency ceiling meant
+    // for interactive UI updates, but this test asserts function (script runs,
+    // stdout returns), and a saturated CI host can starve process spawn well
+    // past 2s without anything being wrong.
+    const r = await runStatusLine(cfg, samplePayload(), { cwd: dir, timeoutMs: 15_000 });
     expect(r.ok).toBe(true);
     expect(r.text).toBe("custom bar");
   });
@@ -167,7 +171,7 @@ describe("runStatusLine (command)", () => {
       "utf-8",
     );
     chmodSync(script, 0o755);
-    const r = await runStatusLine({ type: "command", command: script }, samplePayload(), { cwd: dir });
+    const r = await runStatusLine({ type: "command", command: script }, samplePayload(), { cwd: dir, timeoutMs: 15_000 });
     expect(r.ok).toBe(true);
     expect(r.text).toContain("sess_12345678");
   });

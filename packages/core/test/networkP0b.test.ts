@@ -19,7 +19,7 @@ import { webFetchTool, webSearchTool } from "../src/tools/index.js";
 import { searchBackendHosts, webSearchHosts } from "@codepilot/tools/web_search/backend.js";
 import { formatSandboxPromptNote, resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { loadConfigWithSources, validateConfig } from "../src/config/config.js";
-import { networkDefaultsNoticeText, takeNetworkDefaultsNotice } from "../src/config/networkNotice.js";
+import { networkDefaultsNoticeText, takeNetworkDefaultsNotice } from "@codepilot/sandbox/networkNotice.js";
 import type { ToolContext, ToolDef } from "@codepilot/toolkernel/types.js";
 
 const fetchT = webFetchTool as ToolDef;

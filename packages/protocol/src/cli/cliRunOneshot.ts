@@ -2,9 +2,10 @@
  * One-shot headless commands: agent/run/goal. Split from cli/run.ts.
  */
 
-import { applyProviderAndModel, createSession, defaultAgentFactory, killAllJobs, loadConfig, resolveModelTarget, runGoal, runHeadless, useProvider, type AgentFactoryOptions, type Session } from "@codepilot/core";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { classifyRunExitCode } from "@codepilot/contracts/exitCodes.js";
+import { type AgentFactoryOptions, applyProviderAndModel, createSession, defaultAgentFactory, killAllJobs, loadConfig, resolveModelTarget, runGoal, runHeadless, type Session, useProvider } from "@codepilot/core";
 import { detectWebRoot } from "../agent-app.js";
 import { startWebSocketServer } from "../ws.js";
 import { AssistantBuffer, renderEventText, resolveGoalFlags, resolveRunFlags } from "./cliRunShared.js";
@@ -171,7 +172,7 @@ export async function cmdRun(
       }
       await killAllJobs().catch(() => {});
     }
-    return result.subtype === "error" ? 1 : 0;
+    return result.exit_code;
   }
 
  // Human text path: render events to stderr, keeping stdout clean.
@@ -187,11 +188,17 @@ export async function cmdRun(
  // Message ids whose text already arrived via deltas — the final `message`
  // event for these must not be rendered/buffered again (would duplicate text).
   const streamedIds = new Set<string>();
+  // Exit-code evidence, accumulated incrementally as the classify-relevant
+  // frames stream by (see contracts/exitCodes for the table semantics).
+  const frames = { budgetExceeded: false, providerFailure: false, permissionDenied: false, producedOutput: false };
   const unsub = session.subscribe((e) => {
     if (history > 0) {
       history--;
       return;
     }
+    if (e.type === "budget_exceeded") frames.budgetExceeded = true;
+    else if (e.type === "attempt" && (e as { failureKind?: unknown }).failureKind !== undefined) frames.providerFailure = true;
+    else if (e.type === "permission_decision" && (e as { decision?: unknown }).decision === "deny") frames.permissionDenied = true;
     if (e.type === "message_delta") streamedIds.add(e.messageId);
     const alreadyStreamed = e.type === "message" && streamedIds.has(e.id);
     if (!opts.quiet) renderEventText(e, stderr_, alreadyStreamed);
@@ -207,13 +214,13 @@ export async function cmdRun(
     }
   });
 
-  let exitCode = 0;
+  let failed = false;
   try {
     await session.turns.prompt(task);
  // After prompt completes, mark the buffered text as the final answer.
     assistantBuf.sealFinal();
   } catch (err) {
-    exitCode = 1;
+    failed = true;
     const msg = err instanceof Error ? err.message : String(err);
     stderr_.write(`\n[codepilot] error: ${msg}\n`);
   } finally {
@@ -228,7 +235,8 @@ export async function cmdRun(
 
  // Trailing newline so the final answer sits on its own line.
   if (assistantBuf.snapshot().trim().length > 0) stderr_.write("\n");
-  return exitCode;
+  frames.producedOutput = assistantBuf.snapshot().trim().length > 0;
+  return classifyRunExitCode({ ...frames, failed });
 }
 
 export async function cmdGoal(

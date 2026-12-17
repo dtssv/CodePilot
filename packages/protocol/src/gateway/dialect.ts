@@ -1,7 +1,7 @@
 // Wire-dialect recognition for the single gateway endpoint.
 //
 // The gateway exposes ONE path; the dialect is a property of the request body,
-// not of the URL (docs/design/L-local-models-and-gateway.md, D13). Everything
+// not of the URL. Everything
 // that follows — body parsing, error shape, SSE event names — keys off the
 // verdict produced here, so this decision must be unambiguous.
 //

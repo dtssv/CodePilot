@@ -29,6 +29,12 @@ export const writeFileTool: ToolDef<typeof schema> = {
     "`append: true` do not. Partial edits → `edit_file`; processes → `bash`. " +
     "Never write secrets; sandbox blocks out-of-workspace paths.",
   inputSchema: schema,
+  outputSchema: z.object({
+    path: z.string(),
+    bytes: z.number(),
+    lines: z.number(),
+    mode: z.enum(["create", "overwrite", "append"]),
+  }),
   permission: "write",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
@@ -92,6 +98,12 @@ export const writeFileTool: ToolDef<typeof schema> = {
       // tool_result; every edit would otherwise cost ~40 lines.
       return {
         content: `${verb} ${p} (${Buffer.byteLength(toWrite, "utf-8")} bytes, ${lines} lines${appending ? ", append mode" : ""})${note}`,
+        structuredContent: {
+          path: p,
+          bytes: Buffer.byteLength(toWrite, "utf-8"),
+          lines,
+          mode: appending ? "append" : existed ? "overwrite" : "create",
+        },
       };
     });
   },

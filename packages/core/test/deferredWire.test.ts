@@ -4,7 +4,7 @@ import {
   buildProviderToolDefs,
   listAdvertisedToolNames,
   rememberAdvertisedToolNames} from "@codepilot/agentloop/toolSelection.js";
-import { makeCodeModeTool } from "../src/tools/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 import {
   isCodeModeCallableTool,
   isDeferredWireTool,
@@ -26,12 +26,12 @@ import { bashKillTool } from "@codepilot/tools/bash_kill.js";
 import { writeStdinTool } from "@codepilot/tools/write_stdin.js";
 import { grepTool } from "@codepilot/tools/grep.js";
 import { globTool } from "@codepilot/tools/glob.js";
-import { taskTool } from "../src/tools/task.js";
+import { taskTool } from "@codepilot/subagent/task.js";
 import { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
 import { planTool } from "@codepilot/tools/plan.js";
-import { goalTool } from "../src/tools/goal.js";
-import { makeCodeModeTool as makeCm } from "../src/tools/code_mode.js";
-import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
+import { goalTool } from "@codepilot/subagent/goalTool.js";
+import { makeCodeModeTool as makeCm } from "@codepilot/subagent/code_mode.js";
+import { makeMcpMetaTool } from "@codepilot/tools/mcp_tool.js";
 import { webFetchTool } from "@codepilot/tools/web_fetch.js";
 import { lsTool } from "@codepilot/tools/ls.js";
 import { diagnosticsTool } from "@codepilot/tools/diagnostics.js";

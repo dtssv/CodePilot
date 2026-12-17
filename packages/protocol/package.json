@@ -10,26 +10,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./ws": {
-      "types": "./dist/ws.d.ts",
-      "import": "./dist/ws.js"
-    },
-    "./rpc": {
-      "types": "./dist/rpc.d.ts",
-      "import": "./dist/rpc.js"
-    },
-    "./wire-client": {
-      "types": "./dist/generated/wireClient.d.ts",
-      "import": "./dist/generated/wireClient.js"
-    },
-    "./tool-meta": {
-      "types": "./dist/toolMeta.d.ts",
-      "import": "./dist/toolMeta.js"
-    },
-    "./paths": {
-      "types": "./dist/paths.d.ts",
-      "import": "./dist/paths.js"
-    },
     "./acp": {
       "types": "./dist/acp.d.ts",
       "import": "./dist/acp.js"
@@ -38,26 +18,46 @@
       "types": "./dist/agent-app.d.ts",
       "import": "./dist/agent-app.js"
     },
-    "./serve-info": {
-      "types": "./dist/serve-info.d.ts",
-      "import": "./dist/serve-info.js"
-    },
-    "./engine-connect": {
-      "types": "./dist/engineConnect.d.ts",
-      "import": "./dist/engineConnect.js"
+    "./build-info": {
+      "types": "./dist/buildInfo.d.ts",
+      "import": "./dist/buildInfo.js"
     },
     "./cli": {
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js"
     },
-    "./build-info": {
-      "types": "./dist/buildInfo.d.ts",
-      "import": "./dist/buildInfo.js"
+    "./engine-connect": {
+      "types": "./dist/engineConnect.d.ts",
+      "import": "./dist/engineConnect.js"
     },
     "./package.json": "./package.json",
+    "./paths": {
+      "types": "./dist/paths.d.ts",
+      "import": "./dist/paths.js"
+    },
+    "./rpc": {
+      "types": "./dist/rpc.d.ts",
+      "import": "./dist/rpc.js"
+    },
+    "./serve-info": {
+      "types": "./dist/serve-info.d.ts",
+      "import": "./dist/serve-info.js"
+    },
+    "./tool-meta": {
+      "types": "./dist/toolMeta.d.ts",
+      "import": "./dist/toolMeta.js"
+    },
+    "./wire-client": {
+      "types": "./dist/generated/wireClient.d.ts",
+      "import": "./dist/generated/wireClient.js"
+    },
     "./wire-types": {
       "types": "./dist/server/wireTypes.d.ts",
       "import": "./dist/server/wireTypes.js"
+    },
+    "./ws": {
+      "types": "./dist/ws.d.ts",
+      "import": "./dist/ws.js"
     }
   },
   "bin": {
@@ -80,7 +80,9 @@
     "check:client": "node scripts/gen-wire-client.mjs --check"
   },
   "dependencies": {
+    "@codepilot/contracts": "workspace:^",
     "@codepilot/core": "workspace:*",
+    "@codepilot/telemetry": "workspace:^",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
     "ws": "^8.21.3",

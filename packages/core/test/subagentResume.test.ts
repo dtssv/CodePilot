@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { buildSystemPrompt as buildSystemPromptReal } from "@codepilot/system-prompt/index.js";
 import { createSubagentRunner } from "../src/subagent/subagent.js";
 import { openTrustStore } from "@codepilot/trust/projectTrust.js";
 import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
@@ -74,6 +75,8 @@ describe("sub-agent continuation (resume)", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     return createSubagentRunner({
+
+      buildSystemPrompt: (req) => buildSystemPromptReal(req),
       cwd: dir,
       config,
       model: "fake",
@@ -182,7 +185,7 @@ describe("sub-agent continuation (resume)", () => {
     // the temp dir trust the way a user would, then verify injection — the
     // untrusted negative path is covered by folderTrust tests.
     openTrustStore().set(dir, true);
-    const { buildSubagentToolRegistry } = await import("../src/tools/subagentTools.js");
+    const { buildSubagentToolRegistry } = await import("@codepilot/subagent/subagentTools.js");
     const config = {
       sandbox: { mode: "off" },
       provider: "openai",
@@ -192,6 +195,8 @@ describe("sub-agent continuation (resume)", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: (req) => buildSystemPromptReal(req),
       cwd: dir,
       config,
       model: "fake",

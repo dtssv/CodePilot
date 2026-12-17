@@ -12,7 +12,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./autoMemory.js": {
       "source": "./src/autoMemory.ts",
       "types": "./dist/autoMemory.d.ts",
@@ -32,11 +31,23 @@
       "source": "./src/memoryRecall.ts",
       "types": "./dist/memoryRecall.d.ts",
       "import": "./dist/memoryRecall.js"
+    },
+    "./package.json": "./package.json",
+    "./pathRules.js": {
+      "source": "./src/pathRules.ts",
+      "types": "./dist/pathRules.d.ts",
+      "import": "./dist/pathRules.js"
+    },
+    "./projectInit.js": {
+      "types": "./dist/projectInit.d.ts",
+      "source": "./src/projectInit.ts",
+      "default": "./dist/projectInit.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "license": "Apache-2.0",
   "dependencies": {

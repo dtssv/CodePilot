@@ -3,11 +3,12 @@
  * and upgrade plumbing. Split from ws.ts.
  */
 
+import { randomBytes } from "node:crypto";
+import { unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { resolve } from "node:path";
-import { randomBytes } from "node:crypto";
-import { WebSocketServer, type WebSocket } from "ws";
-import { killAllJobs, loadConfig, type CodepilotConfig, type RemoteGrant } from "@codepilot/core";
+import { type CodepilotConfig, killAllJobs, loadConfig, type RemoteGrant } from "@codepilot/core";
+import { type WebSocket, WebSocketServer } from "ws";
 import { createGatewayHandler } from "./gateway/server.js";
 import { Peer } from "./rpc.js";
 import { registerServer, type ServerHandle, type ServerOptions } from "./server.js";
@@ -22,6 +23,14 @@ import { authorizeUpgrade, rejectUpgrade } from "./wsUpgrade.js";
 export interface WebSocketServerOptions extends ServerOptions {
  /** Port to listen on. 0 picks a free one (read it back from the handle). */
   port?: number;
+  /**
+   * Unix domain socket path to listen on INSTEAD of TCP. Local-only posture:
+   * filesystem permissions replace network reachability as the access-control
+   * perimeter, and no port is ever allocated. The token check still applies —
+   * the socket file is not the authorization boundary. Browsers cannot dial
+   * unix sockets, so this mode is for CLI/TUI/IDE attach, not web remote.
+   */
+  socketPath?: string;
  /** Interface to bind. Default `127.0.0.1` — see the security notes above. */
   host?: string;
  /**
@@ -71,6 +80,8 @@ export interface WebSocketServerHandle {
   readonly url: string;
  /** Number of live client connections. */
   connectionCount(): number;
+ /** Unix socket path when bound to one — absent in TCP mode. */
+  socketPath?: string;
  /** Stop listening and tear down every connection's sessions. */
   close(): Promise<void>;
 }
@@ -227,21 +238,33 @@ export async function startWebSocketServer(
 
   await new Promise<void>((resolve, reject) => {
     http.once("error", reject);
-    http.listen(opts.port ?? 0, host, () => {
-      http.removeListener("error", reject);
-      resolve();
-    });
+    if (opts.socketPath) {
+      http.listen(opts.socketPath, () => {
+        http.removeListener("error", reject);
+        resolve();
+      });
+    } else {
+      http.listen(opts.port ?? 0, host, () => {
+        http.removeListener("error", reject);
+        resolve();
+      });
+    }
   });
 
-  const port = boundPort(http);
+  const port = opts.socketPath ? 0 : boundPort(http);
   const advertiseHost = opts.advertiseHost ?? host;
-  const url = `ws://${advertiseHost}:${port}/rpc${token ? `?token=${token}` : ""}`;
+  // ws+unix addressing (the `ws` package's convention): the socket path up to
+  // the colon, then the request path — clients dial this URL unchanged.
+  const url = opts.socketPath
+    ? `ws+unix://${opts.socketPath}:/rpc${token ? `?token=${token}` : ""}`
+    : `ws://${advertiseHost}:${port}/rpc${token ? `?token=${token}` : ""}`;
 
   return {
     port,
     host: advertiseHost,
     token,
     url,
+    ...(opts.socketPath ? { socketPath: opts.socketPath } : {}),
     connectionCount: () => connections.size,
     close: async () => {
       if (heartbeat) clearInterval(heartbeat);
@@ -257,6 +280,15 @@ export async function startWebSocketServer(
       }
       wss.close();
       await new Promise<void>((resolve) => http.close(() => resolve()));
+      // Node does not remove the socket file on close — a clean shutdown
+      // must not leave a stale bind behind for the next daemon to trip over.
+      if (opts.socketPath) {
+        try {
+          unlinkSync(opts.socketPath);
+        } catch {
+          /* already gone */
+        }
+      }
     },
   };
 }

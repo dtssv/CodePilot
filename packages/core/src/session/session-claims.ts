@@ -6,13 +6,13 @@
  // new claim fields or auto-resuming the agent.
 
 import { readdir, readFile } from "node:fs/promises";
-import { foldSessionProjection, type SessionProjection } from "./projection.js";
+import { foldSessionProjection, type SessionProjection } from "@codepilot/session-store/projection.js";
 import { join } from "node:path";
 import type { ToolErrorInfo } from "@codepilot/contracts/blocks.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event, ExecutionClaim } from "@codepilot/contracts/events.js";
 import { SESSIONS_DIR } from "@codepilot/session-store/paths.js";
-import { flattenToolInvocationEvents } from "./invocationLedger.js";
+import { flattenToolInvocationEvents } from "@codepilot/session-store/invocationLedger.js";
 import type { ReconcileSummary } from "./sessionFactory.js";
 
 type SuspendedClaim = {

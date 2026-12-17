@@ -61,7 +61,7 @@ describe("decideWindDown turn-budget ladder", () => {
       subagentSynthesisBonus: true,
     }));
     expect(d.lockToolsThisTurn).toBe(true);
-    // Competitor-aligned contract: qualitative conclusion guidance, no section template.
+    // Qualitative conclusion guidance, no section template.
     expect(d.wrapUpTrailingUser).toMatch(/what you did, what you found/);
   });
 

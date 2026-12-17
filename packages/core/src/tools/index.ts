@@ -44,34 +44,34 @@ export { lsTool } from "@codepilot/tools/ls.js";
 export { planTool } from "@codepilot/tools/plan.js";
 export type { PlanTool, PlanToolWiring } from "@codepilot/tools/plan.js";
 export { memoryWriteTool } from "@codepilot/tools/memory_write.js";
-export { scheduleTool, parseDurationMs, parseAtToRunAt } from "./schedule.js";
+export { scheduleTool, parseDurationMs, parseAtToRunAt } from "@codepilot/tools/schedule.js";
 export { sessionSearchTool, sessionReadTool } from "@codepilot/tools/sessionSearch.js";
 export type { MemorySink, MemoryWriteOpts } from "@codepilot/tools/memory_write.js";
 export { readArtifactTool } from "@codepilot/tools/read_artifact.js";
-export { artifactCreateTool, artifactUpdateTool, artifactListTool, artifactDeleteTool } from "./artifact.js";
-export { taskBoardTool } from "./task_board.js";
-export { teamMessageTool } from "./team_message.js";
-export { taskTool } from "./task.js";
-export type { SubagentRunner } from "./task.js";
+export { artifactCreateTool, artifactUpdateTool, artifactListTool, artifactDeleteTool } from "@codepilot/tools/artifact.js";
+export { taskBoardTool } from "@codepilot/subagent/task_board.js";
+export { teamMessageTool } from "@codepilot/subagent/team_message.js";
+export { taskTool } from "@codepilot/subagent/task.js";
+export type { SubagentRunner } from "@codepilot/subagent/task.js";
 export {
   executeSubagentList,
   executeSubagentWait,
   executeSubagentInterrupt,
-} from "./subagentControl.js";
+} from "@codepilot/subagent/subagentControl.js";
 export {
   BackgroundSubagentRegistry,
   type BackgroundSubagentMeta,
 } from "@codepilot/subagent/subagentJobs.js";
-export { harnessBridgeTool, buildHarnessCommand, extractHarnessOutput } from "./harnessBridge.js";
-export type { HarnessKind } from "./harnessBridge.js";
+export { harnessBridgeTool, buildHarnessCommand, extractHarnessOutput } from "@codepilot/subagent/harnessBridge.js";
+export type { HarnessKind } from "@codepilot/subagent/harnessBridge.js";
 export { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
 export { startNewTaskTool } from "@codepilot/tools/start_new_task.js";
 export type { StartNewTaskTool, StartNewTaskHandle } from "@codepilot/tools/start_new_task.js";
 export { suggestModeTool } from "@codepilot/tools/suggest_mode.js";
 export type { SuggestModeTool } from "@codepilot/tools/suggest_mode.js";
-export { goalTool, DEFAULT_MODEL_GOAL_ROUNDS } from "./goal.js";
-export type { GoalTool, StartGoalHandle } from "./goal.js";
-export { codeModeTool, makeCodeModeTool } from "./code_mode.js";
+export { goalTool, DEFAULT_MODEL_GOAL_ROUNDS } from "@codepilot/subagent/goalTool.js";
+export type { GoalTool, StartGoalHandle } from "@codepilot/subagent/goalTool.js";
+export { codeModeTool, makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 export {
   isDirectWireTool,
   isDeferredWireTool,
@@ -81,7 +81,7 @@ export {
 export { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
 export { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 export { skillTool, createSkillTool, StaticSkillStore } from "@codepilot/tools/skill.js";
-export { makeMcpMetaTool, makeToolCatalogTool } from "./mcp_tool.js";
+export { makeMcpMetaTool, makeToolCatalogTool } from "@codepilot/tools/mcp_tool.js";
 export type { SkillStore, SkillToolHandle } from "@codepilot/tools/skill.js";
 export {
   filterToolsByMode,

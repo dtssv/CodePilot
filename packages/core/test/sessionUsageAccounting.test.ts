@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Event } from "../src/types.js";
-import { foldSubagentTreeSpendUSD, recordAdoptedUsage, summarizeSessionUsage } from "../src/session/usageAccounting.js";
+import { foldSubagentTreeSpendUSD, recordAdoptedUsage, summarizeSessionUsage } from "@codepilot/context/usageAccounting.js";
 import { sumUsageFromEvents } from "@codepilot/subagent/usage.js";
 
 function usageEvent(

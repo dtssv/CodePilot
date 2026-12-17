@@ -1,14 +1,35 @@
 {
-  "version": 1,
-  "updatedAt": "2026-11-24",
+  "version": 2,
+  "updatedAt": "2026-12-15",
   "catalogs": {
-    "connectors": "connectors.json",
-    "provider-templates": "provider-templates.json",
-    "search-engines": "search-engines.json",
-    "mcp-markets": "mcp-markets.json",
-    "plugins": "plugins.json",
-    "model-reasoning": "model-reasoning.json",
-    "model-costs": "model-costs.json"
+    "connectors": {
+      "file": "connectors.json",
+      "sha256": "b684c045215777098e27a196467dd036bcae0bc153f9738391711cd42b10c3e9"
+    },
+    "provider-templates": {
+      "file": "provider-templates.json",
+      "sha256": "046c38014ef089f24bbdcab6ebd2b5ddee25ce27d7f57d36f48d2825b94e2f55"
+    },
+    "search-engines": {
+      "file": "search-engines.json",
+      "sha256": "c37b7e7978db7800af5ce3a03bf9a11bc6718e1ef0ecfb7f1d88c1807e65a5b8"
+    },
+    "mcp-markets": {
+      "file": "mcp-markets.json",
+      "sha256": "fd1fcee8302106a7f28ef1f6f3f443bda330e319d2cdb9d013481318acb0e96b"
+    },
+    "model-reasoning": {
+      "file": "model-reasoning.json",
+      "sha256": "84362358a033db6fc7feb8201fd5d41bcc7d090dc5dd721b8cb1a22930c8fd3c"
+    },
+    "model-costs": {
+      "file": "model-costs.json",
+      "sha256": "69745b45ab6431458072b5844446c85852f84c1f286bf3310e07a2a284bf1e6c"
+    }
   },
-  "refresh": "once-per-calendar-day; keep local forever on failure"
+  "signature": {
+    "keyId": "codepilot-catalog-2026-1",
+    "algorithm": "ed25519",
+    "value": "eih/OufvhbVo7DvO2rdtthmzpt0cWQUm3Y87n9htYpYO4e0r2gNuZt7rV8w2Vp3BgVJVlMxWvF0fHJr6/cqlAg=="
+  }
 }

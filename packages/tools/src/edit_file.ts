@@ -137,6 +137,12 @@ export const editFileTool: ToolDef<typeof schema> = {
     "use the smallest unique string that cannot match elsewhere. " +
     "On miss/ambiguous: fix from the error (tighten context or set global_replace) — do not resubmit the same search.",
   inputSchema: schema,
+  outputSchema: z.object({
+    path: z.string(),
+    edits: z.number(),
+    linesAdded: z.number(),
+    linesRemoved: z.number(),
+  }),
   permission: "write",
   interrupt: { behavior: "block" },
   prepareArguments: prepareEditFileArguments,
@@ -253,6 +259,12 @@ export const editFileTool: ToolDef<typeof schema> = {
       return {
         content:
           `applied ${applied.length} edit(s) to ${p} (${deltaStr})\n${applied.join("\n")}${note}`,
+        structuredContent: {
+          path: p,
+          edits: applied.length,
+          linesAdded: delta.added,
+          linesRemoved: delta.removed,
+        },
       };
     });
   },

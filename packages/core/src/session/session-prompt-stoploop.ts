@@ -15,7 +15,7 @@ import {
   STOP_VERIFY_ADVICE_PREFIX,
 } from "@codepilot/agentloop/stopVerify.js";
 import { DEFAULT_STOP_HOOK_BLOCK_CAP, DEFAULT_STOP_VERIFY_FORCE_CAP } from "./session-helpers.js";
-import { firstTitleWorthyUserText, isWeakTitleSource } from "./sessionTitle.js";
+import { firstTitleWorthyUserText, isWeakTitleSource } from "@codepilot/context/sessionTitle.js";
 import type { PromptHost } from "./session-prompt-types.js";
 
 export async function runStopHookContinueLoop(

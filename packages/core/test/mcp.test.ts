@@ -12,7 +12,7 @@ import {
   mcpToolName,
   mcpResourceToolName,
   parseMcpToolName,
-} from "../src/mcp/mcp.js";
+} from "@codepilot/mcp/mcp.js";
 
 // ---------------------------------------------------------------------------
 // Mock MCP server helpers

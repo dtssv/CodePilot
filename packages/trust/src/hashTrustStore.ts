@@ -7,16 +7,13 @@
 
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { canonicalJson } from "@codepilot/contracts/canonicalJson.js";
 
 /** Deterministic JSON stringify with sorted object keys (arrays keep order).
- * Hash inputs must be key-order-independent — two configs differing only in
- * insertion order are the same trust decision. */
+ * Trust files use the shared canonical form so approval hashes are stable
+ * across every producer of the same logical value. */
 export function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
+  return canonicalJson(value);
 }
 
 /** Persisted `name → hash` map under a domain-specific top-level JSON key

@@ -1,8 +1,8 @@
 name: eval-nightly
 
 # Real-model eval matrix on a schedule plus manual dispatch — never on pull
-# requests. pi's evals are on-demand for the same reason: non-deterministic
-# model output and per-token cost make PR blocking noisy and expensive. The
+# requests: non-deterministic model output and per-token cost make PR blocking
+# noisy and expensive. The
 # matrix itself isolates single-arm failures (an errored arm is recorded and
 # the cohort continues) and exits nonzero only when cells come back blocked.
 

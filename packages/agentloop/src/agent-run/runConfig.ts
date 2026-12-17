@@ -29,6 +29,9 @@ import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 
 interface ResolvedRunConfig {
   maxTurns: number;
+  /** Session cost/token ceilings, Infinity when uncapped. */
+  maxCostUSD: number;
+  maxTokens: number;
   /** Raw configured ceiling before 0/unset → infinity normalization. */
   configuredMax: number | undefined;
   convergenceCap: number;
@@ -59,8 +62,12 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   const configuredMax = deps.maxTurns ?? deps.config.maxTurns;
   const maxTurns =
     configuredMax === undefined || configuredMax === 0 ? Number.POSITIVE_INFINITY : configuredMax;
+  const rawCostCap = deps.config.maxCostUSD;
+  const maxCostUSD = rawCostCap === undefined || rawCostCap === 0 ? Number.POSITIVE_INFINITY : rawCostCap;
+  const rawTokenCap = deps.config.maxTotalTokens;
+  const maxTokens = rawTokenCap === undefined || rawTokenCap === 0 ? Number.POSITIVE_INFINITY : rawTokenCap;
   // Soft convergence ceiling (opt-in). Default DEFAULT_CONVERGENCE_CAP is 0
-  // (off) — peers leave the loop unbounded. Set convergence.cap to wind down
+  // (off) — the loop stays unbounded by default. Set convergence.cap to wind down
   // and disable tools on the final turn. Precedence: deps → convergence.cap →
   // convergenceCap → DEFAULT_CONVERGENCE_CAP.
   const cv = deps.config.convergence;
@@ -79,7 +86,7 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
   const hardSlack = cv?.hardSlack ?? CONVERGENCE_HARD_SLACK;
   const noProgressSoft = cv?.noProgressSoft ?? NO_PROGRESS_SOFT_TURNS;
   const noProgressStrong = cv?.noProgressStrong ?? NO_PROGRESS_STRONG_TURNS;
-  // 0 = off (peer default): soft/strong nudges only until explicitly enabled.
+  // 0 = off (default): soft/strong nudges only until explicitly enabled.
   const noProgressLock = cv?.noProgressLock ?? NO_PROGRESS_LOCK_TURNS;
   const noExplorationSoft = cv?.noExplorationSoft ?? NO_EXPLORATION_SOFT_TURNS;
   const noExplorationStrong = cv?.noExplorationStrong ?? NO_EXPLORATION_STRONG_TURNS;
@@ -148,6 +155,8 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
 
   return {
     maxTurns,
+    maxCostUSD,
+    maxTokens,
     configuredMax,
     convergenceCap,
     windDownAt,

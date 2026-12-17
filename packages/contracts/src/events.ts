@@ -1,9 +1,10 @@
 import type { ProviderFailureKind } from "./provider.js";
-import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, PromptFile, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
+import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
 import type { HookEventName, HookExecutionOutcome, HookProvenance } from "./hooks.js";
 import type { AgentMode } from "./modes.js";
 import type { PolicyProvenance } from "./permissions.js";
 import type { UsageEvent } from "./usage.js";
+import type { FollowUpItem } from "./followUps.js";
 
 /**
  * Optional envelope fields stamped onto every persisted session event so
@@ -288,6 +289,13 @@ type EventBody =
       cause?: PolicyProvenance;
       policyVersion: number;
       inputHash?: string;
+      /** The exact rules a session/project-scoped grant recorded — present only
+       * when the decision created them. The persisted config is mutable (rules
+       * can be edited out later), so without this the chain alone cannot
+       * reconstruct what an "always" grant actually vouched for. Not raw tool
+       * input: the rules are the policy artifact itself, stored in plaintext
+       * config by the same act. */
+      grantedRules?: string[];
     }
   /**
    * Nested tool invocation lifecycle (code_mode helpers / tools.call). Control
@@ -334,6 +342,10 @@ type EventBody =
       content: string;
       isError?: boolean;
       error?: ToolErrorInfo;
+      /** Structured payload for programmatic consumers (MCP structuredContent,
+       * validated write-tool summaries). Never serialized into the model
+       * transcript. Additive on the wire: older readers ignore it. */
+      structuredContent?: unknown;
       artifactRef?: string;
       invocation?: ToolInvocationInfo;
  /** Images returned by image-capable tools (e.g. read_image). They are
@@ -431,6 +443,14 @@ type EventBody =
  * but overlays short stubs onto old large tool_results via `folds`.
  */
       kind?: "summary" | "micro-fold";
+ /**
+ * Iterative-compaction generation: 1 = written from a full summarisation pass,
+ * N>1 = produced by updating the generation N-1 checkpoint with only the new
+ * interval. Absent on pre-incremental archives reads as generation 1. The
+ * rewrite guardrail forces a fresh full pass at the cap so summary drift
+ * cannot compound unboundedly.
+ */
+      generation?: number;
  /**
  * Index into the append-only session file of the first event still in
  * the live context after this summary. Used to rebuild the model view
@@ -569,6 +589,16 @@ type EventBody =
     }
  /** Stop hook blocked ending the turn; the agent will continue. Not persisted. */
   | { type: "stop_continue"; count: number; cap: number; reason: string }
+ /** Session cost/token budget exhausted: the run ended at a turn boundary
+  * with this audit frame rather than truncating silently. Persisted — it is
+  * the durable evidence of why the session stopped spending. */
+  | {
+      type: "budget_exceeded";
+      which: "cost" | "tokens";
+      limit: number;
+      observed: number;
+      usage: { input: number; output: number; costUSD?: number };
+    }
  /** Live progress of one sub-agent spawned by a `task` call, for UIs. Never
  * sent to the model. `sessionId` is the sub-agent's run id (pass back as
  * `continue_session_id` to continue it); `runSeq` is a session-global monotonic
@@ -744,42 +774,7 @@ type EventBody =
 export type Event = EventBody & EventMeta;
 export type { UsageAttribution, UsageEvent } from "./usage.js";
 
-/** A user prompt waiting to run after the current busy turn finishes. */
-export interface FollowUpItem {
-  id: string;
-  /** Raw user input retained for queue display/editing, even after preparation. */
-  text: string;
-  /** Raw vision payload submitted with the input. */
-  images?: ImageAttachment[];
-  /** Raw upload payload submitted with the input. */
-  files?: PromptFile[];
-  /** Uploads already materialized during admission-time preparation. */
-  savedFiles?: SavedUpload[];
-  /** True when hooks, MCP expansion, mentions, and uploads were already applied. */
-  prepared?: true;
-  /** Ephemeral admission-time preparation marker; never durable across reload. */
-  preparing?: true;
-  /** Executable text produced by admission-time preparation for `text`. */
-  preparedText?: string;
-  /** Executable vision payload produced by admission-time preparation. */
-  preparedImages?: ImageAttachment[];
-  /** True when input preparation already failed once. Preparation is bounded
-   * to two attempts per input (admission counts as the first); a second
-   * failure consumes the input with a transcript error instead of letting a
-   * poisoned item block the follow-up FIFO forever. */
-  preparationFailed?: true;
-  /** Per-session monotonic admission sequence assigned when the input was
-   * first durably admitted, regardless of lane. Restored items predate it may
-   * be backfilled on load; ordering uses it only when both sides carry one. */
-  seq?: number;
-  /** Epoch ms when the item was enqueued. */
-  queuedAt: number;
-}
-
-/** A follow-up claimed by a runner but not yet proven consumed in the JSONL. */
-export interface ClaimedFollowUpItem extends FollowUpItem {
-  claimedAt: number;
-}
+export type { ClaimedFollowUpItem, FollowUpItem } from "./followUps.js";
 
 /**
  * Communication between members of an agent team (assignments, conclusions,
@@ -787,9 +782,7 @@ export interface ClaimedFollowUpItem extends FollowUpItem {
  * the model; the parent learns the outcome from the `task` tool result.
  */
 export interface TeamMessageEvent {
-
-
-type: "team_message";
+  type: "team_message";
  /** Member name, or "team" for orchestrator notices. */
   from: string;
  /** Target member name, or "all" for a broadcast. */

@@ -110,11 +110,11 @@ export interface SessionSubagentsDomain {
 
 /** Introspection and diagnostics: usage, context accounting, runtime info. */
 export interface SessionIntrospectionDomain {
-  getUsage(): import("./usageAccounting.js").SessionUsageSummary;
+  getUsage(): import("@codepilot/context/usageAccounting.js").SessionUsageSummary;
   getCacheWaste(): import("@codepilot/context/cacheStats.js").CacheWasteReport | Promise<import("@codepilot/context/cacheStats.js").CacheWasteReport>;
   getBudgetReport(): import("@codepilot/context/budgetStats.js").BudgetReport | Promise<import("@codepilot/context/budgetStats.js").BudgetReport>;
-  getToolInvocationLedger(): ReturnType<typeof import("./invocationLedger.js").buildToolInvocationLedger> | Promise<ReturnType<typeof import("./invocationLedger.js").buildToolInvocationLedger>>;
-  getMcpManager(): import("../mcp/mcp.js").McpManager | null;
+  getToolInvocationLedger(): ReturnType<typeof import("@codepilot/session-store/invocationLedger.js").buildToolInvocationLedger> | Promise<ReturnType<typeof import("@codepilot/session-store/invocationLedger.js").buildToolInvocationLedger>>;
+  getMcpManager(): import("@codepilot/mcp/mcp.js").McpManager | null;
   getHookEngine(): import("@codepilot/hooks/hooks.js").HookEngine;
   getRuntime(): import("@codepilot/agentloop/runtime.js").AgentRuntime;
   getRuntimeName(): string;

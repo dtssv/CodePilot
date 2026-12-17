@@ -1,4 +1,4 @@
-// Per-step send-view preparation (step machine, phase 3). Everything between
+// Per-step send-view preparation. Everything between
 // "status: running" and the consistency check: mid-turn compaction, send
 // budgets, fold/trim view construction, seal-shrink repayment, near-window
 // compaction retry, and the provider-only resume nudge.

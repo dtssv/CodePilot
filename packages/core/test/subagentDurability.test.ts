@@ -119,6 +119,8 @@ describe("sub-agent durable write-ahead transcript", () => {
       },
     });
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -143,6 +145,8 @@ describe("sub-agent durable write-ahead transcript", () => {
     const fake = await fakeOpenAi(() => "final");
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -184,6 +188,8 @@ describe("sub-agent durable write-ahead transcript", () => {
     const fake = await fakeOpenAi(() => "final");
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",

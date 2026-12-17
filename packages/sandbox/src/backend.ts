@@ -7,8 +7,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { SANDBOX_CAPABILITIES } from "@codepilot/contracts/sandbox.js";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 // Circular by design and safe under ESM: policyResolve/wrap import detection
@@ -191,7 +191,11 @@ export function landlockLauncherCapabilities(
     const out = execFileSync(launcher, ["--capabilities"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 2_000,
+      // One probe per process lifetime, then cached — not an interactive
+      // path. A loaded host can starve spawn past 2s without the launcher
+      // being unhealthy; falling to the weaker probe contract would only
+      // under-claim, but it would also flake the honest capability signal.
+      timeout: 10_000,
     });
     const capabilities = parseLandlockCapabilities(out);
     if (capabilities) {
@@ -308,10 +312,44 @@ export function probeFilesystemEnforcement(
     const workspace = join(base, "ws");
     const insideFile = join(workspace, "inside.probe");
     const outsideFile = join(base, "outside.probe");
+    let canaryFile = join(base, "canary.probe");
+    // The passwd-entry home is the canonical canary location: $HOME is
+    // user-overridable — harnesses redirect it into the temp tree, which the
+    // strict model deliberately grants toolchains, and a canary placed there
+    // would falsely report escape.
+    let probeHome = homedir();
+    try {
+      probeHome = userInfo().homedir || probeHome;
+    } catch {
+      // uid without a passwd entry (some containers) — $HOME is all we have.
+    }
     try {
       mkdirSync(workspace, { recursive: true });
-      const policy = resolveSandbox({ mode: "workspace-write", network: true }, workspace);
-      const cmd = `touch ${JSON.stringify(insideFile)}; touch ${JSON.stringify(outsideFile)} 2>/dev/null; exit 0`;
+      // The canary must sit somewhere the strict model definitely closes: the
+      // home root itself (never an allowlist root, unlike the host temp tree
+      // which macOS toolchains legitimately read). A private dot-directory
+      // created and removed by the probe; when home is not writable the read
+      // assertion degrades away rather than falsifying enforcement.
+      let canaryPlaced = false;
+      const homeCanaryDir = join(probeHome, `.cp-sbx-probe-${process.pid}`);
+      try {
+        mkdirSync(homeCanaryDir, { recursive: true });
+        writeFileSync(join(homeCanaryDir, "canary"), "canary");
+        canaryFile = join(homeCanaryDir, "canary");
+        canaryPlaced = true;
+      } catch {
+        canaryPlaced = false;
+      }
+      // Strict reads are the default posture, so this policy exercises the
+      // deny-default mount set on backends that implement one: the canary sits
+      // outside the workspace and outside every allowlist root, and reading it
+      // from the jail must fail. The probe proves containment capability, not
+      // the configured policy, so the read assertion applies unconditionally.
+      const policy = resolveSandbox({ mode: "workspace-write", network: true, strictReadModel: true }, workspace);
+      const cmd =
+        `touch ${JSON.stringify(insideFile)}; ` +
+        `cat ${JSON.stringify(canaryFile)} >/dev/null 2>&1 && echo read-escaped; ` +
+        `touch ${JSON.stringify(outsideFile)} 2>/dev/null; exit 0`;
       const wrapped = wrapCommand(cmd, policy, { backend });
       if (!wrapped.sandboxed) {
         // Nothing to measure: the wrap itself declined to jail — enforcement
@@ -319,14 +357,16 @@ export function probeFilesystemEnforcement(
         // wrap path.
         enforces = false;
       } else {
-        spawnSync(wrapped.shell ?? "/bin/sh", [...(wrapped.shellArgs ?? ["-c"]), wrapped.command], {
+        const run = spawnSync(wrapped.shell ?? "/bin/sh", [...(wrapped.shellArgs ?? ["-c"]), wrapped.command], {
           timeout: 10_000,
-          stdio: "ignore",
+          encoding: "utf-8",
         });
-        enforces = existsSync(insideFile) && !existsSync(outsideFile);
+        const readEscaped = canaryPlaced && `${run.stdout ?? ""}${run.stderr ?? ""}`.includes("read-escaped");
+        enforces = existsSync(insideFile) && !existsSync(outsideFile) && !readEscaped;
       }
     } finally {
       rmSync(base, { recursive: true, force: true });
+      rmSync(join(probeHome, `.cp-sbx-probe-${process.pid}`), { recursive: true, force: true });
     }
   } catch {
     enforces = false;

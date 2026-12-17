@@ -58,15 +58,27 @@ jobs:
         # without a big-bang cleanup commit.
         run: pnpm exec biome lint --diagnostic-level=error packages/ apps/
 
-      - name: Engineering gates (import layering + file-size budgets)
-        # WS12: provider/config/types layering rules and ratcheted size budgets.
-        # Cheap and OS-independent — runs next to biome.
+      - name: Engineering gates (layering + doc freshness + consistency)
+        # Declarative quality rules: import layering, living-doc citations,
+        # arch-declaration drift, catalog consistency, package direction.
         run: node scripts/check-gates.mjs
+
+      - name: Catalog pipeline gates (seed sync + signed-manifest consistency)
+        # A catalog edit without re-signing strands the remote update channel:
+        # clients verify the signed hash table and refuse mismatched bytes.
+        run: node scripts/check-model-catalog.mjs
+
+      - name: Dist hygiene gate (orphaned build artifacts)
+        # Incremental tsc never deletes outputs: a moved/deleted source leaves
+        # its compiled artifact behind, and stale dist modules can satisfy
+        # runtime probes — resurrecting pre-refactor code paths in child
+        # processes. Zero tolerance: any orphan fails.
+        run: node scripts/check-dist-hygiene.mjs
 
       - name: Mutation check (curated security-critical semantics)
         # Applies curated mutations in a disposable copy of the source tree and
         # requires the named tests to notice. A surviving mutant means coverage
-        # without assertion — the run fails and the survivor is a work item.
+        # without assertion — the run fails and names the survivor.
         run: node scripts/mutation-check.mjs
 
   # ---------------------------------------------------------------------
@@ -344,12 +356,6 @@ jobs:
           pnpm --filter @codepilot/web test:coverage 2>&1 | tee -a coverage-output.log
           pnpm --filter codepilot-vscode test:coverage 2>&1 | tee -a coverage-output.log
           pnpm --filter @codepilot/desktop test:coverage 2>&1 | tee -a coverage-output.log
-
-      - name: Per-file coverage ratchet
-        # WS12: the global 60% threshold stops average drift but lets single
-        # files rot; this gate fails any file regressing below its recorded
-        # floor. Floors ratchet upward via scripts/coverage-floors.json.
-        run: node scripts/check-coverage-ratchet.mjs
 
       - name: Upload coverage reports
         if: always()

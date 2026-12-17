@@ -72,6 +72,12 @@ export interface ResolvedSandbox {
   gitWrite?: "protect" | "protect-metadata" | "allow-git-cli" | "ask";
  /** Absolute paths that file tools may write to (cwd + tmp + extras). */
   writableRoots: string[];
+ /** Extra read-only roots from `sandbox.readablePaths`, applied by the
+  * strict read model on every backend that implements one. The escape hatch
+  * for toolchains living outside the built-in system/toolchain allowlist —
+  * carries the same weight as a policy decision, so resolution normalizes
+  * them to absolute paths once here. */
+  readableRoots?: string[];
  /** Absolute paths carved out of the writable roots as read-only at the OS
   * layer, even though they sit inside a writable root. Protects repository
   * control metadata (hooks, config and gitdir pointers) so an approved bash

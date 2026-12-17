@@ -13,7 +13,7 @@ import type { ToolExecResult } from "./agent-tools.js";
 import {
   describeInvalidResolution,
   normalizePermissionResolution,
-} from "@codepilot/trust/permissionResolution.js";
+} from "@codepilot/contracts/permissionResolution.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
 import { permissionDenialContent } from "@codepilot/permissions/permissions.js";
 import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
@@ -58,6 +58,7 @@ export async function resolveToolPermission(args: {
   /** Decision as recorded for audit before always→allow normalization. */
   let permRecorded: string = "allow";
   let permSource: PermissionDecisionAuditSource = "policy";
+  let grantedRules: string[] | undefined;
   let handlerErrorReason: string | undefined;
   if (check.decision === "ask") {
  // Non-interactive permission modes resolve a would-be prompt without the UI.
@@ -267,6 +268,8 @@ export async function resolveToolPermission(args: {
             : [];
         if (rules.length === 0) {
           permReason = "user allow (no grantable rule — always unavailable)";
+        } else {
+          grantedRules = [...rules];
         }
         if (escalated) {
           // Jail-drop Always: escalation-scoped session grant only (same
@@ -348,6 +351,7 @@ export async function resolveToolPermission(args: {
     cause: check.provenance,
     policyVersion: auditPolicyVersion,
     toolInput: effectiveInput,
+    ...(grantedRules ? { grantedRules } : {}),
   }));
 
   if (deps.hooks?.hasHooks("PostPermissionDecision")) {

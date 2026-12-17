@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { discoverPlugins, loadPluginRuntimes } from "../src/plugins/plugins.js";
+import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 

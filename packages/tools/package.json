@@ -12,7 +12,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./_shared.js": {
       "source": "./src/_shared.ts",
       "types": "./dist/_shared.d.ts",
@@ -37,6 +36,11 @@
       "source": "./src/apply_patch_parse.ts",
       "types": "./dist/apply_patch_parse.d.ts",
       "import": "./dist/apply_patch_parse.js"
+    },
+    "./artifact.js": {
+      "types": "./dist/artifact.d.ts",
+      "source": "./src/artifact.ts",
+      "default": "./dist/artifact.js"
     },
     "./ask_user.js": {
       "source": "./src/ask_user.ts",
@@ -82,6 +86,11 @@
       "source": "./src/codeModeStore.ts",
       "types": "./dist/codeModeStore.d.ts",
       "import": "./dist/codeModeStore.js"
+    },
+    "./configSchema.js": {
+      "types": "./dist/configSchema.d.ts",
+      "source": "./src/configSchema.ts",
+      "default": "./dist/configSchema.js"
     },
     "./diagnostics.js": {
       "source": "./src/diagnostics.ts",
@@ -168,6 +177,11 @@
       "types": "./dist/lsp_navigate.d.ts",
       "import": "./dist/lsp_navigate.js"
     },
+    "./mcp_tool.js": {
+      "types": "./dist/mcp_tool.d.ts",
+      "source": "./src/mcp_tool.ts",
+      "default": "./dist/mcp_tool.js"
+    },
     "./memory_write.js": {
       "source": "./src/memory_write.ts",
       "types": "./dist/memory_write.d.ts",
@@ -178,6 +192,7 @@
       "types": "./dist/notebook_edit.d.ts",
       "import": "./dist/notebook_edit.js"
     },
+    "./package.json": "./package.json",
     "./patchRollback.js": {
       "source": "./src/patchRollback.ts",
       "types": "./dist/patchRollback.d.ts",
@@ -212,6 +227,21 @@
       "source": "./src/read_image.ts",
       "types": "./dist/read_image.d.ts",
       "import": "./dist/read_image.js"
+    },
+    "./schedule.js": {
+      "types": "./dist/schedule.d.ts",
+      "source": "./src/schedule.ts",
+      "default": "./dist/schedule.js"
+    },
+    "./searchEngines.js": {
+      "types": "./dist/searchEngines.d.ts",
+      "source": "./src/searchEngines.ts",
+      "default": "./dist/searchEngines.js"
+    },
+    "./searchEnginesSeed.js": {
+      "types": "./dist/searchEnginesSeed.d.ts",
+      "source": "./src/searchEnginesSeed.ts",
+      "default": "./dist/searchEnginesSeed.js"
     },
     "./sessionSearch.js": {
       "source": "./src/sessionSearch.ts",
@@ -262,31 +292,6 @@
       "source": "./src/web_search.ts",
       "types": "./dist/web_search.d.ts",
       "import": "./dist/web_search.js"
-    },
-    "./writeBaseline.js": {
-      "source": "./src/writeBaseline.ts",
-      "types": "./dist/writeBaseline.d.ts",
-      "import": "./dist/writeBaseline.js"
-    },
-    "./writeLock.js": {
-      "source": "./src/writeLock.ts",
-      "types": "./dist/writeLock.d.ts",
-      "import": "./dist/writeLock.js"
-    },
-    "./writeLockCrossProcess.js": {
-      "source": "./src/writeLockCrossProcess.ts",
-      "types": "./dist/writeLockCrossProcess.d.ts",
-      "import": "./dist/writeLockCrossProcess.js"
-    },
-    "./write_file.js": {
-      "source": "./src/write_file.ts",
-      "types": "./dist/write_file.d.ts",
-      "import": "./dist/write_file.js"
-    },
-    "./write_stdin.js": {
-      "source": "./src/write_stdin.ts",
-      "types": "./dist/write_stdin.d.ts",
-      "import": "./dist/write_stdin.js"
     },
     "./web_search/backend.js": {
       "source": "./src/web_search/backend.ts",
@@ -342,11 +347,37 @@
       "source": "./src/web_search/types.ts",
       "types": "./dist/web_search/types.d.ts",
       "import": "./dist/web_search/types.js"
+    },
+    "./writeBaseline.js": {
+      "source": "./src/writeBaseline.ts",
+      "types": "./dist/writeBaseline.d.ts",
+      "import": "./dist/writeBaseline.js"
+    },
+    "./writeLock.js": {
+      "source": "./src/writeLock.ts",
+      "types": "./dist/writeLock.d.ts",
+      "import": "./dist/writeLock.js"
+    },
+    "./writeLockCrossProcess.js": {
+      "source": "./src/writeLockCrossProcess.ts",
+      "types": "./dist/writeLockCrossProcess.d.ts",
+      "import": "./dist/writeLockCrossProcess.js"
+    },
+    "./write_file.js": {
+      "source": "./src/write_file.ts",
+      "types": "./dist/write_file.d.ts",
+      "import": "./dist/write_file.js"
+    },
+    "./write_stdin.js": {
+      "source": "./src/write_stdin.ts",
+      "types": "./dist/write_stdin.d.ts",
+      "import": "./dist/write_stdin.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",

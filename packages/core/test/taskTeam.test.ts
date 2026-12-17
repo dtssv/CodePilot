@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { taskTool, type SubagentRunSpec } from "../src/tools/task.js";
+import { taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
 import type { Event } from "../src/types.js";
 
 function mockRunner(conclusions: Array<{ match: RegExp; text: string }> = []) {

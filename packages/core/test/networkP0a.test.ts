@@ -20,7 +20,7 @@ import {
 import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { bashTool } from "../src/tools/index.js";
-import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
+import { makeMcpMetaTool } from "@codepilot/tools/mcp_tool.js";
 import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
 import { ToolRegistry, type ToolContext, type ToolDef } from "@codepilot/toolkernel/types.js";
 import { DEFAULT_CONFIG } from "../src/config/config.js";

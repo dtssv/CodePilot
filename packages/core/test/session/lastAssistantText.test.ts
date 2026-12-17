@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lastAssistantText } from "../../src/session/lastAssistantText.js";
+import { lastAssistantText } from "@codepilot/session-store/lastAssistantText.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
 function assistant(text: string): Event {

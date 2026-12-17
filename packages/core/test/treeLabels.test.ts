@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildBranchTree } from "@codepilot/session-store/treePath.js";
-import { summarizeBranchEvent, buildBranchRows } from "../src/session/branchTreeView.js";
+import { summarizeBranchEvent, buildBranchRows } from "@codepilot/session-store/branchTreeView.js";
 import type { Event } from "../src/types.js";
 
 function msg(text: string, nodeId: string, parent?: string): Event {

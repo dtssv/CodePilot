@@ -10,6 +10,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, errorTurn, textTurn } from "./helpers/sessionTestkit.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 describe("provider failure taxonomy", () => {
   it("annotates provider error events without replacing explicit metadata", async () => {
@@ -50,6 +51,7 @@ describe("provider failure taxonomy", () => {
         tools: new ToolRegistry(),
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,
         maxTurns: 2,
@@ -82,6 +84,7 @@ describe("provider failure taxonomy", () => {
         tools: new ToolRegistry(),
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,
         maxTurns: 2,
@@ -128,6 +131,7 @@ describe("provider failure taxonomy", () => {
         tools: new ToolRegistry(),
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,
         maxTurns: 2,

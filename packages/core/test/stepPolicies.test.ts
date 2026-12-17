@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -202,6 +203,7 @@ describe("step policy ablation", () => {
         tools,
         artifacts: new ArtifactStore(join(dir, ".codepilot", "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "yolo" }),
+        redactText: redactSecrets,
         config: {
           provider: "anthropic",
           convergence: {

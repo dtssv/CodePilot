@@ -4,7 +4,7 @@
 // the return value are framed only when both are populated.
 
 import { describe, it, expect } from "vitest";
-import { codeModeTool } from "../src/tools/code_mode.js";
+import { codeModeTool } from "@codepilot/subagent/code_mode.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";

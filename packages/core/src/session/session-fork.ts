@@ -15,7 +15,7 @@ import {
   sessionPath,
 } from "./session-utils.js";
 
-export type ForkHost = {
+type ForkHost = {
   id: string;
   cwd: string;
   config: CodepilotConfig;

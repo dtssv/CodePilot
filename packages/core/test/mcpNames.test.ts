@@ -3,7 +3,7 @@ import {
   normalizeMcpToolName,
   buildMcpToolNameMap,
   MCP_TOOL_NAME_MAX_LENGTH,
-} from "../src/mcp/mcp.js";
+} from "@codepilot/mcp/mcp.js";
 import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
 
 // normalizeMcpToolName exists solely to keep MCP tool names within the

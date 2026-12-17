@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
+import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "@codepilot/subagent/task.js";
 import { createSubagentRunner } from "../src/subagent/subagent.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event, CodepilotConfig } from "../src/types.js";
@@ -143,6 +143,8 @@ describe("sub-agent context fork (provider messages)", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     return createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config,
       model: "fake",

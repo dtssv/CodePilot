@@ -10,7 +10,7 @@ import {
   setModelReasoningCatalog,
   wireForEntry,
   type ModelReasoningDoc,
-} from "../src/config/modelReasoning.js";
+} from "@codepilot/providers/modelReasoning.js";
 import {
   applyEffortWire,
   applyToggleWire,

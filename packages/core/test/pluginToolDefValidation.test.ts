@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validatePluginToolDef } from "@codepilot/plugins/toolDefValidation.js";
-import { registerPluginTool } from "../src/plugins/sessionBind.js";
+import { registerPluginTool } from "@codepilot/plugins/sessionBind.js";
 import type { PluginToolDef } from "@codepilot/agentkernel/runtimeContract.js";
 
 const VALID: PluginToolDef = {

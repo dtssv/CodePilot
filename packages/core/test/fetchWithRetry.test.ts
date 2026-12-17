@@ -86,7 +86,7 @@ describe("streamWithBodyRetry terminal HTTP errors", () => {
   });
 });
 
-// Segmented retry budgets (opencode-style): unreachable-network failures have
+// Segmented retry budgets: unreachable-network failures have
 // their own pool and must not consume the general retry count; timeouts cap
 // low; general failures consume the general budget as before.
 describe("segmented retry budgets", () => {

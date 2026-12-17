@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePluginManifest } from "../src/plugins/manifestSchema.js";
+import { parsePluginManifest } from "@codepilot/plugins/manifestSchema.js";
 
 const base = {
   name: "test-plugin",

@@ -9,8 +9,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { buildSystemPrompt as buildSystemPromptReal } from "@codepilot/system-prompt/index.js";
 import { createSubagentRunner, SUBAGENT_PLAN_ROLE_BLOCK } from "../src/subagent/subagent.js";
-import { buildSubagentToolRegistry } from "../src/tools/subagentTools.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 import { z } from "zod";
@@ -92,6 +93,8 @@ describe("plan sub-agent type — runner integration", () => {
       smallModel: "fake-small",
     } as unknown as CodepilotConfig;
     return createSubagentRunner({
+
+      buildSystemPrompt: (req) => buildSystemPromptReal(req),
       cwd: dir,
       config,
       model: "fake-big",
@@ -117,7 +120,7 @@ describe("plan sub-agent type — runner integration", () => {
     // Plan role advertised in the system prompt…
     expect(all).toContain("Plan sub-agent");
     // …and the first user message carries the qualitative plan footer (no
-    // section template — competitor-aligned contract), not Findings.
+    // section template), not Findings.
     expect(all).toMatch(/emit ONE final plan/);
     expect(all).toMatch(/Do not wait for another turn/);
     expect(all).not.toMatch(/### Findings/);
@@ -221,6 +224,8 @@ describe("subagent depth propagation and cost estimation", () => {
         smallModel: "gpt-4o",
       } as unknown as CodepilotConfig;
       const runner = createSubagentRunner({
+
+      buildSystemPrompt: (req) => buildSystemPromptReal(req),
         cwd: dir,
         config,
         model: "gpt-4o",

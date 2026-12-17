@@ -75,7 +75,7 @@ const EXACT_ONLY_PROGRAMS = new Set([
  * normally — the table flags no variant of them. */
 const GIT_EXACT_SUBCOMMANDS = new Set(["push", "reset", "clean"]);
 
-// Program-aware prefix depth (borrowed from OpenCode's table): the prefix
+// Program-aware prefix depth: the prefix
 // names what the command DOES, so `docker ps -a` approves `docker ps *`,
 // never all of `docker`.
 const TWO_WORD = new Set([
@@ -257,9 +257,9 @@ export function deriveBashAlwaysRules(command: string, existingRules: string[] =
   if (parsed.opaque) {
     // A substitution makes the argv itself runtime-data-dependent: the exact
     // text `rm -rf $(cat target)` runs a DIFFERENT command once target
-    // changes, so no text-shaped rule can vouch for it (OpenCode saves no
-    // pattern for unanalyzable commands either). Redirection/heredoc opacity
-    // without substitution is fully text-determined — exact is sound there.
+    // changes, so no text-shaped rule can vouch for it. Redirection/heredoc
+    // opacity without substitution is fully text-determined — exact is sound
+    // there.
     if (/\$\(|`|<\(|>\(/.test(command)) {
       return {
         rules: [],

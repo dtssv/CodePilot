@@ -223,9 +223,9 @@ export const CREDENTIAL_METADATA_DIRS: string[] = [
 /**
  * Public-key material under `~/.ssh` that carries no secret: reading it is how
  * you copy a pubkey onto a server or verify host keys, and denying it pushes
- * users to weaken the floor. Matches Claude Code's carve-out shape
- * (known_hosts, allowed_signers, up to 100 *.pub). Private keys, config
- * (IdentityFile paths + local command hooks), and authorized_keys stay denied.
+ * users to weaken the floor. The carve-out covers known_hosts, allowed_signers,
+ * and up to 100 *.pub files. Private keys, config (IdentityFile paths + local
+ * command hooks), and authorized_keys stay denied.
  */
 const SSH_PUBLIC_READ_RE = /^(?:known_hosts(?:\.old)?|allowed_signers(?:\.old)?|[^/\\]+\.pub)$/;
 

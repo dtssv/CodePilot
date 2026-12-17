@@ -37,9 +37,9 @@ import {
 import {
   sweepSessionRetention,
   compressColdSessions,
-} from "../src/session/sessionHousekeeping.js";
+} from "@codepilot/session-store/sessionHousekeeping.js";
 import { Session } from "../src/session/session.js";
-import { acquireSessionLock } from "../src/session/sessionLock.js";
+import { acquireSessionLock } from "@codepilot/session-store/sessionLock.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { CodepilotConfig, Event } from "../src/types.js";
 

@@ -302,6 +302,38 @@ describe("rebindPluginRuntime unit matrix", () => {
     expect(report.rebound).toBe(false);
   });
 
+  it("unwirePluginSurface disposes the outgoing runtime instance", () => {
+    let disposed = 0;
+    const host = hostWith({
+      runtime: {
+        name: "plug-rt",
+        prompt: async () => { throw new Error("unused"); },
+        cancel: () => {},
+        state: () => "idle",
+        dispose: () => { disposed++; },
+      },
+    });
+    unwirePluginSurface(host);
+    expect(disposed).toBe(1);
+  });
+
+  it("unwirePluginSurface tolerates a runtime without dispose and a throwing one", () => {
+    const noDispose = hostWith({
+      runtime: { name: "x", prompt: async () => { throw new Error("unused"); }, cancel: () => {}, state: () => "idle" },
+    });
+    expect(() => unwirePluginSurface(noDispose)).not.toThrow();
+    const throwing = hostWith({
+      runtime: {
+        name: "y",
+        prompt: async () => { throw new Error("unused"); },
+        cancel: () => {},
+        state: () => "idle",
+        dispose: () => { throw new Error("plugin teardown bug"); },
+      },
+    });
+    expect(() => unwirePluginSurface(throwing)).not.toThrow();
+  });
+
   it("unwirePluginSurface removes only plugin-sourced tools", () => {
     const toolRegistry = new ToolRegistry();
     const host = hostWith({ toolRegistry });

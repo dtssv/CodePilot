@@ -270,6 +270,21 @@
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js"
     },
+    "./runtimes/audit.js": {
+      "types": "./dist/runtimes/audit.d.ts",
+      "source": "./src/runtimes/audit.ts",
+      "default": "./dist/runtimes/audit.js"
+    },
+    "./runtimes/index.js": {
+      "types": "./dist/runtimes/index.d.ts",
+      "source": "./src/runtimes/index.ts",
+      "default": "./dist/runtimes/index.js"
+    },
+    "./runtimes/mcts.js": {
+      "types": "./dist/runtimes/mcts.d.ts",
+      "source": "./src/runtimes/mcts.ts",
+      "default": "./dist/runtimes/mcts.js"
+    },
     "./scriptedReplayProvider.js": {
       "source": "./src/scriptedReplayProvider.ts",
       "types": "./dist/scriptedReplayProvider.d.ts",
@@ -313,21 +328,18 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/agentkernel": "workspace:*",
     "@codepilot/context": "workspace:*",
     "@codepilot/contracts": "workspace:*",
     "@codepilot/hooks": "workspace:*",
-    "@codepilot/memory": "workspace:*",
     "@codepilot/permissions": "workspace:*",
     "@codepilot/providers": "workspace:*",
-    "@codepilot/system-prompt": "workspace:*",
     "@codepilot/telemetry": "workspace:*",
     "@codepilot/toolkernel": "workspace:*",
-    "@codepilot/trust": "workspace:*",
-    "@codepilot/workspace": "workspace:*",
     "zod": "^3.23.8"
   }
 }

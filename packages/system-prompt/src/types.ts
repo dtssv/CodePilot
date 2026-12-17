@@ -38,6 +38,11 @@ export interface SystemPromptContext {
    * cached system prefix. Delivery roots live in `<runtime>`, not here.
    */
   sessionNotes?: string;
+  /** Pre-rendered path-scoped rules active for this turn (matched against
+   * the session's touched-file set upstream). Volatile by construction: the
+   * touched set grows mid-session, so this must never enter the stable
+   * prefix — the harness mounts it as a declared volatile section. */
+  pathScopedRules?: string;
   model?: string;
   provider?: string;
   /** Collaboration mode (default: "agent"). */
@@ -88,6 +93,12 @@ export interface SystemPromptContext {
   subagentCustomBody?: string;
   /** Extra role suffix (e.g. structured-output JSON contract). */
   subagentRoleAddon?: string;
+ /** The parent agent's assembled static prefix, reused verbatim as the head
+  * of the sub-agent system prompt so parallel fan-out shares the provider's
+  * cached prefix instead of paying a bespoke template every turn. Role and
+  * custom content belong AFTER these shared bytes — divergent content at the
+  * head would zero the sharing for every sibling. */
+  parentStaticPrefix?: string;
 }
 
 export interface SystemPromptResult {

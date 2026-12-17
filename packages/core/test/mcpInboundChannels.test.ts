@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { McpManager } from "../src/mcp/mcp.js";
+import { McpManager } from "@codepilot/mcp/mcp.js";
 import {
   inboundNotificationAllowed,
   formatInboundNotification,

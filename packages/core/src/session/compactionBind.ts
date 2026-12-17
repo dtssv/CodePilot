@@ -28,7 +28,7 @@ import {
 } from "@codepilot/context/compaction.js";
 import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
 import { levelForPressure } from "@codepilot/context/transcriptLevels.js";
-import { compactionKeepFrom, newCompactionEvents } from "./compactionDiff.js";
+import { compactionKeepFrom, newCompactionEvents } from "@codepilot/session-store/compactionDiff.js";
 
 type SystemPromptCache = {
   staticPrefix: string;

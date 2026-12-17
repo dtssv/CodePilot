@@ -13,7 +13,7 @@ import { createSubagentRunner } from "../src/subagent/subagent.js";
 import {
   createReportResultCapture,
   createReportResultTool,
-} from "../src/subagent/reportResultTool.js";
+} from "@codepilot/subagent/reportResultTool.js";
 import { validateAgainstJsonSchema } from "@codepilot/subagent/outcome.js";
 import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
@@ -254,6 +254,8 @@ describe("subagent structured-output guard (end-to-end)", () => {
     ]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -281,6 +283,8 @@ describe("subagent structured-output guard (end-to-end)", () => {
     ]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -306,6 +310,8 @@ describe("subagent structured-output guard (end-to-end)", () => {
     ]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",
@@ -330,6 +336,8 @@ describe("subagent structured-output guard (end-to-end)", () => {
     ]);
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",

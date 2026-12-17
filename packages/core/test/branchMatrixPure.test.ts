@@ -5,7 +5,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redactApiKey, clampContextWindow } from "../src/config/providerRedact.js";
+import { redactApiKey, clampContextWindow } from "@codepilot/providers/providerRedact.js";
 import { serperSearch } from "@codepilot/tools/web_search/providers/serper.js";
 import { lsTool } from "@codepilot/tools/ls.js";
 import { buildForkPrefix } from "@codepilot/subagent/forkSeed.js";

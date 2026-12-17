@@ -6,7 +6,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { taskBoardTool } from "../src/tools/task_board.js";
+import { taskBoardTool } from "@codepilot/subagent/task_board.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(dir: string | undefined, sessionId: string): ToolContext {

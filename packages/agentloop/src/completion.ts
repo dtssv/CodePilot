@@ -13,7 +13,7 @@ interface InlineCompletionInput {
   path: string;
 }
 
-/** Decision of the model gate (design §2.5). */
+/** Decision of the model gate. */
 type CompletionModelDecision =
   | { run: true; model: string }
   | { run: false; disabledReason: "no-small-model" };
@@ -93,8 +93,8 @@ function stripFence(raw: string): string {
   return fence ? fence[1]! : raw;
 }
 
-/** Default soft cap on completion length (tokens). Small by design (§4). */
+/** Default soft cap on completion length (tokens). Small by design. */
 export const COMPLETION_MAX_TOKENS = 96;
 
-/** Hard cap on completion lines — the "small block" ceiling (design §4). */
+/** Hard cap on completion lines — the "small block" ceiling. */
 export const COMPLETION_MAX_LINES = 8;

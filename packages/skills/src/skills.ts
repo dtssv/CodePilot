@@ -225,7 +225,7 @@ export async function discoverSkills(
       join(home, ".claude", "skills"),
       join(home, ".agents", "skills"),
       join(home, ".config", "opencode", "skills"),
-      // codex user-level root — its project level is .agents/skills, already above.
+      // user-level compat root; its project-level counterpart is .agents/skills above.
       join(home, ".codex", "skills"),
     ];
     for (const d of compatDirs) {

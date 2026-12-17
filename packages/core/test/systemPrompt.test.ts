@@ -9,7 +9,7 @@ import {
   type StaticSection,
 } from "@codepilot/system-prompt/index.js";
 import type { EnvironmentProvider, EnvironmentSnapshot } from "@codepilot/environment/env.js";
-import { taskTool } from "../src/tools/task.js";
+import { taskTool } from "@codepilot/subagent/task.js";
 
 /**
  * Deterministic env provider for tests. The system prompt dynamic suffix
@@ -369,7 +369,7 @@ describe("buildSystemPrompt static prefix", () => {
   it("rough token count of the static prefix is between 1000 and 12000 tokens", async () => {
     const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["bash", "edit_file"] });
     const est = Math.ceil(out.staticPrefix.length / 4);
- // Loose bounds: the §1-13 redesign targets ~4500 tokens; we leave a wide
+ // Loose bounds: the target is ~4500 tokens; we leave a wide
  // range so the test does not become brittle if a section is later
  // reworded.
     expect(est).toBeGreaterThan(1000);
@@ -747,11 +747,11 @@ describe("buildSystemPrompt dynamic suffix", () => {
 });
 
 // Contract tests: assert behaviour, not wording. These guard the invariants
-// the Section-registry redesign must preserve — tool/prompt consistency (D1),
-// required-section presence (D2), on top of the cache-stability and
+// the section registry must preserve — tool/prompt consistency,
+// required-section presence, on top of the cache-stability and
 // token-budget contracts already covered above.
-describe("buildSystemPrompt C4 contracts", () => {
-  // Tools whose usage policy the static prefix hard-codes (§2). Each must be in
+describe("buildSystemPrompt contracts", () => {
+  // Tools whose usage policy the static prefix hard-codes. Each must be in
   // the exposed tool set whenever the prompt instructs the model to use it.
   const TOOL_POLICY_MENTIONS = [
     "read_file",
@@ -776,7 +776,7 @@ describe("buildSystemPrompt C4 contracts", () => {
   });
 
   // Extract the "## 2. Tool-Use Policy" block — the section whose backticked
-  // tool mentions are instructions to USE a tool (unlike §11 mode guidance,
+  // tool mentions are instructions to USE a tool (unlike mode guidance,
   // which names tools to say they are absent). The tool-consistency contract
   // applies to this block.
   function toolUsePolicyBlock(staticPrefix: string): string {
@@ -786,8 +786,8 @@ describe("buildSystemPrompt C4 contracts", () => {
     return staticPrefix.slice(start, after === -1 ? undefined : after);
   }
 
-  it("tool-consistency: the Tool-Use Policy must not instruct using a tool that is not exposed (D1)", async () => {
-    // chat mode exposes only read-only tools. The §2 policy must drop any bullet
+  it("tool-consistency: the Tool-Use Policy must not instruct using a tool that is not exposed", async () => {
+    // chat mode exposes only read-only tools. The policy must drop any bullet
     // that instructs using a write/execute/delegate tool the mode did not expose.
     const exposed = ["read_file", "glob", "grep", "ls", "read_artifact", "web_fetch", "web_search", "bash_output"];
     const out = await buildSystemPrompt({ ...baseCtx, mode: "chat", toolNames: exposed });
@@ -795,7 +795,7 @@ describe("buildSystemPrompt C4 contracts", () => {
     const offenders = TOOL_POLICY_MENTIONS.filter(
       (tool) => !exposed.includes(tool) && block.includes(`\`${tool}\``),
     );
-    expect(offenders, `§2 references unexposed tools in chat mode: ${offenders.join(", ")}`).toEqual([]);
+    expect(offenders, `Tool-Use Policy references unexposed tools in chat mode: ${offenders.join(", ")}`).toEqual([]);
   });
 
   it("tool-consistency: full agent toolset keeps the tool-bound bullets", async () => {
@@ -830,10 +830,10 @@ describe("buildSystemPrompt C4 contracts", () => {
   // Consolidated red lines + decidable conditions:
   // negative rules are collected into a `Never:` line per section, and vague
   // qualifiers are replaced by decidable conditions.
-  it("red lines: §2 and §5 carry a consolidated Never: line", async () => {
+  it("red lines: tool-use and safety sections carry a consolidated Never: line", async () => {
     const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["read_file", "edit_file", "bash"] });
     const neverLines = out.staticPrefix.match(/^Never: /gm) ?? [];
-    expect(neverLines.length, "expected consolidated Never: lines in §2 and §5").toBeGreaterThanOrEqual(2);
+    expect(neverLines.length, "expected consolidated Never: lines in tool-use and safety sections").toBeGreaterThanOrEqual(2);
   });
 
   it("decidable conditions: planning uses ≥3-steps, not the vague 'non-trivial task'", async () => {

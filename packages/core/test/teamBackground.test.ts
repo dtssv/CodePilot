@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
+import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "@codepilot/subagent/task.js";
 import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 import type { Event } from "../src/types.js";
 

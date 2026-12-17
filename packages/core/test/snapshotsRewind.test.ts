@@ -7,7 +7,7 @@ import {
   createSnapshotFromContents,
   listSnapshots,
   rewindToSnapshot,
-} from "../src/session/snapshots.js";
+} from "@codepilot/session-store/snapshots.js";
 
 async function freshCwd(): Promise<string> {
   return mkdtemp(join(tmpdir(), "cp-snaprw-"));

@@ -11,7 +11,7 @@ import {
   listInstalledMcpServers,
   listMcpMarkets,
   setMcpServerEnabled,
-} from "../src/mcp/mcpRegistry.js";
+} from "@codepilot/mcp/mcpRegistry.js";
 
 function tmpConfig(initial?: unknown): string {
   const dir = mkdtempSync(join(tmpdir(), "mcpreg-"));

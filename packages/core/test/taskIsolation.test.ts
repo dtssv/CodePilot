@@ -5,7 +5,7 @@ import {
   type SubagentRunSpec,
   type Isolation,
   ISOLATION_MODES,
-} from "../src/tools/task.js";
+} from "@codepilot/subagent/task.js";
 
 /** A mock runner that records the specs it receives (never actually runs). */
 function makeMockRunner() {

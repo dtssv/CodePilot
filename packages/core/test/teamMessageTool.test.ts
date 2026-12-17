@@ -8,7 +8,7 @@ vi.mock("@codepilot/subagent/teamPeerBus.js", () => ({
 }));
 
 import { sendPeerMessage } from "@codepilot/subagent/teamPeerBus.js";
-import { teamMessageTool } from "../src/tools/team_message.js";
+import { teamMessageTool } from "@codepilot/subagent/team_message.js";
 
 const sendMock = vi.mocked(sendPeerMessage);
 

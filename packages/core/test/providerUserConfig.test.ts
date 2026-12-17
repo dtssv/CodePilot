@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeProviderPreset, templateToPreset } from "../src/config/providerUserConfig.js";
+import { normalizeProviderPreset, templateToPreset } from "@codepilot/providers/providerUserConfig.js";
 
 describe("provider user config", () => {
   it("clamps effective context budgets and guarantees text modality", () => {

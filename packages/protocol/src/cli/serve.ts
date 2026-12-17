@@ -1,9 +1,9 @@
-import { killAllJobs } from "@codepilot/core";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { killAllJobs } from "@codepilot/core";
 import { detectWebRoot } from "../agent-app.js";
-import { materializeEmbeddedWeb } from "../web-embed.js";
 import { startServer } from "../server.js";
+import { materializeEmbeddedWeb } from "../web-embed.js";
 import { startWebSocketServer } from "../ws.js";
 
 export async function cmdServe(
@@ -43,6 +43,39 @@ export async function cmdServeWeb(
   }
   const host = typeof flags["host"] === "string" ? flags["host"] : undefined;
   const token = typeof flags["token"] === "string" ? flags["token"] : undefined;
+ // --socket <path> (or bare for the default): listen on a unix domain socket
+ // instead of TCP. Mutually exclusive with explicit --port/--host — those
+ // only mean something for a network bind.
+  const socketFlag = flags["socket"];
+  let socketPath: string | undefined;
+  if (socketFlag !== undefined && socketFlag !== false) {
+    if (typeof portFlag === "string" || host !== undefined) {
+      process.stderr.write("--socket cannot be combined with --port/--host — pick one transport\n");
+      return 2;
+    }
+    const { defaultDaemonSocketPath } = await import("../serve-info.js");
+    socketPath = socketFlag === true ? defaultDaemonSocketPath() : String(socketFlag);
+    if (!socketPath.startsWith("/")) {
+      process.stderr.write(`--socket: path must be absolute (got: ${socketPath})\n`);
+      return 2;
+    }
+    // Stale-socket hygiene: a crashed daemon leaves the file behind and the
+    // bind would fail EADDRINUSE. Unlink only when no LIVE daemon claims it —
+    // the serve.json pid check is the ownership evidence; unlinking a live
+    // socket would sever every attached client.
+    if (existsSync(socketPath)) {
+      const { readLiveServeInfo } = await import("../serve-info.js");
+      const live = await readLiveServeInfo();
+      if (live && live.socketPath === socketPath) {
+        process.stderr.write(
+          `[serve] a live CodePilot daemon (pid ${live.pid}) already holds ${socketPath} — attach instead of binding again\n`,
+        );
+        return 1;
+      }
+      const { unlinkSync } = await import("node:fs");
+      unlinkSync(socketPath);
+    }
+  }
   const noAuth = flags["no-auth"] === true;
   const allowOrigin = flags["allow-origin"];
  // --web-root serves the built SPA (apps/web/dist) over plain HTTP on the
@@ -132,6 +165,7 @@ export async function cmdServeWeb(
       lockIdentity,
       port,
       host,
+      ...(socketPath ? { socketPath } : {}),
       // In daemon mode, when bound beyond loopback (e.g. desktop LAN access
       // via --host 0.0.0.0), still advertise 127.0.0.1 in serve.json so the
       // loopback-only discovery guard (readLiveServeInfo) keeps working and
@@ -228,6 +262,7 @@ export async function cmdServeWeb(
     pid: process.pid,
     host: handle.host,
     port: handle.port,
+    ...(handle.socketPath ? { socketPath: handle.socketPath } : {}),
     startedAt: new Date().toISOString(),
     version,
     // Always advertise — even 0 (dev build) — so clients can distinguish a

@@ -12,8 +12,8 @@ import {
   encryptSecretFields,
   decryptSecretFields,
   _resetSecretCryptoCacheForTests,
-} from "../src/config/secretCrypto.js";
-import { writeUserConfigFile, readUserConfigFile } from "../src/config/providerCatalog.js";
+} from "@codepilot/trust/secretCrypto.js";
+import { writeUserConfigFile, readUserConfigFile } from "@codepilot/providers/providerCatalog.js";
 
 describe("secretCrypto", () => {
   let prevHome: string | undefined;

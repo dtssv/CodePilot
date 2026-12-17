@@ -12,6 +12,7 @@ import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/co
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class ScriptedProvider implements ChatProvider {
   readonly name = "scripted";
@@ -51,6 +52,7 @@ function makeDeps(
       tools,
       artifacts: new ArtifactStore(join(dir, "artifacts")),
       permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+      redactText: redactSecrets,
       config: {
         provider: "openai",
         model: "gpt-4o",

@@ -21,6 +21,8 @@ export type SandboxStatusWire = {
     defaulted?: boolean;
     allowCount: number;
   };
+  /** Configured read/write openings (sandbox.readablePaths/writablePaths). */
+  openings?: { readable: string[]; writable: string[] };
   reason?: { backend: SandboxBackend; platform: string; hint: string };
 };
 
@@ -33,6 +35,7 @@ export function toSandboxStatusWire(status: SandboxStatus): SandboxStatusWire {
     missing: [...status.missing],
     readModel: status.readModel,
     network: { ...status.network },
+    openings: { readable: [...status.openings.readable], writable: [...status.openings.writable] },
     reason: status.reason
       ? { backend: status.reason.backend, platform: status.reason.platform, hint: status.reason.hint }
       : undefined,
@@ -66,7 +69,7 @@ export function probeSandboxStatusWire(
     backend: probed.backend,
     enforcement,
     missing,
-    ...(process.platform === "darwin"
+    ...(process.platform === "darwin" || process.platform === "linux"
       ? { readModel: policy.strictReadModel === true ? "strict" as const : "open" as const }
       : {}),
     network: {
@@ -74,6 +77,10 @@ export function probeSandboxStatusWire(
       enforcement: networkEnforcement,
       defaulted: policy.networkPolicy.defaulted,
       allowCount: policy.networkPolicy.allow.length,
+    },
+    openings: {
+      readable: [...(policy.readableRoots ?? [])],
+      writable: [...policy.writablePaths],
     },
     reason: reason
       ? { backend: reason.backend, platform: reason.platform, hint: reason.hint }

@@ -4,7 +4,7 @@ import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
-import { redactSecrets } from "@codepilot/trust/redact.js";
+import { redactForTranscript } from "../redaction.js";
 import { enforceToolResultBudget } from "../agent-toolBudget.js";
 import { runOneTool, type ToolExecResult } from "../agent-tools.js";
 import { withExecLedger, type ExecLedger } from "./execLedger.js";
@@ -168,7 +168,7 @@ export async function executeTurnTools(
   let nextPlanProgressSig = progress.planProgressSig;
   let planChanged = false;
 
-  // Phase 1: redact + fold-safety artifact, collect inline bodies.
+  // Redact + fold-safety artifact, collect inline bodies.
   const prepared: {
     tc: ToolUseBlock;
     r: ToolExecResult;
@@ -191,7 +191,7 @@ export async function executeTurnTools(
       if (r.isError) turnToolFailures++;
       else turnToolSuccesses++;
     }
-    let safeContent = redactSecrets(r.content, deps.redactPatterns);
+    let safeContent = redactForTranscript(deps, r.content);
     if (planOnlyTurn && !r.isError) safeContent += PLAN_ONLY_TURN;
     let artifactRef = r.artifactRef;
     if (
@@ -209,7 +209,7 @@ export async function executeTurnTools(
     prepared.push({ tc, r, content: safeContent, artifactRef });
   }
 
-  // Phase 2: cap the sum of inline tool_results for this turn.
+  // Cap the sum of inline tool_results for this turn.
   const budgeted = await enforceToolResultBudget(
     prepared.map((p) => ({
       content: p.content,
@@ -219,7 +219,7 @@ export async function executeTurnTools(
     (text, hint) => deps.artifacts.write(text, hint),
   );
 
-  // Phase 3: emit in call order.
+  // Emit in call order.
   for (let i = 0; i < prepared.length; i++) {
     const p = prepared[i]!;
     const b = budgeted[i]!;
@@ -240,6 +240,7 @@ export async function executeTurnTools(
       content: b.content,
       isError: p.r.isError,
       ...(p.r.error ? { error: p.r.error } : {}),
+      ...(p.r.structuredContent !== undefined ? { structuredContent: p.r.structuredContent } : {}),
       invocation: invocationForTool(deps.tools.get(p.tc.name)),
       artifactRef: b.artifactRef,
       images: p.r.images,

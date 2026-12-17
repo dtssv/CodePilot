@@ -6,8 +6,8 @@
 import { describe, expect, it } from "vitest";
 
 import { effectiveReplayPolicy } from "@codepilot/toolkernel/types.js";
-import { taskTool } from "../src/tools/task.js";
-import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
+import { taskTool } from "@codepilot/subagent/task.js";
+import { makeMcpMetaTool } from "@codepilot/tools/mcp_tool.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { startNewTaskTool } from "@codepilot/tools/start_new_task.js";
 import { memoryWriteTool } from "@codepilot/tools/memory_write.js";

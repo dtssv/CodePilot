@@ -4,7 +4,7 @@
 // integration harnesses.
 
 import { describe, it, expect } from "vitest";
-import { summarizeSessionUsage } from "../src/session/usageAccounting.js";
+import { summarizeSessionUsage } from "@codepilot/context/usageAccounting.js";
 import {
   projectBackgroundSubagentJobs,
   mergeLiveBackgroundSubagentJobs,

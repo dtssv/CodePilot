@@ -17,6 +17,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { spillHeadTail, ARTIFACT_THRESHOLD } from "@codepilot/toolkernel/spill.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class ToolThenDoneProvider implements ChatProvider {
   readonly name = "mock";
@@ -35,7 +36,7 @@ class ToolThenDoneProvider implements ChatProvider {
   }
 }
 
-describe("artifact spill redaction (K-C4-1)", () => {
+describe("artifact spill redaction", () => {
   it("redacts secrets before writing a spilled artifact to disk", async () => {
     const dir = mkdtempSync(join(tmpdir(), "artredact-"));
     const artRoot = join(dir, "artifacts");
@@ -60,6 +61,7 @@ describe("artifact spill redaction (K-C4-1)", () => {
       tools,
       artifacts: new ArtifactStore(artRoot),
       permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+      redactText: redactSecrets,
       config: { provider: "anthropic" },
       cwd: dir,
       maxTurns: 5,

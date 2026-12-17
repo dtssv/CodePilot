@@ -16,6 +16,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -108,6 +109,7 @@ function setup(opts: { toolDelayMs?: number; toolHang?: boolean; turnRetries?: n
     tools,
     artifacts: new ArtifactStore(join(dir, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: {
       provider: "anthropic",
       ...(opts.turnRetries !== undefined ? { turnRetries: opts.turnRetries } : {}),

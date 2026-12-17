@@ -3,10 +3,12 @@
 
 import { writeFile } from "node:fs/promises";
 import { seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
-import { seedTreeCostLedger } from "./usageAccounting.js";
+import { seedTreeCostLedger } from "@codepilot/context/usageAccounting.js";
+import { extractTouchedPaths } from "@codepilot/memory/pathRules.js";
+import { relativizeTouchedPath } from "./session-paths.js";
 import { applyToolResultPruneOverlays, liveTranscript, visibleHistory } from "@codepilot/context/compaction.js";
-import { applyProviderAndModel } from "../config/providerCatalog.js";
-import type { McpManager } from "../mcp/mcp.js";
+import { applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { type ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
@@ -26,7 +28,7 @@ import { SESSION_FORMAT_VERSION } from "@codepilot/session-store/migrate.js";
 import { readSessionDiskImage } from "@codepilot/session-store/read.js";
 import { buildBranchPath } from "@codepilot/session-store/treePath.js";
 
-import { foldSessionProjection } from "./projection.js";
+import { foldSessionProjection } from "@codepilot/session-store/projection.js";
 import { deriveTitleFromText, firstTitleWorthyUserText, isWeakTitleSource, loadTitleFromDisk, titleSidecarPath } from "./session-utils.js";
 
 export { parseSessionForkOrigin, parseSessionFormatHeader } from "@codepilot/session-store/format.js";
@@ -44,6 +46,7 @@ type SystemPromptCache = {
 /** Threshold above which an inline image is offloaded to an artifact. */
 
 export type PersistHost = {
+  touchedPaths: Set<string>;
   treeCostLedger?: Parameters<typeof seedTreeCostLedger>[2];
   id: string;
   cwd: string;
@@ -155,6 +158,20 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     }
     host.advertisedToolNames.clear();
     seedAdvertisedToolNames(host.advertisedToolNames, host.persisted);
+ // The touched-path set is derived state too: a reloaded session must keep
+ // the path-scoped rules its earlier turns activated, or a rule would
+ // silently drop out of the volatile tail across a restart.
+    host.touchedPaths.clear();
+    for (const e of host.persisted) {
+      if (e.type !== "message" || e.role !== "assistant") continue;
+      for (const block of e.content) {
+        if (block.type === "tool_use") {
+          for (const raw of extractTouchedPaths(block.input)) {
+            host.touchedPaths.add(relativizeTouchedPath(host.cwd, raw));
+          }
+        }
+      }
+    }
     host.persistedToolSurface.clear();
     for (let i = host.persisted.length - 1; i >= 0; i--) {
       const e = host.persisted[i]!;

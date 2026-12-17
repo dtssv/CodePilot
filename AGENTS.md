@@ -57,6 +57,14 @@ capability wiring into more `session/session-*.ts` files.
 
 Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
 
+Test-resolution trap: although the vitest config declares a `source` resolve
+condition, cross-package imports in core tests empirically resolve some leaf
+packages (agentloop, sandbox, mcp, …) through their built `dist/`. After
+editing a leaf package's `src/`, rebuild that package (`corepack pnpm --filter
+<pkg> build`) before trusting test results — a green or red run against stale
+dist is meaningless. Symptom: behavior in tests contradicts what the source
+plainly says.
+
 ## Hard rules
 
 1. **Evidence before claims.** Before saying this repo has or lacks a capability,
@@ -71,6 +79,12 @@ Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
    - `corepack pnpm -r typecheck`
    - build any packaged surface you changed  
    Report real command output, not assumptions.
+   **Package tests must run with the package as cwd** (or `--filter` from the
+   root). Invoking `vitest run` with the repo root as cwd silently uses the
+   root config: no `test/setup.ts` (HOME not redirected, trust policy env
+   absent), no `resolve.conditions: ["source"]` — cross-package imports then
+   hit stale `dist/` and trust resolution denies project plugins, producing
+   cascading failures that are artifacts of the invocation, not the code.
 4. **Keep the tree clean.** Put clones, dumps, and scratch under a personal
    scratch directory — never under this repo root. Do not leave third-party
    checkouts in the project.

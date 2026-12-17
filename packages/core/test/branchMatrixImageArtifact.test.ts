@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateImage, editImage } from "@codepilot/providers/image.js";
-import { artifactCreateTool, artifactListTool, artifactDeleteTool } from "../src/tools/artifact.js";
+import { artifactCreateTool, artifactListTool, artifactDeleteTool } from "@codepilot/tools/artifact.js";
 
 describe("image generation adapter branch matrix", () => {
   const ep = { baseURL: "https://img.example/", apiKey: "k", model: "m" };

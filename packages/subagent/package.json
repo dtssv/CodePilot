@@ -12,16 +12,40 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./backgroundJobs.js": {
       "source": "./src/backgroundJobs.ts",
       "types": "./dist/backgroundJobs.d.ts",
       "import": "./dist/backgroundJobs.js"
     },
+    "./codeModeWorkers.js": {
+      "types": "./dist/codeModeWorkers.d.ts",
+      "source": "./src/codeModeWorkers.ts",
+      "default": "./dist/codeModeWorkers.js"
+    },
+    "./code_mode.js": {
+      "types": "./dist/code_mode.d.ts",
+      "source": "./src/code_mode.ts",
+      "default": "./dist/code_mode.js"
+    },
+    "./configSchema.js": {
+      "types": "./dist/configSchema.d.ts",
+      "source": "./src/configSchema.ts",
+      "default": "./dist/configSchema.js"
+    },
+    "./detachedAdopt.js": {
+      "types": "./dist/detachedAdopt.d.ts",
+      "source": "./src/detachedAdopt.ts",
+      "default": "./dist/detachedAdopt.js"
+    },
     "./detachedOwner.js": {
       "source": "./src/detachedOwner.ts",
       "types": "./dist/detachedOwner.d.ts",
       "import": "./dist/detachedOwner.js"
+    },
+    "./detachedSpawn.js": {
+      "types": "./dist/detachedSpawn.d.ts",
+      "source": "./src/detachedSpawn.ts",
+      "default": "./dist/detachedSpawn.js"
     },
     "./detachedSpec.js": {
       "source": "./src/detachedSpec.ts",
@@ -34,14 +58,24 @@
       "import": "./dist/forkSeed.js"
     },
     "./goal.js": {
-      "source": "./src/goal.ts",
       "types": "./dist/goal.d.ts",
-      "import": "./dist/goal.js"
+      "source": "./src/goal.ts",
+      "default": "./dist/goal.js"
     },
     "./goalLoopDriver.js": {
       "source": "./src/goalLoopDriver.ts",
       "types": "./dist/goalLoopDriver.d.ts",
       "import": "./dist/goalLoopDriver.js"
+    },
+    "./goalTool.js": {
+      "types": "./dist/goalTool.d.ts",
+      "source": "./src/goalTool.ts",
+      "default": "./dist/goalTool.js"
+    },
+    "./harnessBridge.js": {
+      "types": "./dist/harnessBridge.d.ts",
+      "source": "./src/harnessBridge.ts",
+      "default": "./dist/harnessBridge.js"
     },
     "./outcome.js": {
       "source": "./src/outcome.ts",
@@ -53,6 +87,7 @@
       "types": "./dist/outputScan.d.ts",
       "import": "./dist/outputScan.js"
     },
+    "./package.json": "./package.json",
     "./plans.js": {
       "source": "./src/plans.ts",
       "types": "./dist/plans.d.ts",
@@ -63,10 +98,25 @@
       "types": "./dist/prompts.d.ts",
       "import": "./dist/prompts.js"
     },
+    "./reportResultTool.js": {
+      "types": "./dist/reportResultTool.d.ts",
+      "source": "./src/reportResultTool.ts",
+      "default": "./dist/reportResultTool.js"
+    },
+    "./runner.js": {
+      "types": "./dist/runner.d.ts",
+      "source": "./src/runner.ts",
+      "default": "./dist/runner.js"
+    },
     "./subagentAdmission.js": {
       "source": "./src/subagentAdmission.ts",
       "types": "./dist/subagentAdmission.d.ts",
       "import": "./dist/subagentAdmission.js"
+    },
+    "./subagentControl.js": {
+      "types": "./dist/subagentControl.d.ts",
+      "source": "./src/subagentControl.ts",
+      "default": "./dist/subagentControl.js"
     },
     "./subagentCostLedger.js": {
       "source": "./src/subagentCostLedger.ts",
@@ -93,15 +143,40 @@
       "types": "./dist/subagentPrimitives.d.ts",
       "import": "./dist/subagentPrimitives.js"
     },
+    "./subagentSeal.js": {
+      "types": "./dist/subagentSeal.d.ts",
+      "source": "./src/subagentSeal.ts",
+      "default": "./dist/subagentSeal.js"
+    },
     "./subagentStore.js": {
       "source": "./src/subagentStore.ts",
       "types": "./dist/subagentStore.d.ts",
       "import": "./dist/subagentStore.js"
     },
+    "./subagentTools.js": {
+      "types": "./dist/subagentTools.d.ts",
+      "source": "./src/subagentTools.ts",
+      "default": "./dist/subagentTools.js"
+    },
+    "./task.js": {
+      "types": "./dist/task.d.ts",
+      "source": "./src/task.ts",
+      "default": "./dist/task.js"
+    },
     "./taskBoard.js": {
       "source": "./src/taskBoard.ts",
       "types": "./dist/taskBoard.d.ts",
       "import": "./dist/taskBoard.js"
+    },
+    "./taskDetached.js": {
+      "types": "./dist/taskDetached.d.ts",
+      "source": "./src/taskDetached.ts",
+      "default": "./dist/taskDetached.js"
+    },
+    "./task_board.js": {
+      "types": "./dist/task_board.d.ts",
+      "source": "./src/task_board.ts",
+      "default": "./dist/task_board.js"
     },
     "./teamMerge.js": {
       "source": "./src/teamMerge.ts",
@@ -148,6 +223,11 @@
       "types": "./dist/teamWorkspace.d.ts",
       "import": "./dist/teamWorkspace.js"
     },
+    "./team_message.js": {
+      "types": "./dist/team_message.d.ts",
+      "source": "./src/team_message.ts",
+      "default": "./dist/team_message.js"
+    },
     "./teams.js": {
       "source": "./src/teams.ts",
       "types": "./dist/teams.d.ts",
@@ -161,18 +241,26 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@codepilot/agentloop": "workspace:*",
     "@codepilot/context": "workspace:*",
     "@codepilot/contracts": "workspace:*",
     "@codepilot/gitops": "workspace:*",
     "@codepilot/hooks": "workspace:*",
+    "@codepilot/memory": "workspace:*",
     "@codepilot/paths": "workspace:*",
     "@codepilot/permissions": "workspace:*",
+    "@codepilot/providers": "workspace:*",
     "@codepilot/sandbox": "workspace:*",
     "@codepilot/session-store": "workspace:*",
+    "@codepilot/skills": "workspace:*",
     "@codepilot/telemetry": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "@codepilot/tools": "workspace:*",
+    "@codepilot/trust": "workspace:*",
     "@codepilot/workspace": "workspace:*",
     "zod": "^3.23.8"
   },

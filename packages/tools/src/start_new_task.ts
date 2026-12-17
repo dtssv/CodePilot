@@ -40,6 +40,9 @@ export const startNewTaskTool: StartNewTaskTool = {
   // Archiving is a one-way context mutation; a crash mid-archive must not
   // invite a blind second archive.
   replay: "never",
+  // Read-tier for permissions, but archiving resets the context every other
+  // in-flight tool result is about to join — it must never overlap peers.
+  concurrencySafe: () => false,
   async execute(input, _ctx) {
     // Read from `this`: the session registers a per-session COPY with its own
     // `onStartNewTask` wired, and the registry invokes `tool.execute(...)` so

@@ -15,6 +15,7 @@ import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 function harness(dir: string, tool: ToolDef): { deps: AgentDeps; artifacts: ArtifactStore } {
   const tools = new ToolRegistry();
@@ -24,6 +25,7 @@ function harness(dir: string, tool: ToolDef): { deps: AgentDeps; artifacts: Arti
     tools,
     artifacts,
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd: dir,
   } as unknown as AgentDeps;

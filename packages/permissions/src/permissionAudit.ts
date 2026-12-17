@@ -29,6 +29,7 @@ export function buildPermissionDecisionEvent(input: {
   cause?: PolicyProvenance;
   policyVersion: number;
   toolInput: unknown;
+  grantedRules?: string[];
 }): Extract<Event, { type: "permission_decision" }> {
   return {
     type: "permission_decision",
@@ -43,5 +44,6 @@ export function buildPermissionDecisionEvent(input: {
     ...(input.cause ? { cause: input.cause } : {}),
     policyVersion: input.policyVersion,
     inputHash: permissionInputHash(input.toolInput),
+    ...(input.grantedRules?.length ? { grantedRules: [...input.grantedRules] } : {}),
   };
 }

@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { codeModeTool, makeCodeModeTool } from "../src/tools/code_mode.js";
+import { codeModeTool, makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";

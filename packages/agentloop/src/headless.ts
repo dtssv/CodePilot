@@ -5,6 +5,7 @@
  */
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
+import { classifyRunExitCode, extractExitFrames } from "@codepilot/contracts/exitCodes.js";
 
 /** The minimal session surface headless mode needs. The concrete `Session`
  * class (and any test fake) is structurally compatible; kept narrow so this
@@ -38,6 +39,10 @@ export interface HeadlessResult {
   had_tool_calls: boolean;
   /** Any errors emitted by the agent loop. */
   errors: string[];
+  /** CLI exit-code-table classification of this run (contracts/exitCodes).
+   * Additive wire field: older consumers ignore it, new ones can propagate
+   * the exact terminal semantics instead of re-deriving them. */
+  exit_code: number;
 }
 
 export interface HeadlessOptions {
@@ -109,6 +114,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   const producedNothing = finalText.trim() === "" && errors.length > 0;
   const success = lastError === null && !producedNothing;
 
+  const exitCode = classifyRunExitCode(
+    extractExitFrames(events, { failed: !success }),
+  );
+
   const result: HeadlessResult = {
     type: "result",
     subtype: success ? "success" : "error",
@@ -120,6 +129,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
     num_turns,
     had_tool_calls: hadToolCalls,
     errors,
+    exit_code: exitCode,
   };
 
   if (format === "text") {

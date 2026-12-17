@@ -289,8 +289,16 @@ export class IsolatedPluginRuntime {
     return "idle";
   }
 
+ /** Kill the worker and settle every outstanding RPC. Idempotent — rebind
+  * and session-dispose paths can both land here in one teardown sequence. */
   dispose(): void {
-    this.child?.kill();
+    const child = this.child;
     this.child = null;
+    for (const p of this.pending.values()) p.reject(new Error("runtime disposed"));
+    this.pending.clear();
+    this.streamListeners.clear();
+    if (child && child.exitCode === null && !child.killed) {
+      child.kill();
+    }
   }
 }

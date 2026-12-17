@@ -16,11 +16,17 @@
       "types": "./dist/atomicWrite.d.ts",
       "import": "./dist/atomicWrite.js"
     },
+    "./configPaths.js": {
+      "types": "./dist/configPaths.d.ts",
+      "source": "./src/configPaths.ts",
+      "default": "./dist/configPaths.js"
+    },
     "./deliveryRoots.js": {
       "source": "./src/deliveryRoots.ts",
       "types": "./dist/deliveryRoots.d.ts",
       "import": "./dist/deliveryRoots.js"
     },
+    "./package.json": "./package.json",
     "./patchPaths.js": {
       "source": "./src/patchPaths.ts",
       "types": "./dist/patchPaths.d.ts",
@@ -30,8 +36,7 @@
       "source": "./src/projectState.ts",
       "types": "./dist/projectState.d.ts",
       "import": "./dist/projectState.js"
-    },
-    "./package.json": "./package.json"
+    }
   },
   "files": [
     "dist",
@@ -39,7 +44,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "license": "Apache-2.0"
 }

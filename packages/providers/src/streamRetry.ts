@@ -80,7 +80,7 @@ export async function* streamWithBodyRetry(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (!produced && !opts.signal?.aborted && opts.isTransient(message)) {
-        // Segmented budgets (opencode-style): unreachable retries spend only
+        // Segmented budgets: unreachable retries spend only
         // their own pool — the general attempt counter is decremented back so
         // a dead link cannot burn the allowance needed for stream kills after
         // reconnection; timeout retries spend the general pool but cap low.

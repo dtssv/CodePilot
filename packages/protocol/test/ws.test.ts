@@ -826,7 +826,7 @@ describe("startWebSocketServer", () => {
   });
 });
 
-// --- Static SPA hosting (serve --web --web-root, §4.3 Phase 4) -------------
+// --- Static SPA hosting (serve --web --web-root) -------------
 
 describe("static SPA hosting", () => {
   it("serves index.html at / with no-cache", async () => {
@@ -925,4 +925,60 @@ describe("static SPA hosting", () => {
     const res = await fetch(`http://${handle.host}:${handle.port}/`);
     expect(res.status).toBe(426);
   });
+});
+
+// --- Unix domain socket transport ------------------------------------------
+
+describe("unix domain socket serving", () => {
+  it("serves the full RPC handshake over a unix socket — no TCP port allocated", async () => {
+    if (process.platform === "win32") return; // no unix sockets
+    const dir = mkdtempSync(join(tmpdir(), "cp-uds-"));
+    const sockPath = join(dir, "daemon.sock");
+    const handle = await serve({ socketPath: sockPath });
+    expect(handle.socketPath).toBe(sockPath);
+    expect(handle.port).toBe(0);
+    // The ws+unix address form clients dial unchanged: socket path, colon,
+    // then the request path — token already embedded by the server.
+    expect(handle.url).toContain("ws+unix://");
+    expect(handle.url).toContain(sockPath);
+
+    const peer = await connect(handle.url);
+    const init = await initialize(peer);
+    expect(init.protocolVersion).toBe(PROTOCOL_VERSION);
+  }, 20_000);
+
+  it("token enforcement applies identically over the unix transport", async () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(tmpdir(), "cp-uds-"));
+    const handle = await serve({ socketPath: join(dir, "daemon.sock") });
+    // Strip the embedded token: the upgrade must be rejected, same as TCP.
+    const bare = handle.url.replace(/\?token=.*$/, "");
+    const err = await connectError(bare);
+    expect(err).toBeTruthy();
+  }, 20_000);
+
+  it("serve.json round-trips the socket path through the discovery guard", async () => {
+    if (process.platform === "win32") return;
+    const dir = mkdtempSync(join(tmpdir(), "cp-uds-"));
+    const sockPath = join(dir, "daemon.sock");
+    const { writeServeInfo, readLiveServeInfo, clearServeInfo } = await import("../src/serve-info.js");
+    await writeServeInfo({
+      url: `ws+unix://${sockPath}:/rpc`,
+      token: "t",
+      pid: process.pid,
+      host: "",
+      port: 0,
+      startedAt: new Date().toISOString(),
+      socketPath: sockPath,
+    });
+    try {
+      const live = await readLiveServeInfo();
+      // UDS entries pass the loopback-only guard: the transport is local-only
+      // by construction even though `host` carries no loopback literal.
+      expect(live?.socketPath).toBe(sockPath);
+      expect(live?.url).toContain("ws+unix://");
+    } finally {
+      await clearServeInfo();
+    }
+  }, 10_000);
 });

@@ -101,6 +101,8 @@ describe("sub-agent cancellation chain", () => {
 
   function makeRunner(dir: string, url: string, registry: ToolRegistry) {
     return createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(url),
       model: "claude-sonnet-4.5",

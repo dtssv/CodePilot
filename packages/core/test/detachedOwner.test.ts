@@ -16,7 +16,7 @@ import {
   releaseDetachedOwnership,
   verifyDetachedOwnership,
 } from "@codepilot/subagent/detachedOwner.js";
-import { watchDetached } from "../src/subagent/detachedSpawn.js";
+import { watchDetached } from "@codepilot/subagent/detachedSpawn.js";
 
 const cleanups: Array<() => void> = [];
 afterAll(() => {

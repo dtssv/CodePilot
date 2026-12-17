@@ -5,6 +5,7 @@
 // grant can ever drop the jail. Plus the jail-denial signature matrix the
 // failure-driven retry depends on.
 import { describe, expect, it } from "vitest";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { z } from "zod";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
@@ -163,6 +164,7 @@ function makeEscalationDeps(cwd: string, provider: ChatProvider, extra: Partial<
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "ask" }),
+    redactText: redactSecrets,
     config: { model: "m", permissionMode: "ask" } as never,
     cwd,
     ...extra,

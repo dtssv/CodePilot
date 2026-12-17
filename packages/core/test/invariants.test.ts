@@ -4,6 +4,7 @@
 // and transcript ordering on a real run.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -170,6 +171,7 @@ function makeDeps(cwd: string, provider: ChatProvider, counter: { n: number }): 
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd,
     maxTurns: 4,

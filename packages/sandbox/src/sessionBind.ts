@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/trust/permissionResolution.js";
+import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
 import {
@@ -49,6 +49,11 @@ export interface SandboxStatus {
     defaulted?: boolean;
     allowCount: number;
   };
+  /** Configured openings beyond the built-in workspace/system surface:
+   * `sandbox.readablePaths` / `sandbox.writablePaths` after resolution.
+   * An auditor reconstructing what the jail could see starts here — the
+   * openings are user config, so silence about them would hide policy. */
+  openings: { readable: string[]; writable: string[] };
   reason?: SandboxUnavailable;
 }
 
@@ -308,7 +313,10 @@ export function getSandboxStatus(host: SandboxHost): SandboxStatus {
     backend: probed.backend,
     enforcement,
     missing,
-    ...(process.platform === "darwin"
+    // Strict reads are implemented by the seatbelt and bwrap backends; on
+    // other platforms/backends the read model is not yet enforceable and the
+    // field stays absent rather than claiming a posture that is not real.
+    ...(process.platform === "darwin" || process.platform === "linux"
       ? { readModel: host.sandboxResolution.strictReadModel === true ? "strict" as const : "open" as const }
       : {}),
     network: {
@@ -316,6 +324,10 @@ export function getSandboxStatus(host: SandboxHost): SandboxStatus {
       enforcement: host.sandboxResolution.proxyEnforcement,
       defaulted: host.sandboxResolution.networkPolicy.defaulted,
       allowCount: host.sandboxResolution.networkPolicy.allow.length,
+    },
+    openings: {
+      readable: [...(host.sandboxResolution.readableRoots ?? [])],
+      writable: [...host.sandboxResolution.writablePaths],
     },
     reason: host._sandboxUnavailable ? buildSandboxUnavailable() : undefined,
   };

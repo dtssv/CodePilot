@@ -2,7 +2,7 @@
 
 import { resolve } from "node:path";
 import type { Event } from "@codepilot/contracts/events.js";
-import { readUserConfigFile, writeUserConfigFile } from "../config/providerCatalog.js";
+import { readUserConfigFile, writeUserConfigFile } from "@codepilot/providers/providerCatalog.js";
 import { expandWritablePath as expandWritablePathImpl, grantSandboxForMentionedRoots as grantSandboxForMentionedRootsImpl, type SandboxHost } from "@codepilot/sandbox/sessionBind.js";
 
 /** Built-in tools that never change workspace files; any other tool (bash,

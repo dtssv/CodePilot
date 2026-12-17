@@ -10,6 +10,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 import { errorTurn, ScriptedChatProvider, textTurn } from "./helpers/sessionTestkit.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 describe("provider failover observability", () => {
   it("persists the backup provider and model on the request timing record", async () => {
@@ -28,6 +29,7 @@ describe("provider failover observability", () => {
         tools: new ToolRegistry(),
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "primary-model" },
         cwd: dir,
         maxTurns: 2,

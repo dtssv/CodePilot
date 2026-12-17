@@ -21,7 +21,7 @@ import {
   type TeamMemberResult,
   type TeamSpec,
 } from "@codepilot/subagent/teams.js";
-import { Semaphore, type SubagentRunner, type SubagentRunSpec } from "../src/tools/task.js";
+import { Semaphore, type SubagentRunner, type SubagentRunSpec } from "@codepilot/subagent/task.js";
 import type { Event, TeamMessageEvent } from "../src/types.js";
 
 // ---------------------------------------------------------------------------

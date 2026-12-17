@@ -12,7 +12,7 @@ import type { PermissionDecisionAuditScope, PermissionDecisionAuditSource } from
 import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { PermissionEngine, permissionDenialContent } from "@codepilot/permissions/permissions.js";
 import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
-import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/trust/permissionResolution.js";
+import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import { invalidInputContent, validateToolOutput, type ToolContext, type ToolDef, type ToolRegistry, type ToolResult } from "@codepilot/toolkernel/types.js";
 import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";

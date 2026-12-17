@@ -1,5 +1,5 @@
 import type { PromptHost } from "./session-prompt-types.js";
-import { foldSessionProjection, type SessionProjection } from "./projection.js";
+import { foldSessionProjection, type SessionProjection } from "@codepilot/session-store/projection.js";
 import { sessionPrompt } from "./session-prompt.js";
 
 /**

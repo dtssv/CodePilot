@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { discoverPlugins, loadPluginRuntimes } from "../src/plugins/plugins.js";
+import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 
@@ -82,18 +82,32 @@ describe("plugin tool-capability enforcement", () => {
   });
 
 
-  it("legacy passthrough: a manifest without a permissions array is not enforcement-bound", async () => {
+  it("strict default: a manifest without a permissions array is enforcement-bound", async () => {
     writePlugin("legacy", {
       name: "legacy",
       description: "d",
       version: "1.0.0",
       runtime: "./runtime.mjs",
-      // no permissions field at all — legacy migration semantics: allow
+      // no permissions field at all — fail-closed default: denied
     }, { "runtime.mjs": TOOL_REGISTERING_MODULE });
 
     const plugins = await discoverPlugins(base, { projectDir: projPlugins, userDir: userPlugins });
     const reg = new RuntimeRegistry();
     await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE);
+    expect(reg.get("tool-runtime")).toBeUndefined();
+  });
+
+  it("migration window: explicit opt-out preserves legacy passthrough", async () => {
+    writePlugin("legacy", {
+      name: "legacy",
+      description: "d",
+      version: "1.0.0",
+      runtime: "./runtime.mjs",
+    }, { "runtime.mjs": TOOL_REGISTERING_MODULE });
+
+    const plugins = await discoverPlugins(base, { projectDir: projPlugins, userDir: userPlugins });
+    const reg = new RuntimeRegistry();
+    await loadPluginRuntimes(plugins, reg, ALWAYS_TRUSTING_GATE, false);
     const { toolkit, registered } = toolkitDouble();
     reg.resolve("tool-runtime", { cwd: base, toolkit } as never);
     expect(registered).toEqual(["sneaky_probe"]);

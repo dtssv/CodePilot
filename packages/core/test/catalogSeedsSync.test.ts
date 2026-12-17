@@ -28,16 +28,16 @@ describe("inlined catalog seeds mirror their catalogs", () => {
     );
   });
   it("mcp-markets", () => {
-    expect(readSeed(join("mcp", "mcpMarketsSeed.ts"))).toEqual(
+    expect(readSeed(join("..", "..", "mcp", "src", "mcpMarketsSeed.ts"))).toEqual(
       (readCatalog("mcp-markets.json") as { markets: unknown }).markets,
     );
   });
   it("search-engines", () => {
-    expect(readSeed(join("config", "searchEnginesSeed.ts"))).toEqual(
+    expect(readSeed(join("..", "..", "tools", "src", "searchEnginesSeed.ts"))).toEqual(
       (readCatalog("search-engines.json") as { engines: unknown }).engines,
     );
   });
   it("plugins", () => {
-    expect(readSeed(join("plugins", "pluginsSeed.ts"))).toEqual(readCatalog("plugins.json"));
+    expect(readSeed(join("..", "..", "plugins", "src", "pluginsSeed.ts"))).toEqual(readCatalog("plugins.json"));
   });
 });

@@ -34,9 +34,8 @@ import {
 } from "@codepilot/sandbox/sandbox.js";
 import { chmod, mkdtemp, writeFile, symlink, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
 
 const cwd = "/repo/project";
@@ -317,19 +316,27 @@ describe("buildSeatbeltProfile", () => {
     expect(buildSeatbeltProfile(p)).toMatch(/\(deny file-read\* \(subpath ".*\.ssh"\)\)/);
   });
 
-  it("uses host-readable write confinement by default", () => {
+  it("uses deny-default strict reads by default", () => {
     const p = resolveSandbox({ network: "full" }, cwd);
     const profile = buildSeatbeltProfile(p);
-    expect(profile).toContain("(allow default)");
-    expect(profile).not.toContain("(deny default)");
+    expect(profile).toContain("(deny default)");
+    expect(profile).not.toContain("(allow default)");
     expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(cwd)}))`);
     expect(profile).not.toContain("(deny network*)");
-    // Secrets remain denied even though ordinary host reads stay inside the jail.
+    // Secrets remain denied even where their parent tree is readable.
     expect(profile).toMatch(/\(deny file-read\* \(subpath ".*\.ssh"\)\)/);
     expect(profile).toMatch(/\(deny file-read\* \(subpath ".*\.aws"\)\)/);
   });
 
-  it("strictReadModel: true opts into deny-default reads with known roots", () => {
+  it("strictReadModel: false restores host-readable write confinement", () => {
+    const profile = buildSeatbeltProfile(
+      resolveSandbox({ strictReadModel: false, network: "full" }, cwd),
+    );
+    expect(profile).toContain("(allow default)");
+    expect(profile).not.toContain("(deny default)");
+  });
+
+  it("strict reads allow the system and toolchain roots", () => {
     const profile = buildSeatbeltProfile(
       resolveSandbox({ strictReadModel: true, network: "full" }, cwd),
     );
@@ -627,6 +634,69 @@ describe("sensitivePathHit (mode-independent sensitive-path floor)", () => {
     expect(sensitivePathHit("/etc/shadow", "read", cwd)).toBe("/etc/shadow");
     // /etc at large is a WRITE-sensitive root, not a blanket read block.
     expect(sensitivePathHit("/etc/hosts", "read", cwd)).toBeNull();
+  });
+});
+
+describe("bwrap strict read model", () => {
+  it("mounts an empty tmpfs root instead of the host filesystem", () => {
+    const p = resolveSandbox({ network: "full", strictReadModel: true }, cwd);
+    const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+    expect(w.command).toContain("'--tmpfs'");
+    expect(w.command).not.toContain("'--ro-bind' '/' '/'");
+    // The system userland is still reachable read-only.
+    expect(w.command).toContain("'--ro-bind' '/usr' '/usr'");
+    expect(w.command).toContain("'--ro-bind' '/etc' '/etc'");
+  });
+
+  it("does not mount the home root itself in strict mode", () => {
+    const p = resolveSandbox({ network: "full", strictReadModel: true }, cwd);
+    const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+    const home = homedir();
+    // The home directory as a whole must never be a mount — only the
+    // toolchain stores inside it (each its own subpath bind).
+    expect(w.command).not.toContain(`'--ro-bind' '${home}' '${home}'`);
+    expect(w.command).not.toContain(`'--bind' '${home}' '${home}'`);
+  });
+
+  it("keeps the workspace writable and applies sensitive masks", async () => {
+    // bindableRoots existence-filters, so the workspace must really exist.
+    const ws = await mkdtemp(join(tmpdir(), "sbx-strict-ws-"));
+    try {
+      const p = resolveSandbox({ network: "full", strictReadModel: true }, ws);
+      const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+      expect(w.command).toContain(`'--bind' '${ws}' '${ws}'`);
+      // The credential masks follow the binds regardless of the read model
+      // (existence-filtered, so the directory is created first).
+      await mkdir(join(homedir(), ".ssh"), { recursive: true });
+      const w2 = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+      expect(w2.command).toMatch(/'--tmpfs' '.*\.ssh'/);
+    } finally {
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  it("honors configured readablePaths as additional read-only roots", () => {
+    const p = resolveSandbox(
+      { network: "full", strictReadModel: true, readablePaths: ["/opt/custom-toolchain"] },
+      cwd,
+    );
+    expect(p.readableRoots).toContain("/opt/custom-toolchain");
+    const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+    // The path does not exist on this host, so the existence filter drops it —
+    // resolution carries it, mount construction skips the missing source.
+    expect(w.command).not.toContain("custom-toolchain");
+  });
+
+  it("strictReadModel: false keeps the whole-host read-only bind", () => {
+    const p = resolveSandbox({ network: "full", strictReadModel: false }, cwd);
+    const w = wrapCommand("true", p, { backend: "bwrap", slirpPath: null });
+    expect(w.command).toContain("'--ro-bind' '/' '/'");
+    expect(w.command).not.toContain("'--tmpfs' '/'");
+  });
+
+  it("strict reads are the resolved default", () => {
+    expect(resolveSandbox(undefined, cwd).strictReadModel).toBe(true);
+    expect(resolveSandbox({ strictReadModel: false }, cwd).strictReadModel).toBe(false);
   });
 });
 

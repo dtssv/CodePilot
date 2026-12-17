@@ -32,6 +32,8 @@ export async function runAgent(
   }
   const {
     maxTurns,
+    maxCostUSD,
+    maxTokens,
     configuredMax,
     convergenceCap,
     contextWindow,
@@ -153,10 +155,11 @@ export async function runAgent(
     await emit(userEvent);
   }
 
-  const totalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const totalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 0 };
   const resumeLadder = new ResumeLadder();
 
   let hitMaxTurns = false;
+  let budgetExceeded: "cost" | "tokens" | false = false;
   // Consecutive sendless re-turns for steering injection. Reset by any step
   // that does real work; capped inside runStep so a host whose peek/drain
   // disagree degrades to end-of-turn steering instead of spinning.
@@ -217,6 +220,31 @@ export async function runAgent(
       }
     }
 
+    // Cost/token budget gate, checked at the turn boundary BEFORE spending
+    // another request: the cumulative ledger already reflects every completed
+    // turn, so a breach here means the next turn would exceed the contracted
+    // budget. Ends the run with a persisted audit frame — never silent.
+    const observedCost = totalUsage.costUSD ?? 0;
+    const observedTokens = totalUsage.input + totalUsage.output;
+    const costHit = observedCost >= maxCostUSD;
+    const tokensHit = observedTokens >= maxTokens;
+    if ((costHit || tokensHit) && turn > 0) {
+      const which = costHit ? "cost" : "tokens";
+      await emit({
+        type: "budget_exceeded",
+        which,
+        limit: costHit ? maxCostUSD : maxTokens,
+        observed: costHit ? observedCost : observedTokens,
+        usage: {
+          input: totalUsage.input,
+          output: totalUsage.output,
+          ...(totalUsage.costUSD !== undefined ? { costUSD: totalUsage.costUSD } : {}),
+        },
+      }).catch(() => undefined);
+      budgetExceeded = which;
+      break;
+    }
+
     stepCfg.subagentSynthesisBonus = subagentSynthesisBonus;
     stepCfg.resteerStreak = resteerStreak;
     const step = await runStep({
@@ -274,6 +302,23 @@ export async function runAgent(
         : `Reached the convergence limit (${cap} turns): the model kept calling tools ` +
           `instead of answering, so the run stopped. Send another message to continue, ` +
           `or raise/disable convergenceCap in config for genuinely long tasks.`,
+      recoverable: true,
+    });
+  }
+  // Budget exhaustion surfaces a recoverable error with the exact numbers:
+  // the session is out of its contracted spend, and silence here reads as a
+  // completed answer. Sub-agents report through their own budget channel —
+  // the parent's tree cap already prices them.
+  if (budgetExceeded && deps.isSubagent !== true) {
+    await emit({
+      type: "error",
+      message: budgetExceeded === "cost"
+        ? `Session cost budget exhausted: cumulative spend reached the configured ` +
+          `maxCostUSD. Send another message to continue (the meter keeps running), ` +
+          `or raise the budget in config.`
+        : `Session token budget exhausted: cumulative input+output reached the configured ` +
+          `maxTokens. Send another message to continue (the meter keeps running), ` +
+          `or raise the budget in config.`,
       recoverable: true,
     });
   }

@@ -26,6 +26,11 @@
       "types": "./dist/commandSafety.d.ts",
       "import": "./dist/commandSafety.js"
     },
+    "./configSchema.js": {
+      "types": "./dist/configSchema.d.ts",
+      "source": "./src/configSchema.ts",
+      "default": "./dist/configSchema.js"
+    },
     "./deriveAlways.js": {
       "source": "./src/deriveAlways.ts",
       "types": "./dist/deriveAlways.d.ts",
@@ -99,13 +104,15 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
     "@codepilot/paths": "workspace:*",
     "@codepilot/sandbox": "workspace:*",
-    "proper-lockfile": "4.1.2"
+    "proper-lockfile": "4.1.2",
+    "zod": "^3.23.8"
   },
   "license": "Apache-2.0",
   "devDependencies": {

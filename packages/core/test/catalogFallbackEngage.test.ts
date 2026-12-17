@@ -4,7 +4,7 @@
 // empty connector list in the shipped binary is the bug these pins prevent.
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/config/remoteCatalog.js", () => ({
+vi.mock("@codepilot/providers/remoteCatalog.js", () => ({
   loadCatalogDocument: async () => {
     throw new Error("simulated total catalog failure (no cache, no seed file, no network)");
   },
@@ -18,13 +18,13 @@ vi.mock("../src/config/remoteCatalog.js", () => ({
 
 describe("fallback engagement under total catalog failure", () => {
   it("mcp markets surface the inlined seed", async () => {
-    const { listMcpMarkets } = await import("../src/mcp/mcpRegistry.js");
+    const { listMcpMarkets } = await import("@codepilot/mcp/mcpRegistry.js");
     const markets = await listMcpMarkets();
     expect(markets.length).toBeGreaterThan(0);
   });
 
   it("plugin marketplace surfaces the inlined seed", async () => {
-    const { listPluginMarket } = await import("../src/plugins/marketplace.js");
+    const { listPluginMarket } = await import("@codepilot/plugins/marketplace.js");
     const entries = await listPluginMarket();
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.every((e) => typeof e.name === "string" && e.name.length > 0)).toBe(true);

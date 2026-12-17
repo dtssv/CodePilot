@@ -12,8 +12,8 @@ import {
   resolveModelAlias,
   useProvider,
 } from "../config/config.js";
-import { applyProviderAndModel } from "../config/providerCatalog.js";
-import type { ReasoningEffort } from "../config/reasoningEffort.js";
+import { applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
+import type { ReasoningEffort } from "@codepilot/providers/reasoningEffort.js";
 
 type SystemPromptCache = {
   staticPrefix: string;
@@ -23,7 +23,7 @@ type SystemPromptCache = {
   volatileSuffix?: string;
 } | null;
 
-export type ConfigHost = {
+type ConfigHost = {
   disposed: boolean;
   cwd: string;
   mode: AgentMode;

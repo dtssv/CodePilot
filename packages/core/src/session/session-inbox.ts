@@ -276,7 +276,7 @@ export async function clearSessionInbox(id: string): Promise<void> {
   }
 }
 
-export type InboxHost = {
+type InboxHost = {
   id: string;
   inboxSeq: number;
   steeringQueue: SteeringItem[];
@@ -303,7 +303,7 @@ export function persistInboxImpl(host: InboxHost): void {
 }
 
 /** Restore pending steers/follow-ups from the inbox sidecar after JSONL load. */
-export async function restoreInboxState(host: import("./session-lifecycle.js").LifecycleHost): Promise<void> {
+export async function restoreInboxState(host: import("./sessionLifecycleTypes.js").LifecycleHost): Promise<void> {
   try {
     const inbox = await loadSessionInbox(host.id);
     const reconciled = reconcileClaimedFollowUps(inbox, host.persisted);

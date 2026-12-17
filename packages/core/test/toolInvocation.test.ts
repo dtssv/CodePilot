@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -54,6 +55,7 @@ describe("tool invocation metadata", () => {
         tools,
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,
         maxTurns: 3,

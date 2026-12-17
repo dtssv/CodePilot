@@ -2,6 +2,7 @@
 // on finishReason=length (stubMatching does not overwrite) and on a failed
 // stream (retryGate seals instead of regenerating).
 import { describe, expect, it } from "vitest";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,6 +77,7 @@ function makeDeps(cwd: string, provider: ChatProvider, counter: { n: number }, l
     tools,
     artifacts,
     permissions,
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd,
     maxTurns: 6,

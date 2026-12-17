@@ -16,6 +16,7 @@ import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import type { Event, PermissionResolution } from "../src/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
   readonly name = "mock";
@@ -67,6 +68,7 @@ function makeDeps(
     tools,
     artifacts,
     permissions: new PermissionEngine({ permissionMode: "ask" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd,
     maxTurns: 5,

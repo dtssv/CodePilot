@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dispatchDetachedSubagent, dispatchDetachedTeam, type DetachedContext } from "../src/tools/taskDetached.js";
-import { spawnDetachedSubagent } from "../src/subagent/detachedSpawn.js";
+import { dispatchDetachedSubagent, dispatchDetachedTeam, type DetachedContext } from "@codepilot/subagent/taskDetached.js";
+import { spawnDetachedSubagent } from "@codepilot/subagent/detachedSpawn.js";
 import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 
-vi.mock("../src/subagent/detachedSpawn.js", () => ({
+vi.mock("@codepilot/subagent/detachedSpawn.js", () => ({
   spawnDetachedSubagent: vi.fn(),
 }));
 

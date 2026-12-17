@@ -88,6 +88,7 @@ export async function compact(
   });
   let droppedRange: { from: number; to: number } | undefined;
   let summary = "";
+  let generation = 1;
   let summaryFailure: CompactionResult["summaryFailure"];
 
  // Pass 2: model-driven summary if still over budget.
@@ -108,16 +109,28 @@ export async function compact(
     if (cutoff > 0) {
       const drop = working.slice(0, cutoff);
       const recent = working.slice(cutoff);
+      // Iterative checkpoint: a prior summary compaction event inside the drop
+      // range marks everything before it as already compressed. Below the
+      // generation cap the summariser updates that checkpoint with only the
+      // new interval; at the cap the framing drops and the whole range is
+      // summarized fresh so drift cannot compound.
+      const cpIdx = drop.findIndex((e) => e.type === "compaction" && (e.kind ?? "summary") === "summary");
+      const cpEvent = cpIdx >= 0 ? (drop[cpIdx] as Extract<Event, { type: "compaction" }>) : undefined;
+      const cpGeneration = cpEvent?.generation ?? 1;
+      const useCheckpoint = cpEvent !== undefined && cpGeneration < SUMMARY_GENERATION_CAP;
+      const summariserEvents = useCheckpoint ? drop.slice(cpIdx + 1) : drop;
+      generation = useCheckpoint ? cpGeneration + 1 : 1;
       try {
         summary = await callSummariser(
           opts.summariser,
-          drop,
+          summariserEvents,
           opts.summaryModel,
           opts.extraInstructions,
           opts.cacheFriendlyPrefix,
           Math.max(4_000, Math.floor(target / 2)),
           est,
           opts.signal,
+          useCheckpoint ? { summary: cpEvent.summary, generation: cpGeneration } : undefined,
         );
       } catch (err) {
         // Abandon the whole run on cancel — a compaction applied without its
@@ -155,7 +168,7 @@ export async function compact(
       // make compaction a no-op/regression and persist a bloated blob. Otherwise
       // discard it and let Pass 3's hard local trim guarantee we fit.
       if (summary) {
-        const compactionEvent: Event = { type: "compaction", kind: "summary", summary };
+        const compactionEvent: Event = { type: "compaction", kind: "summary", summary, generation };
         const replacement: Event[] = assembleCompactionPrefix({
           boundary: compactionEvent as Extract<Event, { type: "compaction" }>,
           ledger: ledgerFromDropped(drop),
@@ -266,6 +279,18 @@ function summaryOutputCap(budgetTokens: number): number {
   return Math.max(1_024, Math.min(8_192, Math.floor(budgetTokens / 4)));
 }
 
+/** Iterative-compaction checkpoint: the previous summary covers everything
+ * before it, so the summariser reads the checkpoint plus only the new
+ * interval instead of restating ancient history from scratch. Rewrite
+ * guardrail: at the generation cap the caller drops the checkpoint framing
+ * and summarizes the whole drop range fresh, so drift cannot compound. */
+export const SUMMARY_GENERATION_CAP = 4;
+
+export interface SummaryCheckpoint {
+  summary: string;
+  generation: number;
+}
+
 async function callSummariser(
   provider: ChatProvider,
   events: Event[],
@@ -275,12 +300,25 @@ async function callSummariser(
   budgetTokens = 32_000,
   estimateTokens: (text: string) => number = defaultTokenEstimator,
   signal?: AbortSignal,
+  checkpoint?: SummaryCheckpoint,
 ): Promise<string> {
   const systemPrompt = composeSummaryPrompt(extraInstructions);
+  // Update framing: the checkpoint is the authoritative compression of the
+  // ancient range; the model extends it rather than rewriting, which both
+  // shrinks the serialized input and steadies the summary across generations.
+  const updateDirective = checkpoint
+    ? "You are UPDATING an existing conversation summary. The previous summary " +
+      "appears first inside <previous-summary>; the new conversation segment follows " +
+      "inside <new-conversation-segment>. Produce one complete updated summary in the " +
+      "required sections, carrying forward everything from the previous summary that " +
+      "remains relevant and folding in the new segment. Do not drop prior content just " +
+      "because it is absent from the new segment."
+    : "";
   const targetModel = model ?? provider.smallModel;
   const promptTokens = estimateTokens(systemPrompt);
   const transcriptBudget = Math.max(1, budgetTokens - promptTokens - 500);
   if (
+    !checkpoint &&
     cacheFriendlyPrefix &&
     cacheFriendlyPrefix.messages.length > 0 &&
     estimateMessagesTokens(cacheFriendlyPrefix.messages) +
@@ -324,6 +362,12 @@ async function callSummariser(
   }
   const userContent = serializeEventsForSummaryWithinBudget(events, transcriptBudget, estimateTokens);
   const collected: string[] = [];
+  const body = checkpoint
+    ? `<previous-summary>\n${checkpoint.summary}\n</previous-summary>\n\n` +
+      `<new-conversation-segment>\n${userContent}\n</new-conversation-segment>\n\n` +
+      `${systemPrompt}\n\n${updateDirective}`
+    : `<conversation-to-summarize>\n${userContent}\n</conversation-to-summarize>\n\n` +
+      `${systemPrompt}\n\nSummarize the conversation above following the required sections.`;
   const stream = provider.stream({
     model: targetModel,
     // The template rides inside the user turn here as well — a system-prompted
@@ -334,7 +378,7 @@ async function callSummariser(
         content: [
           {
             type: "text",
-            text: `<conversation-to-summarize>\n${userContent}\n</conversation-to-summarize>\n\n${systemPrompt}\n\nSummarize the conversation above following the required sections.`,
+            text: body,
           },
         ],
       },

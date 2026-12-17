@@ -5,8 +5,8 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { rmSync, writeFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { scheduleTool, parseDurationMs, parseAtToRunAt } from "../src/tools/schedule.js";
-import { listScheduledTasks, removeScheduledTask, schedulerTick, type ScheduledTask } from "../src/scheduler/scheduledTasks.js";
+import { scheduleTool, parseDurationMs, parseAtToRunAt } from "@codepilot/tools/schedule.js";
+import { listScheduledTasks, removeScheduledTask, schedulerTick, type ScheduledTask } from "@codepilot/workspace/scheduledTasks.js";
 
 const STORE = join(homedir(), ".codepilot", "scheduled-tasks.json");
 

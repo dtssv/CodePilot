@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { McpHttpClient } from "../src/mcp/mcp.js";
+import { McpHttpClient } from "@codepilot/mcp/mcp.js";
 import {
   MCP_LATEST_PROTOCOL_VERSION,
   negotiateProtocolVersion,

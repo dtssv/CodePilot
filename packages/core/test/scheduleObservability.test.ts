@@ -9,8 +9,8 @@ import {
   addScheduledTask,
   listScheduledTasks,
   schedulerTick,
-} from "../src/scheduler/scheduledTasks.js";
-import { scheduleTool } from "../src/tools/schedule.js";
+} from "@codepilot/workspace/scheduledTasks.js";
+import { scheduleTool } from "@codepilot/tools/schedule.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 const STORE = join(homedir(), ".codepilot", "scheduled-tasks.json");

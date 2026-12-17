@@ -2,7 +2,7 @@
 // adoption machinery. The heavy scanner stays behind a dynamic import so the
 // session folder carries no static edge into subagent orchestration.
 
-import { recordAdoptedUsage, type AdoptedUsageHost } from "./usageAccounting.js";
+import { recordAdoptedUsage, type AdoptedUsageHost } from "@codepilot/context/usageAccounting.js";
 import type { BackgroundSubagentMeta, BackgroundSubagentRegistry } from "../tools/index.js";
 
 interface AdoptionHost extends AdoptedUsageHost {
@@ -16,7 +16,7 @@ interface AdoptionHost extends AdoptedUsageHost {
  * the live, deliver the finished, record the crashed. Fire-and-forget:
  * construction must not block on process probing. */
 export async function adoptDetachedOnInit(host: AdoptionHost): Promise<void> {
-  const { adoptDetachedSubagents } = await import("../subagent/detachedAdopt.js");
+  const { adoptDetachedSubagents } = await import("@codepilot/subagent/detachedAdopt.js");
   const { projectStatePath } = await import("@codepilot/paths/projectState.js");
   void adoptDetachedSubagents({
     stateDir: projectStatePath(host.cwd),

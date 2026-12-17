@@ -7,7 +7,7 @@
 
 /** Event type tags mirrored from core's Event union (types/events.ts). */
 export const KNOWN_EVENT_TAGS: ReadonlySet<string> = new Set([
-  "activity", "attempt", "bash_output", "branch", "branch_summary", "compaction",
+  "activity", "attempt", "bash_output", "branch", "branch_summary", "budget_exceeded", "compaction",
   "content_replacement", "context_edit", "degeneration", "doom_loop",
   "edit_delta", "error", "file_ledger", "followup", "goal_progress",
   "goal_request", "goal_status", "hook_execution", "hook_rewrite",

@@ -86,6 +86,16 @@ export interface AgentRuntime {
   cancel(): void;
  /** Current runtime state. */
   state(): AgentRuntimeState;
+ /**
+ * Release every resource the instance holds — workers, timers, listeners,
+ * file handles. Called exactly once when the host drops the instance
+ * (runtime rebind, session dispose); the instance is never reused after.
+ * Optional because the default in-process runtime holds nothing beyond the
+ * active run (which `cancel` covers); plugin runtimes that spawn workers or
+ * subscribe to external sources must implement it — a rebind without
+ * dispose leaks a child process per reload.
+ */
+  dispose?(): void | Promise<void>;
 }
 
 /**
@@ -147,6 +157,10 @@ export interface RuntimeToolkitOptions {
   /** Loop-detection thresholds + exclusions for the toolkit's shared detector.
    * Unset = built-in constants. */
   doomLoop?: DoomLoopConfig;
+  /** Host secret-redaction implementation exposed as {@link RuntimeToolkit.redactToolOutput}.
+   * Required in real composition; a bare toolkit refuses rather than pretending
+   * unredacted text is safe. */
+  redactToolOutput?: (text: string) => string;
 }
 
 
@@ -175,6 +189,9 @@ export interface RuntimeResolveOptions {
   /** Registrar for the session's additive event sink. Used to build the
    * default toolkit when `toolkit` is omitted. */
   registerEventSink?: (sink: PluginEventSink) => void;
+  /** Host secret-redaction implementation used to build the default toolkit
+   * when `toolkit` is omitted. */
+  redactToolOutput?: (text: string) => string;
 }
 
 /** A named constructor for runtimes. Registered in the RuntimeRegistry. */

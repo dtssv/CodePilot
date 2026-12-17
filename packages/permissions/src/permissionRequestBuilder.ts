@@ -44,8 +44,8 @@ interface PermissionRequestDeps {
 }
 
 /** Whether an "always" grant can ever settle an ask with this provenance —
- * the server-side answer to "should the button exist" (codex renders only
- * server-provided available_decisions; nothing client-side guesses). Mirrors
+ * the server-side answer to "should the button exist" (available decisions
+ * are server-provided; nothing client-side guesses). Mirrors
  * the fallback-settleable table with one tightening: user-authored `ask`
  * rules match again on the next invocation BEFORE any allow/fallback layer
  * is consulted, so a grant against them is structurally dead — and they are

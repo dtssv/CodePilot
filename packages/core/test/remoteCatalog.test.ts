@@ -1,8 +1,23 @@
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import {
+  buildManifestBody,
+  setCatalogVerificationKeysForTests,
+  signManifest,
+} from "@codepilot/providers/catalogSign.js";
 import {
   shouldAttemptDailyUpdate,
   resetCatalogMemoryForTests,
-} from "../src/config/remoteCatalog.js";
+} from "@codepilot/providers/remoteCatalog.js";
+
+function mintKeypair(): { publicKeyBase64: string; privateKeyBase64: string } {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  return {
+    publicKeyBase64: publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    privateKeyBase64: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+  };
+}
+const catalogTestKeypair = mintKeypair();
 
 describe("shouldAttemptDailyUpdate", () => {
   it("attempts when there is no cache", () => {
@@ -68,21 +83,21 @@ describe("catalog list (bundled)", () => {
     }
   });
   it("lists connectors from bundled JSON", async () => {
-    const { listConnectors } = await import("../src/config/connectors.js");
+    const { listConnectors } = await import("@codepilot/providers/connectors.js");
     const list = await listConnectors();
     expect(list.length).toBeGreaterThan(0);
     expect(list.some((c) => c.id === "feishu")).toBe(true);
   });
 
   it("lists provider templates from bundled JSON", async () => {
-    const { listProviderTemplates } = await import("../src/config/providerCatalog.js");
+    const { listProviderTemplates } = await import("@codepilot/providers/providerCatalog.js");
     const list = await listProviderTemplates();
     expect(list.length).toBeGreaterThan(0);
     expect(list.some((t) => t.id === "deepseek")).toBe(true);
   });
 
   it("lists search engines from bundled JSON, each a usable custom template", async () => {
-    const { listSearchEngines } = await import("../src/config/searchEngines.js");
+    const { listSearchEngines } = await import("@codepilot/tools/searchEngines.js");
     const list = await listSearchEngines();
     expect(list.length).toBeGreaterThan(0);
     const brave = list.find((e) => e.id === "brave");
@@ -103,6 +118,7 @@ describe("loadCatalogDocument source matrix (deterministic)", () => {
 
   beforeEach(async () => {
     resetCatalogMemoryForTests();
+    setCatalogVerificationKeysForTests([{ keyId: "matrix-test-key", publicKeyBase64: catalogTestKeypair.publicKeyBase64 }]);
     const { mkdtemp } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
@@ -117,6 +133,7 @@ describe("loadCatalogDocument source matrix (deterministic)", () => {
 
   afterEach(async () => {
     resetCatalogMemoryForTests();
+    setCatalogVerificationKeysForTests(null);
     globalThis.fetch = fetchBackup;
     for (const [k, v] of Object.entries(envBackup)) {
       if (v === undefined) delete process.env[k];
@@ -126,16 +143,34 @@ describe("loadCatalogDocument source matrix (deterministic)", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  // Signed-channel fixtures: the update path verifies the manifest signature
+  // and per-file hash before accepting bytes, so a bare payload stub no longer
+  // reaches the accept point — the stub must serve a properly signed manifest
+  // plus the exact catalog bytes that manifest names.
   function stubFetch(payload: unknown | null) {
-    globalThis.fetch = (async () => {
+    globalThis.fetch = (async (input: unknown) => {
       if (payload == null) return { ok: false, status: 500 } as Response;
-      return { ok: true, json: async () => payload } as Response;
+      const url = String((input as { toString(): string }) ?? "");
+      const text = async (body: string) => ({ ok: true, text: async () => body }) as Response;
+      const catalogBytes = JSON.stringify(payload);
+      if (url.endsWith("manifest.json")) {
+        // One manifest entry per catalog the matrix fetches; hashes cover the
+        // exact bytes the same stub serves below.
+        const files: Record<string, { file: string; bytes: string }> = {};
+        for (const name of ["connectors", "provider-templates", "search-engines", "mcp-markets", "plugins", "model-reasoning", "model-costs"]) {
+          files[name] = { file: `${name}.json`, bytes: catalogBytes };
+        }
+        const body = buildManifestBody("2099-01-01", files);
+        const signed = signManifest(body, "matrix-test-key", catalogTestKeypair.privateKeyBase64);
+        return text(JSON.stringify(signed));
+      }
+      return text(catalogBytes);
     }) as typeof fetch;
   }
 
   it("fetch success with empty cache serves remote and persists the envelope", async () => {
     stubFetch({ markers: ["r1"] });
-    const { loadCatalogDocument } = await import("../src/config/remoteCatalog.js");
+    const { loadCatalogDocument } = await import("@codepilot/providers/remoteCatalog.js");
     const first = await loadCatalogDocument<{ markers: string[] }>("connectors", { force: true });
     expect(first.source).toBe("remote");
     expect(first.data.markers).toEqual(["r1"]);
@@ -143,7 +178,7 @@ describe("loadCatalogDocument source matrix (deterministic)", () => {
 
   it("fetch failure falls back to bundled seed", async () => {
     stubFetch(null);
-    const { loadCatalogDocument } = await import("../src/config/remoteCatalog.js");
+    const { loadCatalogDocument } = await import("@codepilot/providers/remoteCatalog.js");
     const r = await loadCatalogDocument("connectors", { force: true });
     expect(r.source).toBe("bundled");
   });
@@ -152,14 +187,14 @@ describe("loadCatalogDocument source matrix (deterministic)", () => {
     globalThis.fetch = (async () => {
       throw new Error("ENETDOWN");
     }) as typeof fetch;
-    const { loadCatalogDocument } = await import("../src/config/remoteCatalog.js");
+    const { loadCatalogDocument } = await import("@codepilot/providers/remoteCatalog.js");
     const r = await loadCatalogDocument("connectors", { force: true });
     expect(r.source).toBe("bundled");
   });
 
   it("second load of cached data reports memory; failed refresh keeps serving it", async () => {
     stubFetch({ markers: ["r1"] });
-    const { loadCatalogDocument } = await import("../src/config/remoteCatalog.js");
+    const { loadCatalogDocument } = await import("@codepilot/providers/remoteCatalog.js");
     await loadCatalogDocument("connectors", { force: true });
     resetCatalogMemoryForTests();
     // Disk read repopulates memory, so the source reports memory even on the
@@ -172,7 +207,7 @@ describe("loadCatalogDocument source matrix (deterministic)", () => {
 
   it("stale cache with failed refresh bumps lastAttemptAt but keeps old data", async () => {
     stubFetch({ markers: ["r1"] });
-    const { loadCatalogDocument } = await import("../src/config/remoteCatalog.js");
+    const { loadCatalogDocument } = await import("@codepilot/providers/remoteCatalog.js");
     await loadCatalogDocument("connectors", { force: true });
     resetCatalogMemoryForTests();
     // Age the envelope beyond the daily window, then fail the refresh.

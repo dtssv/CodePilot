@@ -15,7 +15,7 @@ export function untrustedPluginMessage(p: Plugin, trust: PluginTrustGate | undef
 export function allowsCapability(
   manifest: PluginManifest,
   cap: PluginPermission,
-  strict = false,
+  strict = true,
 ): boolean {
   if (!Array.isArray(manifest.permissions)) return !strict;
   return manifest.permissions.includes(cap);

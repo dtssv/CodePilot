@@ -8,7 +8,7 @@ import {
   generateBranchSummary,
   buildBranchSummaryEventForNavigation,
   BRANCH_SUMMARY_PREAMBLE,
-} from "../src/session/branchSummary.js";
+} from "@codepilot/context/branchSummary.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ChatProvider, ProviderStreamEvent, StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 
@@ -233,7 +233,7 @@ describe("buildBranchSummaryEventForNavigation", () => {
 
 // --- end-to-end through the navigation implementation ------------------------
 
-import { branchFromImpl, type BranchNavHost } from "../src/session/branchSummary.js";
+import { branchFromImpl, type BranchNavHost } from "@codepilot/context/branchSummary.js";
 import { branchPathIds } from "@codepilot/session-store/treePath.js";
 function memoryHost(events: Event[], leaf: string, provider: ChatProvider): BranchNavHost & {
   persistedEvents: Event[];

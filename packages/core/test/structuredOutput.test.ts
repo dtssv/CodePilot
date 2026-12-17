@@ -14,6 +14,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 // Captures the options a single provider.stream() call receives.
 class CaptureProvider implements ChatProvider {
@@ -41,6 +42,7 @@ describe("streamOnce responseFormat passthrough", () => {
       tools: new ToolRegistry(),
       artifacts: new ArtifactStore(join(dir, "artifacts")),
       permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+      redactText: redactSecrets,
       config: { provider: "openai", model: "gpt-4o" },
       cwd: dir,
       ...extra,

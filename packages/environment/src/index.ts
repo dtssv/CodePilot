@@ -3,3 +3,4 @@
 // package exports map.
 
 export * from "./env.js";
+export * from "./exitReason.js";

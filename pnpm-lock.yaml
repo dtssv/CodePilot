@@ -297,30 +297,18 @@ importers:
       '@codepilot/hooks':
         specifier: workspace:*
         version: link:../hooks
-      '@codepilot/memory':
-        specifier: workspace:*
-        version: link:../memory
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
       '@codepilot/providers':
         specifier: workspace:*
         version: link:../providers
-      '@codepilot/system-prompt':
-        specifier: workspace:*
-        version: link:../system-prompt
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
       '@codepilot/toolkernel':
         specifier: workspace:*
         version: link:../toolkernel
-      '@codepilot/trust':
-        specifier: workspace:*
-        version: link:../trust
-      '@codepilot/workspace':
-        specifier: workspace:*
-        version: link:../workspace
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -336,6 +324,9 @@ importers:
       '@codepilot/providers':
         specifier: workspace:*
         version: link:../providers
+      '@codepilot/session-store':
+        specifier: workspace:*
+        version: link:../session-store
       gpt-tokenizer:
         specifier: ^4.1.2
         version: 4.1.2
@@ -488,6 +479,9 @@ importers:
       '@codepilot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/mcp:
     dependencies:
@@ -503,6 +497,9 @@ importers:
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/memory:
     dependencies:
@@ -535,6 +532,9 @@ importers:
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
     devDependencies:
       '@types/proper-lockfile':
         specifier: 4.1.4
@@ -548,6 +548,12 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@codepilot/hooks':
+        specifier: workspace:*
+        version: link:../hooks
+      '@codepilot/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@codepilot/session-store':
         specifier: workspace:*
         version: link:../session-store
@@ -557,12 +563,21 @@ importers:
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/protocol:
     dependencies:
+      '@codepilot/contracts':
+        specifier: workspace:^
+        version: link:../contracts
       '@codepilot/core':
         specifier: workspace:*
         version: link:../core
+      '@codepilot/telemetry':
+        specifier: workspace:^
+        version: link:../telemetry
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
@@ -606,6 +621,12 @@ importers:
       '@codepilot/paths':
         specifier: workspace:*
         version: link:../paths
+      '@codepilot/trust':
+        specifier: workspace:*
+        version: link:../trust
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/sandbox:
     dependencies:
@@ -618,6 +639,15 @@ importers:
       '@codepilot/trust':
         specifier: workspace:*
         version: link:../trust
+      tree-sitter-bash:
+        specifier: 0.25.1
+        version: 0.25.1
+      web-tree-sitter:
+        specifier: 0.27.2
+        version: 0.27.2
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
 
   packages/sdk:
     dependencies:
@@ -655,6 +685,9 @@ importers:
       '@codepilot/paths':
         specifier: workspace:*
         version: link:../paths
+      '@codepilot/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       better-sqlite3:
         specifier: ^12.4.1
         version: 12.11.1
@@ -668,6 +701,12 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@codepilot/paths':
+        specifier: workspace:*
+        version: link:../paths
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../providers
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
@@ -677,6 +716,9 @@ importers:
 
   packages/subagent:
     dependencies:
+      '@codepilot/agentloop':
+        specifier: workspace:*
+        version: link:../agentloop
       '@codepilot/context':
         specifier: workspace:*
         version: link:../context
@@ -689,21 +731,39 @@ importers:
       '@codepilot/hooks':
         specifier: workspace:*
         version: link:../hooks
+      '@codepilot/memory':
+        specifier: workspace:*
+        version: link:../memory
       '@codepilot/paths':
         specifier: workspace:*
         version: link:../paths
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
+      '@codepilot/providers':
+        specifier: workspace:*
+        version: link:../providers
       '@codepilot/sandbox':
         specifier: workspace:*
         version: link:../sandbox
       '@codepilot/session-store':
         specifier: workspace:*
         version: link:../session-store
+      '@codepilot/skills':
+        specifier: workspace:*
+        version: link:../skills
       '@codepilot/telemetry':
         specifier: workspace:*
         version: link:../telemetry
+      '@codepilot/toolkernel':
+        specifier: workspace:*
+        version: link:../toolkernel
+      '@codepilot/tools':
+        specifier: workspace:*
+        version: link:../tools
+      '@codepilot/trust':
+        specifier: workspace:*
+        version: link:../trust
       '@codepilot/workspace':
         specifier: workspace:*
         version: link:../workspace
@@ -746,6 +806,12 @@ importers:
       '@codepilot/hooks':
         specifier: workspace:*
         version: link:../hooks
+      '@codepilot/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@codepilot/paths':
+        specifier: workspace:*
+        version: link:../paths
       '@codepilot/permissions':
         specifier: workspace:*
         version: link:../permissions
@@ -3952,8 +4018,16 @@ packages:
   node-addon-api@7.1.1:
     resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
 
+  node-addon-api@8.9.2:
+    resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
+    engines: {node: ^18 || ^20 || >= 21}
+
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
+
+  node-gyp-build@4.8.4:
+    resolution: {integrity: sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==}
+    hasBin: true
 
   node-gyp@9.4.1:
     resolution: {integrity: sha512-OQkWKbjQKbGkMf/xqI1jjy3oCTgMKJac58G2+bjZb3fza6gW2YrCSdMQYaoTb70crvE//Gngr4f0AgVHmqHvBQ==}
@@ -4665,6 +4739,14 @@ packages:
     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
     engines: {node: '>=8.0'}
 
+  tree-sitter-bash@0.25.1:
+    resolution: {integrity: sha512-7hMytuYIMoXOq24yRulgIxthE9YmggZIOHCyPTTuJcu6EU54tYD+4G39cUb28kxC6jMf/AbPfWGLQtgPTdh3xw==}
+    peerDependencies:
+      tree-sitter: ^0.25.0
+    peerDependenciesMeta:
+      tree-sitter:
+        optional: true
+
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
 
@@ -4866,6 +4948,9 @@ packages:
 
   wcwidth@1.0.1:
     resolution: {integrity: sha512-XHPEwS0q6TaxcvG85+8EYkbiCux2XtWG2mkc47Ng2A77BQu9+DqIOJldST4HgPkuea7dvKSj5VgX3P1d4rW8Tg==}
+
+  web-tree-sitter@0.27.2:
+    resolution: {integrity: sha512-ZRo86GKI4aOSBAqOrPmCtriExI3xIzu1sNw/V6v3b4QGxrEmO19FGwbMNdyhw3MJLAZIw0xAV0oSpqX361eAyQ==}
 
   whatwg-encoding@3.1.1:
     resolution: {integrity: sha512-6qN4hJdMwfYBtE3YBTTHhoeuUrDBPZmbQaxWAqSALV/MeEnR5z1xd8UKud2RAkFoPkmB+hli1TZSnyi84xz1vQ==}
@@ -8371,9 +8456,13 @@ snapshots:
 
   node-addon-api@7.1.1: {}
 
+  node-addon-api@8.9.2: {}
+
   node-api-version@0.2.1:
     dependencies:
       semver: 7.8.5
+
+  node-gyp-build@4.8.4: {}
 
   node-gyp@9.4.1:
     dependencies:
@@ -9201,6 +9290,11 @@ snapshots:
     dependencies:
       is-number: 7.0.0
 
+  tree-sitter-bash@0.25.1:
+    dependencies:
+      node-addon-api: 8.9.2
+      node-gyp-build: 4.8.4
+
   trim-lines@3.0.1: {}
 
   truncate-utf8-bytes@1.0.2:
@@ -9403,6 +9497,8 @@ snapshots:
   wcwidth@1.0.1:
     dependencies:
       defaults: 1.0.4
+
+  web-tree-sitter@0.27.2: {}
 
   whatwg-encoding@3.1.1:
     dependencies:

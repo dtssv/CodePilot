@@ -25,3 +25,10 @@ process.env.GITHUB_TOKEN = "";
 // assumption. Pin a fixed seed so coverage is a function of the code, not the
 // draw. Bump the constant deliberately when fresh exploration is wanted.
 fc.configureGlobal({ seed: 20261209 });
+
+// Shell command analysis runs on a tree-sitter wasm runtime whose
+// initialisation is kicked off at module load but settles asynchronously.
+// Test bodies invoke it synchronously, so the suite blocks here until the
+// runtime is usable — production command evaluation is always event-loop
+// turns after process startup, but tests are not.
+await import("@codepilot/sandbox/shellAstRuntime.js").then((m) => m.shellAstReady);

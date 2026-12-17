@@ -47,6 +47,9 @@ export interface McpToolDescriptor {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Server-declared result contract (MCP spec: tools may carry outputSchema);
+   * when present, results' structuredContent is validated against it. */
+  outputSchema?: Record<string, unknown>;
   /** Self-reported behaviour hints; see {@link McpToolAnnotations}. */
   annotations?: McpToolAnnotations;
 }
@@ -59,6 +62,11 @@ export interface McpInvokeRequest {
 export interface McpInvokeResult {
   content: string;
   isError?: boolean;
+  /** Server-produced structured payload, passed through unvalidated at this
+   * layer — validation against the tool's outputSchema happens at the kernel
+   * execution boundary. Never sanitized: it is data for programmatic
+   * consumers and never enters the model transcript. */
+  structuredContent?: unknown;
 }
 
 /** A resource advertised by an MCP server. Mirrors the JSON shape of the

@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCodexAppServerTurn } from "@codepilot/tools/harnessCodexProto.js";
-import { harnessBridgeTool } from "../src/tools/harnessBridge.js";
+import { harnessBridgeTool } from "@codepilot/subagent/harnessBridge.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 

@@ -14,16 +14,16 @@
 // invalidate tool declarations the model is actively using.
 
 import { loadConfig } from "../config/load.js";
-import { discoverPlugins, mergePluginConfig, pluginResourcePaths } from "../plugins/plugins.js";
+import { discoverPlugins, mergePluginConfig, pluginResourcePaths } from "@codepilot/plugins/plugins.js";
 import { PluginTrustStore } from "@codepilot/plugins/plugins-trust.js";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
-import { loadPluginRuntimes } from "../plugins/runtime.js";
+import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { rebindPluginRuntime } from "@codepilot/plugins/runtimeRebind.js";
 import { wireSessionHooks } from "./session-assembly.js";
 import { wireHookResolvers } from "./session-runtime.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { createSubagentRunner } from "../subagent/subagent.js";
-import type { McpManager } from "../mcp/mcp.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 import type { McpServerConfigEntry } from "@codepilot/mcp/mcp-types.js";
 import { discoverCustomAgents, type CustomAgent } from "@codepilot/skills/customAgents.js";
 import { discoverSkills } from "@codepilot/skills/skills.js";
@@ -247,7 +247,7 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
   if (!manager && Object.keys(freshServers).length > 0) {
     const { sessionStartMcp } = await import("./session-lifecycle.js");
     manager = await sessionStartMcp(
-      host as ReloadHost & import("./session-lifecycle.js").LifecycleHost,
+      host as ReloadHost & import("./sessionLifecycleTypes.js").LifecycleHost,
       { ...host.config, mcpServers: freshServers } as never,
     );
     host.mcp = manager;

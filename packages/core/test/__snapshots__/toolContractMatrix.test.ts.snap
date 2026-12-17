@@ -1,0 +1,60 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`tool contract matrix > concurrency posture snapshot — the audit artifact 1`] = `
+[
+  "execute:override:bash",
+  "execute:tier:bash_kill",
+  "execute:tier:code_mode",
+  "execute:tier:write_stdin",
+  "network:tier:api_request",
+  "network:tier:web_fetch",
+  "network:tier:web_search",
+  "read:override:ask_user_question",
+  "read:override:bash_output",
+  "read:override:goal",
+  "read:override:plan",
+  "read:override:start_new_task",
+  "read:override:suggest_mode",
+  "read:tier:artifact_list",
+  "read:tier:diagnostics",
+  "read:tier:glob",
+  "read:tier:grep",
+  "read:tier:ls",
+  "read:tier:lsp_navigate",
+  "read:tier:memory_write",
+  "read:tier:read_artifact",
+  "read:tier:read_file",
+  "read:tier:read_image",
+  "read:tier:session_read",
+  "read:tier:session_search",
+  "read:tier:skill",
+  "read:tier:task",
+  "write:tier:apply_patch",
+  "write:tier:artifact_create",
+  "write:tier:artifact_delete",
+  "write:tier:artifact_update",
+  "write:tier:edit_file",
+  "write:tier:notebook_edit",
+  "write:tier:schedule",
+  "write:tier:write_file",
+]
+`;
+
+exports[`tool contract matrix > structured-output tools validate their channel with outputSchema 1`] = `
+[
+  "apply_patch",
+  "artifact_list",
+  "bash_output",
+  "code_mode",
+  "diagnostics",
+  "edit_file",
+  "glob",
+  "grep",
+  "ls",
+  "lsp_navigate",
+  "notebook_edit",
+  "session_search",
+  "web_search",
+  "write_file",
+]
+`;

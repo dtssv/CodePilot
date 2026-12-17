@@ -6,7 +6,7 @@ import {
   buildBranchRows,
   summarizeBranchEvent,
   type BranchNodeSummary,
-} from "../src/session/branchTreeView.js";
+} from "@codepilot/session-store/branchTreeView.js";
 import type { Event } from "../src/types.js";
 
 function userMsg(text: string): Event {

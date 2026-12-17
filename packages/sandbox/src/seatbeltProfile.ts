@@ -4,7 +4,7 @@
 // probes backing every escaping decision).
 
 import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
@@ -187,7 +187,6 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
     "/var/select",
     "/private/var/run",
     "/var/run",
-    "/private/var/folders",
     "/private/tmp",
     "/private/var/tmp",
     "/tmp",
@@ -218,7 +217,22 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
     resolve(home, "Library", "pnpm"),
     resolve(home, "Library", "Java"),
     resolve(home, "Library", "Caches"),
+    // The per-user temp tree — but only this user's own root, not the
+    // wholesale `/private/var/folders`: other applications' cache and temp
+    // content under it is exactly the read surface the strict model exists
+    // to close. Seatbelt evaluates physical paths, and macOS temp roots sit
+    // behind the `/var` → `/private/var` symlink — the unresolved form would
+    // match nothing. Parent components are literal-allowed by the ancestor pass.
+    realpathSync(tmpdir()),
   ]);
+  for (const root of policy.readableRoots ?? []) {
+    readRoots.add(root);
+    try {
+      readRoots.add(realpathSync(root));
+    } catch {
+      /* unresolvable extras stay logical — same rule as writable roots */
+    }
+  }
   const writeRoots = new Set<string>();
   for (const root of policy.writableRoots) {
     readRoots.add(root);
@@ -248,6 +262,31 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
   // the toolchain stores above without opening their contents.
   for (const rel of [".cache", ".local", ".local/share", "Library", ".npm", ".config"]) {
     lines.push(`(allow file-read* (literal ${sbplString(resolve(home, rel))}))`);
+  }
+  // Traversal literals for the deep chains the subpath grants cannot reach:
+  // a subpath rule opens its tree but not the parents above it, and Seatbelt
+  // stats every component while resolving. The user temp root and the
+  // writable roots sit arbitrarily deep (per-user `/var/folders` chains,
+  // nested project directories), so each parent up to the filesystem root is
+  // literal-read here — metadata only, never the siblings' contents.
+  const chainLiterals = new Set<string>();
+  const openChain = (p: string): void => {
+    let dir = dirname(p);
+    while (dir && dir !== "/" && dir !== dirname(dir)) {
+      chainLiterals.add(dir);
+      dir = dirname(dir);
+    }
+  };
+  try {
+    openChain(realpathSync(tmpdir()));
+  } catch {
+    openChain(tmpdir());
+  }
+  for (const root of writeRoots) openChain(root);
+  if (chainLiterals.size > 0) {
+    lines.push(
+      `(allow file-read* ${[...chainLiterals].map((d) => `(literal ${sbplString(d)})`).join(" ")})`,
+    );
   }
   // Login shells source these; they are ordinary user config, not credentials.
   for (const rel of [

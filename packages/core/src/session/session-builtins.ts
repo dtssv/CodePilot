@@ -2,6 +2,7 @@
 // table stays testable and session.ts does not own every tool import.
 
 import { extractPlan } from "@codepilot/context/compaction.js";
+import { buildSystemPrompt } from "@codepilot/system-prompt/index.js";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import { FileMemorySink } from "@codepilot/memory/memory.js";
 import type { RedactionPattern } from "@codepilot/trust/redact.js";
@@ -12,7 +13,7 @@ import { snapshotDetachedEndpoint } from "@codepilot/subagent/detachedSpec.js";
 import { writePlanFile } from "@codepilot/subagent/plans.js";
 import type { CustomAgent } from "@codepilot/skills/customAgents.js";
 import { createSkillTool, type SkillToolHandle } from "@codepilot/tools/skill.js";
-import { buildSubagentToolRegistry } from "../tools/subagentTools.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 import { makeLspNavigateTool } from "@codepilot/tools/lsp_navigate.js";
 import type { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { apiRequestTool } from "@codepilot/tools/api_request.js";
@@ -62,7 +63,7 @@ import {
 import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
-import type { McpManager } from "../mcp/mcp.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { ImageGenConfig } from "@codepilot/contracts/web.js";
 import { loadConfig } from "../config/load.js";
@@ -75,6 +76,9 @@ import type { PostWrite } from "@codepilot/workspace/postWrite.js";
 import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
 
 export type BuiltinHost = {
+  /** Live prompt cache — sub-agent prompts reuse the assembled static prefix
+   * verbatim as their byte head (prefix-cache sharing across a fan-out). */
+  systemPromptCache?: { staticPrefix: string } | null;
   sandbox: Pick<import("./sessionDomains.js").SessionSandboxDomain, "expandWritablePath" | "addDeliveryRoot">;
   history: Pick<import("./sessionDomains.js").SessionHistoryDomain, "getEvents">;
   toolRegistry: ToolRegistry;
@@ -282,6 +286,8 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
     // Model-visible history for a `context: "fork"` sub-agent — the same
     // post-compaction working set the model itself sees.
     getParentEvents: () => host.history.getEvents(),
+    getParentStaticPrefix: () => host.systemPromptCache?.staticPrefix,
+    buildSystemPrompt: (req) => buildSystemPrompt(req),
     buildToolRegistry: (agentType) =>
       buildSubagentToolRegistry(agentType, {
         getManager: () => host.lspManager,
@@ -319,6 +325,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
     scratchDir: scratchDir(host.cwd, host.id),
     projectStateDir: projectStatePath(host.cwd),
     forkEvents: () => host.history.getEvents(),
+    parentStaticPrefix: () => host.systemPromptCache?.staticPrefix,
     timeoutMs: host.config.subagentTimeoutMs,
     maxCostUSD: host.config.subagentMaxCostUSD,
   };

@@ -1,4 +1,4 @@
-// Step continuation decisions (step machine, phase 2).
+// Step continuation decisions.
 // After the assistant message is sealed and early exits are ruled out, the
 // loop decides what THIS step means for the run:
 //
@@ -128,7 +128,7 @@ export async function decideStepOutcome(input: StepContinuationInput): Promise<S
     }
 
     // Normal conversational end. Deliberately do NOT auto-complete unfinished
-    // plan steps (peers leave incomplete work visible; the model or user
+    // plan steps (incomplete work stays visible; the model or user
     // advances them).
     // Offer this turn's exact request as a prompt-cache warm candidate. The
     // session decides (cost-gated) whether to keep the cached prefix alive

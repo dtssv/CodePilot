@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runTeam } from "@codepilot/subagent/teams.js";
-import type { SubagentRunSpec, SubagentRunResult } from "../src/tools/task.js";
+import type { SubagentRunSpec, SubagentRunResult } from "@codepilot/subagent/task.js";
 
 function initRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "team-iso-"));

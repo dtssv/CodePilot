@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { registerTeamPeer, sendPeerMessage, unregisterTeam, teamPeerNames } from "@codepilot/subagent/teamPeerBus.js";
-import { taskTool, type SubagentRunSpec } from "../src/tools/task.js";
+import { taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
 
 function mailbox() {
   return { items: [] as Array<{ source: "user" | "system"; text: string }> };

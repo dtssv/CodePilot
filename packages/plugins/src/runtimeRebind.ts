@@ -38,6 +38,18 @@ interface RuntimeRebindReport {
  * of these, so they all belong to the instance being torn down.
  */
 export function unwirePluginSurface(host: RuntimeRebindHost): void {
+  // The outgoing runtime instance is never reused once unwired: release its
+  // workers/timers/listeners before dropping the reference — a rebind that
+  // skips this leaks a child process per reload cycle. Teardown ordering
+  // mirrors the sink close below: best-effort, never aborts the rebind.
+  const outgoing = host.runtime as { dispose?: () => void | Promise<void> } | undefined;
+  if (outgoing && typeof outgoing.dispose === "function") {
+    try {
+      void Promise.resolve(outgoing.dispose()).catch(() => {});
+    } catch {
+      /* sync throw inside dispose() — same isolation */
+    }
+  }
   for (const name of host.toolRegistry.names()) {
     const tool = host.toolRegistry.get(name);
     if (tool?.source === "plugin") host.toolRegistry.unregister(name);

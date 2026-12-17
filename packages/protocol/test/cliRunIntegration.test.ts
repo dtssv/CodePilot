@@ -59,7 +59,65 @@ async function fakeOpenAiUnauthorized(): Promise<string> {
   return `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}/v1`;
 }
 
-function tmpCwdWithConfig(url: string): string {
+/** One written response per request, chosen by request ordinal — for
+ * multi-turn scripts where the second answer depends on the tool result. */
+async function fakeOpenAiScripted(
+  respond: (requestIndex: number, body: string) => string,
+): Promise<string> {
+  let n = 0;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      n += 1;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(respond(n, body));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push(server);
+  const addr = server.address();
+  return `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}/v1`;
+}
+
+function sseText(id: string, text: string, finish = "stop"): string {
+  return (
+    sse({
+      id,
+      object: "chat.completion.chunk",
+      choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: finish }],
+    }) +
+    sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+    "data: [DONE]\n\n"
+  );
+}
+
+function sseToolCall(id: string, callId: string, name: string, args: unknown): string {
+  return (
+    sse({
+      id,
+      object: "chat.completion.chunk",
+      choices: [{
+        index: 0,
+        delta: {
+          role: "assistant",
+          content: null,
+          tool_calls: [{
+            index: 0,
+            id: callId,
+            type: "function",
+            function: { name, arguments: JSON.stringify(args) },
+          }],
+        },
+        finish_reason: "tool_calls",
+      }],
+    }) +
+    sse({ id: "u", object: "chat.completion.chunk", choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
+    "data: [DONE]\n\n"
+  );
+}
+
+function tmpCwdWithConfig(url: string, extra?: Record<string, unknown>): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-cmdrun-"));
   dirs.push(dir);
   // Project-local config is behind the trust gate by design; the global user
@@ -76,6 +134,7 @@ function tmpCwdWithConfig(url: string): string {
       smallModel: "claude-sonnet-4.5",
       turnRetries: 0,
       sandbox: { mode: "off" },
+      ...(extra ?? {}),
     }),
   );
   return dir;
@@ -115,11 +174,12 @@ describe("cmdRun full path against a scripted endpoint", () => {
     expect(result.type).toBe("result");
   }, 30000);
 
-  it("dead provider exits 1 with error subtype — CI chaining on the exit code is safe", async () => {
+  it("dead provider exits 5 (model error) with error subtype — CI chaining on the exit code is safe", async () => {
     // The machine contract CI depends on: provider death must not look like
     // success. The run completes in-loop (recoverable error events), but a
     // run that produced no assistant text while errors explain why is a
-    // failed run — subtype:error, and the CLI maps it to exit 1.
+    // failed run — subtype:error, and the provider failureKind on the sealed
+    // attempts classifies the exit as model-originated (table entry 5).
     // 401 rather than a dead socket: auth failure is non-transient, so the
     // transport's deliberate retry resilience does not slow the test.
     const cwd = tmpCwdWithConfig(await fakeOpenAiUnauthorized());
@@ -130,12 +190,57 @@ describe("cmdRun full path against a scripted endpoint", () => {
     } finally {
       restore();
     }
-    expect(code).toBe(1);
+    expect(code).toBe(5);
     const lines = io.out().trim().split("\n").filter(Boolean);
     const closing = JSON.parse(lines[lines.length - 1]!);
     expect(closing.type).toBe("result");
     expect(closing.subtype).toBe("error");
+    expect(closing.exit_code).toBe(5);
   }, 60_000);
+
+  it("budget exhaustion exits 3 even when partial output exists", async () => {
+    // maxTotalTokens below the first turn's usage: the circuit breaker trips
+    // at the turn boundary, the durable budget_exceeded frame is the
+    // truncating cause, and the table makes that programmatically distinct
+    // from both success and failure.
+    // The gate is evaluated at the turn boundary (turn > 0), so the run must
+    // cross one: first turn is a tool call, the breaker trips before turn two.
+    const url = await fakeOpenAiScripted((n) =>
+      n === 1
+        ? sseToolCall("tc", "call_1", "write_file", { path: "out.txt", content: "x" })
+        : sseText("final", "done"),
+    );
+    const cwd = tmpCwdWithConfig(url, { maxTotalTokens: 1 });
+    const io = capture();
+    let code: number;
+    try {
+      code = await cmdRun(["say hi"], { "output-format": "stream-json", cwd });
+    } finally {
+      restore();
+    }
+    expect(code).toBe(3);
+  }, 30_000);
+
+  it("permission-blocked run exits 4: denial on record, no output produced", async () => {
+    // The model's only move is a write the non-interactive fallback must
+    // deny; its second turn comes back empty. Nothing produced + denial on
+    // record is the blocked-run signature — distinct from a dead provider (5)
+    // and from a model that merely had nothing to say (0).
+    const url = await fakeOpenAiScripted((n) =>
+      n === 1
+        ? sseToolCall("tc", "call_1", "write_file", { path: "out.txt", content: "x" })
+        : sseText("empty", ""),
+    );
+    const cwd = tmpCwdWithConfig(url);
+    const io = capture();
+    let code: number;
+    try {
+      code = await cmdRun(["write the file"], { "output-format": "stream-json", cwd, "permission-mode": "ask" });
+    } finally {
+      restore();
+    }
+    expect(code).toBe(4);
+  }, 30_000);
 
   it("text format prints only the final answer", async () => {
     const url = await fakeOpenAiFinal("plain answer");

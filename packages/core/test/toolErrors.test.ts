@@ -10,6 +10,7 @@ import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "../src/types.js";
 import { ScriptedChatProvider, textTurn, toolCallTurn } from "./helpers/sessionTestkit.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 describe("structured tool errors", () => {
   it("records validation failures with a machine-readable code", async () => {
@@ -35,6 +36,7 @@ describe("structured tool errors", () => {
         tools,
         artifacts: new ArtifactStore(join(dir, "artifacts")),
         permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+        redactText: redactSecrets,
         config: { provider: "openai", model: "mock" },
         cwd: dir,
         maxTurns: 3,

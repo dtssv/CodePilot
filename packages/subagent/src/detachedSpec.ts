@@ -29,8 +29,8 @@ const DetachedEndpointSnapshotSchema = z
     retryAbortOnDelayMs: RetryMilliseconds.optional(),
     streamIdleTimeoutMs: z.number().int().nonnegative().optional(),
     // Custom request headers of the active preset (private gateways / routing
-    // headers like x-opencode-session) — without them the child hits the same
-    // endpoint shaped differently and upstreams reject misrouted requests.
+    // headers) — without them the child hits the same endpoint shaped
+    // differently and upstreams reject misrouted requests.
     headers: z.record(z.string()).optional(),
     // Active provider preset name at spawn: the child re-flattens it through
     // useProvider() after reloading config so apiKey/headers/apiStyle resolve
@@ -172,6 +172,10 @@ export const DetachedSubagentSpecSchema = z
     context: z.enum(["fresh", "fork"]).default("fresh"),
     /** Materialized fork seed — a snapshot by nature, serialized as events. */
     forkEvents: z.array(z.unknown()).optional(),
+    // Frozen copy of the parent's static system prefix at spawn — the child
+    // process cannot share the parent's live getter, but the cache it warms
+    // is provider-side, so a concurrent detached fan-out still rides it.
+    parentStaticPrefix: z.string().optional(),
     forkMaxTokens: z.number().int().positive().optional(),
     omitMemory: z.boolean().default(false),
     outputSchema: z.record(z.unknown()).optional(),

@@ -8,8 +8,8 @@ import {
   listScheduledTasks,
   removeScheduledTask,
   updateScheduledTask,
-} from "../src/scheduler/scheduledTasks.js";
-import { runScheduledShellCommand } from "../src/agent/scheduledShell.js";
+} from "@codepilot/workspace/scheduledTasks.js";
+import { runScheduledShellCommand } from "@codepilot/workspace/scheduledShell.js";
 import { evaluatePermissionPolicyDetailed } from "@codepilot/permissions/policyDecision.js";
 
 const dirs: string[] = [];

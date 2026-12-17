@@ -113,6 +113,23 @@ function restoreEmptyWorkerEmbed() {
   );
 }
 
+/** Embed the tree-sitter wasm bytes for shell command analysis — same
+ * generate/restore lifecycle as the web VFS. */
+function embedShellWasm() {
+  run("node", [join(REPO_ROOT, "scripts", "package", "gen-shell-wasm-vfs.mjs")], { cwd: REPO_ROOT });
+}
+
+function restoreEmptyShellWasmVfs() {
+  const p = join(REPO_ROOT, "packages", "sandbox", "dist", "shellWasmVfs.generated.js");
+  if (!existsSync(p)) return;
+  writeFileSync(
+    p,
+    "// AUTO-GENERATED — do not edit by hand.\n" +
+      "// Restored to empty by scripts/package/cli.mjs after the Bun compile.\n" +
+      "export const shellWasmVfs = {};\n",
+  );
+}
+
 function packageBinaries() {
   ensureDir(outDir);
   const bun = findBun();
@@ -216,12 +233,14 @@ async function main() {
     // type-checks) and BEFORE the Bun compile (which bundles from dist).
     embedWeb();
     embedRuntimeWorker();
+    embedShellWasm();
     packageBinaries();
   } finally {
     // The populated VFS must not linger in dist — it breaks the IDE plugin's
     // esbuild→CJS bundle (esbuild rejects `with { type: "file" }`).
     restoreEmptyWebVfs();
     restoreEmptyWorkerEmbed();
+    restoreEmptyShellWasmVfs();
   }
   packageNpm();
   log(`unified binary release → ${outDir}`);

@@ -21,6 +21,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
   readonly name = "mock";
@@ -57,6 +58,7 @@ function makeDeps(cwd: string, provider: MockProvider): AgentDeps {
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({}),
+    redactText: redactSecrets,
     config: { model: "mock-large" } as never,
     cwd,
   };

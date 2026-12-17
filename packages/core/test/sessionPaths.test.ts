@@ -11,7 +11,7 @@ import {
   stateSidecarPath,
   inboxSidecarPath,
 } from "@codepilot/session-store/paths.js";
-import { sessionLockPath } from "../src/session/sessionLock.js";
+import { sessionLockPath } from "@codepilot/session-store/sessionLock.js";
 
 describe("assertValidSessionId", () => {
   it("accepts generated-style ids", () => {

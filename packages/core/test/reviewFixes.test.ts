@@ -10,7 +10,7 @@ import {
   setModelReasoningCatalog,
   setModelReasoningOverrides,
   wireForEntry,
-} from "../src/config/modelReasoning.js";
+} from "@codepilot/providers/modelReasoning.js";
 import {
   SESSION_FORMAT_VERSION,
   parseSessionFormatHeader,
@@ -24,7 +24,7 @@ import { editFileTool } from "@codepilot/tools/edit_file.js";
 import { evaluatePermissionPolicy } from "@codepilot/permissions/policyDecision.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
 import { isInboxOutOfSync } from "../src/session/session-inbox.js";
-import { narrowSubagentTools } from "../src/tools/subagentTools.js";
+import { narrowSubagentTools } from "@codepilot/subagent/subagentTools.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
 

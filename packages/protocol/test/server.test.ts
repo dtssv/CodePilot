@@ -112,6 +112,7 @@ class FakeSession {
       enforcement: "unavailable",
       missing: ["os-sandbox"],
       network: { mode: "proxy", enforcement: "enforced", allowCount: 0, defaulted: true },
+      openings: { readable: [], writable: [] },
     };
   }
   getReasoningEffort(): "low" | "medium" | "high" | undefined {
@@ -2475,7 +2476,7 @@ describe("server / protocol handlers", () => {
     }
   });
 
-  // ---------- inline completion (design G) ----------
+  // ---------- inline completion ----------
 
   it("completion/inline uses the native FIM endpoint when completion.fim is set", async () => {
     // Override config for this call: an explicit completion model (skips the

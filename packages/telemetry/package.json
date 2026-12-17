@@ -42,11 +42,22 @@
       "types": "./dist/telemetry.d.ts",
       "import": "./dist/telemetry.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./meter.js": {
+      "source": "./src/meter.ts",
+      "types": "./dist/meter.d.ts",
+      "import": "./dist/meter.js"
+    },
+    "./metricsProjection.js": {
+      "source": "./src/metricsProjection.ts",
+      "types": "./dist/metricsProjection.d.ts",
+      "import": "./dist/metricsProjection.js"
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",

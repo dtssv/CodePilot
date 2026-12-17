@@ -41,6 +41,11 @@
       "types": "./dist/capabilities.d.ts",
       "import": "./dist/capabilities.js"
     },
+    "./catalogSign.js": {
+      "source": "./src/catalogSign.ts",
+      "types": "./dist/catalogSign.d.ts",
+      "import": "./dist/catalogSign.js"
+    },
     "./chatgptAuth.js": {
       "source": "./src/chatgptAuth.ts",
       "types": "./dist/chatgptAuth.d.ts",
@@ -55,6 +60,16 @@
       "source": "./src/chatgptStore.ts",
       "types": "./dist/chatgptStore.d.ts",
       "import": "./dist/chatgptStore.js"
+    },
+    "./connectors.js": {
+      "source": "./src/connectors.ts",
+      "types": "./dist/connectors.d.ts",
+      "import": "./dist/connectors.js"
+    },
+    "./connectorsSeed.js": {
+      "source": "./src/connectorsSeed.ts",
+      "types": "./dist/connectorsSeed.d.ts",
+      "import": "./dist/connectorsSeed.js"
     },
     "./copilot.js": {
       "source": "./src/copilot.ts",
@@ -142,10 +157,35 @@
       "import": "./dist/openaiUsage.js"
     },
     "./package.json": "./package.json",
+    "./providerCatalog.js": {
+      "types": "./dist/providerCatalog.d.ts",
+      "source": "./src/providerCatalog.ts",
+      "default": "./dist/providerCatalog.js"
+    },
+    "./providerCredentials.js": {
+      "types": "./dist/providerCredentials.d.ts",
+      "source": "./src/providerCredentials.ts",
+      "default": "./dist/providerCredentials.js"
+    },
     "./providerPorts.js": {
       "source": "./src/providerPorts.ts",
       "types": "./dist/providerPorts.d.ts",
       "import": "./dist/providerPorts.js"
+    },
+    "./providerRedact.js": {
+      "types": "./dist/providerRedact.d.ts",
+      "source": "./src/providerRedact.ts",
+      "default": "./dist/providerRedact.js"
+    },
+    "./providerTemplates.js": {
+      "source": "./src/providerTemplates.ts",
+      "types": "./dist/providerTemplates.d.ts",
+      "import": "./dist/providerTemplates.js"
+    },
+    "./providerUserConfig.js": {
+      "types": "./dist/providerUserConfig.d.ts",
+      "source": "./src/providerUserConfig.ts",
+      "default": "./dist/providerUserConfig.js"
     },
     "./reasoningEffort.js": {
       "source": "./src/reasoningEffort.ts",
@@ -156,6 +196,11 @@
       "source": "./src/reasoningWire.ts",
       "types": "./dist/reasoningWire.d.ts",
       "import": "./dist/reasoningWire.js"
+    },
+    "./remoteCatalog.js": {
+      "source": "./src/remoteCatalog.ts",
+      "types": "./dist/remoteCatalog.d.ts",
+      "import": "./dist/remoteCatalog.js"
     },
     "./requestFingerprint.js": {
       "source": "./src/requestFingerprint.ts",
@@ -171,6 +216,11 @@
       "source": "./src/runtimeContext.ts",
       "types": "./dist/runtimeContext.d.ts",
       "import": "./dist/runtimeContext.js"
+    },
+    "./schemaModels.js": {
+      "types": "./dist/schemaModels.d.ts",
+      "source": "./src/schemaModels.ts",
+      "default": "./dist/schemaModels.js"
     },
     "./sessionProviders.js": {
       "source": "./src/sessionProviders.ts",
@@ -216,26 +266,6 @@
       "source": "./src/xaiStore.ts",
       "types": "./dist/xaiStore.d.ts",
       "import": "./dist/xaiStore.js"
-    },
-    "./connectors.js": {
-      "source": "./src/connectors.ts",
-      "types": "./dist/connectors.d.ts",
-      "import": "./dist/connectors.js"
-    },
-    "./connectorsSeed.js": {
-      "source": "./src/connectorsSeed.ts",
-      "types": "./dist/connectorsSeed.d.ts",
-      "import": "./dist/connectorsSeed.js"
-    },
-    "./remoteCatalog.js": {
-      "source": "./src/remoteCatalog.ts",
-      "types": "./dist/remoteCatalog.d.ts",
-      "import": "./dist/remoteCatalog.js"
-    },
-    "./providerTemplates.js": {
-      "source": "./src/providerTemplates.ts",
-      "types": "./dist/providerTemplates.d.ts",
-      "import": "./dist/providerTemplates.js"
     }
   },
   "files": [
@@ -244,11 +274,14 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
-    "@codepilot/paths": "workspace:*"
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/trust": "workspace:*",
+    "zod": "^3.23.8"
   },
   "license": "Apache-2.0"
 }

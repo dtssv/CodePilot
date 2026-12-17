@@ -3,7 +3,7 @@ import type { AgentRuntime } from "@codepilot/agentloop/runtime.js";
 import type { DedupCache } from "@codepilot/agentkernel/doomLoop.js";
 import type { CacheTurn } from "@codepilot/context/cacheStats.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
-import type { McpManager } from "../mcp/mcp.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 import type { PermissionClassifier } from "@codepilot/permissions/permissionClassifier.js";
 import type { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { PersistentShell } from "@codepilot/sandbox/persistentShell.js";

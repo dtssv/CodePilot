@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   createSnapshotFromContents,
   listSnapshots,
-} from "../src/session/snapshots.js";
+} from "@codepilot/session-store/snapshots.js";
 
 describe("per-session snapshot quota", () => {
   it("pruning one session does not evict another session's snapshots", async () => {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { clearTokenBundle, loadTokenBundle, saveTokenBundle } from "@codepilot/mcp/mcpOAuth.js";
-import { signOutMcpServer } from "../src/mcp/mcpRegistry.js";
+import { signOutMcpServer } from "@codepilot/mcp/mcpRegistry.js";
 
 describe("signOutMcpServer", () => {
   const dirs: string[] = [];

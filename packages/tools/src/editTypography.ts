@@ -16,6 +16,42 @@ function normaliseTypographicCharacters(s: string): string {
     .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
     .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ");
 }
+
+// Width-changing folds (NFKC compatibility decomposition: ligatures, fullwidth
+// and other compatibility forms) cannot ride the 1:1 replacement above because
+// they change string length — one source char can expand to several output
+// chars, breaking offset arithmetic. normaliseCompatWithMap folds per code
+// point and records, for every output offset, the source offset it began at
+// (plus a length sentinel), so match spans in folded space translate back to
+// exact byte spans of the original. Match boundaries stay aligned because the
+// search string is folded with the same per-codepoint function, so every fold
+// expansion is consumed whole. Cross-codepoint canonical composition (rare in
+// practice, e.g. a decomposed combining sequence in the file versus a
+// precomposed character in the search) is deliberately not folded here.
+function normaliseCompatWithMap(s: string): { text: string; map: number[] } {
+  let text = "";
+  const map: number[] = [];
+  // Iterate by code point, not code unit: astral compatibility forms (e.g.
+  // mathematical alphanumeric symbols) only fold whole, and splitting a
+  // surrogate pair would leave the halves unfolded and misalign the map.
+  for (let i = 0; i < s.length; i++) {
+    const cp = s.codePointAt(i)!;
+    const ch = String.fromCodePoint(cp);
+    const stride = cp > 0xffff ? 2 : 1;
+    const folded = ch.normalize("NFKC");
+    for (let k = 0; k < folded.length; k++) {
+      map.push(i);
+    }
+    text += folded;
+    i += stride - 1;
+  }
+  map.push(s.length);
+  return { text, map };
+}
+
+function normaliseFullwidthAware(s: string): string {
+  return normaliseCompatWithMap(normaliseTypographicCharacters(s)).text;
+}
 export function normaliseTrailingWhitespaceTypography(s: string): string {
   return normaliseTypographicCharacters(s).replace(/\s+$/g, "");
 }
@@ -30,8 +66,11 @@ export function findTypographicRanges(
   search: string,
 ): { ranges: { start: number; end: number }[]; occurrences: number } {
   const view = source.replace(/\r\n/g, "\n");
-  const normalizedView = normaliseTypographicCharacters(view);
-  const normalizedSearch = normaliseTypographicCharacters(search.replace(/\r\n/g, "\n"));
+  // Typographic chars are 1:1 width, so they can fold before the width-aware
+  // pass without disturbing offsets; the compat pass then owns the mapping.
+  const foldedView = normaliseCompatWithMap(normaliseTypographicCharacters(view));
+  const normalizedView = foldedView.text;
+  const normalizedSearch = normaliseFullwidthAware(search.replace(/\r\n/g, "\n"));
   if (normalizedSearch.length === 0) return { ranges: [], occurrences: 0 };
 
   const removed: number[] = [];
@@ -40,13 +79,16 @@ export function findTypographicRanges(
   }
   const toSource = (lfOffset: number): number =>
     lfOffset + removed.filter((at) => at < lfOffset).length;
+  // Folded offset -> LF-view offset through the expansion map; match
+  // boundaries align to whole folds because both sides fold identically.
+  const toLf = (foldedOffset: number): number => foldedView.map[foldedOffset]!;
 
   const ranges: { start: number; end: number }[] = [];
   let pos = 0;
   while (pos <= normalizedView.length) {
     const idx = normalizedView.indexOf(normalizedSearch, pos);
     if (idx < 0) break;
-    ranges.push({ start: toSource(idx), end: toSource(idx + normalizedSearch.length) });
+    ranges.push({ start: toSource(toLf(idx)), end: toSource(toLf(idx + normalizedSearch.length)) });
     pos = idx + normalizedSearch.length;
   }
   return { ranges, occurrences: ranges.length };

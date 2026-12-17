@@ -12,12 +12,12 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./doomLoop.js": {
       "source": "./src/doomLoop.ts",
       "types": "./dist/doomLoop.d.ts",
       "import": "./dist/doomLoop.js"
     },
+    "./package.json": "./package.json",
     "./runtimeContract.js": {
       "source": "./src/runtimeContract.ts",
       "types": "./dist/runtimeContract.d.ts",
@@ -36,7 +36,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",

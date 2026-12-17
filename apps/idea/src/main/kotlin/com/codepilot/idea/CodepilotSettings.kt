@@ -35,7 +35,7 @@ class CodepilotSettings : PersistentStateComponent<CodepilotSettings.State> {
         var defaultMode: String = "agent", // chat | plan | agent — default collaboration mode for new sessions
         var extraArgs: String = "",
         var extraEnv: String = "",
-        /** Inline (Tab) completion. Off by default; see docs/design/G-inline-completion.md.
+        /** Inline (Tab) completion. Off by default.
          * Runs on the user's provider but needs a lightweight smallModel distinct
          * from the main chat model (gated server-side). */
         var completionEnabled: Boolean = false,

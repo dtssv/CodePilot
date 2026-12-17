@@ -10,13 +10,13 @@ import {
   ArtifactStore,
   artifactViewPath,
   normalizeArtifactPath,
-} from "../src/publish/publishables.js";
+} from "@codepilot/workspace/publishables.js";
 import {
   artifactCreateTool,
   artifactDeleteTool,
   artifactListTool,
   artifactUpdateTool,
-} from "../src/tools/artifact.js";
+} from "@codepilot/tools/artifact.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 const dirs: string[] = [];

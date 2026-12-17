@@ -1,4 +1,4 @@
-// Architecture-declaration drift gate (D1-class prevention): AGENTS.md is the
+// Architecture-declaration drift gate: AGENTS.md is the
 // declared architecture map, and it must not drift from disk silently.
 //
 // Direction A (hard fail): a backticked `packages/<name>` / `apps/<name>`

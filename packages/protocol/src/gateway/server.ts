@@ -1,7 +1,7 @@
 // The gateway's single HTTP entry point.
 //
-// ONE path serves every dialect (docs/design/L-local-models-and-gateway.md,
-// D13): the URL never selects the protocol, the request body does. The native
+// ONE path serves every dialect: the URL never selects the protocol, the
+// request body does. The native
 // paths (`/v1/messages`, `/v1/responses`, `/v1/chat/completions`) are accepted
 // as aliases so an existing SDK can be pointed here by changing only its base
 // URL; an alias pins the dialect, which is what those clients assume anyway.

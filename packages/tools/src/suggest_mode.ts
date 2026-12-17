@@ -38,6 +38,9 @@ export const suggestModeTool: SuggestModeTool = {
   // Read-tier for mode filtering, but PermissionEngine special-cases this name
   // to always ask (unless Always / auto-accept / yolo).
   permission: "read",
+  // Mode switches rewrite the permission/policy posture every concurrent
+  // call is running under — a control mutation, never overlapping peers.
+  concurrencySafe: () => false,
   async execute(input, _ctx) {
     const current = (this as SuggestModeTool).currentMode?.();
     if (current && current === input.mode) {

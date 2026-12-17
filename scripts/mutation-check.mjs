@@ -5,8 +5,8 @@
 //
 // Verdicts per mutation:
 //   killed    — the test run fails and prints expectFail (the suite notices)
-//   survived  — the test run passes (coverage-without-assertion gap: a work item)
-//   elsewhere — the run fails without expectFail (indeterminate: a work item)
+//   survived  — the test run passes (coverage-without-assertion gap)
+//   elsewhere — the run fails without expectFail (indeterminate)
 //   baseline  — the unmutated baseline itself failed (environment problem)
 //
 // Exit 0 only when every mutation is killed.

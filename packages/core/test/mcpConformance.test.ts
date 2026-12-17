@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { McpStdioClient } from "../src/mcp/mcp.js";
+import { McpStdioClient } from "@codepilot/mcp/mcp.js";
 import {
   MCP_LATEST_PROTOCOL_VERSION,
   MCP_SUPPORTED_PROTOCOL_VERSIONS,

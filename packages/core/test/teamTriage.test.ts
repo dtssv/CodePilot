@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
+import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "@codepilot/subagent/task.js";
 
 function ctx() {
   return { cwd: "/tmp", subagentDepth: 0 } as never;

@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { listRemoteModels } from "../src/config/providerCatalog.js";
+import { listRemoteModels } from "@codepilot/providers/providerCatalog.js";
 import "@codepilot/providers/sessionProviders.js";
 import { resetAwsCredentialCache } from "@codepilot/providers/awsSigV4.js";
 import { resetVertexTokenCache } from "@codepilot/providers/vertexAuth.js";

@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { taskTool, type SubagentRunSpec } from "../src/tools/task.js";
-import { dispatchDetachedSubagent, dispatchDetachedTeam } from "../src/tools/taskDetached.js";
+import { taskTool, type SubagentRunSpec } from "@codepilot/subagent/task.js";
+import { dispatchDetachedSubagent, dispatchDetachedTeam } from "@codepilot/subagent/taskDetached.js";
 import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 
-vi.mock("../src/tools/taskDetached.js", () => ({
+vi.mock("@codepilot/subagent/taskDetached.js", () => ({
   dispatchDetachedSubagent: vi.fn(async () => ({ content: "detached-single" })),
   dispatchDetachedTeam: vi.fn(async () => ({ content: "detached-team" })),
 }));

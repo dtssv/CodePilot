@@ -21,3 +21,6 @@ export * from "./mcpStateless.js";
 export * from "./mcpToggle.js";
 export * from "./mcpToolSurface.js";
 export * from "./mcpTrust.js";
+export * from "./mcp.js";
+export * from "./mcp-pool.js";
+export * from "./mcpPromptCommands.js";

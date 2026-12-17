@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
+import { makeMcpMetaTool } from "@codepilot/tools/mcp_tool.js";
 import { ToolRegistry, type ToolContext } from "@codepilot/toolkernel/types.js";
 import {
   expandMcpPromptCommand,
@@ -8,15 +8,15 @@ import {
   formatResourceReadResult,
   listMcpPromptSlashCommands,
   mcpPromptToSlashCommand,
-} from "../src/mcp/mcpPromptCommands.js";
+} from "@codepilot/mcp/mcpPromptCommands.js";
 import {
   mcpPromptCommandName,
   mcpPromptCommandNamePrefixed,
   parseMcpPromptCommandName,
 } from "@codepilot/mcp/mcp-names.js";
-import type { McpManager } from "../src/mcp/mcp.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 import { isDirectWireTool } from "@codepilot/toolkernel/wirePolicy.js";
-import { makeMcpMetaTool } from "../src/tools/mcp_tool.js";
+import { makeMcpMetaTool } from "@codepilot/tools/mcp_tool.js";
 
 function fakeMgr(opts: {
   prompts?: Array<{

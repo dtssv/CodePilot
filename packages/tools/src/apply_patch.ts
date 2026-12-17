@@ -66,6 +66,12 @@ export const applyPatchTool: ToolDef<typeof schema> = {
     "On hunk failure: adjust context from the error — do not resubmit the same patch. " +
     "Do not mix with edit_file/write_file on the same path in the same fix set — re-patch instead.",
   inputSchema: schema,
+  outputSchema: z.object({
+    operations: z.number(),
+    added: z.number(),
+    updated: z.number(),
+    deleted: z.number(),
+  }),
   permission: "write",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
@@ -380,6 +386,12 @@ export const applyPatchTool: ToolDef<typeof schema> = {
     const note = (await ctx.postWrite?.(touched, ctx)) ?? "";
     return {
       content: `applied ${ops.length} file operation(s):\n${summary.join("\n")}${note}`,
+      structuredContent: {
+        operations: ops.length,
+        added: adds.length,
+        updated: pendingUpdates.size,
+        deleted: deletes.length,
+      },
     };
     });
   },

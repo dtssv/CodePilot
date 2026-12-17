@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { makeCodeModeTool } from "../src/tools/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 
-describe("code_mode risk semantics in the tool description (C2)", () => {
+describe("code_mode risk semantics in the tool description", () => {
   it("sandbox active: the description claims sandboxed execution", () => {
     const tool = makeCodeModeTool(undefined, { sandboxActive: true });
     expect(tool.description).toContain("in a sandbox");

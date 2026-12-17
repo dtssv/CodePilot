@@ -5,7 +5,7 @@
 
 import type { UndoEntry } from "./session-history.js";
 import { persistUndoBoundary, type HistoryHost } from "./session-history.js";
-import { createSnapshot, createSnapshotFromContents } from "./snapshots.js";
+import { createSnapshot, createSnapshotFromContents } from "@codepilot/session-store/snapshots.js";
 import { endPromptSpan, type PromptSpan } from "./session-telemetry.js";
 import {
   convertUnconsumedSteeringToFollowUps,

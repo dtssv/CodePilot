@@ -26,7 +26,7 @@ export type GeneralSectionProps = {
   themeName: ThemeName;
   onThemeName: (name: ThemeName) => void;
   onLocale: (locale: Locale) => void;
-  /** VS Code / Cursor only — chat dock side. */
+  /** VS Code-family host only — chat dock side. */
   panelPosition?: PanelPosition;
   onPanelPosition?: (position: PanelPosition) => void;
   layout: Layout;

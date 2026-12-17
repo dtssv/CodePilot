@@ -7,11 +7,11 @@ import {
   readUserConfigFile,
   upsertUserProvider,
   type ProviderPreset,
-} from "../src/config/providerCatalog.js";
+} from "@codepilot/providers/providerCatalog.js";
 import {
   clearProviderCredential,
   persistProviderApiKey,
-} from "../src/config/providerCredentials.js";
+} from "@codepilot/providers/providerCredentials.js";
 
 async function readPreset(id: string): Promise<Record<string, unknown> | undefined> {
   const { raw } = await readUserConfigFile();

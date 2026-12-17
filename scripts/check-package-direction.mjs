@@ -14,12 +14,12 @@ const root = new URL("..", import.meta.url).pathname;
 const ALLOWED = new Map([
   ["@codepilot/contracts", new Set()],
   ["@codepilot/paths", new Set()],
-  ["@codepilot/session-store", new Set(["@codepilot/contracts", "@codepilot/paths"])],
+  ["@codepilot/session-store", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/telemetry"])],
   ["@codepilot/trust", new Set(["@codepilot/contracts"])],
   ["@codepilot/sandbox", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/trust"])],
   ["@codepilot/permissions", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/sandbox"])],
-  ["@codepilot/providers", new Set(["@codepilot/contracts", "@codepilot/paths"])],
-  ["@codepilot/context", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/providers"])],
+  ["@codepilot/providers", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/trust"])],
+  ["@codepilot/context", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/providers", "@codepilot/session-store"])],
   ["@codepilot/telemetry", new Set(["@codepilot/contracts", "@codepilot/trust"])],
   ["@codepilot/hooks", new Set(["@codepilot/contracts", "@codepilot/sandbox"])],
   ["@codepilot/workspace", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/sandbox", "@codepilot/session-store"])],
@@ -27,20 +27,80 @@ const ALLOWED = new Map([
   ["@codepilot/environment", new Set()],
   ["@codepilot/gitops", new Set()],
   ["@codepilot/memory", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/trust", "@codepilot/gitops"])],
-  ["@codepilot/skills", new Set(["@codepilot/contracts", "@codepilot/telemetry", "@codepilot/trust"])],
+  ["@codepilot/skills", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/providers", "@codepilot/telemetry", "@codepilot/trust"])],
   ["@codepilot/system-prompt", new Set(["@codepilot/context", "@codepilot/contracts", "@codepilot/environment", "@codepilot/memory", "@codepilot/skills"])],
-  ["@codepilot/toolkernel", new Set(["@codepilot/contracts", "@codepilot/hooks", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/telemetry", "@codepilot/workspace"])],
+  ["@codepilot/toolkernel", new Set(["@codepilot/contracts", "@codepilot/hooks", "@codepilot/mcp", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/telemetry", "@codepilot/workspace"])],
   ["@codepilot/agentkernel", new Set(["@codepilot/contracts", "@codepilot/hooks", "@codepilot/permissions", "@codepilot/toolkernel", "@codepilot/workspace"])],
-  ["@codepilot/agentloop", new Set(["@codepilot/agentkernel", "@codepilot/context", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/memory", "@codepilot/permissions", "@codepilot/providers", "@codepilot/system-prompt", "@codepilot/telemetry", "@codepilot/toolkernel", "@codepilot/trust", "@codepilot/workspace"])],
-  ["@codepilot/plugins", new Set(["@codepilot/agentkernel", "@codepilot/contracts", "@codepilot/session-store", "@codepilot/toolkernel", "@codepilot/trust"])],
-  ["@codepilot/subagent", new Set(["@codepilot/context", "@codepilot/contracts", "@codepilot/gitops", "@codepilot/hooks", "@codepilot/paths", "@codepilot/permissions", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/telemetry", "@codepilot/workspace"])],
+  ["@codepilot/agentloop", new Set(["@codepilot/agentkernel", "@codepilot/context", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/permissions", "@codepilot/providers", "@codepilot/telemetry", "@codepilot/toolkernel"])],
+  ["@codepilot/plugins", new Set(["@codepilot/agentkernel", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/mcp", "@codepilot/session-store", "@codepilot/toolkernel", "@codepilot/trust"])],
+  ["@codepilot/subagent", new Set(["@codepilot/agentloop", "@codepilot/context", "@codepilot/contracts", "@codepilot/gitops", "@codepilot/hooks", "@codepilot/memory", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/skills", "@codepilot/telemetry", "@codepilot/toolkernel", "@codepilot/tools", "@codepilot/trust", "@codepilot/workspace"])],
   ["@codepilot/tools", new Set(["@codepilot/agentkernel", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/mcp", "@codepilot/memory", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/skills", "@codepilot/toolkernel", "@codepilot/trust", "@codepilot/workspace"])],
   ["@codepilot/core", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/session-store", "@codepilot/trust", "@codepilot/sandbox", "@codepilot/permissions", "@codepilot/providers", "@codepilot/context", "@codepilot/telemetry", "@codepilot/hooks", "@codepilot/workspace", "@codepilot/mcp", "@codepilot/environment", "@codepilot/gitops", "@codepilot/memory", "@codepilot/skills", "@codepilot/system-prompt", "@codepilot/toolkernel", "@codepilot/agentkernel", "@codepilot/agentloop", "@codepilot/tools", "@codepilot/subagent", "@codepilot/plugins"])],
-  ["@codepilot/protocol", new Set(["@codepilot/core"])],
+  ["@codepilot/protocol", new Set(["@codepilot/contracts", "@codepilot/core", "@codepilot/telemetry"])],
   ["@codepilot/sdk", new Set(["@codepilot/core", "@codepilot/protocol"])],
   ["@codepilot/evals", new Set(["@codepilot/core"])],
   ["@codepilot/ui-kit", new Set(["@codepilot/contracts"])],
 ]);
+
+// Category layer order from the package-structure plan. The exact ALLOWED map
+// remains the precise edge budget; categories are the coarser anti-inversion
+// rule that a future whitelist edit cannot accidentally erase. Lower numbers
+// are lower layers. Equal-category edges are legal only from a later rank to
+// an earlier rank, so intra-category order stays a DAG instead of degenerating
+// into a mutually recursive blob.
+const CATEGORY = new Map([
+  ["@codepilot/contracts", { tier: 1, rank: 0 }],
+  ["@codepilot/paths", { tier: 1, rank: 1 }],
+  ["@codepilot/environment", { tier: 1, rank: 2 }],
+  ["@codepilot/gitops", { tier: 1, rank: 3 }],
+
+  ["@codepilot/trust", { tier: 2, rank: 0 }],
+  ["@codepilot/telemetry", { tier: 2, rank: 1 }],
+  ["@codepilot/sandbox", { tier: 2, rank: 2 }],
+  ["@codepilot/permissions", { tier: 2, rank: 3 }],
+  ["@codepilot/hooks", { tier: 2, rank: 4 }],
+
+  ["@codepilot/session-store", { tier: 3, rank: 0 }],
+  ["@codepilot/memory", { tier: 3, rank: 1 }],
+  ["@codepilot/mcp", { tier: 3, rank: 2 }],
+  ["@codepilot/providers", { tier: 3, rank: 3 }],
+  ["@codepilot/skills", { tier: 3, rank: 4 }],
+  ["@codepilot/ui-kit", { tier: 3, rank: 5 }],
+  ["@codepilot/workspace", { tier: 3, rank: 6 }],
+
+  ["@codepilot/context", { tier: 4, rank: 0 }],
+  ["@codepilot/toolkernel", { tier: 4, rank: 1 }],
+  ["@codepilot/agentkernel", { tier: 4, rank: 2 }],
+  ["@codepilot/agentloop", { tier: 4, rank: 3 }],
+
+  ["@codepilot/tools", { tier: 5, rank: 0 }],
+  ["@codepilot/subagent", { tier: 5, rank: 1 }],
+  ["@codepilot/plugins", { tier: 5, rank: 2 }],
+  ["@codepilot/system-prompt", { tier: 5, rank: 3 }],
+
+  ["@codepilot/core", { tier: 6, rank: 0 }],
+  ["@codepilot/protocol", { tier: 6, rank: 1 }],
+  ["@codepilot/evals", { tier: 6, rank: 1 }],
+  ["@codepilot/sdk", { tier: 6, rank: 2 }],
+]);
+
+function validateCategories(graph) {
+  const failures = [];
+  for (const [name, deps] of graph) {
+    const owner = CATEGORY.get(name);
+    if (!owner) continue; // apps compose distribution-specific surfaces
+    for (const dep of deps) {
+      const target = CATEGORY.get(dep);
+      if (!target) continue;
+      if (target.tier > owner.tier) {
+        failures.push(`${name} crosses upward from tier ${owner.tier} to tier ${target.tier} via ${dep}`);
+      } else if (target.tier === owner.tier && target.rank >= owner.rank) {
+        failures.push(`${name} has an intra-tier backward/sibling edge to ${dep} (tier ${owner.tier})`);
+      }
+    }
+  }
+  return failures;
+}
 
 function packageJsons() {
   const out = [];
@@ -77,6 +137,8 @@ export function validate(graph) {
       }
     }
   }
+  failures.push(...validateCategories(graph));
+
   // Cycle detection over every workspace package, apps included.
   const visiting = new Set();
   const done = new Set();
@@ -117,6 +179,25 @@ export function validate(graph) {
   ]);
   if (!validate(cyclic).some((x) => x.includes("cycle"))) {
     throw new Error("package-direction self-test did not catch a cycle");
+  }
+  const upwardCategory = new Map([
+    ["@codepilot/trust", new Set(["@codepilot/agentloop"])],
+    ["@codepilot/agentloop", new Set()],
+  ]);
+  if (!validate(upwardCategory).some((x) => x.includes("crosses upward"))) {
+    throw new Error("package-direction self-test did not catch an upward category edge");
+  }
+  const backwardSibling = new Map([
+    ["@codepilot/session-store", new Set(["@codepilot/workspace"])],
+    ["@codepilot/workspace", new Set()],
+  ]);
+  if (!validate(backwardSibling).some((x) => x.includes("intra-tier"))) {
+    throw new Error("package-direction self-test did not catch an intra-tier inversion");
+  }
+  const declared = new Map([...ALLOWED].map(([name, deps]) => [name, new Set(deps)]));
+  const inconsistent = validateCategories(declared);
+  if (inconsistent.length > 0) {
+    throw new Error(`package-direction whitelist is inconsistent with category layers: ${inconsistent.join("; ")}`);
   }
 }
 

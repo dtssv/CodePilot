@@ -5,7 +5,7 @@ import {
   detectRunawayRepetition,
 } from "../src/subagent/subagent.js";
 import type { Event } from "../src/types.js";
-import { taskTool } from "../src/tools/task.js";
+import { taskTool } from "@codepilot/subagent/task.js";
 
 describe("assessSubagentOutcome", () => {
   it("marks provider errors with no text as failed and surfaces the message", () => {

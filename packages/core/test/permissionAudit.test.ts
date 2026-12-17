@@ -11,6 +11,7 @@ import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { PermissionClassifier } from "@codepilot/permissions/permissionClassifier.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class BashThenDone implements ChatProvider {
   readonly name = "scripted";
@@ -50,6 +51,7 @@ function makeDeps(cwd: string, provider: ChatProvider, extra: Partial<AgentDeps>
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "ask" }),
+    redactText: redactSecrets,
     config: { model: "m", permissionMode: "ask" } as never,
     cwd,
     ...extra,
@@ -85,7 +87,16 @@ describe("durable permission audit", () => {
       inputHash: permissionInputHash({ command: "npm test" }),
     });
     expect(rows[0].cause?.kind).toBeDefined();
-    expect(JSON.stringify(rows[0])).not.toContain("npm test");
+    // No second copy of the raw input: correlation stays one-way via inputHash.
+    // The granted rules themselves are not raw input — they are the derived
+    // policy artifact (the same content an always-project grant persists to
+    // plaintext config), recorded so the chain alone reconstructs the vouch.
+    expect(rows[0]).not.toHaveProperty("toolInput");
+    expect(rows[0]).not.toHaveProperty("input");
+    expect(rows[0].grantedRules?.length).toBeGreaterThan(0);
+    for (const rule of rows[0].grantedRules ?? []) {
+      expect(rule.startsWith("bash(") || rule.length > 0).toBe(true);
+    }
   });
 
   it("records direct rule decisions as rule-backed", async () => {

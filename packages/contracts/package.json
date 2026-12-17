@@ -16,6 +16,11 @@
       "types": "./dist/blocks.d.ts",
       "import": "./dist/blocks.js"
     },
+    "./canonicalJson.js": {
+      "source": "./src/canonicalJson.ts",
+      "types": "./dist/canonicalJson.d.ts",
+      "import": "./dist/canonicalJson.js"
+    },
     "./chatProvider.js": {
       "source": "./src/chatProvider.ts",
       "types": "./dist/chatProvider.d.ts",
@@ -40,6 +45,16 @@
       "source": "./src/events.ts",
       "types": "./dist/events.d.ts",
       "import": "./dist/events.js"
+    },
+    "./exitCodes.js": {
+      "source": "./src/exitCodes.ts",
+      "types": "./dist/exitCodes.d.ts",
+      "import": "./dist/exitCodes.js"
+    },
+    "./frontmatter.js": {
+      "source": "./src/frontmatter.ts",
+      "types": "./dist/frontmatter.d.ts",
+      "import": "./dist/frontmatter.js"
     },
     "./gateway.js": {
       "source": "./src/gateway.ts",
@@ -72,6 +87,11 @@
       "import": "./dist/modes.js"
     },
     "./package.json": "./package.json",
+    "./permissionResolution.js": {
+      "source": "./src/permissionResolution.ts",
+      "types": "./dist/permissionResolution.d.ts",
+      "import": "./dist/permissionResolution.js"
+    },
     "./permissions.js": {
       "source": "./src/permissions.ts",
       "types": "./dist/permissions.d.ts",
@@ -102,6 +122,11 @@
       "types": "./dist/session.d.ts",
       "import": "./dist/session.js"
     },
+    "./slashCommand.js": {
+      "types": "./dist/slashCommand.d.ts",
+      "source": "./src/slashCommand.ts",
+      "default": "./dist/slashCommand.js"
+    },
     "./statusLine.js": {
       "source": "./src/statusLine.ts",
       "types": "./dist/statusLine.d.ts",
@@ -127,6 +152,11 @@
       "types": "./dist/unparsedInput.d.ts",
       "import": "./dist/unparsedInput.js"
     },
+    "./uploadNote.js": {
+      "source": "./src/uploadNote.ts",
+      "types": "./dist/uploadNote.d.ts",
+      "import": "./dist/uploadNote.js"
+    },
     "./versionCompare.js": {
       "source": "./src/versionCompare.ts",
       "types": "./dist/versionCompare.d.ts",
@@ -144,7 +174,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "license": "Apache-2.0"
 }

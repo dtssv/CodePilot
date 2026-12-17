@@ -74,6 +74,11 @@ Usage:
   codepilot export [session-id] [--format md|jsonl|invocations] [-o PATH]
                                          — export a session transcript or derived
                                            invocation ledger (default: newest)
+  codepilot stats [--json] [--sessions N]
+                                         — local metrics ledger over session
+                                           transcripts: turns, tool calls/latency,
+                                           permission denials, compactions,
+                                           tokens and cost
   codepilot replay <session-id|file.jsonl> [--out script.json] [--sidecar file]
                        [--execute --cwd DIR] [--tool-mode fixture|live] [--model M]
                                          — derive a keyless replay script, or execute

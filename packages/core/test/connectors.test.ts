@@ -8,7 +8,7 @@ import {
   installConnector,
   updateConnector,
   setConnectorEnabled,
-} from "../src/config/connectors.js";
+} from "@codepilot/providers/connectors.js";
 
 describe("connectors", () => {
   it("catalog includes office connectors with auth links", async () => {

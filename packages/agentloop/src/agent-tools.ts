@@ -3,12 +3,12 @@
 // and telemetry spans.
 
 import type { ToolExecResult } from "@codepilot/agentkernel/types.js";
-import { collectInstructionLayers } from "@codepilot/memory/memory.js";
 import { randomUUID } from "node:crypto";
 import { boundProviderCall, boundWireModel } from "./providerCall.js";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { invalidInputContent, validateToolOutput, type ToolContext } from "@codepilot/toolkernel/types.js";
+import { ToolTimeoutError, withToolTimeout } from "@codepilot/toolkernel/toolTimeout.js";
 import { backstopToolOutput } from "@codepilot/toolkernel/backstop.js";
 import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
 import { resolveToolPermission } from "./agent-toolPermission.js";
@@ -24,11 +24,11 @@ import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";
 import { effectiveToolInterrupt } from "@codepilot/toolkernel/types.js";
 import { PermissionEngine, permissionDenialContent } from "@codepilot/permissions/permissions.js";
-import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/trust/permissionResolution.js";
+import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
 import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
-import { redactSecrets } from "@codepilot/trust/redact.js";
+import { redactForTranscript } from "./redaction.js";
 import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
 import { estimateEventTokens } from "@codepilot/context/compaction.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
@@ -200,7 +200,7 @@ function buildToolContext(
       // credentials into `.codepilot/artifacts`, replayable via read_artifact.
       // Binary blobs (Uint8Array) are passed through unchanged.
       deps.artifacts.write(
-        typeof blob === "string" ? redactSecrets(blob, deps.redactPatterns) : blob,
+        typeof blob === "string" ? redactForTranscript(deps, blob) : blob,
         hint,
       ),
     readArtifact: async (ref) => deps.artifacts.read(ref),
@@ -294,11 +294,8 @@ function buildToolContext(
       let startupSources: Promise<Set<string>> | null = null;
       const injected = new Set<string>();
       return async (paths: string[]): Promise<string[]> => {
-        if (!startupSources) {
-          startupSources = collectInstructionLayers(deps.cwd).then(
-            (ls) => new Set(ls.map((l) => l.source)),
-          );
-        }
+        if (!deps.startupInstructionSources) return [];
+        if (!startupSources) startupSources = deps.startupInstructionSources();
         const startup = await startupSources;
         const fresh: string[] = [];
         for (const p of paths) {
@@ -502,7 +499,17 @@ async function runOneToolImpl(
   }
   parsed = safe.data;
 
-  const ctx = buildToolContext(deps, tc, mode, effectiveSignal, toolSpan, reviewEvidence);
+  // Declarative wall-clock budget: the timeout controller's signal merges
+  // into the execution context so expiry reaches the tool's own transports
+  // through ctx.signal. Input-dependent resolution mirrors concurrencySafe.
+  const declaredTimeout = tool.timeoutMs;
+  const timeoutMsResolved =
+    typeof declaredTimeout === "function" ? declaredTimeout(parsed as never) : declaredTimeout;
+  const timeoutController = timeoutMsResolved ? new AbortController() : undefined;
+  const execSignal = timeoutController
+    ? mergeAbortSignals(effectiveSignal, timeoutController.signal)
+    : effectiveSignal;
+  const ctx = buildToolContext(deps, tc, mode, execSignal, toolSpan, reviewEvidence);
   // Nested code_mode helpers + tools.call — full permission path, no separate
   // tool_started transcript entries (outer code_mode owns the turn).
   const leafExecutor = deps.executeLeaf;
@@ -527,11 +534,20 @@ async function runOneToolImpl(
   await emit({ type: "tool_started", toolCallId: tc.id, name: tc.name, invocation: invocationForTool(tool) });
 
   try {
+    const execPromise = deps.toolResultReplay
+      ? deps.toolResultReplay.execute({ id: tc.id, name: tc.name, input: parsed }, tool)
+      : tool.execute(parsed as never, ctx);
     const result = validateToolOutput(
       tool,
-      deps.toolResultReplay
-        ? await deps.toolResultReplay.execute({ id: tc.id, name: tc.name, input: parsed }, tool)
-        : await tool.execute(parsed as never, ctx),
+      timeoutController
+        ? await withToolTimeout(
+            tc.name,
+            () => execPromise,
+            timeoutMsResolved,
+            () => timeoutController.abort(),
+            effectiveToolInterrupt(tool).graceMs,
+          )
+        : await execPromise,
     );
     let content = result.content;
     let artifactRef = result.artifactRef;
@@ -588,13 +604,17 @@ async function runOneToolImpl(
     return {
       content,
       isError: result.isError === true,
+      ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}),
       artifactRef,
       blocks,
       images: result.images,
     };
   } catch (err) {
     endToolSpan(err as Error);
-    let content = `tool ${tc.name} threw: ${(err as Error).message}`;
+    const isTimeout = err instanceof ToolTimeoutError;
+    let content = isTimeout
+      ? (err as Error).message
+      : `tool ${tc.name} threw: ${(err as Error).message}`;
     if (deps.hooks?.hasHooks("PostToolUseFailure")) {
       const fail = await deps.hooks
         .runPostToolUseFailure(tc.name, effectiveInput, content)
@@ -607,7 +627,9 @@ async function runOneToolImpl(
     return {
       content,
       isError: true,
-      error: { code: "tool_crash", retryable: false, origin: "tool" },
+      error: isTimeout
+        ? { code: "timeout", retryable: true, origin: "runtime" }
+        : { code: "tool_crash", retryable: false, origin: "tool" },
     };
   }
 }
@@ -629,5 +651,4 @@ export function didMutateWorkspace(
   return true;
 }
 
-export { redactSecrets };
 export type { HookEngine };

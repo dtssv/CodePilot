@@ -362,7 +362,7 @@ function evaluateBasePolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDet
   });
 
   // Network-tier target (web_fetch URL host / web_search provider). MCP tools
-  // name no URL; they keep the destructiveHint rule in step 8.
+  // name no URL; they keep the destructiveHint rule below.
   const netTarget =
     tool.permission === "network" && !tool.mcpMeta
       ? req.networkTarget !== undefined

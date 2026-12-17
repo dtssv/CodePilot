@@ -14,7 +14,7 @@ const { acquireMock } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock("../src/mcp/mcp-pool.js", () => ({
+vi.mock("@codepilot/mcp/mcp-pool.js", () => ({
   acquireSharedMcp: acquireMock,
   releaseSharedMcp: async () => {},
 }));

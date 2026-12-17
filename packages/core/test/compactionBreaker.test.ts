@@ -37,7 +37,7 @@ function stubTinySummary(): void {
   );
 }
 
-describe("auto-compaction circuit breaker (K-A4-2)", () => {
+describe("auto-compaction circuit breaker", () => {
   it("disables auto-compaction after repeated ineffective compactions and emits an error", async () => {
     stubTinySummary();
     const id = "breaker-trip";

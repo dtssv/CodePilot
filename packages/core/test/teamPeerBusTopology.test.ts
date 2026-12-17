@@ -1,4 +1,4 @@
-// Topology proof for teams-P4: peer messaging has no cross-process case to
+// Topology proof for team messaging: peer messaging has no cross-process case to
 // solve. Team members ALWAYS run through the in-process runner inside
 // whichever process executes runTeam — in-process teams register in the host,
 // detached teams register inside the detached child (the orchestration itself

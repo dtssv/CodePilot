@@ -19,9 +19,8 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Inline (Tab) completion for IntelliJ, mirroring the VSCode provider.
  *
- * Design: docs/design/G-inline-completion.md. Thin by design — all model /
- * prompt / block-truncation logic lives in core/protocol behind the
- * `completion/inline` RPC. This provider only:
+ * Thin by design — all model / prompt / block-truncation logic lives in
+ * core/protocol behind the `completion/inline` RPC. This provider only:
  *   - gates on the opt-in setting + a non-empty prefix,
  *   - reads capped prefix/suffix around the cursor (in a ReadAction),
  *   - calls the shared [CodepilotClient] off the EDT (its request is blocking),

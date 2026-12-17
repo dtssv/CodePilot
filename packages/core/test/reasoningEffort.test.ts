@@ -3,9 +3,9 @@ import {
   reasoningEffortChoicesForModel,
   reasoningEffortFromChoice,
   supportsReasoningEffort,
-} from "../src/config/reasoningEffort.js";
-import { resolveModelCapabilities } from "../src/config/providerCatalog.js";
-import { resetModelReasoningCatalogForTests } from "../src/config/modelReasoning.js";
+} from "@codepilot/providers/reasoningEffort.js";
+import { resolveModelCapabilities } from "@codepilot/providers/providerCatalog.js";
+import { resetModelReasoningCatalogForTests } from "@codepilot/providers/modelReasoning.js";
 
 beforeEach(() => resetModelReasoningCatalogForTests());
 afterEach(() => resetModelReasoningCatalogForTests());

@@ -12,7 +12,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
+    "./configSchema.js": {
+      "types": "./dist/configSchema.d.ts",
+      "source": "./src/configSchema.ts",
+      "default": "./dist/configSchema.js"
+    },
+    "./jsonSchema.js": {
+      "types": "./dist/jsonSchema.d.ts",
+      "source": "./src/jsonSchema.ts",
+      "default": "./dist/jsonSchema.js"
+    },
     "./mcp-http.js": {
       "source": "./src/mcp-http.ts",
       "types": "./dist/mcp-http.d.ts",
@@ -27,6 +36,11 @@
       "source": "./src/mcp-names.ts",
       "types": "./dist/mcp-names.d.ts",
       "import": "./dist/mcp-names.js"
+    },
+    "./mcp-pool.js": {
+      "types": "./dist/mcp-pool.d.ts",
+      "source": "./src/mcp-pool.ts",
+      "default": "./dist/mcp-pool.js"
     },
     "./mcp-sse.js": {
       "source": "./src/mcp-sse.ts",
@@ -43,6 +57,11 @@
       "types": "./dist/mcp-types.d.ts",
       "import": "./dist/mcp-types.js"
     },
+    "./mcp.js": {
+      "types": "./dist/mcp.d.ts",
+      "source": "./src/mcp.ts",
+      "default": "./dist/mcp.js"
+    },
     "./mcpExposure.js": {
       "source": "./src/mcpExposure.ts",
       "types": "./dist/mcpExposure.d.ts",
@@ -52,6 +71,11 @@
       "source": "./src/mcpHttpHeaders.ts",
       "types": "./dist/mcpHttpHeaders.d.ts",
       "import": "./dist/mcpHttpHeaders.js"
+    },
+    "./mcpMarketsSeed.js": {
+      "types": "./dist/mcpMarketsSeed.d.ts",
+      "source": "./src/mcpMarketsSeed.ts",
+      "default": "./dist/mcpMarketsSeed.js"
     },
     "./mcpOAuth.js": {
       "source": "./src/mcpOAuth.ts",
@@ -83,6 +107,16 @@
       "types": "./dist/mcpOAuthTransport.d.ts",
       "import": "./dist/mcpOAuthTransport.js"
     },
+    "./mcpPromptCommands.js": {
+      "types": "./dist/mcpPromptCommands.d.ts",
+      "source": "./src/mcpPromptCommands.ts",
+      "default": "./dist/mcpPromptCommands.js"
+    },
+    "./mcpRegistry.js": {
+      "types": "./dist/mcpRegistry.d.ts",
+      "source": "./src/mcpRegistry.ts",
+      "default": "./dist/mcpRegistry.js"
+    },
     "./mcpResultSanitize.js": {
       "source": "./src/mcpResultSanitize.ts",
       "types": "./dist/mcpResultSanitize.d.ts",
@@ -107,17 +141,20 @@
       "source": "./src/mcpTrust.ts",
       "types": "./dist/mcpTrust.d.ts",
       "import": "./dist/mcpTrust.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
     "@codepilot/paths": "workspace:*",
     "@codepilot/sandbox": "workspace:*",
-    "@codepilot/trust": "workspace:*"
+    "@codepilot/trust": "workspace:*",
+    "zod": "^3.23.8"
   },
   "license": "Apache-2.0"
 }

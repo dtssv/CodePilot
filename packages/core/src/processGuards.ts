@@ -2,7 +2,7 @@
 // take down the daemon / TUI under Node ≥15's default unhandledRejection=throw.
 
 import { createLogger } from "@codepilot/telemetry/logger.js";
-import { writeExitReason } from "./session/exitReason.js";
+import { writeExitReason } from "@codepilot/environment/exitReason.js";
 
 const log = createLogger("processGuards");
 

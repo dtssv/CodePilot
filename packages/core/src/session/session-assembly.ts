@@ -26,9 +26,10 @@ import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
 import { applyHighRiskModelGate } from "./session-config.js";
-import { registerPluginTool as registerPluginToolImpl } from "../plugins/sessionBind.js";
+import { registerPluginTool as registerPluginToolImpl } from "@codepilot/plugins/sessionBind.js";
 import { prepareCall } from "./session-utils.js";
 import { undeclaredFailClosedHooks } from "@codepilot/hooks/failClosedAudit.js";
+import { redactSecrets, type RedactionPattern } from "@codepilot/trust/redact.js";
 
 export interface UndoEntry {
   baselineId: string;
@@ -46,6 +47,7 @@ export interface AssemblyHost {
   toolRegistry: ToolRegistry;
   artifacts: ArtifactStore;
   permissionEngine: PermissionEngine;
+  redactPatterns: readonly RedactionPattern[];
   sandboxResolution: ResolvedSandbox;
   hooks: HookEngine;
   deliveryRoots: string[];
@@ -78,7 +80,7 @@ export interface AssemblyHost {
 function pluginToolRegistrar(host: AssemblyHost, pluginName: string | undefined): (def: PluginToolDef) => void {
   return (def) => {
     registerPluginToolImpl(
-      host as AssemblyHost & import("../plugins/sessionBind.js").PluginHost,
+      host as AssemblyHost & import("@codepilot/plugins/sessionBind.js").PluginHost,
       def,
       pluginName ? { pluginName } : {},
     );
@@ -93,6 +95,7 @@ function runtimeResolveSurface(host: AssemblyHost, runtimeName: string | undefin
     registerTool: pluginToolRegistrar(host, owner),
     setContextTransform: (transform: PluginContextTransform) => host.setPluginContextTransform(transform as never),
     registerEventSink: (sink: PluginEventSink) => host.registerPluginEventSink(sink as never),
+    redactToolOutput: (text: string) => redactSecrets(text, host.redactPatterns),
   };
 }
 

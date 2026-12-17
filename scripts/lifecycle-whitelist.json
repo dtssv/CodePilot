@@ -1,29 +1,33 @@
 {
   "$comment": "Packages approved to run install-time lifecycle scripts (preinstall/install/postinstall). Anything else appearing in the dependency tree fails the supply-chain gate until a human reviews and whitelists it here. `rebuild` lists what CI re-runs after an --ignore-scripts install; a package can be whitelisted without needing a rebuild (e.g. install scripts that are no-ops on some platforms).",
   "packages": {
+    "@vscode/vsce-sign": {
+      "reason": "Microsoft first-party vsix signing tool; postinstall downloads its platform binary from the Microsoft CDN (reviewed: src/postinstall.js fetches bin/ only)",
+      "rebuild": true
+    },
     "better-sqlite3": {
       "reason": "native addon for the session index; prebuild-install or node-gyp fallback",
-      "rebuild": true
-    },
-    "node-pty": {
-      "reason": "native PTY for the persistent shell / terminal surfaces",
-      "rebuild": true
-    },
-    "esbuild": {
-      "reason": "validates/links the platform binary shipped via optional deps",
       "rebuild": true
     },
     "electron": {
       "reason": "downloads the electron binary used by desktop packaging",
       "rebuild": true
     },
+    "esbuild": {
+      "reason": "validates/links the platform binary shipped via optional deps",
+      "rebuild": true
+    },
     "keytar": {
       "reason": "native keychain binding (transitive); prebuild-install or node-gyp fallback",
       "rebuild": true
     },
-    "@vscode/vsce-sign": {
-      "reason": "Microsoft first-party vsix signing tool; postinstall downloads its platform binary from the Microsoft CDN (reviewed: src/postinstall.js fetches bin/ only)",
+    "node-pty": {
+      "reason": "native PTY for the persistent shell / terminal surfaces",
       "rebuild": true
+    },
+    "tree-sitter-bash": {
+      "reason": "only the prebuilt tree-sitter-bash.wasm asset is consumed (web-tree-sitter runtime); the node-gyp build products are never loaded, so no rebuild is needed",
+      "rebuild": false
     }
   }
 }

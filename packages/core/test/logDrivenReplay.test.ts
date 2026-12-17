@@ -6,6 +6,7 @@
 // reconstruct shows up as a diff.
 
 import { describe, expect, it } from "vitest";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,6 +75,7 @@ async function runOnce(
     tools,
     artifacts,
     permissions,
+    redactText: redactSecrets,
     config: { provider: "anthropic", autoCompact: true },
     cwd,
     maxTurns: 8,

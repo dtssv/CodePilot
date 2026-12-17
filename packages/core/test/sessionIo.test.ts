@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Event } from "../src/types.js";
-import { renderMarkdownTranscript } from "../src/session/sessionIo.js";
+import { renderMarkdownTranscript } from "@codepilot/session-store/sessionIo.js";
 
 function render(events: Event[]): string {
   return renderMarkdownTranscript(events, "ses_test");

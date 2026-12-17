@@ -16,7 +16,7 @@ import { FallbackProvider, isFailoverError } from "@codepilot/providers/fallback
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
 import { planTool } from "@codepilot/tools/plan.js";
-import { taskTool } from "../src/tools/task.js";
+import { taskTool } from "@codepilot/subagent/task.js";
 import { zodToJsonSchema } from "@codepilot/toolkernel/types.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";

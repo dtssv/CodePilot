@@ -9,5 +9,8 @@
   "runtime": {
     "module": "./runtime.mjs",
     "name": "primer"
-  }
+  },
+  "permissions": [
+    "runtime"
+  ]
 }

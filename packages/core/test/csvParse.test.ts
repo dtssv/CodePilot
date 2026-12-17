@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCsv } from "../src/tools/task.js";
+import { parseCsv } from "@codepilot/subagent/task.js";
 
 describe("parseCsv", () => {
   it("parses a simple CSV with header and data rows", () => {

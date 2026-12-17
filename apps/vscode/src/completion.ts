@@ -9,10 +9,10 @@ import type { CodepilotSettings } from "./config.js";
 import type { Engine } from "./engine.js";
 import { nls } from "./nls.js";
 
-/** Context caps (design §5). Bounds tokens/latency and stabilises the cache key. */
+/** Context caps. Bounds tokens/latency and stabilises the cache key. */
 const PREFIX_CAP = 4000;
 const SUFFIX_CAP = 2000;
-/** Small client LRU — the hit that matters is backspace/retype (§5.1). */
+/** Small client LRU — the hit that matters is backspace/retype. */
 const CACHE_MAX = 64;
 /** Hard ceiling on the server round-trip so a stale request can't hang. */
 const REQUEST_TIMEOUT_MS = 8000;
@@ -47,7 +47,7 @@ export class CompletionProvider implements vscode.InlineCompletionItemProvider {
     const cfg = this.settings().completion;
     if (!cfg.enabled) return undefined;
 
-    // Trigger gating (§5): skip when a selection is active, on an empty doc, or
+    // Trigger gating: skip when a selection is active, on an empty doc, or
     // when there is nothing before the cursor to continue from.
     const editor = vscode.window.activeTextEditor;
     if (editor && !editor.selection.isEmpty) return undefined;
@@ -61,7 +61,7 @@ export class CompletionProvider implements vscode.InlineCompletionItemProvider {
     const suffix = fullSuffix.length > SUFFIX_CAP ? fullSuffix.slice(0, SUFFIX_CAP) : fullSuffix;
     const path = vscode.workspace.asRelativePath(document.uri);
 
-    // Client cache: a hit returns instantly with NO RPC round-trip (§5.1).
+    // Client cache: a hit returns instantly with NO RPC round-trip.
     const key = cacheKey(path, prefix, suffix);
     const cached = this.cache.get(key);
     if (cached !== undefined) {

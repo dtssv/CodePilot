@@ -13,7 +13,7 @@ const TRANSIENT_PATTERNS: RegExp[] = [
   /stream (ended|closed)|unexpected end|stream read failed|stream truncated|stream stalled/i,
 ];
 
-/** Transport failure pools for segmented retry budgets (opencode-style):
+/** Transport failure pools for segmented retry budgets:
  * a machine with no network path to the provider retries on its own generous
  * budget — a router restart or dropped VPN outlasts any general allowance and
  * must not burn it; timeouts cap low because each attempt already waited

@@ -18,7 +18,7 @@ import type {
 } from "@codepilot/agentkernel/types.js";
 import type { ImageAttachment } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { formatUploadNote } from "@codepilot/workspace/promptFiles.js";
+import { formatUploadNote } from "@codepilot/contracts/uploadNote.js";
 import {
   estimateEventTokens,
   foldToolResults,

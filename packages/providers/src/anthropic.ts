@@ -198,9 +198,9 @@ export class AnthropicProvider implements ChatProvider {
     const toolCached =
       !!opts.tools && opts.tools.length > 0 && this.enableCaching && this.cacheControlOnTools;
     // Reserve one breakpoint for the conversation tail: caching only system +
-    // tools leaves every message uncached on each turn (peer clients always
-    // keep one message-level marker). Only use the remaining slots for system,
-    // keeping the full-system boundary and the earliest stable prefix.
+    // tools leaves every message uncached on each turn. Only use the remaining
+    // slots for system, keeping the full-system boundary and the earliest
+    // stable prefix.
     const historyReserve = historyMessages.length > 0 ? 1 : 0;
     const systemBudget = Math.max(
       0,

@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { adoptDetachedSubagents } from "../src/subagent/detachedAdopt.js";
-import { spawnDetachedSubagent, verifyDetachedChildProcess } from "../src/subagent/detachedSpawn.js";
+import { adoptDetachedSubagents } from "@codepilot/subagent/detachedAdopt.js";
+import { spawnDetachedSubagent, verifyDetachedChildProcess } from "@codepilot/subagent/detachedSpawn.js";
 import { BackgroundSubagentRegistry } from "@codepilot/subagent/subagentJobs.js";
 
 const CLI = resolve(__dirname, "../../protocol/dist/cli.js");

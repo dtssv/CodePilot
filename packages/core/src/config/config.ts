@@ -6,5 +6,5 @@
 
 export * from "./load.js";
 export * from "./merge.js";
-export * from "./paths.js";
+export * from "@codepilot/paths/configPaths.js";
 export * from "./schema.js";

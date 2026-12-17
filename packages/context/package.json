@@ -11,6 +11,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./branchSummary.js": {
+      "types": "./dist/branchSummary.d.ts",
+      "source": "./src/branchSummary.ts",
+      "default": "./dist/branchSummary.js"
+    },
     "./budgetStats.js": {
       "source": "./src/budgetStats.ts",
       "types": "./dist/budgetStats.d.ts",
@@ -25,6 +30,11 @@
       "source": "./src/cacheWarmer.ts",
       "types": "./dist/cacheWarmer.d.ts",
       "import": "./dist/cacheWarmer.js"
+    },
+    "./checkpoints.js": {
+      "types": "./dist/checkpoints.d.ts",
+      "source": "./src/checkpoints.ts",
+      "default": "./dist/checkpoints.js"
     },
     "./compactRun.js": {
       "source": "./src/compactRun.ts",
@@ -71,10 +81,21 @@
       "types": "./dist/hardTrim.d.ts",
       "import": "./dist/hardTrim.js"
     },
+    "./package.json": "./package.json",
+    "./planRender.js": {
+      "source": "./src/planRender.ts",
+      "types": "./dist/planRender.d.ts",
+      "import": "./dist/planRender.js"
+    },
     "./prune.js": {
       "source": "./src/prune.ts",
       "types": "./dist/prune.d.ts",
       "import": "./dist/prune.js"
+    },
+    "./sessionTitle.js": {
+      "types": "./dist/sessionTitle.d.ts",
+      "source": "./src/sessionTitle.ts",
+      "default": "./dist/sessionTitle.js"
     },
     "./stripThinking.js": {
       "source": "./src/stripThinking.ts",
@@ -121,7 +142,11 @@
       "types": "./dist/transcriptView.d.ts",
       "import": "./dist/transcriptView.js"
     },
-    "./package.json": "./package.json"
+    "./usageAccounting.js": {
+      "types": "./dist/usageAccounting.d.ts",
+      "source": "./src/usageAccounting.ts",
+      "default": "./dist/usageAccounting.js"
+    }
   },
   "files": [
     "dist",
@@ -129,13 +154,15 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
     "@codepilot/paths": "workspace:*",
     "@codepilot/providers": "workspace:*",
-    "gpt-tokenizer": "^4.1.2"
+    "gpt-tokenizer": "^4.1.2",
+    "@codepilot/session-store": "workspace:*"
   },
   "license": "Apache-2.0"
 }

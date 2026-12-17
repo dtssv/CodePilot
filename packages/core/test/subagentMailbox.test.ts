@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
 import { BackgroundSubagentRegistry, type SubagentMailbox } from "@codepilot/subagent/subagentJobs.js";
-import { executeSubagentInterrupt, executeSubagentSteer } from "../src/tools/subagentControl.js";
+import { executeSubagentInterrupt, executeSubagentSteer } from "@codepilot/subagent/subagentControl.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
@@ -110,6 +110,8 @@ describe("background sub-agent mailbox", () => {
       execute: async () => ({ content: "step done" }),
     });
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "fake",

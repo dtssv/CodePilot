@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { loadPluginRuntimes } from "../src/plugins/runtime.js";
+import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 

@@ -198,10 +198,9 @@ function envGlob(pattern: string): RegExp {
  * AI-provider credential variables the agent itself brokers: model access goes
  * through the host process, so a shell command never has a legitimate need for
  * these — while `env`, a rogue build script, or a prompt-injected command can
- * lift all of them in one shot. Scrubbed unconditionally (stronger than the
- * peers' opt-in scrubbing: claude's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB and the
- * excludeSecrets config both default off); an explicit `passthrough` entry can
- * still override for the rare proxying setup that genuinely needs one.
+ * lift all of them in one shot. Scrubbed unconditionally rather than behind an
+ * opt-in flag; an explicit `passthrough` entry can still override for the rare
+ * proxying setup that genuinely needs one.
  */
 const PROVIDER_ENV_NAME =
   /^(?:ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE|MISTRAL|DEEPSEEK|MOONSHOT|KIMI|ZHIPU|DASHSCOPE|DOUBAO|XAI|GROQ|TOGETHER|FIREWORKS|COHERE|PERPLEXITY|AZURE_OPENAI|VOLCENGINE|HUNYUAN|SILICONFLOW|BAILIAN|MINIMAX|STEPFUN|NOVITA|LMSTUDIO|OLLAMA|AWS_BEDROCK|VERTEX)_[A-Z0-9_]*(?:KEY|TOKEN|SECRET)$/i;
@@ -491,14 +490,20 @@ export function wrapCommand(
     "--cap-drop",
     "ALL",
     "--new-session",
-    "--ro-bind",
-    "/",
-    "/",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
   ];
+  if (policy.strictReadModel) {
+    // Strict reads: empty tmpfs root, then only the allowlisted system and
+    // toolchain roots. Writes into the tmpfs layer itself are ephemeral —
+    // they die with the namespace and never reach the host. Mount order
+    // matters exactly as in the legacy path: writable binds later re-open
+    // their subtree rw, ro-carves and sensitive masks come last and win.
+    args.push("--tmpfs", "/", "--dev", "/dev", "--proc", "/proc");
+    for (const root of linuxStrictReadRoots(policy)) {
+      args.push("--ro-bind", root, root);
+    }
+  } else {
+    args.push("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc");
+  }
   if (policy.tmpWrite === "private") {
     args.push("--bind", policy.privateTmpDir, "/tmp");
   }
@@ -539,6 +544,52 @@ export function wrapCommand(
   args.push("--", "/bin/sh", "-c", proxyDegradeNotice + withPrivateTmpEnv(command, policy));
   const bwrapCmd = args.map(shellQuote).join(" ");
   return { command: bwrapCmd, sandboxed: true, backend };
+}
+
+/**
+ * The strict-read mount set for bwrap: system roots the userland cannot run
+ * without, toolchain stores that carry code rather than credentials, plus the
+ * configured escape hatch. Each root is existence-filtered — bwrap refuses a
+ * missing source, and an absent store needs no mount. Credential paths inside
+ * allowed roots (`~/.config/gh`, `/etc/shadow`, …) stay masked by
+ * bwrapSensitiveMasks regardless of what is mounted here.
+ */
+export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = homedir()): string[] {
+  const roots = new Set<string>();
+  const add = (p: string): void => {
+    if (existsSync(p)) roots.add(p);
+  };
+  // The userland: binaries, shared libraries, the dynamic loader, locale and
+  // timezone data. /bin and /sbin are symlinks into /usr on merged-usr
+  // distros — binding them by name keeps `/bin/sh` resolution working either
+  // way, and duplication is harmless.
+  for (const p of ["/usr", "/bin", "/sbin", "/lib", "/lib64"]) add(p);
+  // resolv.conf/hosts/nsswitch/passwd/group, TLS certificate bundles, locale,
+  // zoneinfo: the network-enabled toolchain cannot start without them, and
+  // the per-file layout varies by distro — wholesale is the convergent choice;
+  // the genuinely sensitive entries are root-only on a correctly configured
+  // host, and /etc/shadow + /etc/sudoers stay masked.
+  add("/etc");
+  // Third-party toolchain installs are system-level code, not user data.
+  add("/opt");
+  // Nix / NixOS toolchains.
+  add("/nix/store");
+  add("/run/current-system/sw");
+  // Linuxbrew lives under its own service user, outside $HOME.
+  add("/home/linuxbrew/.linuxbrew");
+  // Toolchain stores under $HOME: package/registrar caches, version managers,
+  // language toolchains. They carry code and metadata, not credentials — the
+  // credential-bearing subpaths (`.config/gh`, `.config/gcloud`, …) are masked
+  // even while their parent is visible. Mirrors the strict Seatbelt list.
+  for (const rel of [
+    ".npm", ".cache", ".local/share", ".config", ".nvm", ".pyenv", ".rbenv",
+    ".sdkman", ".gradle", ".m2", ".ivy2", ".go", "go", ".bun", ".cargo",
+    ".rustup", ".deno",
+  ]) {
+    add(resolve(home, rel));
+  }
+  for (const p of policy.readableRoots ?? []) add(p);
+  return [...roots];
 }
 
 /**

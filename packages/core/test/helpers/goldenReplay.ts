@@ -1,7 +1,7 @@
 // Golden transcript replay harness. A scenario drives a real Session
 // end-to-end against a scripted provider; the persisted JSONL transcript is normalized into a
 // deterministic shape and compared against a committed golden file. Any
-// orchestration refactor (step machine, seal order, resume ladder) that
+// orchestration refactor (seal order, resume ladder) that
 // changes transcript semantics shows up here as an exact diff — not as a
 // vague downstream breakage weeks later.
 //

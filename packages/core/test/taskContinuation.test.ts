@@ -2,7 +2,7 @@
 // sub-agent via continue_session_id instead of spawning a fresh one.
 
 import { describe, expect, it } from "vitest";
-import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "../src/tools/task.js";
+import { taskTool, type SubagentRunSpec, type SubagentRunResult } from "@codepilot/subagent/task.js";
 import type { Event } from "../src/types.js";
 
 /** A mock runner that records specs and echoes back a stable sessionId. */

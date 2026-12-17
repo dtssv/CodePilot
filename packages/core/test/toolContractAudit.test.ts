@@ -17,7 +17,7 @@ import {
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import * as barrel from "../src/tools/index.js";
 import { registerBuiltinsForTest, MAX_GATE_CONFIG } from "./builtinHostHarness.js";
-import { buildSubagentToolRegistry } from "../src/tools/subagentTools.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 
 // Enumeration derives from production registration, never a hand-maintained
 // list: the session built-ins under every-open config gates (registerSessionBuiltins

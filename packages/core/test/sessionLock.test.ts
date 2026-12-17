@@ -14,7 +14,7 @@ import {
   liveSessionLockOwner,
   sessionLockPath,
   SessionLockedError,
-} from "../src/session/sessionLock.js";
+} from "@codepilot/session-store/sessionLock.js";
 import { SESSIONS_DIR, sessionPath } from "../src/session/session-utils.js";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";

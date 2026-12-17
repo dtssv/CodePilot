@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession, getSessionsDir, deleteSession } from "../src/session/session.js";
-import { foldSessionProjection } from "../src/session/projection.js";
+import { foldSessionProjection } from "@codepilot/session-store/projection.js";
 import { readFileSync } from "node:fs";
 import { sessionPath } from "../src/session/session-utils.js";
 import type { Event } from "../src/types.js";

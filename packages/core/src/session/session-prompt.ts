@@ -42,9 +42,9 @@ export async function sessionPrompt(host: PromptHost,
     // user-visible notification (the agent speaks the result naturally). The
     // notice row itself stays hidden in the transcript — no synthetic user
     // message is admitted (systemContinue is provider-only), so the flow reads
-    // as the agent proactively reporting, matching the competitor pattern
-    // (CC: "the report arrives in a later turn"). At-least-once delivery is
-    // preserved either way — no receipt, no removal from pending notices.
+    // as the agent proactively reporting — the report arrives in a later
+    // turn. At-least-once delivery is preserved either way — no receipt, no
+    // removal from pending notices.
     return sessionPromptInner(host, "", undefined, undefined, { ...opts, systemContinue });
   }
   const isFreshInput = opts?.resume !== true && !opts?.inboxItemId;

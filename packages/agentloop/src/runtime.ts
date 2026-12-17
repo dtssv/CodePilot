@@ -8,7 +8,6 @@ import type { Agent, AgentDeps, AgentFactory, AgentRunInput, AgentRunResult } fr
 import { runOneTool, type ToolExecResult } from "./agent-tools.js";
 import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
 import { filterToolNames } from "@codepilot/toolkernel/modes.js";
-import { redactSecrets } from "@codepilot/trust/redact.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { DoomLoopConfig } from "@codepilot/contracts/config.js";
@@ -92,7 +91,14 @@ export function createRuntimeToolkit(opts: RuntimeToolkitOptions = {}): RuntimeT
     runTool: (call, deps, emit, mode = "agent") =>
       runOneTool(call, deps, emit, mode, doomLoop),
     visibleTools: (deps, mode) => filterToolNames(deps.tools.all(), mode),
-    redactToolOutput: (text) => redactSecrets(text),
+    redactToolOutput: (text) => {
+      if (!opts.redactToolOutput) {
+        throw new Error(
+          "RuntimeToolkit.redactToolOutput is unavailable: the host must inject the trust redaction implementation",
+        );
+      }
+      return opts.redactToolOutput(text);
+    },
   };
 }
 
@@ -220,6 +226,7 @@ export class RuntimeRegistry {
         registerTool: opts.registerTool,
         setContextTransform: opts.setContextTransform,
         registerEventSink: opts.registerEventSink,
+        redactToolOutput: opts.redactToolOutput,
       });
     try {
       return factory.create({ cwd: opts.cwd, toolkit });

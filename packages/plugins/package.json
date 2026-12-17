@@ -12,7 +12,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./capabilities.js": {
       "source": "./src/capabilities.ts",
       "types": "./dist/capabilities.d.ts",
@@ -22,6 +21,11 @@
       "source": "./src/declarativeTools.ts",
       "types": "./dist/declarativeTools.d.ts",
       "import": "./dist/declarativeTools.js"
+    },
+    "./discover.js": {
+      "types": "./dist/discover.d.ts",
+      "source": "./src/discover.ts",
+      "default": "./dist/discover.js"
     },
     "./gating.js": {
       "source": "./src/gating.ts",
@@ -38,10 +42,36 @@
       "types": "./dist/isolatedRuntime.d.ts",
       "import": "./dist/isolatedRuntime.js"
     },
+    "./manifestSchema.js": {
+      "types": "./dist/manifestSchema.d.ts",
+      "source": "./src/manifestSchema.ts",
+      "default": "./dist/manifestSchema.js"
+    },
+    "./marketplace.js": {
+      "types": "./dist/marketplace.d.ts",
+      "source": "./src/marketplace.ts",
+      "default": "./dist/marketplace.js"
+    },
+    "./package.json": "./package.json",
     "./plugins-trust.js": {
       "source": "./src/plugins-trust.ts",
       "types": "./dist/plugins-trust.d.ts",
       "import": "./dist/plugins-trust.js"
+    },
+    "./plugins.js": {
+      "types": "./dist/plugins.d.ts",
+      "source": "./src/plugins.ts",
+      "default": "./dist/plugins.js"
+    },
+    "./pluginsSeed.js": {
+      "types": "./dist/pluginsSeed.d.ts",
+      "source": "./src/pluginsSeed.ts",
+      "default": "./dist/pluginsSeed.js"
+    },
+    "./runtime.js": {
+      "types": "./dist/runtime.d.ts",
+      "source": "./src/runtime.ts",
+      "default": "./dist/runtime.js"
     },
     "./runtimeIpc.js": {
       "source": "./src/runtimeIpc.ts",
@@ -57,6 +87,11 @@
       "source": "./src/runtimeWorker.ts",
       "types": "./dist/runtimeWorker.d.ts",
       "import": "./dist/runtimeWorker.js"
+    },
+    "./sessionBind.js": {
+      "types": "./dist/sessionBind.d.ts",
+      "source": "./src/sessionBind.ts",
+      "default": "./dist/sessionBind.js"
     },
     "./toolDefValidation.js": {
       "source": "./src/toolDefValidation.ts",
@@ -76,14 +111,18 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/agentkernel": "workspace:*",
     "@codepilot/contracts": "workspace:*",
+    "@codepilot/hooks": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
     "@codepilot/session-store": "workspace:*",
     "@codepilot/toolkernel": "workspace:*",
-    "@codepilot/trust": "workspace:*"
+    "@codepilot/trust": "workspace:*",
+    "zod": "^3.23.8"
   },
   "license": "Apache-2.0"
 }

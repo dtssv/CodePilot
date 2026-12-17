@@ -99,7 +99,7 @@ export interface PluginManifest {
  /**
   * Provider templates for the picker (baseURL + models + protocol; no secrets,
   * no code). Merged via {@link collectPluginProviderTemplates}; ids namespaced
-  * `<plugin>/<id>`. Never runs plugin provider code (§4.3).
+  * `<plugin>/<id>`. Never runs plugin provider code.
   * Leniently validated at load: entries are `unknown` because malformed
   * templates do NOT reject the plugin (no execution surface) — per-item
   * validation and skipping is owned by collectPluginProviderTemplates. */

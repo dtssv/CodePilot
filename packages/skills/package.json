@@ -14,7 +14,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./package.json": "./package.json",
     "./builtinCommands.js": {
       "source": "./src/builtinCommands.ts",
       "types": "./dist/builtinCommands.d.ts",
@@ -25,10 +24,21 @@
       "types": "./dist/customAgents.d.ts",
       "import": "./dist/customAgents.js"
     },
+    "./package.json": "./package.json",
     "./skillArchive.js": {
       "source": "./src/skillArchive.ts",
       "types": "./dist/skillArchive.d.ts",
       "import": "./dist/skillArchive.js"
+    },
+    "./skillInstall.js": {
+      "types": "./dist/skillInstall.d.ts",
+      "source": "./src/skillInstall.ts",
+      "default": "./dist/skillInstall.js"
+    },
+    "./skillManage.js": {
+      "types": "./dist/skillManage.d.ts",
+      "source": "./src/skillManage.ts",
+      "default": "./dist/skillManage.js"
     },
     "./skillParse.js": {
       "source": "./src/skillParse.ts",
@@ -48,10 +58,13 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
+    "@codepilot/paths": "workspace:*",
+    "@codepilot/providers": "workspace:*",
     "@codepilot/telemetry": "workspace:*",
     "@codepilot/trust": "workspace:*"
   },

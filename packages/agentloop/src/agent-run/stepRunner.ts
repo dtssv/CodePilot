@@ -1,4 +1,4 @@
-// Step runner (step machine, phase 4).
+// Step runner.
 // One iteration of the agent loop as an explicit unit:
 //
 //   preamble   — steering drain, stall detection, wind-down decision
@@ -92,7 +92,7 @@ export interface StepContext {
   carry: StepCarry;
   turn: number;
   userImages: AgentRunInput["images"];
-  totalUsage: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  totalUsage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number };
   config: {
     agentMode: AgentMode;
     turnRetries: number;

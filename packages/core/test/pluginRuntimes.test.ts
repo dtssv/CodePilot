@@ -7,7 +7,7 @@ import {
   discoverPlugins,
   mergePluginConfig,
   loadPluginRuntimes,
-} from "../src/plugins/plugins.js";
+} from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry, type AgentRuntime } from "@codepilot/agentloop/runtime.js";
 import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 
@@ -23,7 +23,13 @@ function writePlugin(
 ) {
   const dir = join(root, name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "plugin.json"), JSON.stringify(manifest), "utf-8");
+  // Loading-mechanics fixtures run under the strict capability posture real
+  // plugins face: declare the gated capabilities unless the fixture states
+  // its own array (enforcement tests do).
+  const withPermissions = "permissions" in manifest
+    ? manifest
+    : { permissions: ["runtime", "tools", "hooks", "mcp"], ...manifest };
+  writeFileSync(join(dir, "plugin.json"), JSON.stringify(withPermissions), "utf-8");
   for (const [rel, content] of Object.entries(files)) {
     writeFileSync(join(dir, rel), content, "utf-8");
   }

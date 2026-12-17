@@ -65,12 +65,17 @@ export interface SandboxConfig {
    * "off" does not redirect temp variables or grant the host temp root.
    */
   tmpWrite?: "private" | "host" | "off";
-  /** Build the macOS Seatbelt profile from `(deny default)` and allow only
-   * known system/toolchain roots plus the workspace. The default follows the
-   * workspace-write contract — host reads stay inside the jail, writes stay
-   * confined — so reading another source tree never requires unsandboxed
-   * escalation. Set `true` for explicit deny-default read hardening. */
+  /** Deny-default read hardening at the OS sandbox layer: the jail sees the
+   * workspace, a system/toolchain allowlist, and `readablePaths` — reading
+   * another source tree or the rest of the home directory requires listing it
+   * in `readablePaths` or an unsandboxed escalation. Defaults to true; set
+   * `false` for the legacy host-readable posture when a toolchain lives
+   * outside the allowlist. */
   strictReadModel?: boolean;
+ /** Extra absolute paths the strict read model mounts read-only. The escape
+  * hatch for toolchains outside the built-in allowlist — read-only always,
+  * never widened to write (that stays with writablePaths). */
+  readablePaths?: string[];
   fallback?: "deny" | "allow-unsandboxed";
  /**
   * Legacy hardening switch: carve the resolved `.git` directory (incl. a linked
@@ -216,9 +221,9 @@ export interface PermissionRequest {
   */
   pluginName?: string;
   /**
-   * What an "always" grant on this request would record — server-computed
-   * (codex's available_decisions analogue), so the client never offers a
-   * button that cannot work. ABSENT means "always" is unavailable for this
+   * What an "always" grant on this request would record — server-computed,
+   * so the client never offers a button that cannot work. ABSENT means
+   * "always" is unavailable for this
    * ask (hard floor the rules cannot settle, invisible-payload execution,
    * escalation/sandbox-expand flows with their own grant shape); the UI must
    * not render the button. When present:

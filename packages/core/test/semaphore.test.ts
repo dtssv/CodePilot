@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { Semaphore } from "../src/tools/task.js";
+import { Semaphore } from "@codepilot/subagent/task.js";
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

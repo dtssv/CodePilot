@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { z } from "zod";
 import { ToolScheduler } from "@codepilot/agentloop/toolScheduler.js";
 import { runOneTool } from "@codepilot/agentloop/agent-tools.js";
@@ -38,6 +39,7 @@ function depsFor(tool: ToolDef, signal?: AbortSignal): AgentDeps {
     tools,
     signal,
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
   } as unknown as AgentDeps;
 }

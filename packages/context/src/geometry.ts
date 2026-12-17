@@ -323,6 +323,9 @@ function serializeEventForEstimate(e: Event): string {
     case "attempt":
     case "retry":
     case "activity":
+    // Audit-only frame: never reaches the provider, so it must not press on
+    // the context budget either.
+    case "budget_exceeded":
     case "policy_verdict":
     case "stop_continue":
     case "interrupted_run":

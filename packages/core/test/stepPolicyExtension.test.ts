@@ -18,6 +18,7 @@ import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { StepPolicy } from "@codepilot/agentloop/stepPolicy.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "../src/types.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 class MockProvider implements ChatProvider {
   readonly name = "mock";
@@ -56,6 +57,7 @@ function makeDeps(cwd: string, provider: MockProvider): AgentDeps {
     tools,
     artifacts: new ArtifactStore(join(cwd, ".codepilot", "artifacts")),
     permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+    redactText: redactSecrets,
     config: { provider: "anthropic" },
     cwd,
     maxTurns: 3,

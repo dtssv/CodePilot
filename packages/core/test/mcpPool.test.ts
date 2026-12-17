@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acquireSharedMcp, releaseSharedMcp } from "../src/mcp/mcp-pool.js";
+import { acquireSharedMcp, releaseSharedMcp } from "@codepilot/mcp/mcp-pool.js";
 
 // Real-manager pooling semantics. The server command does not exist, so
 // startAll's per-server error swallowing resolves quickly and the tests

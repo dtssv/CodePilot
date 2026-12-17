@@ -3,9 +3,7 @@
  * HTTP (standard OTEL env vars). No endpoint → all no-ops; spans cover prompt,
  * llm_call, tool_call, and errors. @module telemetry
  */
-import { request } from "node:http";
-import { request as requestHttps } from "node:https";
-import { URL } from "node:url";
+import { otlpAttributes, postOtlpJson } from "./otlp.js";
 import { hostname } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 
@@ -207,7 +205,7 @@ export class Tracer {
     const batch = this.pending.splice(0, this.pending.length);
     const payload = buildOtlpRequest(batch);
     try {
-      await exportOtlp(this.config.endpoint, payload);
+      await postOtlpJson(this.config.endpoint, "/v1/traces", payload, "OTLP export");
     } catch {
  // Silently drop on export failure — telemetry must never break the session.
     }
@@ -232,7 +230,7 @@ function buildOtlpRequest(spans: Span[]): unknown {
   return {
     resourceSpans: [
       {
-        resource: { attributes: attrsToObject(spans[0]?.resource.attributes ?? {}) },
+        resource: { attributes: otlpAttributes(spans[0]?.resource.attributes ?? {}) },
         scopeSpans: [
           {
             scope: { name: "codepilot" },
@@ -244,11 +242,11 @@ function buildOtlpRequest(spans: Span[]): unknown {
               kind: s.kind,
               startTimeUnixNano: s.startTimeUnixNano,
               endTimeUnixNano: s.endTimeUnixNano ?? s.startTimeUnixNano,
-              attributes: attrsToObject(s.attributes),
+              attributes: otlpAttributes(s.attributes),
               events: s.events.map((e) => ({
                 name: e.name,
                 timeUnixNano: e.timeUnixNano,
-                attributes: e.attributes ? attrsToObject(e.attributes) : [],
+                attributes: e.attributes ? otlpAttributes(e.attributes) : [],
               })),
               status: s.status,
             })),
@@ -257,40 +255,6 @@ function buildOtlpRequest(spans: Span[]): unknown {
       },
     ],
   };
-}
-
-function attrScalar(value: unknown): unknown {
-  return typeof value === "string"
-    ? { stringValue: value }
-    : typeof value === "number"
-      ? Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value }
-      : { boolValue: value };
-}
-
-function attrsToObject(attrs: Record<string, unknown>): unknown[] {
-  return Object.entries(attrs).map(([key, value]) => ({
-    key,
-    value: Array.isArray(value) ? { arrayValue: { values: value.map(attrScalar) } } : attrScalar(value),
-  }));
-}
-
-function exportOtlp(endpoint: string, payload: unknown): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const url = new URL("/v1/traces", endpoint);
-    const body = JSON.stringify(payload);
-    const isHttps = url.protocol === "https:";
-    const req = isHttps
-      ? requestHttps(url, { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } })
-      : request(url, { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } });
-    req.on("response", (res) => {
-      res.resume(); // drain
-      if ((res.statusCode ?? 0) < 300) resolve();
-      else reject(new Error(`OTLP export failed: ${res.statusCode}`));
-    });
-    req.on("error", reject);
-    req.write(body);
-    req.end();
-  });
 }
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@ import {
   createSnapshot,
   listSnapshots,
   rewindToSnapshot,
-} from "./snapshots.js";
+} from "@codepilot/session-store/snapshots.js";
 import { TASK_BOUNDARY_MARKER } from "./session-helpers.js";
 import { linkIdForEvent } from "@codepilot/session-store/eventMeta.js";
 import { buildBranchTree } from "@codepilot/session-store/treePath.js";

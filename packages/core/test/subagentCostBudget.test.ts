@@ -11,7 +11,7 @@ import { z } from "zod";
 import { createSubagentRunner } from "../src/subagent/subagent.js";
 import { createCostLedger, createTreeCostLedger, subagentCostBudget } from "@codepilot/subagent/subagentCostLedger.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
-import { taskTool } from "../src/tools/task.js";
+import { taskTool } from "@codepilot/subagent/task.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -122,6 +122,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi(() => "tool");
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url, { subagentMaxCostUSD: 2 }),
       model: "claude-sonnet-4.5",
@@ -145,6 +147,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -160,6 +164,8 @@ describe("sub-agent cost budget", () => {
     const fakeLoop = await fakeOpenAi(() => "tool");
     servers.push(fakeLoop.server);
     const runner2 = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fakeLoop.url),
       model: "claude-sonnet-4.5",
@@ -185,6 +191,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi(() => "tool");
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -283,6 +291,8 @@ describe("sub-agent cost budget", () => {
       return r;
     };
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(url),
       model: "claude-sonnet-4.5",
@@ -371,6 +381,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi(() => "tool");
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -390,6 +402,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url),
       model: "claude-sonnet-4.5",
@@ -407,6 +421,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url, { subagentMaxCostUSD: 500 }),
       model: "claude-sonnet-4.5",
@@ -424,6 +440,8 @@ describe("sub-agent cost budget", () => {
     const fake = await fakeOpenAi((call) => (call > 2 ? "final" : "tool"));
     servers.push(fake.server);
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: configFor(fake.url, {
         subagentMaxCostUSD: 2,

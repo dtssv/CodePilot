@@ -12,6 +12,7 @@ import {
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type {
   ChatProvider,
@@ -114,6 +115,7 @@ function makeDeps(cwd: string, provider: MockProvider, autoEdit = true) {
         tools,
         artifacts: this.artifacts,
         permissions: this.permissions,
+        redactText: redactSecrets,
         config: { provider: "anthropic" },
         cwd,
         maxTurns: 5,
@@ -344,7 +346,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     const provider = new MockProvider();
     // 24 turns that alternate: a few read-only probes, then a write. Durable
     // progress resets the no-progress streak; with an opt-in lock the run still
-    // never hits it, and with the peer default (lock off) tools stay available.
+    // never hits it, and with the default (lock off) tools stay available.
     provider.responses = [];
     for (let i = 0; i < 24; i++) {
       const isWrite = i % 4 === 3; // write every 4th turn → streak never hits 16
@@ -530,7 +532,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
     };
     await runAgent({ history: [], userText: "go" }, deps);
     // Lock-tier wrap-up is a trailing user nudging qualitative synthesis —
-    // no rigid section template (competitor-aligned: conclusions are free-form).
+    // no rigid section template (conclusions are free-form).
     const wrapUps = provider.calls.map(trailingUserText).join("\n---\n");
     expect(wrapUps).toMatch(/conclusion NOW/);
     expect(wrapUps).toMatch(/what you did|what you found/);
@@ -902,6 +904,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
       tools,
       artifacts,
       permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+      redactText: redactSecrets,
       config: { provider: "anthropic", convergence: { noProgressLock: 16 } },
       cwd: dir,
       convergenceCap: 500,
@@ -927,6 +930,7 @@ describe("runAgent maxTurns (unset = unlimited, with convergence backstop)", () 
       tools,
       artifacts,
       permissions: new PermissionEngine({ permissionMode: "auto-edit" }),
+      redactText: redactSecrets,
       config: { provider: "anthropic" },
       cwd: dir,
       convergenceCap: 500,
@@ -1327,6 +1331,7 @@ describe("runAgent (mock provider)", () => {
       tools,
       artifacts,
       permissions,
+      redactText: redactSecrets,
       config: { provider: "anthropic" },
       cwd: dir,
       maxTurns: 5,

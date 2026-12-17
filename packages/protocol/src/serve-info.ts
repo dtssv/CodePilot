@@ -32,6 +32,12 @@ export interface ServeInfo {
   buildTime?: number;
  /** Short git sha of the hosting binary's packaged commit, when known. */
   buildSha?: string;
+  /**
+   * Unix domain socket path when the daemon listens on one instead of TCP.
+   * UDS is local-only by construction, so its presence satisfies the
+   * loopback-only discovery guard. The `url` field carries the ws+unix form.
+   */
+  socketPath?: string;
 }
 
 /** Resolve the base CodePilot data directory, honoring CODEPILOT_HOME when set. */
@@ -42,6 +48,12 @@ function codepilotHome(): string {
 
 function serveInfoPath(): string {
   return join(codepilotHome(), "serve.json");
+}
+
+/** Default unix socket for `serve --socket` given bare — inside the
+ * owner-only data dir so filesystem permissions match the token file's. */
+export function defaultDaemonSocketPath(): string {
+  return join(codepilotHome(), "daemon.sock");
 }
 
 /** Alias path from the shared-daemon plan (`server.json`). */
@@ -120,9 +132,10 @@ async function readServeInfoFile(): Promise<ServeInfo | null> {
 export async function readLiveServeInfo(): Promise<ServeInfo | null> {
   const info = await readServeInfoFile();
   if (!info) return null;
- // Only auto-attach to loopback servers.
+ // Only auto-attach to loopback servers — a unix socket is local-only by
+ // construction (stronger than loopback), so it satisfies the guard too.
   const loopback = info.host === "127.0.0.1" || info.host === "localhost" || info.host === "::1";
-  if (!loopback) return null;
+  if (!loopback && typeof info.socketPath !== "string") return null;
   if (!pidAlive(info.pid)) {
  // Stale file from a crashed server — clean it up.
     await clearServeInfo();

@@ -505,6 +505,23 @@ export async function handleShowCost(
     `Session cost: ${cost}`,
     `  ${usageLine(u)}`,
   ];
+  // Session-level spend caps (config maxCostUSD/maxTotalTokens): progress
+  // against the contracted budget, same shape as the tree-budget row below.
+  const cfg = (host.session as { config?: { maxCostUSD?: number; maxTotalTokens?: number } }).config;
+  if (cfg?.maxCostUSD && u.costUSD !== undefined) {
+    const state = u.costUSD >= cfg.maxCostUSD ? "exhausted" : "remaining";
+    lines.push(
+      `  cost budget: $${u.costUSD.toFixed(4)} of $${cfg.maxCostUSD.toFixed(2)} spent` +
+      ` (${state} $${Math.max(0, cfg.maxCostUSD - u.costUSD).toFixed(4)})`,
+    );
+  }
+  if (cfg?.maxTotalTokens) {
+    const total = u.input + u.output;
+    const state = total >= cfg.maxTotalTokens ? "exhausted" : "remaining";
+    lines.push(
+      `  token budget: ${total.toLocaleString()} of ${cfg.maxTotalTokens.toLocaleString()} tokens (${state})`,
+    );
+  }
   if (u.treeBudget) {
     const state = u.treeBudget.exceeded ? "exhausted" : "remaining";
     lines.push(

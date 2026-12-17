@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Internal layering gate for packages/protocol/src. The rules freeze the
-// dependency order measured in the tree (C6 protocol-layering slice); they
+// dependency order measured in the tree; they
 // exist to stop the two failure modes already seen in this package: handlers
 // importing their composition root (the SUPPORTED_MODES inversion, fixed when
 // this gate was introduced) and independent islands quietly growing tentacles

@@ -1,10 +1,11 @@
 // Sub-agent run primitives: agent-type and isolation vocabulary, run spec /
 // runner / result contracts, parent-usage emission, abort linking, timeout
-// wrapper, and the concurrency semaphore. Leaf module — depends only on the
-// shared types contract.
+// wrapper, and the concurrency semaphore. Timeout racing itself is shared with
+// tool execution through toolkernel; this module owns only sub-agent semantics.
 
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import type { Event, UsageAttribution } from "@codepilot/contracts/events.js";
+import { withTimeoutBudget } from "@codepilot/toolkernel/toolTimeout.js";
 
 /** Named sub-agent types. "explore" and "plan" are read-only; "worker" may
  * edit files. "plan" additionally structures its output as a plan. */
@@ -214,43 +215,18 @@ export const SUBAGENT_CANCEL_GRACE_MS = 1_000;
  * cooperative cleanup before rejecting with the canonical budget error. Even
  * if the child eventually returns success after the budget fired, the caller
  * observes a timeout: the run exceeded its contracted execution budget. */
-export async function withSubagentTimeout<T>(
+export function withSubagentTimeout<T>(
   fn: () => Promise<T>,
   timeoutMs: number | undefined,
   onTimeout: (() => void) | undefined,
 ): Promise<T> {
-  if (!timeoutMs || timeoutMs <= 0) return await fn();
-  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
-  let drainTimer: ReturnType<typeof setTimeout> | undefined;
-  let budgetExceeded = false;
-  const timeoutError = new SubagentTimeoutError(timeoutMs);
-  const observed = fn().then(
-    (value) => {
-      if (budgetExceeded) throw timeoutError;
-      return value;
-    },
-    (err) => {
-      if (budgetExceeded) throw timeoutError;
-      throw err;
-    },
-  );
-  const timeout = new Promise<never>((_, reject) => {
-    budgetTimer = setTimeout(() => {
-      budgetExceeded = true;
-      try {
-        onTimeout?.();
-      } catch {
-        /* cancellation hooks must not mask the timeout */
-      }
-      drainTimer = setTimeout(() => reject(timeoutError), SUBAGENT_CANCEL_GRACE_MS);
-    }, timeoutMs);
+  return withTimeoutBudget({
+    fn,
+    timeoutMs,
+    onTimeout,
+    graceMs: SUBAGENT_CANCEL_GRACE_MS,
+    createTimeoutError: (ms) => new SubagentTimeoutError(ms),
   });
-  try {
-    return await Promise.race([observed, timeout]);
-  } finally {
-    if (budgetTimer) clearTimeout(budgetTimer);
-    if (drainTimer) clearTimeout(drainTimer);
-  }
 }
 
 /** A counting semaphore to cap concurrent sub-agent executions. Shared

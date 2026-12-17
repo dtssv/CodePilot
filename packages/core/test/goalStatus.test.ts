@@ -1,7 +1,7 @@
 // goal action=status: structured terminal-state channel for the goal loop.
 
 import { describe, it, expect } from "vitest";
-import { goalTool } from "../src/tools/goal.js";
+import { goalTool } from "@codepilot/subagent/goalTool.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
 function ctx(over: Partial<ToolContext> = {}): ToolContext {

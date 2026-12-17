@@ -22,11 +22,11 @@ import {
   type Plugin,
   type PluginManifest,
   type MarketplaceEntry,
-} from "../src/plugins/plugins.js";
+} from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { PluginTrustStore, pluginContentHash, ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/plugins-trust.js";
 import { pluginSensitiveTrusted } from "@codepilot/plugins/capabilities.js";
-import { resetCatalogMemoryForTests } from "../src/config/remoteCatalog.js";
+import { resetCatalogMemoryForTests } from "@codepilot/providers/remoteCatalog.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -236,7 +236,7 @@ describe("discoverPlugins", () => {
 });
 
 // ---------------------------------------------------------------------------
-// collectPluginProviderTemplates (Phase 5 §4.3)
+// collectPluginProviderTemplates
 // ---------------------------------------------------------------------------
 
 describe("collectPluginProviderTemplates", () => {
@@ -401,7 +401,14 @@ describe("mergePluginConfig", () => {
     overrides: Partial<PluginManifest> = {}
   ): Plugin {
     return {
-      manifest: makeManifest({ name, ...overrides }),
+      manifest: makeManifest({
+        name,
+        // Merge-mechanics fixtures declare every gated capability — the
+        // strict-default posture real plugins load under. Enforcement tests
+        // override this with their own arrays.
+        permissions: ["hooks", "mcp", "runtime", "tools", "network", "fileWrite", "bash"],
+        ...overrides,
+      }),
       path: `/tmp/${name}`,
       source: "project",
       paths: {
@@ -1285,12 +1292,24 @@ describe("plugin permissions", () => {
   });
 
   describe("mergePluginConfig enforcement", () => {
-    it("merges hooks for a legacy plugin (no permissions field)", () => {
-      const plugins = new Map<string, Plugin>([["p", fakePlugin("p", { hooks: { PreToolUse: [{ a: 1 }] } })]]);
+    it("merges hooks for a legacy plugin (no permissions field) when the caller explicitly relaxes strict gating", () => {
+      const plugins = new Map<string, Plugin>([
+        ["p", fakePlugin("p", { permissions: undefined, hooks: { PreToolUse: [{ a: 1 }] } })],
+      ]);
       const warnings: string[] = [];
-      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE);
+      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE, false);
       expect((merged.hooks as Record<string, unknown[]>).PreToolUse).toHaveLength(1);
       expect(warnings).toHaveLength(0);
+    });
+
+    it("strict default: a legacy plugin (no permissions field) is denied gated capabilities", () => {
+      const plugins = new Map<string, Plugin>([
+        ["p", fakePlugin("p", { permissions: undefined, hooks: { PreToolUse: [{ a: 1 }] } })],
+      ]);
+      const warnings: string[] = [];
+      const merged = mergePluginConfig({}, plugins, (m) => warnings.push(m), ALWAYS_TRUSTING_GATE);
+      expect(merged.hooks).toBeUndefined();
+      expect(warnings.join("\n")).toMatch(/did not declare the "hooks" permission/);
     });
 
     it("skips undeclared hooks and warns when the plugin opts into enforcement", () => {

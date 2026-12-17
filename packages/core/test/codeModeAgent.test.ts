@@ -3,9 +3,9 @@
 // and the subprocess IPC path end to end.
 
 import { describe, it, expect } from "vitest";
-import { makeCodeModeTool } from "../src/tools/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
-import type { SubagentRunner, SubagentRunSpec } from "../src/tools/task.js";
+import type { SubagentRunner, SubagentRunSpec } from "@codepilot/subagent/task.js";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

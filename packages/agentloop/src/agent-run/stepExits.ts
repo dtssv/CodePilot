@@ -1,4 +1,4 @@
-// Early step-exit sealing (step machine, phase 1).
+// Early step-exit sealing.
 // Two ways a turn ends the whole run right after the stream settles, both
 // requiring the admitted tool calls to be SEALED rather than dropped:
 //

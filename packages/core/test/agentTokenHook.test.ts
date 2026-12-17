@@ -12,6 +12,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 
 class MockProvider implements ChatProvider {
@@ -51,6 +52,7 @@ function makeDeps(cwd: string, provider: MockProvider) {
         tools,
         artifacts: this.artifacts,
         permissions: this.permissions,
+        redactText: redactSecrets,
         config: { provider: "anthropic", model: "mock-large" },
         cwd,
         maxTurns: 5,

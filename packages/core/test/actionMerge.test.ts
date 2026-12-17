@@ -2,8 +2,8 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { planTool } from "@codepilot/tools/plan.js";
-import { goalTool } from "../src/tools/goal.js";
-import { taskTool } from "../src/tools/task.js";
+import { goalTool } from "@codepilot/subagent/goalTool.js";
+import { taskTool } from "@codepilot/subagent/task.js";
 import { BackgroundSubagentRegistry } from "../src/tools/index.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { isDirectWireTool } from "@codepilot/toolkernel/wirePolicy.js";

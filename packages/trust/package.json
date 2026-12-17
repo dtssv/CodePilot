@@ -32,10 +32,20 @@
       "types": "./dist/redact.d.ts",
       "import": "./dist/redact.js"
     },
+    "./secretCrypto.js": {
+      "source": "./src/secretCrypto.ts",
+      "types": "./dist/secretCrypto.d.ts",
+      "import": "./dist/secretCrypto.js"
+    },
     "./sessionBind.js": {
       "source": "./src/sessionBind.ts",
       "types": "./dist/sessionBind.d.ts",
       "import": "./dist/sessionBind.js"
+    },
+    "./folderTrust.js": {
+      "source": "./src/folderTrust.ts",
+      "types": "./dist/folderTrust.d.ts",
+      "import": "./dist/folderTrust.js"
     }
   },
   "files": [
@@ -44,7 +54,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*"

@@ -79,6 +79,10 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
       return cmdExport(positional.slice(1), flags);
     case "replay":
       return cmdReplay(positional.slice(1), flags);
+    case "stats": {
+      const { cmdStats } = await import("./cli/stats.js");
+      return cmdStats(positional.slice(1), flags);
+    }
     case "update":
       return cmdUpdate(flags);
     case "chat":

@@ -3,7 +3,7 @@
 
 import type { Event } from "@codepilot/contracts/events.js";
 import { extractPlan } from "@codepilot/context/compaction.js";
-import { renderPlanBlock } from "@codepilot/system-prompt/index.js";
+import { renderPlanBlock } from "@codepilot/context/planRender.js";
 import { signature as toolSignature } from "@codepilot/agentkernel/doomLoop.js";
 import type { ToolExecResult } from "./agent-tools.js";
 
@@ -25,11 +25,11 @@ export const DEFAULT_REMAINING_NUDGE_AT = 2;
 /** Progress-gated stall ladder. Catches models calling read-only/variant tools
  * turn after turn without changing durable state (textually different, so the
  * doom loop / plan-stall don't fire). Default is **nudge-only** (soft → strong);
- * lock (toolChoice:"none") is opt-in via `convergence.noProgressLock` — peers
- * leave the loop unbounded until the model stops. A later turn with real
+ * lock (toolChoice:"none") is opt-in via `convergence.noProgressLock` so the
+ * loop otherwise stays unbounded until the model stops. A later turn with real
  * progress resets the streak. */
-/** Soft/strong fire earlier than before so read-only spin gets steered sooner;
- * lock stays opt-in (0) so peers' "leave the loop unbounded" default holds. */
+/** Soft/strong nudges steer read-only spin sooner; lock stays opt-in (0) so the
+ * default run remains unbounded until the model stops. */
 export const NO_PROGRESS_SOFT_TURNS = 5;
 export const NO_PROGRESS_STRONG_TURNS = 8;
 /** 0 = off (default). Set `convergence.noProgressLock` to enable a soft land. */
@@ -39,7 +39,7 @@ export const NO_PROGRESS_LOCK_TURNS = 0;
  * for investigations (debugging, code reading) that legitimately never write.
  * Soft/strong nudges urge synthesis / one deliverable; lock is opt-in
  * (`convergence.noExplorationLock`, default 0) so a long investigation is not
- * force-stopped the way peers leave it running. */
+ * force-stopped. */
 export const NO_EXPLORATION_SOFT_TURNS = 8;
 export const NO_EXPLORATION_STRONG_TURNS = 12;
 /** 0 = off (default). Set `convergence.noExplorationLock` to enable a soft land. */

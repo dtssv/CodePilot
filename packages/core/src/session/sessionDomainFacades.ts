@@ -1,0 +1,311 @@
+import { analyzeBudgetUsage } from "@codepilot/context/budgetStats.js";
+import { analyzeCacheWaste } from "@codepilot/context/cacheStats.js";
+import { cacheTtlMs } from "@codepilot/context/cacheWarmer.js";
+import { visibleHistory } from "@codepilot/context/compaction.js";
+import {
+  addSavedPermissionRule as addSavedPermissionRuleImpl,
+  getPermissionMode as getPermissionModeImpl,
+  getPermissionRules as getPermissionRulesImpl,
+  isIgnoringPersistedAllows as isIgnoringPersistedAllowsImpl,
+  listSavedPermissionRules as listSavedPermissionRulesImpl,
+  removeSavedPermissionRule as removeSavedPermissionRuleImpl,
+  setPermissionMode as setPermissionModeImpl,
+  setPreset as setPresetImpl,
+} from "@codepilot/permissions/sessionBind.js";
+import {
+  addDeliveryRoot as addDeliveryRootImpl,
+  getDeliveryRoots as getDeliveryRootsImpl,
+  getSandbox as getSandboxImpl,
+  getSandboxStatus as getSandboxStatusImpl,
+  setSandboxMode as setSandboxModeImpl,
+} from "@codepilot/sandbox/sessionBind.js";
+import { buildBranchTree } from "@codepilot/session-store/treePath.js";
+import {
+  mergeLiveBackgroundSubagentJobs,
+  projectBackgroundSubagentJobs,
+} from "@codepilot/subagent/backgroundJobs.js";
+import { projectTrustState, setProjectTrustImpl } from "@codepilot/trust/sessionBind.js";
+import { branchFromImpl } from "@codepilot/context/branchSummary.js";
+import { summarizeSessionUsageWithTreeBudget } from "@codepilot/context/usageAccounting.js";
+import {
+  clearWorkingContext as clearWorkingContextImpl,
+  pinMessage as pinMessageImpl,
+  pinnedMessageIds as pinnedMessageIdsImpl,
+  sessionCompact,
+} from "./compactionBind.js";
+import {
+  contextReport as contextReportImpl,
+  preciseContextCount as preciseContextCountImpl,
+} from "./compactionMeasure.js";
+import { buildToolInvocationLedger } from "@codepilot/session-store/invocationLedger.js";
+import {
+  getRuntime as getRuntimeImpl,
+} from "./session-assembly.js";
+import {
+  clearTurnOverrides as clearTurnOverridesImpl,
+  filterToolRegistry as filterToolRegistryImpl,
+  getAgentMode as getAgentModeImpl,
+  getConfig as getConfigImpl,
+  getHostSurface as getHostSurfaceImpl,
+  getModel as getModelImpl,
+  getOutputStyle as getOutputStyleImpl,
+  getProviderId as getProviderIdImpl,
+  getReasoningEffort as getReasoningEffortImpl,
+  getSystemPrompt as getSystemPromptImpl,
+  getToolNames as getToolNamesImpl,
+  getTurnOverrides as getTurnOverridesImpl,
+  mergeProviders as mergeProvidersImpl,
+  setAgentMode as setAgentModeImpl,
+  setEndpoint as setEndpointImpl,
+  setHostSurface as setHostSurfaceImpl,
+  setModel as setModelImpl,
+  setOutputStyle as setOutputStyleImpl,
+  setProvider as setProviderImpl,
+  setReasoningEffort as setReasoningEffortImpl,
+  setTurnOverrides as setTurnOverridesImpl,
+} from "./session-config.js";
+import {
+  forkSession as forkSessionImpl,
+  getRichSessionSummary as getRichSessionSummaryImpl,
+  getSessionSummary as getSessionSummaryImpl,
+} from "./session-fork.js";
+import {
+  editContext as editContextImpl,
+  rewindConversation as rewindConversationImpl,
+  rewindTargets as rewindTargetsImpl,
+  sessionListSnapshots,
+  sessionRedo,
+  sessionRewind,
+  sessionSetLabelImpl,
+  sessionSnapshot,
+  sessionUndo,
+} from "./session-history.js";
+import {
+  sessionCancelImpl,
+  sessionDispose as sessionDisposeImpl,
+  sessionInit as sessionInitImpl,
+  sessionReloadImpl,
+  sessionWaitUntilIdleImpl,
+} from "./session-lifecycle.js";
+import { sessionPrompt as sessionPromptImpl } from "./session-prompt.js";
+import {
+  sessionCanResumeInterrupted as sessionCanResumeInterruptedImpl,
+  sessionCanResumeLastTurn as sessionCanResumeLastTurnImpl,
+  sessionResumeInterrupted as sessionResumeInterruptedImpl,
+  sessionResumeLastTurn as sessionResumeLastTurnImpl,
+} from "./session-prompt-resume.js";
+import { sessionReloadFromDisk as sessionReloadFromDiskImpl } from "./session-rehydrate.js";
+import {
+  clearFollowUps as clearFollowUpsImpl,
+  enqueueFollowUp as enqueueFollowUpImpl,
+  listFollowUps as listFollowUpsImpl,
+  removeFollowUp as removeFollowUpImpl,
+  sendFollowUpNow as sendFollowUpNowImpl,
+  steer as steerMessage,
+  updateFollowUp as updateFollowUpImpl,
+} from "./session-steer.js";
+import { expandWritablePathWithPersist } from "./session-helpers.js";
+import { sessionSetTitleImpl } from "@codepilot/context/sessionTitle.js";
+import { queueSystemCompletionWake as queueSystemCompletionWakeImpl } from "./systemNotices.js";
+import { sessionRunUserBash } from "./userBash.js";
+import type { Session } from "./session.js";
+import type {
+  SessionCompactionDomain,
+  SessionFollowUpsDomain,
+  SessionHistoryDomain,
+  SessionIntrospectionDomain,
+  SessionLifecycleDomain,
+  SessionMetaDomain,
+  SessionModelDomain,
+  SessionModesDomain,
+  SessionPermissionsDomain,
+  SessionSandboxDomain,
+  SessionSubagentsDomain,
+  SessionTurnsDomain,
+} from "./sessionDomains.js";
+
+
+async function waitBackgroundSubagent(host: Session, sessionId: string) {
+  const list = async () => mergeLiveBackgroundSubagentJobs(
+    projectBackgroundSubagentJobs(visibleHistory(host.persisted)),
+    host.backgroundSubagents.list(),
+  );
+  const existing = (await list()).find((job) => job.sessionId === sessionId);
+  if (existing && existing.status !== "running") return existing;
+  const meta = await host.backgroundSubagents.wait(sessionId);
+  if (!meta) return undefined;
+  return (await list()).find((job) => job.sessionId === sessionId);
+}
+
+function emitGoalProgress(host: Session, info: {
+  round: number;
+  status: "running" | "completed" | "blocked" | "round_limit";
+  maxRounds?: number;
+  reason?: string;
+  blockedReason?: string;
+}): void {
+  host.notify({
+    type: "goal_progress",
+    round: info.round,
+    status: info.status,
+    ...(info.maxRounds !== undefined ? { maxRounds: info.maxRounds } : {}),
+    ...(info.reason !== undefined ? { reason: info.reason } : {}),
+    ...(info.blockedReason !== undefined ? { blockedReason: info.blockedReason } : {}),
+  });
+}
+
+type SessionDomainFacades = {
+  compaction: SessionCompactionDomain;
+  models: SessionModelDomain;
+  modes: SessionModesDomain;
+  meta: SessionMetaDomain;
+  history: SessionHistoryDomain;
+  followups: SessionFollowUpsDomain;
+  subagents: SessionSubagentsDomain;
+  introspection: SessionIntrospectionDomain;
+  lifecycle: SessionLifecycleDomain;
+  turns: SessionTurnsDomain;
+  permissions: SessionPermissionsDomain;
+  sandbox: SessionSandboxDomain;
+};
+
+export function createSessionDomainFacades(host: Session): SessionDomainFacades {
+  return {
+    compaction: {
+      compact: (focus) => sessionCompact(host, focus),
+      clearWorkingContext: (reason) => clearWorkingContextImpl(host, reason),
+      pinMessage: (messageId, pinned) => pinMessageImpl(host, messageId, pinned),
+      pinnedMessageIds: () => pinnedMessageIdsImpl(host),
+      contextReport: async () => contextReportImpl(host),
+      preciseContextCount: () => preciseContextCountImpl(host),
+    },
+    models: {
+      getModel: () => getModelImpl(host),
+      setModel: (model, providerId) => setModelImpl(host, model, providerId),
+      getProviderId: () => getProviderIdImpl(host),
+      setProvider: (providerId, model) => setProviderImpl(host, providerId, model),
+      setEndpoint: (opts) => setEndpointImpl(host, opts),
+      mergeProviders: (providers) => mergeProvidersImpl(host, providers),
+      getReasoningEffort: () => getReasoningEffortImpl(host),
+      setReasoningEffort: async (effort) => { setReasoningEffortImpl(host, effort); },
+    },
+    modes: {
+      getAgentMode: () => getAgentModeImpl(host),
+      setAgentMode: (mode) => setAgentModeImpl(host, mode),
+      getOutputStyle: () => getOutputStyleImpl(host),
+      setOutputStyle: (style) => setOutputStyleImpl(host, style),
+    },
+    meta: {
+      getConfig: () => getConfigImpl(host),
+      setTurnOverrides: (o) => setTurnOverridesImpl(host, o),
+      clearTurnOverrides: () => clearTurnOverridesImpl(host),
+      getTurnOverrides: () => getTurnOverridesImpl(host),
+      getTitle: () => host.title,
+      setTitle: (t) => sessionSetTitleImpl(host, t),
+      getProjectTrust: () => projectTrustState(host),
+      setProjectTrust: (t) => setProjectTrustImpl(host, t),
+      setLabel: (n, l) => sessionSetLabelImpl(host, n, l),
+    },
+    history: {
+      getEvents: () => host.events.slice(),
+      getHistory: () => visibleHistory(host.persisted),
+      getBranchTree: async () => buildBranchTree(host.allPersisted.length > 0 ? host.allPersisted : host.persisted),
+      branchFrom: (n) => branchFromImpl(host, n),
+      fork: (a, o) => forkSessionImpl(host, a, o),
+      getLeafNodeId: () => host.treeLeafNodeId,
+      undo: () => sessionUndo(host),
+      undoDepth: () => host.undoStack.length,
+      redo: () => sessionRedo(host),
+      redoDepth: () => host.redoStack.length,
+      rewind: (i) => sessionRewind(host, i),
+      rewindConversation: (m, o) => rewindConversationImpl(host, m, o),
+      rewindTargets: async () => rewindTargetsImpl(host),
+      listSnapshots: () => sessionListSnapshots(host),
+      snapshot: (l) => sessionSnapshot(host, l),
+      editContext: (t, r, o) => editContextImpl(host, t, r, o),
+      getSummary: () => getSessionSummaryImpl(host),
+      getRichSummary: () => getRichSessionSummaryImpl(host),
+    },
+    followups: {
+      listFollowUps: () => listFollowUpsImpl(host),
+      enqueueFollowUp: (o) => enqueueFollowUpImpl(host, o),
+      updateFollowUp: async (i, t) => updateFollowUpImpl(host, i, t),
+      removeFollowUp: async (i) => removeFollowUpImpl(host, i),
+      clearFollowUps: () => clearFollowUpsImpl(host),
+      sendFollowUpNow: (i) => sendFollowUpNowImpl(host, i),
+    },
+    subagents: {
+      listBackgroundSubagents: async () => mergeLiveBackgroundSubagentJobs(
+        projectBackgroundSubagentJobs(visibleHistory(host.persisted)),
+        host.backgroundSubagents.list(),
+      ),
+      interruptBackgroundSubagent: async (s) => host.backgroundSubagents.interrupt(s),
+      waitBackgroundSubagent: (s) => waitBackgroundSubagent(host, s),
+    },
+    introspection: {
+      getUsage: () => summarizeSessionUsageWithTreeBudget(
+        host.allPersisted.length > 0 ? host.allPersisted : host.persisted,
+        host.model,
+        host.treeCostLedger,
+      ),
+      getCacheWaste: () => analyzeCacheWaste(
+        host.cacheTurns,
+        cacheTtlMs(host.model, host.config.promptCache?.ttl) ?? undefined,
+      ),
+      getBudgetReport: () => analyzeBudgetUsage(host.persisted),
+      getToolInvocationLedger: () => buildToolInvocationLedger(host.persisted.length > 0 ? host.persisted : host.events),
+      getMcpManager: () => host.mcp,
+      getHookEngine: () => host.hooks,
+      getRuntime: () => getRuntimeImpl(host),
+      getRuntimeName: () => host.runtimeName ?? "default",
+      getSystemPrompt: () => getSystemPromptImpl(host),
+      getToolNames: () => getToolNamesImpl(host),
+      filterToolRegistry: (a) => filterToolRegistryImpl(host, a),
+      getStatusLineConfig: () => host.config.statusLine,
+      getRateLimitSnapshot: () => host.rateLimitSnapshot,
+      getTornTailRepairs: () => host.tornTailRepairs,
+      getHostSurface: () => getHostSurfaceImpl(host),
+      setHostSurface: (s) => setHostSurfaceImpl(host, s),
+      emitGoalProgress: (i) => emitGoalProgress(host, i),
+    },
+    lifecycle: {
+      init: () => sessionInitImpl(host),
+      dispose: () => sessionDisposeImpl(host),
+      cancel: () => sessionCancelImpl(host),
+      isCancelling: () => host.cancelController?.signal.aborted === true,
+      waitUntilIdle: () => sessionWaitUntilIdleImpl(host),
+      resumeInterrupted: () => sessionResumeInterruptedImpl(host),
+      canResumeInterrupted: () => sessionCanResumeInterruptedImpl(host),
+      getInterruptedRecovery: () => host.interruptedRecovery,
+      resumeLastTurn: () => sessionResumeLastTurnImpl(host),
+      canResumeLastTurn: () => sessionCanResumeLastTurnImpl(host),
+      reload: () => sessionReloadImpl(host),
+      reloadFromDisk: () => sessionReloadFromDiskImpl(host),
+    },
+    turns: {
+      prompt: (t, i, f, o) => sessionPromptImpl(host, t, i, f, o),
+      steer: (t, o) => steerMessage(host, t, undefined, undefined, o),
+      isBusy: () => host.cancelController !== null,
+      runUserBash: (c, o) => sessionRunUserBash(host, c, o),
+      queueSystemCompletionWake: () => queueSystemCompletionWakeImpl(host),
+    },
+    permissions: {
+      getPermissionMode: () => getPermissionModeImpl(host),
+      setPermissionMode: (m) => setPermissionModeImpl(host, m),
+      getPermissionRules: () => getPermissionRulesImpl(host),
+      isIgnoringPersistedAllows: () => isIgnoringPersistedAllowsImpl(host),
+      listSavedPermissionRules: (sc) => listSavedPermissionRulesImpl(host, sc),
+      addSavedPermissionRule: (r, e, sc) => addSavedPermissionRuleImpl(host, r, e, sc),
+      removeSavedPermissionRule: (r, e, sc) => removeSavedPermissionRuleImpl(host, r, e, sc),
+      setPreset: (n) => setPresetImpl(host, n),
+    },
+    sandbox: {
+      getSandbox: () => getSandboxImpl(host),
+      setSandboxMode: (m) => setSandboxModeImpl(host, m),
+      getSandboxStatus: () => getSandboxStatusImpl(host),
+      addDeliveryRoot: (d) => addDeliveryRootImpl(host, d),
+      getDeliveryRoots: () => getDeliveryRootsImpl(host),
+      expandWritablePath: (d, o) => expandWritablePathWithPersist(host, d, o),
+    },
+  };
+}

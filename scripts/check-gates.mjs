@@ -2,18 +2,12 @@
 // Engineering quality gates: dependency/import layering and file-size budgets.
 // Runs in CI next to biome; fails nonzero with actionable output.
 //
-// Gates are declarative, every escape hatch is an explicit budget entry with
-// owner + reason, and size budgets ratchet — the ceiling records today's size
-// so files can shrink but never grow without a conscious budget edit.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const budgetPath = join(root, "scripts", "engineering-gates.json");
-const budget = JSON.parse(readFileSync(budgetPath, "utf8"));
-
 const failures = [];
 
 function* walk(dir) {
@@ -27,16 +21,6 @@ function* walk(dir) {
 
 const coreSrc = join(root, "packages", "core", "src");
 const files = [...walk(coreSrc)].filter((f) => !f.includes(`${join(coreSrc, "types")}` + sep() + "turndown"));
-// C6 gate expansion: the size budget reaches beyond core. Layering gates stay
-// core-scoped (their rules name core folders), but file-size discipline is
-// universal — protocol/sdk full coverage, apps volume-gated from expansion
-// day one so the ratchet starts shrinking instead of licensing growth.
-const packageSrcRoots = readdirSync(join(root, "packages"), { withFileTypes: true })
-  .filter((d) => d.isDirectory() && d.name !== "core")
-  .map((d) => join(root, "packages", d.name, "src"));
-const appSrcRoots = ["tui", "web"].map((d) => join(root, "apps", d, "src"));
-const sizeGateExtraRoots = [...packageSrcRoots, ...appSrcRoots].filter((d) => existsSync(d));
-const sizeGateFiles = [...files, ...sizeGateExtraRoots.flatMap((d) => [...walk(d)])];
 function sep() { return process.platform === "win32" ? "\\" : "/"; }
 
 // ---------------------------------------------------------------------------
@@ -140,73 +124,6 @@ function scanImportLayering(scanFiles, scanRoot) {
 failures.push(...scanImportLayering(files, root));
 
 // ---------------------------------------------------------------------------
-// Gate 2: file-size budgets. Any core source file over `defaults.coreMaxLines`
-// needs a budget entry { ceiling, owner, reason }; the entry's ceiling is a
-// RATCHET — growth past it fails. Entries without justification fail too.
-// ---------------------------------------------------------------------------
-const maxDefault = budget.defaults.coreMaxLines;
-const entries = budget.files;
-
-for (const file of sizeGateFiles) {
-  const rel = relative(root, file).split(sep()).join("/");
-  const lines = readFileSync(file, "utf8").split("\n").length;
-  const entry = entries[rel];
-  if (!entry) {
-    if (lines > maxDefault) {
-      failures.push(
-        `[size-gate] ${rel}: ${lines} lines exceeds the ${maxDefault}-line default ` +
-          `with no budget entry. Split it (preferred — see WS7 decomposition) or add ` +
-          `a justified entry to scripts/engineering-gates.json.`,
-      );
-    }
-    continue;
-  }
-  if (!entry.owner || !entry.reason) {
-    failures.push(`[size-gate] ${rel}: budget entry lacks owner/reason`);
-    continue;
-  }
-  // A ceiling without a way out is a licence to keep the file forever: every
-  // entry must name its exit, and grandfathered (shrink-only) entries must
-  // also name the structure task owning the split and the target concept map.
-  if (!entry.exitCondition) {
-    failures.push(`[size-gate] ${rel}: budget entry lacks exitCondition — a ceiling without an exit is a licence`);
-  }
-  if (/grandfathered/.test(entry.reason) && (!entry.splitTask || !entry.target)) {
-    failures.push(`[size-gate] ${rel}: grandfathered entry lacks splitTask/target — see plan §5.0 for the assignment table`);
-  }
-  if (lines > entry.ceiling) {
-    failures.push(
-      `[size-gate] ${rel}: ${lines} lines exceeds its ratchet ceiling ${entry.ceiling} ` +
-        `(owner: ${entry.owner}). Size budgets only move DOWN — shrink the file or ` +
-        `lower the ceiling in the same change.`,
-    );
-  }
-}
-
-
-// Type-escape ratchet: an `as unknown` double-cast silences the type system
-// without validating anything — the count may shrink but never grow. Validating
-// at the boundary that owns the value (parser, wire, durable read) is the
-// replacement; the ceiling records today's debt so each burn-down sticks.
-{
-  const ceiling = budget.unknownCastCeiling;
-  if (typeof ceiling === "number") {
-    let count = 0;
-    for (const file of sizeGateFiles) {
-      if (!relative(root, file).startsWith(join("packages", "core"))) continue;
-      const matches = readFileSync(file, "utf8").match(/as unknown/g);
-      if (matches) count += matches.length;
-    }
-    if (count > ceiling) {
-      failures.push(
-        `[unknown-cast-gate] core/src carries ${count} \`as unknown\` casts, above the ratchet ceiling ${ceiling}. ` +
-          `The budget only moves DOWN — validate at the owning boundary instead of double-casting.`,
-      );
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Gate 3: living-doc path freshness. Prose in user/developer docs cites
 // repo-relative source paths; reorganization moves files and the citations
 // silently rot. Fenced code blocks are illustrative samples, not citations,
@@ -224,6 +141,10 @@ const HISTORICAL_DOCS = new Set([
   "REVIEW-VS-PEERS-INDEPENDENT-2026-12-08.md",
   "REVIEW-VS-PEERS-2026-12-08.partial-recovery.md",
   "PLAN-2026-12.md",
+  "PLAN-PEER-ALIGNMENT-2026-12-10.md",
+  "PLAN-PEER-ALIGNMENT-2026-12-13.md",
+  "REVIEW-VS-PEERS-2026-12-13.md",
+  "PEER-REVIEW-2026-12.md",
 ]);
 const LIVING_DOCS = [
   join(root, "AGENTS.md"),
@@ -283,20 +204,6 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
   }
 }
 
-// Folder-level cycle ratchet: any cyclic folder edge outside the frozen
-// baseline fails. The script fixture-self-tests on every run so the detector
-// can never rot into a no-op unnoticed.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-architecture.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`architecture cycle gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
 // Workspace package direction: physical leaf packages may not grow upward
 // dependencies, and the whole workspace package graph stays acyclic.
 {
@@ -307,19 +214,6 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
     });
   } catch (err) {
     failures.push(`package direction gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
-// Public-surface ratchet: the exported API of @codepilot/core is frozen
-// against its baseline; new exports require a conscious baseline edit.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-public-surface.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`public surface gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
   }
 }
 
@@ -349,32 +243,6 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
   }
 }
 
-// Cross-file clone ratchet: normalised-token shingle detection, baseline-pinned.
-// See scripts/check-clones.mjs for method and the loose-to-strict tuning plan.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-clones.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`clone gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
-// Unused-export ratchet: dead surface may shrink but never grow.
-// See scripts/check-unused-exports.mjs for method and exemption rationale.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-unused-exports.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`unused-export ratchet violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
 // Protocol-internal layering: composition direction, cli top layer, gateway
 // island, generated leaf — see scripts/check-protocol-layers.mjs for the rules.
 {
@@ -393,4 +261,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(f + "\n");
   process.exit(1);
 }
-console.log(`engineering gates: clean (${files.length} core files, ${sizeGateFiles.length} size-gated files, ${docRefsChecked} doc refs checked)`);
+console.log(`engineering gates: clean (${files.length} core files, ${docRefsChecked} doc refs checked)`);

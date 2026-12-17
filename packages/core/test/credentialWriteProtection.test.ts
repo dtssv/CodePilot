@@ -1,6 +1,6 @@
-// Peer-inspired hardening: write-side carve-out of credential metadata dirs
-// inside the OS jail (aws` credential_process lesson) and fine-grained
-// ~/.ssh public-key read exemptions (claude shape).
+// Hardening: write-side carve-out of credential metadata dirs inside the OS
+// jail (an AWS profile can name a credential_process) and fine-grained
+// ~/.ssh public-key read exemptions.
 
 import { describe, expect, it } from "vitest";
 import { mkdirSync } from "node:fs";

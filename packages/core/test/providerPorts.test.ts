@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { loadConfigWithSources } from "../src/config/load.js";
-import { listRemoteModels } from "../src/config/providerCatalog.js";
+import { listRemoteModels } from "@codepilot/providers/providerCatalog.js";
 import {
   registerCredentialRefresher,
   registerProviderCatalogAuth,

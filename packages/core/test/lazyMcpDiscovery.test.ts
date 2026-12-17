@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { buildProviderToolDefs, decideLazyMcp, listAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
-import { makeMcpMetaTool, makeToolCatalogTool } from "../src/tools/mcp_tool.js";
+import { makeMcpMetaTool, makeToolCatalogTool } from "@codepilot/tools/mcp_tool.js";
 import { ARTIFACT_THRESHOLD } from "@codepilot/toolkernel/spill.js";
 import { ToolRegistry, type ToolDef, type ToolContext } from "@codepilot/toolkernel/types.js";
 

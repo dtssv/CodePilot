@@ -191,20 +191,17 @@ describe("read model visibility", () => {
   });
   const onDarwin = process.platform === "darwin" ? it : it.skip;
 
-  onDarwin("status exposes the open default and the strict opt-in", async () => {
+  onDarwin("status exposes the strict default and the open opt-out", async () => {
     const strict = await createSession({ cwd: workDir });
-    expect(strict.sandbox.getSandboxStatus().readModel).toBe("open");
-    expect(
-      strict.history.getEvents().filter((e) => e.type === "system_notice" && e.kind === "sandbox_legacy_read_model"),
-    ).toHaveLength(0);
+    expect(strict.sandbox.getSandboxStatus().readModel).toBe("strict");
     await strict.lifecycle.dispose();
 
-    const strictOptIn = await createSession({
+    const openOptOut = await createSession({
       cwd: workDir,
-      config: { sandbox: { mode: "workspace-write", strictReadModel: true } },
+      config: { sandbox: { mode: "workspace-write", strictReadModel: false } },
     });
-    expect(strictOptIn.sandbox.getSandboxStatus().readModel).toBe("strict");
-    await strictOptIn.lifecycle.dispose();
+    expect(openOptOut.sandbox.getSandboxStatus().readModel).toBe("open");
+    await openOptOut.lifecycle.dispose();
   });
 
   onDarwin("sandbox mode off stays silent", async () => {

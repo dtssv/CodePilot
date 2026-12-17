@@ -72,8 +72,8 @@ export function decideWindDown(input: WindDownInput): WindDownDecision {
   }
 
   // Progress-gated stall ladder via {@link evaluateStallLadder}. Tool lock is
-  // opt-in (`noProgressLock > 0`) — peers leave the loop unbounded until the
-  // model stops; DoomLoop still catches exact-signature spins. Durable
+  // opt-in (`noProgressLock > 0`) — the loop stays unbounded until the model
+  // stops; DoomLoop still catches exact-signature spins. Durable
   // progress resets the streak. Notice text is tier-stable (no stall count)
   // so same-tier turns share a cacheable tail.
   const progressTier = evaluateStallLadder(input.turnsSinceNoProgress, {

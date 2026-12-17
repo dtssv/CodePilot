@@ -87,7 +87,7 @@ export interface MatrixReport {
 export interface RunMatrixOptions {
   tasks: readonly EvalTask[];
   variants: readonly EvalVariant[];
-  /** Runs per (task, variant). Design §5 asks for ≥5 when comparing. */
+  /** Runs per (task, variant). Use ≥5 when comparing. */
   repetitions: number;
   /** k values for pass@k (default [1, repetitions]). */
   ks?: number[];
@@ -317,7 +317,7 @@ export async function writeMatrixReport(report: MatrixReport, rootDir: string): 
 
 /**
  * Baseline plus one variant per CodePilot-specific heuristic switched off
- * (target design §5: keep only what measurably helps). Each runs the live
+ * (keep only what measurably helps). Each runs the live
  * session runner with the override merged into `base.config`.
  */
 export function heuristicAblationVariants(base: LiveSessionRunnerOptions = {}): EvalVariant[] {

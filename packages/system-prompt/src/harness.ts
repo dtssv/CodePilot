@@ -5,7 +5,7 @@
 
 import type { MemoryContents } from "@codepilot/memory/memory.js";
 import { skillsPromptSection } from "@codepilot/skills/skills.js";
-import type { PlanStep } from "@codepilot/contracts/blocks.js";
+import { renderPlanBlock } from "@codepilot/context/planRender.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import {
   defaultEnvironmentProvider,
@@ -151,6 +151,13 @@ ${opts.outputStyleGuidance ?? ""}`.trim(),
     });
   }
 
+  if (ctx.pathScopedRules && ctx.pathScopedRules.trim().length > 0) {
+    volatileOut.push({
+      reason: "the touched-file set grows mid-session, activating new rules",
+      text: `<path_scoped_rules>\n${ctx.pathScopedRules.trim()}\n</path_scoped_rules>`,
+    });
+  }
+
   if (opts.mode === "parent" && ctx.mcpInstructions && ctx.mcpInstructions.length > 0) {
     const parts = ctx.mcpInstructions
       .filter((i) => i.instructions.trim().length > 0)
@@ -223,18 +230,7 @@ ${blocks.join("\n\n")}
 </memory>`;
 }
 
-/** Render the live plan checkbox block, or "" when there is no plan yet. */
-export function renderPlanBlock(plan: PlanStep[] | undefined): string {
-  if (!plan || plan.length === 0) return "";
-  const lines = plan.map((s) => {
-    const mark =
-      s.status === "completed" ? "[x]" : s.status === "in_progress" ? "[~]" : "[ ]";
-    return `${mark} ${s.id} — ${s.title} (${s.status})`;
-  });
-  return `<plan>
-${lines.join("\n")}
-</plan>`;
-}
+export { renderPlanBlock };
 
 // Re-export types used by build.ts mode helpers (keeps imports local).
 export type { AgentMode, OutputStyle };

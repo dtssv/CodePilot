@@ -97,9 +97,9 @@ export function EmbeddedLayout({
         );
         return;
       }
-      // VS Code/Cursor and IDEA both give Settings its own editor surface, which
-      // a narrow chat sidebar cannot do. Hand off to the host and stop — the
-      // in-panel sheet stays for the standalone web/desktop surface only.
+      // VS Code-family hosts and IDEA both give Settings its own editor surface,
+      // which a narrow chat sidebar cannot do. Hand off to the host and stop —
+      // the in-panel sheet stays for the standalone web/desktop surface only.
       if (hostView !== "settings") {
         if (bridge && bridge.kind === "vscode") {
           bridge.post({ type: "openSettings", section });

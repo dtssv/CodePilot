@@ -1,13 +1,14 @@
-// .claude/settings.json hooks adapter acceptance: a real-world-shaped cc
-// config must work unmodified for the equivalent subset, and everything
-// outside that subset must be loudly refused — never silently half-mapped.
+// .claude/settings.json hooks adapter acceptance: a real-world-shaped
+// .claude/settings.json config must work unmodified for the equivalent
+// subset, and everything outside that subset must be loudly refused — never
+// silently half-mapped.
 
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { loadClaudeCompatHooks, mapClaudeSettingsHooks } from "../src/config/claudeCompatHooks.js";
+import { loadClaudeCompatHooks, mapClaudeSettingsHooks } from "@codepilot/hooks/claudeCompatHooks.js";
 import { loadConfigWithSources } from "../src/config/load.js";
 
 let dir: string;
@@ -45,7 +46,7 @@ describe("claude settings hooks adapter", () => {
     const r = mapClaudeSettingsHooks(TYPICAL_CC_CONFIG, "test");
     expect(r.warnings).toEqual([]);
     expect(r.mapped).toBe(3);
-    // cc tool names rewritten to CP names inside the matcher regex.
+    // Source tool names rewritten to CP names inside the matcher regex.
     expect(r.hooks.PreToolUse![0]).toMatchObject({ matcher: "bash", command: "sh scripts/check.sh", timeout: 30_000 });
     expect(r.hooks.PostToolUse![0].matcher).toBe("write_file|edit_file");
     expect(r.hooks.SessionStart![0]).toMatchObject({ http: "https://example.com/hook", httpHeaders: { Authorization: "x" } });

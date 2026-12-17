@@ -7,7 +7,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { ProviderFailureKind } from "@codepilot/contracts/chatProvider.js";
 
 interface RunUsageState {
-  totalUsage: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  totalUsage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUSD?: number };
   lastInputTokens: number;
 }
 
@@ -59,6 +59,7 @@ export function applyUsageSnapshot(
   state.totalUsage.output = (state.totalUsage.output || 0) + dOut;
   state.totalUsage.cacheRead = (state.totalUsage.cacheRead || 0) + dCr;
   state.totalUsage.cacheWrite = (state.totalUsage.cacheWrite || 0) + dCw;
+  if (dCost > 0) state.totalUsage.costUSD = (state.totalUsage.costUSD ?? 0) + dCost;
   // Providers already include cached tokens in `input` (or report them
   // separately without double-billing), so the latest input snapshot is the
   // request-size measurement without adding cacheRead again.

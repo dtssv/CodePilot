@@ -12,7 +12,7 @@ import {
   toolInvocationLedgerEntryKey,
   toolInvocationTimelineSegment,
   type ToolInvocationLedgerEntry,
-} from "../src/session/invocationLedger.js";
+} from "@codepilot/session-store/invocationLedger.js";
 import type { Event } from "../src/types.js";
 
 describe("tool invocation ledger", () => {

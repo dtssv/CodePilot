@@ -18,10 +18,10 @@ import type {
 } from "../wireTypes.js";
 
 // Inline (Tab) code completion. Mirrors the commit-message template but:
-//   1. never runs on the main chat model (design §2.5); and
+//   1. never runs on the main chat model; and
 //   2. FAST-FAIL retry (one attempt, short timeout) — a late completion is
 //      worse than none.
-// Stateless: the editor plugins own debounce / cancel / cache (§5.1).
+// Stateless: the editor plugins own debounce / cancel / cache.
 export async function handleInlineCompletion(
   ctx: ServerContext,
   params: InlineCompletionParams,

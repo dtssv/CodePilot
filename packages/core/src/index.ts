@@ -14,8 +14,8 @@ export { PERMISSION_PRESETS } from "./types.js";
 // ---- Config ----
 export { loadConfig } from "./config/config.js";
 export { configJsonSchema, mcpJsonSchema } from "./config/jsonSchema.js";
-export { writeExitReason, consumeExitReason, clearExitReason } from "./session/exitReason.js";
-export { lastAssistantText } from "./session/lastAssistantText.js";
+export { writeExitReason, consumeExitReason, clearExitReason } from "@codepilot/environment/exitReason.js";
+export { lastAssistantText } from "@codepilot/session-store/lastAssistantText.js";
 
 // ---- Providers ----
 export {
@@ -73,11 +73,11 @@ export { stripThinking, splitThinking, hasVisibleAssistantContent } from "@codep
 export type { ThinkingSegment } from "@codepilot/context/stripThinking.js";
 export {
   reasoningEffortChoicesForModel, reasoningEffortFromChoice, reasoningEffortToChoice
-} from "./config/reasoningEffort.js";
-export { REASONING_EFFORTS, REASONING_EFFORT_CHOICES } from "./config/reasoningEffort.js";
+} from "@codepilot/providers/reasoningEffort.js";
+export { REASONING_EFFORTS, REASONING_EFFORT_CHOICES } from "@codepilot/providers/reasoningEffort.js";
 export type {
   ReasoningEffort, ReasoningEffortCaps, ReasoningEffortChoice
-} from "./config/reasoningEffort.js";
+} from "@codepilot/providers/reasoningEffort.js";
 
 // ---- Agent runtime (pluggable loop) ----
 // Example runtimes; importing registers "audit" + "mcts" (inert until used).
@@ -106,25 +106,25 @@ export type {
 export type { SandboxStatus } from "./session/session.js";
 export {
   liveSessionLockOwner, SessionLockedError
-} from "./session/sessionLock.js";
+} from "@codepilot/session-store/sessionLock.js";
 export {
   gcProjectArtifacts,
   sweepArtifactStores,
   artifactSweepIntervalMs
 } from "@codepilot/workspace/artifactGc.js";
-export { buildToolInvocationLedger } from "./session/invocationLedger.js";
+export { buildToolInvocationLedger } from "@codepilot/session-store/invocationLedger.js";
 export {
   projectBackgroundSubagentJobs
 } from "@codepilot/subagent/backgroundJobs.js";
 export type { BackgroundSubagentJob } from "@codepilot/subagent/backgroundJobs.js";
 export type {
   ToolInvocationLedgerEntry, ToolInvocationOutcome
-} from "./session/invocationLedger.js";
-export { buildBranchRows, summarizeBranchEvent } from "./session/branchTreeView.js";
-export { summarizeSessionUsage } from "./session/usageAccounting.js";
-export type { SessionUsageSummary, SubagentUsageRow, UsageTotals } from "./session/usageAccounting.js";
+} from "@codepilot/session-store/invocationLedger.js";
+export { buildBranchRows, summarizeBranchEvent } from "@codepilot/session-store/branchTreeView.js";
+export { summarizeSessionUsage } from "@codepilot/context/usageAccounting.js";
+export type { SessionUsageSummary, SubagentUsageRow, UsageTotals } from "@codepilot/context/usageAccounting.js";
 export { abortUserBash } from "./session/userBash.js";
-export type { BranchNodeSummary } from "./session/branchTreeView.js";
+export type { BranchNodeSummary } from "@codepilot/session-store/branchTreeView.js";
 export {
   createSession, listSessions, setSessionPinned, setSessionArchived, renameSession, 
   SESSIONS_DIR, normalizeCwd, sameCwd, loadCwdFromDisk, readSessionEventsWithFork, 
@@ -148,37 +148,37 @@ export {
   loadConfigWithSources, useProvider, GatewayConfigSchema
 } from "./config/config.js";
 export { runDetachedSubagent } from "./session/detachedRunner.js";
-export { sweepSessionRetention, compressColdSessions } from "./session/sessionHousekeeping.js";
-export { startSchedulerWatcher } from "./scheduler/scheduledTasks.js";
+export { sweepSessionRetention, compressColdSessions } from "@codepilot/session-store/sessionHousekeeping.js";
+export { startSchedulerWatcher } from "@codepilot/workspace/scheduledTasks.js";
 export { runScheduledShellCommand } from "./agent/scheduler.js";
-export { signOutMcpServer } from "./mcp/mcpRegistry.js";
+export { signOutMcpServer } from "@codepilot/mcp/mcpRegistry.js";
 export { clearChatGptCredential, loadOrCreateDeviceId, saveChatGptCredential } from "@codepilot/providers/chatgptStore.js";
 export { clearKimiCredential } from "@codepilot/providers/kimiStore.js";
 export { clearXaiCredential } from "@codepilot/providers/xaiStore.js";
 export { exportBundleToFile, importBundleFromFile } from "./config/bundle.js";
 export { loginChatGpt } from "@codepilot/providers/chatgptAuth.js";
-export { persistProviderApiKey } from "./config/providerCredentials.js";
-export { readSessionSearchCorpus } from "./session/sessionIo.js";
+export { persistProviderApiKey } from "@codepilot/providers/providerCredentials.js";
+export { readSessionSearchCorpus } from "@codepilot/session-store/sessionIo.js";
 export { resolveMcpToolExposure } from "@codepilot/mcp/mcpExposure.js";
-export { takeNetworkDefaultsNotice } from "./config/networkNotice.js";
+export { takeNetworkDefaultsNotice } from "@codepilot/sandbox/networkNotice.js";
 export { backendCapabilities, networkDegradationNotes } from "@codepilot/sandbox/capabilityMatrix.js";
-export { isFolderTrusted, isBroadFolder, trustFolder } from "./folderTrust.js";
+export { isFolderTrusted, isBroadFolder, trustFolder } from "@codepilot/trust/folderTrust.js";
 export { type McpSummary } from "./agent/management.js";
-export { type BranchFilterMode } from "./session/branchTreeView.js";
+export { type BranchFilterMode } from "@codepilot/session-store/branchTreeView.js";
 export { CORE_VERSION } from "./buildinfo/version.js";
-export type { McpMarketLink, InstalledMcpServer } from "./mcp/mcpRegistry.js";
+export type { McpMarketLink, InstalledMcpServer } from "@codepilot/mcp/mcpRegistry.js";
 export type { ProjectMcpServer } from "@codepilot/mcp/mcpTrust.js";
 export type { MarketplaceEntry } from "@codepilot/plugins/types.js";
-export type { ScheduledTask } from "./scheduler/scheduledTasks.js";
-export type { RedactedProviderPreset } from "./config/providerRedact.js";
+export type { ScheduledTask } from "@codepilot/workspace/scheduledTasks.js";
+export type { RedactedProviderPreset } from "@codepilot/providers/providerRedact.js";
 export type { CacheWasteReport } from "@codepilot/context/cacheStats.js";
 export type { BudgetReport } from "@codepilot/context/budgetStats.js";
-export type { ConnectorListPage } from "./config/connectors.js";
-export type { InspectMcpServerResult, InstallMcpJsonResult } from "./mcp/mcpRegistry.js";
-export type { SaveSkillResult, SkillContent, SkillFileContent, SkillListPage } from "./skills/skillManage.js";
-export type { InstallSkillArchiveResult } from "./skills/skillInstall.js";
+export type { ConnectorListPage } from "@codepilot/providers/connectors.js";
+export type { InspectMcpServerResult, InstallMcpJsonResult } from "@codepilot/mcp/mcpRegistry.js";
+export type { SaveSkillResult, SkillContent, SkillFileContent, SkillListPage } from "@codepilot/skills/skillManage.js";
+export type { InstallSkillArchiveResult } from "@codepilot/skills/skillInstall.js";
 export { recoverSuspendedSessions } from "./session/sessionFactory.js";
-export { ProviderPresetSchema } from "./config/schemaModels.js";
+export { ProviderPresetSchema } from "@codepilot/providers/schemaModels.js";
 export type {
   ProviderPreset, GatewayConfig, GatewayToken, GatewayProtocol, ResolvedCodepilotConfig
 } from "./config/config.js";
@@ -191,8 +191,8 @@ export {
   writeUserConfigFile, upsertUserProvider, deleteUserProvider, setUserActiveEndpoint, 
   templateToPreset, resolveModelTarget, listRemoteModels, nextProviderId, 
   resolveModelCapabilities
-} from "./config/providerCatalog.js";
-export { clearProviderCredential } from "./config/providerCredentials.js";
+} from "@codepilot/providers/providerCatalog.js";
+export { clearProviderCredential } from "@codepilot/providers/providerCredentials.js";
 export { startKimiDeviceAuthorization, pollKimiDeviceAuthorization } from "@codepilot/providers/kimiAuth.js";
 export type { KimiCredential } from "@codepilot/providers/kimiAuth.js";
 export { saveKimiCredential } from "@codepilot/providers/kimiStore.js";
@@ -201,7 +201,7 @@ export type { XaiCredential } from "@codepilot/providers/xaiAuth.js";
 export { saveXaiCredential } from "@codepilot/providers/xaiStore.js";
 export type {
   SelectableModel, ProviderTemplate, RemoteModelInfo
-} from "./config/providerCatalog.js";
+} from "@codepilot/providers/providerCatalog.js";
 
 // ---- Bundles (config + resources export/import) ----
 
@@ -229,7 +229,7 @@ export type {
 // exported above in the legacy "MCP" block.
 export {
   listMcpPromptSlashCommands, expandMcpPromptCommand
-} from "./mcp/mcp.js";
+} from "@codepilot/mcp/mcp.js";
 
 // ---- Tokens (estimator + per-model context windows) ----
 
@@ -247,7 +247,7 @@ export {
 // ---- Snapshots (checkpoint rewind) ----
 
 // ---- /init project guidance ----
-export { initProjectGuidance } from "./config/projectInit.js";
+export { initProjectGuidance } from "@codepilot/memory/projectInit.js";
 
 // ---- One-time QR remote control ----
 export {
@@ -261,7 +261,7 @@ export type {
 // ---- Scheduled / idle tasks ----
 export {
   listScheduledTasks, hasPendingScheduledTasks, addScheduledTask, updateScheduledTask, removeScheduledTask
-} from "./scheduler/scheduledTasks.js";
+} from "@codepilot/workspace/scheduledTasks.js";
 
 // ---- LAN advertise (phone QR) ----
 export { listLanIPv4 } from "@codepilot/workspace/netAdvertise.js";
@@ -270,33 +270,33 @@ export { listLanIPv4 } from "@codepilot/workspace/netAdvertise.js";
 export {
   listMcpMarkets, installMcpJson, listInstalledMcpServers, setMcpServerEnabled, 
   inspectMcpServer, authorizeMcpServer
-} from "./mcp/mcpRegistry.js";
+} from "@codepilot/mcp/mcpRegistry.js";
 
 // ---- Office connectors (Feishu / DingTalk / …) ----
 export {
   queryConnectorsWithStatus, installConnector, updateConnector, setConnectorEnabled
-} from "./config/connectors.js";
+} from "@codepilot/providers/connectors.js";
 
 // ---- Skills install / enable / disable ----
 export {
   queryManagedSkills, installSkillFromConnector,
   setSkillEnabled, getSkillContent, getSkillFile, saveSkillContent, 
   saveSkillFile, SKILL_CREATOR_STARTER_PROMPT
-} from "./skills/skillManage.js";
-export { installSkillFromArchive, installSkillFromSource } from "./skills/skillInstall.js";
+} from "@codepilot/skills/skillManage.js";
+export { installSkillFromArchive, installSkillFromSource } from "@codepilot/skills/skillInstall.js";
 export type {
   SkillListTab
-} from "./skills/skillManage.js";
+} from "@codepilot/skills/skillManage.js";
 
 // ---- Remote catalogs (GitHub JSON, once-per-day update) ----
 export {
   syncModelReasoningCatalog, syncModelCostCatalog
-} from "./config/remoteCatalog.js";
-export { listSearchEngines } from "./config/searchEngines.js";
-export type { SearchEngineTemplate } from "./config/searchEngines.js";
+} from "@codepilot/providers/remoteCatalog.js";
+export { listSearchEngines } from "@codepilot/tools/searchEngines.js";
+export type { SearchEngineTemplate } from "@codepilot/tools/searchEngines.js";
 export type {
   CatalogListTab
-} from "./config/connectors.js";
+} from "@codepilot/providers/connectors.js";
 
 // ---- Memory (structured sections) ----
 
@@ -307,7 +307,7 @@ export {
 export type {
   RichSessionSummary, SessionExportFormat
 } from "./session/session-utils.js";
-export { shareSessionViaGist } from "./session/sessionShare.js";
+export { shareSessionViaGist } from "@codepilot/session-store/sessionShare.js";
 export { readGitBranch } from "@codepilot/session-store/eventMeta.js";
 export {
   applyUpdate, checkEngineUpdate, currentInstalledVersion, runUpdateCheck, 
@@ -367,7 +367,7 @@ export {
   discoverPlugins, pluginResourcePaths, collectPluginProviderTemplates, installPlugin, 
   inspectPluginSource, uninstallPlugin, searchMarketplace, listPluginMarket, 
   describeMarketplaceEntry, pluginSensitiveTrusted, trustPlugin
-} from "./plugins/plugins.js";
+} from "@codepilot/plugins/plugins.js";
 export {
   PluginTrustStore
 } from "@codepilot/plugins/plugins-trust.js";
@@ -376,9 +376,9 @@ export {
 } from "./mcp/sessionBind.js";
 export type {
   PluginCapabilityReport
-} from "./plugins/plugins.js";
+} from "@codepilot/plugins/plugins.js";
 
-export { ArtifactStore as PublishStore } from "./publish/publishables.js";
+export { ArtifactStore as PublishStore } from "@codepilot/workspace/publishables.js";
 
 // Test-surface symbols consumed by core test harness.
 export { countAssistantTurns } from "@codepilot/agentloop/headless.js";

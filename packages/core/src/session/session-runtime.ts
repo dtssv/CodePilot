@@ -8,14 +8,13 @@ import type { SystemNoticeEvent } from "@codepilot/contracts/events.js";
 import type { PermissionResolution, PermissionRequest } from "@codepilot/contracts/permissions.js";
 import type { SessionOptions } from "@codepilot/contracts/session.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
-import type { McpManager } from "../mcp/mcp.js";
+import type { McpManager } from "@codepilot/mcp/mcp.js";
 import type { McpServerRequestHandler } from "@codepilot/mcp/mcp-types.js";
 import { PersistentShell } from "@codepilot/sandbox/persistentShell.js";
 import { wrapCommand, type ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
 import { chainDiagnostics } from "@codepilot/tools/diagnostics.js";
 import type { BackgroundSubagentMeta } from "../tools/index.js";
-import type { ToolDef, ToolRegistry } from "@codepilot/toolkernel/types.js";
-import type { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { LspManager } from "@codepilot/workspace/lsp.js";
 import { prepareCall } from "./session-utils.js";
 
@@ -68,7 +67,7 @@ export function startPersistentShell(host: RuntimeHost): PersistentShell | null 
   });
 }
 
-export function lspDiagnosticsTimeoutMs(host: RuntimeHost): number {
+export function lspDiagnosticsTimeoutMs(host: Pick<RuntimeHost, "config">): number {
   return host.config.lsp?.diagnosticsTimeoutMs ?? 5000;
 }
 

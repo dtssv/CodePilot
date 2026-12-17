@@ -8,6 +8,7 @@ import { decideLazyMcp, listAdvertisedToolNames, rememberAdvertisedToolNames } f
 import { extractPlan } from "@codepilot/context/compaction.js";
 import { type AutoMemoryConfig, loadAutoMemoryPromptStub } from "@codepilot/memory/autoMemory.js";
 import { readMemory, readProjectInstructions, summariseMemory } from "@codepilot/memory/memory.js";
+import { loadPathRules, partitionPathRules, renderPathRules } from "@codepilot/memory/pathRules.js";
 import {
   buildSandboxUnavailable,
   detectSandboxEnforcement,
@@ -23,7 +24,7 @@ import {
   interruptedClaimResumeNote,
   summarizeInterruptedToolCheckpoint,
 } from "./session-claims.js";
-import { readCheckpoint, summariseCheckpointForPrompt } from "./checkpoints.js";
+import { readCheckpoint, summariseCheckpointForPrompt } from "@codepilot/context/checkpoints.js";
 import type { PersistHost } from "./session-rehydrate.js";
 
 /** Scope for {@link sessionRebuildSystemPrompt}.
@@ -59,6 +60,7 @@ export async function sessionRebuildSystemPrompt(
         toolNames: [],
         deliveryRoots: host.deliveryRoots,
         sessionNotes: await buildSessionNotes(host),
+        pathScopedRules: activePathRulesNote(host),
         mcpInstructions: host.mcp?.listAllInstructions() ?? [],
         model: host.model,
         provider: host.config.provider ?? "anthropic",
@@ -131,6 +133,7 @@ export async function sessionRebuildSystemPrompt(
     deliveryRoots: host.deliveryRoots,
     extra: host.systemPromptExtra ?? "",
     sessionNotes,
+    pathScopedRules: activePathRulesNote(host),
     model: host.model,
     provider: host.config.provider ?? "anthropic",
     contextWindow: host.config.contextWindow ??
@@ -191,7 +194,20 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
     .join("\n\n");
 }
 
-export type ClockHost = {
+
+/** Active path-scoped rules for this turn: project rules whose globs match
+ * the session's touched-path set, rendered for the volatile tail. Always-on
+ * rules (no paths frontmatter) ride here too — they are constant per project,
+ * but the volatile placement keeps every rule in one audit-visible section
+ * and costs nothing: the tail already carries the session clock. */
+function activePathRulesNote(host: PersistHost): string {
+  const rules = loadPathRules(host.cwd);
+  if (rules.length === 0) return "";
+  const { active } = partitionPathRules(rules, host.touchedPaths);
+  return renderPathRules(active);
+}
+
+type ClockHost = {
   systemPromptCache: {
     staticPrefix: string;
     dynamicSuffix: string;

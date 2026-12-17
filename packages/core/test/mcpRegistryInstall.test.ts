@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { installMcpJson } from "../src/mcp/mcpRegistry.js";
+import { installMcpJson } from "@codepilot/mcp/mcpRegistry.js";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {

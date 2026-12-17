@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { discoverPlugins, loadPluginRuntimes } from "../src/plugins/plugins.js";
-import { initPluginRuntimes } from "../src/plugins/runtime.js";
+import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
+import { initPluginRuntimes } from "@codepilot/plugins/runtime.js";
 import { RuntimeRegistry } from "@codepilot/agentloop/runtime.js";
 
 let base: string;
@@ -17,7 +17,13 @@ function writePlugin(
 ): void {
   const dir = join(base, ".codepilot", "plugins", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "plugin.json"), JSON.stringify(manifest), "utf-8");
+  // Loading-mechanics fixtures run under the strict capability posture real
+  // plugins face: declare the gated capabilities unless the fixture states
+  // its own array (enforcement tests do).
+  const withPermissions = "permissions" in manifest
+    ? manifest
+    : { permissions: ["runtime", "tools", "hooks", "mcp"], ...manifest };
+  writeFileSync(join(dir, "plugin.json"), JSON.stringify(withPermissions), "utf-8");
   for (const [rel, content] of Object.entries(files)) {
     const full = join(dir, rel);
     mkdirSync(dirname(full), { recursive: true });

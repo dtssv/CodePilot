@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { z } from "zod";
 
-import { initPluginRuntimes } from "../src/plugins/plugins.js";
-import { discoverPlugins, loadPluginRuntimes } from "../src/plugins/plugins.js";
+import { initPluginRuntimes } from "@codepilot/plugins/plugins.js";
+import { discoverPlugins, loadPluginRuntimes } from "@codepilot/plugins/plugins.js";
 import { RuntimeRegistry, createRuntimeToolkit, runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { createSession } from "../src/session/session-utils.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
@@ -23,6 +23,7 @@ import type {
   StreamChatOptions,
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 
 /** Absolute path to the repo's shipped `plugins/` directory. */
 const REPO_PLUGINS = fileURLToPath(new URL("../../../plugins", import.meta.url));
@@ -309,7 +310,7 @@ describe("plugins/runtime-example", () => {
     expect(loaded.errors.size).toBe(0);
     expect(loaded.registered.get("runtime-example")).toBe("primer");
 
-    const runtime = reg.resolve("primer", { cwd: base, toolkit: createRuntimeToolkit() });
+    const runtime = reg.resolve("primer", { cwd: base, toolkit: createRuntimeToolkit({ redactToolOutput: (text) => redactSecrets(text) }) });
     expect(runtime.name).toBe("primer");
     expect(runtime.state()).toBe("idle");
 
@@ -334,6 +335,7 @@ describe("plugins/runtime-example", () => {
       tools,
       artifacts: new ArtifactStore(join(base, ".codepilot", "artifacts")),
       permissions: new PermissionEngine({ permissionMode: "yolo" }),
+      redactText: redactSecrets,
       config: { model: "mock-large" } as never,
       cwd: base,
       onEvent: (e) => void emitted.push(e),

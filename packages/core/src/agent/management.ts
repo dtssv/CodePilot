@@ -5,7 +5,7 @@
  *
  * @module management
  */
-import type { McpManager, McpToolDescriptor, McpResourceDescriptor, McpPromptDescriptor, McpStartError } from "../mcp/mcp.js";
+import type { McpManager, McpToolDescriptor, McpResourceDescriptor, McpPromptDescriptor, McpStartError } from "@codepilot/mcp/mcp.js";
 import type { HookEngine, HookEvent, HookEntry } from "@codepilot/hooks/hooks.js";
 import { ALL_HOOK_EVENTS } from "@codepilot/hooks/hooks.js";
 import { discoverSkills, type Skill } from "@codepilot/skills/skills.js";

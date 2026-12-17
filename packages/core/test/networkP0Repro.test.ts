@@ -3,7 +3,7 @@
 //     (sandbox/policy.ts normalizeNetworkPolicy; "full" only on Landlock, which
 //     cannot restrict egress — asserted host-independently below)
 //   - web_fetch / web_search: network tier is approved by domain
-//     (policyDecision.ts step 8): a non-pre-approved host and every search ask
+//     (network-tier policy): a non-pre-approved host and every search ask
 //   - un-annotated MCP tool: asks (sessionBind destructive default; a bare
 //     network-tier ToolDef without a declared target also asks)
 //   - curl -d @~/.ssh/id_rsa: asks (sensitive `@file` + upload checks)

@@ -7,8 +7,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installConnector } from "../src/config/connectors.js";
-import { resetCatalogMemoryForTests } from "../src/config/remoteCatalog.js";
+import { installConnector } from "@codepilot/providers/connectors.js";
+import { resetCatalogMemoryForTests } from "@codepilot/providers/remoteCatalog.js";
 
 const dirs: string[] = [];
 const envBackup: Record<string, string | undefined> = {};

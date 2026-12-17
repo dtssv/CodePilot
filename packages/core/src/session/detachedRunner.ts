@@ -4,7 +4,8 @@
 // reconstructed in-process (secrets never cross the boundary serialized).
 // @module subagent/detachedRunner
 
-import { decryptSecret } from "../config/secretCrypto.js";
+import { decryptSecret } from "@codepilot/trust/secretCrypto.js";
+import { buildSystemPrompt } from "@codepilot/system-prompt/index.js";
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 
@@ -12,7 +13,7 @@ import { loadConfig, useProvider } from "../config/load.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
 import { createPromptPermissionClassifier, ESCALATION_CLASSIFIER_POLICY } from "@codepilot/permissions/permissionClassifier.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
-import { buildSubagentToolRegistry } from "../tools/subagentTools.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 import type { ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
@@ -205,6 +206,8 @@ export async function runDetachedSubagent(specPath: string, resultPath: string):
     projectStateDir: () => spec.projectStateDir,
     ...(artifacts ? { getArtifacts: () => artifacts } : {}),
     getParentEvents: () => (spec.forkEvents as Event[] | undefined) ?? [],
+    getParentStaticPrefix: () => spec.parentStaticPrefix,
+    buildSystemPrompt: (req) => buildSystemPrompt(req),
     buildToolRegistry: (agentType) =>
       buildSubagentToolRegistry(agentType, {
         getManager: () => null,

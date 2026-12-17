@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
-import { buildSubagentToolRegistry } from "../src/tools/subagentTools.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 import type { CodepilotConfig } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -91,6 +91,8 @@ describe("sub-agent worktree preservation", () => {
       smallModel: "fake",
     } as unknown as CodepilotConfig;
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: repo,
       config,
       model: "fake",

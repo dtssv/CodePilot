@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { discoverPlugins } from "../src/plugins/discover.js";
+import { discoverPlugins } from "@codepilot/plugins/discover.js";
 
 let base: string | undefined;
 afterEach(() => {

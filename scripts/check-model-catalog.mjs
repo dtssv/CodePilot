@@ -39,6 +39,57 @@ for (const name of ["model-costs", "model-reasoning"]) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Signed-manifest consistency: with catalog signing, an edit to any catalog
+// file WITHOUT re-running scripts/catalog-sign.mjs leaves a manifest whose
+// signed hashes no longer match the bytes — every client would refuse the
+// update channel. The crypto verification itself is pinned by the package
+// test suite; this gate is the fast pre-build tripwire that the signed hash
+// table covers exactly the bytes on disk.
+// ---------------------------------------------------------------------------
+import { createHash } from "node:crypto";
+
+function sha256Hex(text) {
+  return createHash("sha256").update(text, "utf-8").digest("hex");
+}
+
+try {
+  const manifest = JSON.parse(readFileSync(join(ROOT, "catalog", "manifest.json"), "utf8"));
+  if (!manifest.signature?.value) {
+    console.error("model-catalog: catalog/manifest.json carries no signature — run scripts/catalog-sign.mjs");
+    failed = true;
+  } else if (!/^\d{4}-\d{2}-\d{2}/.test(manifest.updatedAt ?? "")) {
+    console.error("model-catalog: manifest updatedAt missing or malformed");
+    failed = true;
+  } else {
+    for (const [name, entry] of Object.entries(manifest.catalogs ?? {})) {
+      let bytes;
+      try {
+        bytes = readFileSync(join(ROOT, "catalog", entry.file), "utf8");
+      } catch {
+        console.error(`model-catalog: manifest entry "${name}" points at unreadable ${entry.file}`);
+        failed = true;
+        continue;
+      }
+      if (sha256Hex(bytes) !== entry.sha256) {
+        console.error(
+          `model-catalog: catalog/${entry.file} changed without re-signing — run scripts/catalog-sign.mjs`,
+        );
+        failed = true;
+      }
+    }
+    // The mirror copy clients actually bundle must be the same signed document.
+    const mirror = JSON.parse(readFileSync(join(ROOT, "packages", "core", "catalog", "manifest.json"), "utf8"));
+    if (JSON.stringify(mirror) !== JSON.stringify(manifest)) {
+      console.error("model-catalog: packages/core/catalog/manifest.json diverges from catalog/manifest.json");
+      failed = true;
+    }
+  }
+} catch (err) {
+  console.error(`model-catalog: manifest consistency check unreadable: ${err.message}`);
+  failed = true;
+}
+
 // The TS bundled seeds are covered by the package tests (deep equality with
 // ordering tolerance); this gate is the fast pre-build tripwire for the JSON
 // layer both sides are generated from.
@@ -46,4 +97,4 @@ if (failed) {
   console.error("model-catalog gate: FAILED");
   process.exit(1);
 }
-console.log("model-catalog gate: clean (2 catalogs in sync)");
+console.log("model-catalog gate: clean (catalogs in sync, signed manifest consistent)");

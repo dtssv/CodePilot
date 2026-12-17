@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { makeCodeModeTool } from "../src/tools/code_mode.js";
+import { makeCodeModeTool } from "@codepilot/subagent/code_mode.js";
 import { imageGenTool } from "@codepilot/tools/image_gen.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";

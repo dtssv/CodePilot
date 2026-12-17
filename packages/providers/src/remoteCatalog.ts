@@ -14,6 +14,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyCatalogBytes, verifyManifest } from "./catalogSign.js";
 import { setModelReasoningCatalog } from "./modelReasoning.js";
 import { setModelCostCatalog } from "./modelCosts.js";
 
@@ -36,6 +37,10 @@ interface CacheFile<T> {
   /** Last network attempt (success or fail) — drives once-per-day retry. */
   lastAttemptAt: number;
   source: string;
+  /** The signed manifest's updatedAt this content was verified against.
+   * Missing on envelopes written before catalog signing existed — treated
+   * as epoch, so the first signed update always clears freshness. */
+  manifestUpdatedAt?: string;
   data: T;
 }
 
@@ -97,6 +102,12 @@ async function readJsonFile<T>(path: string): Promise<T | null> {
   }
 }
 
+async function writeCacheEnvelope<T>(name: CatalogName, envelope: CacheFile<T>): Promise<void> {
+  memory.set(name, envelope as CacheFile<unknown>);
+  await mkdir(cacheDir(), { recursive: true });
+  await writeFile(cachePath(name), JSON.stringify(envelope, null, 2) + "\n", "utf-8");
+}
+
 async function writeCache<T>(
   name: CatalogName,
   source: string,
@@ -109,9 +120,7 @@ async function writeCache<T>(
     source,
     data,
   };
-  memory.set(name, envelope as CacheFile<unknown>);
-  await mkdir(cacheDir(), { recursive: true });
-  await writeFile(cachePath(name), JSON.stringify(envelope, null, 2) + "\n", "utf-8");
+  await writeCacheEnvelope(name, envelope);
   return envelope;
 }
 
@@ -123,15 +132,45 @@ async function markAttemptOnly<T>(name: CatalogName, existing: CacheFile<T>): Pr
   });
 }
 
-async function fetchRemoteJson(name: CatalogName): Promise<unknown | null> {
-  const url = `${catalogBaseUrl()}/${fileName(name)}`;
+async function fetchRemoteText(name: string): Promise<string | null> {
+  const url = `${catalogBaseUrl()}/${fileName(name as CatalogName)}`;
   try {
     const res = await fetch(url, {
       headers: { Accept: "application/json", "User-Agent": "CodePilot-catalog/1" },
       signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) return null;
-    return await res.json();
+    return await res.text();
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch one catalog through the signed-manifest trust root: verify the
+ * manifest signature, refuse rollback (signed updatedAt older than what the
+ * cache already verified), then accept the catalog bytes only when their
+ * sha256 matches the signed entry. Every failure mode returns null — the
+ * caller's fallback chain (previous cache → bundled seed) is the fail-closed
+ * half of the design. */
+async function fetchVerifiedCatalog(
+  name: CatalogName,
+  cachedManifestUpdatedAt: string | undefined,
+): Promise<{ data: unknown; manifestUpdatedAt: string } | null> {
+  const manifestText = await fetchRemoteText("manifest");
+  if (manifestText == null) return null;
+  const verification = verifyManifest(manifestText);
+  if (!verification.ok) return null;
+  const incoming = verification.manifest.updatedAt;
+  if (cachedManifestUpdatedAt && incoming < cachedManifestUpdatedAt) {
+    // A validly-signed but older manifest is a rollback replay, not an update.
+    return null;
+  }
+  const bytes = await fetchRemoteText(name);
+  if (bytes == null) return null;
+  const hashCheck = verifyCatalogBytes(name, bytes, verification.manifest);
+  if (!hashCheck.ok) return null;
+  try {
+    return { data: JSON.parse(bytes), manifestUpdatedAt: incoming };
   } catch {
     return null;
   }
@@ -192,14 +231,17 @@ export async function loadCatalogDocument<T>(
 
   const attempt = force || shouldAttemptDailyUpdate(local);
   if (attempt) {
-    const remote = await fetchRemoteJson(name);
+    const remote = await fetchVerifiedCatalog(name, local?.manifestUpdatedAt);
     if (remote != null) {
       const now = Date.now();
-      await writeCache(name, `${catalogBaseUrl()}/${fileName(name)}`, remote as T, {
+      await writeCacheEnvelope(name, {
         fetchedAt: now,
         lastAttemptAt: now,
+        source: `${catalogBaseUrl()}/${fileName(name)}`,
+        manifestUpdatedAt: remote.manifestUpdatedAt,
+        data: remote.data as T,
       });
-      return { data: remote as T, source: "remote" };
+      return { data: remote.data as T, source: "remote" };
     }
     if (local) {
       await markAttemptOnly(name, local);

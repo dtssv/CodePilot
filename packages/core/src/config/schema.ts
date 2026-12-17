@@ -1,24 +1,24 @@
 import { z } from "zod";
 import { PROVIDER_NAMES } from "@codepilot/contracts/provider.js";
-import { REASONING_EFFORTS_NO_OFF } from "./reasoningEffort.js";
-import { SandboxConfigSchema } from "./sandboxSchema.js";
-export { SandboxConfigSchema } from "./sandboxSchema.js";
-import { subagentConfigFields } from "./schemaSubagent.js";
+import { REASONING_EFFORTS_NO_OFF } from "@codepilot/providers/reasoningEffort.js";
+import { SandboxConfigSchema } from "@codepilot/sandbox/configSchema.js";
+export { SandboxConfigSchema } from "@codepilot/sandbox/configSchema.js";
+import { subagentConfigFields } from "@codepilot/subagent/configSchema.js";
 import { GatewayConfigSchema } from "./schemaGateway.js";
-import { HooksConfigSchema } from "./schemaHooks.js";
-import { McpServerConfigSchema } from "./schemaMcp.js";
+import { HooksConfigSchema } from "@codepilot/hooks/configSchema.js";
+import { McpServerConfigSchema } from "@codepilot/mcp/configSchema.js";
 import {
   ModelsConfigSchema,
   ProviderPresetSchema,
   ProvidersConfigSchema,
-} from "./schemaModels.js";
-import { PermissionRulesSchema } from "./schemaPermissions.js";
+} from "@codepilot/providers/schemaModels.js";
+import { PermissionRulesSchema } from "@codepilot/permissions/configSchema.js";
 import {
   ImageGenConfigSchema,
   VideoGenConfigSchema,
   WebFetchConfigSchema,
   WebSearchConfigSchema,
-} from "./schemaWeb.js";
+} from "@codepilot/tools/configSchema.js";
 
 export {
   DEFAULT_MODEL_CONTEXT_WINDOW,
@@ -28,14 +28,14 @@ export {
   ModelsConfigSchema,
   ProviderPresetSchema,
   ProvidersConfigSchema,
-} from "./schemaModels.js";
+} from "@codepilot/providers/schemaModels.js";
 export type {
   ModelCapabilities,
   ModelModality,
   ModelsConfig,
   ProviderPreset,
   ProvidersConfig,
-} from "./schemaModels.js";
+} from "@codepilot/providers/schemaModels.js";
 export {
   GATEWAY_PROTOCOLS,
   GatewayConfigSchema,
@@ -43,16 +43,16 @@ export {
 } from "./schemaGateway.js";
 export type { GatewayProtocol } from "./schemaGateway.js";
 export type { GatewayConfig, GatewayToken } from "./schemaGateway.js";
-export { HookEntrySchema, HooksConfigSchema } from "./schemaHooks.js";
-export { McpServerConfigSchema } from "./schemaMcp.js";
-export { PermissionRulesSchema } from "./schemaPermissions.js";
+export { HookEntrySchema, HooksConfigSchema } from "@codepilot/hooks/configSchema.js";
+export { McpServerConfigSchema } from "@codepilot/mcp/configSchema.js";
+export { PermissionRulesSchema } from "@codepilot/permissions/configSchema.js";
 export {
   CustomSearchTemplateSchema,
   ImageGenConfigSchema,
   VideoGenConfigSchema,
   WebFetchConfigSchema,
   WebSearchConfigSchema,
-} from "./schemaWeb.js";
+} from "@codepilot/tools/configSchema.js";
 
 
 /** Skill discovery configuration. */
@@ -439,6 +439,13 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     // 0 = unlimited. Positive caps the agent↔tool loop for CI / unattended
     // runs.
     maxTurns: z.number().int().min(0).max(10_000).optional(),
+    // Session cost ceiling in USD, checked at turn boundaries against
+    // cumulative provider-reported spend. 0/unset = uncapped.
+    maxCostUSD: z.number().min(0).optional(),
+    // Session cumulative input+output token ceiling, checked at turn
+    // boundaries. Distinct from the per-request generation maxTokens.
+    // 0/unset = uncapped.
+    maxTotalTokens: z.number().int().min(0).optional(),
     // Soft convergence ceiling that applies even when maxTurns is unlimited:
     // after this many turns the loop winds down and disables tool calls for the
     // final turn. 0 = disabled.
@@ -457,7 +464,7 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
         noProgressSoft: z.number().int().min(1).max(10_000).optional(),
         // …the stronger nudge.
         noProgressStrong: z.number().int().min(1).max(10_000).optional(),
-        // …the tool lock + honest handoff (0 = off; peers leave this off by default).
+        // …the tool lock + honest handoff (0 = off by default).
         noProgressLock: z.number().int().min(0).max(10_000).optional(),
         // Exploration-stall soft / strong / lock (lock 0 = off by default).
         noExplorationSoft: z.number().int().min(1).max(10_000).optional(),
@@ -635,7 +642,7 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
       )
       .optional(),
     activeProfile: z.string().min(1).optional(),
-    // Model gateway: one endpoint serving every wire dialect (D13).
+    // Model gateway: one endpoint serving every wire dialect.
     gateway: GatewayConfigSchema.optional(),
   })
   .strict();

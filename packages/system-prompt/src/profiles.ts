@@ -2,7 +2,7 @@
  * Prompt profiles — ordered lists of fixed block ids for the **parent**
  * assembler. Sub-agents use dedicated templates in `subagentPrompt.ts`
  * (buildSystemPrompt delegates when `ctx.subagent`); the SUBAGENT_* lists
- * below are retained for docs/tests of historical block sets only.
+ * below are retained for tests of alternate block sets only.
  */
 
 import type { BlockId } from "./blocks.js";

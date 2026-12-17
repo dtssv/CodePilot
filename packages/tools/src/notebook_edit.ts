@@ -130,6 +130,11 @@ export const notebookEditTool: ToolDef<typeof schema> = {
     "Edit a .ipynb cell by index: replace (default), insert, or delete. " +
     "Preserves notebook JSON outside the target cell. For regular files use edit_file/write_file; to read use read_file.",
   inputSchema: schema,
+  outputSchema: z.object({
+    path: z.string(),
+    action: z.string(),
+    cellIndex: z.number().nullable(),
+  }),
   permission: "write",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
@@ -242,7 +247,10 @@ export const notebookEditTool: ToolDef<typeof schema> = {
         /* best-effort */
       }
     }
-    return { content: resultMsg };
+    return {
+      content: resultMsg,
+      structuredContent: { path, action: input.edit_mode, cellIndex: input.cell_index ?? null },
+    };
     });
   },
 };

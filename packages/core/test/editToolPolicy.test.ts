@@ -127,3 +127,40 @@ describe("wire table", () => {
     expect(anon).toContain("apply_patch");
   });
 });
+
+describe("NFKC compatibility-fold matching", () => {
+  it("matches a search written with plain letters against ligatures in the file", async () => {
+    const { applyEdit } = await import("@codepilot/tools/editApply.js");
+    // File uses the U+FB01 ﬁ ligature; the model almost always types "fi".
+    const original = "the \uFB01nal draft\n";
+    const r = applyEdit(original, { search: "the final draft", replace: "the last draft" });
+    expect(r.ok).toBe(true);
+    expect(r.message).toBe("the last draft\n");
+  });
+
+  it("matches fullwidth forms in the file against halfwidth search text", async () => {
+    const { applyEdit } = await import("@codepilot/tools/editApply.js");
+    const original = "const x = \uFF11\uFF12;\n"; // fullwidth digits １２
+    const r = applyEdit(original, { search: "12", replace: "13" });
+    expect(r.ok).toBe(true);
+    // Replacement writes the model's halfwidth replacement text over the
+    // fullwidth span — the rest of the file is byte-identical.
+    expect(r.message).toBe("const x = 13;\n");
+  });
+
+  it("does not corrupt surrounding bytes when the fold expands width mid-line", async () => {
+    const { applyEdit } = await import("@codepilot/tools/editApply.js");
+    const original = "a\uFB02b c\n"; // ﬂ ligature between a and b
+    const r = applyEdit(original, { search: "fl", replace: "FL" });
+    expect(r.ok).toBe(true);
+    expect(r.message).toBe("aFLb c\n");
+  });
+
+  it("keeps reporting ambiguity with folded occurrences counted", async () => {
+    const { applyEdit } = await import("@codepilot/tools/editApply.js");
+    const original = "\uFB01x and \uFB01y\n";
+    const r = applyEdit(original, { search: "fi", replace: "zz" });
+    expect(r.ok).toBe(false);
+    expect(r.occurrences).toBe(2);
+  });
+});

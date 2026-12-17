@@ -5,8 +5,8 @@
 export * from "@codepilot/session-store/paths.js";
 export * from "@codepilot/session-store/cwdSidecar.js";
 export { getSessionIndex, resetSessionIndex } from "@codepilot/session-store/derivedIndex.js";
-export * from "./sessionTitle.js";
-export * from "./sessionIo.js";
+export * from "@codepilot/context/sessionTitle.js";
+export * from "@codepilot/session-store/sessionIo.js";
 export * from "@codepilot/providers/sessionProviders.js";
 export * from "./sessionFactory.js";
 export * from "./session-claims.js";

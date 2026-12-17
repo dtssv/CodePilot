@@ -99,6 +99,8 @@ describe("sub-agent PreToolUse enforcement", () => {
     hooks.setTrustInert();
 
     const runner = createSubagentRunner({
+
+      buildSystemPrompt: async () => ({ staticPrefix: "", dynamicSuffix: "", full: "" }),
       cwd: dir,
       config: {
         provider: "openai",

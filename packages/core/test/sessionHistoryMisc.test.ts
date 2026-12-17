@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionSnapshot, sessionSetLabelImpl, type HistoryHost, type LabelHost } from "../src/session/session-history.js";
-import { listSnapshots } from "../src/session/snapshots.js";
+import { listSnapshots } from "@codepilot/session-store/snapshots.js";
 
 describe("sessionSnapshot", () => {
   it("records a snapshot even when nothing has been touched yet", async () => {

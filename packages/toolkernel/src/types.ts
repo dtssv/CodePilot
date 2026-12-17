@@ -273,6 +273,12 @@ export function validateToolOutput(
   };
 }
 
+/** Method-style bivariance so a narrower input schema stays assignable to
+ * ToolDef<ZodTypeAny> — same trick concurrencySafe gets from method syntax. */
+export type BivariantTimeout<S extends z.ZodTypeAny> = {
+  bivarianceHack(input: z.infer<S>): number | undefined;
+}["bivarianceHack"];
+
 export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
   description: string;
@@ -294,12 +300,34 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
    * instead of silently reaching programmatic callers.
    */
   outputSchema?: z.ZodTypeAny;
+  /**
+   * Wall-clock budget for one execute call. Number = fixed budget; function =
+   * input-dependent (mirroring {@link ToolDef.concurrencySafe}); undefined
+   * return means unbounded for that input. The kernel enforces it uniformly:
+   * on expiry the call's signal is aborted (cooperative cancellation reaches
+   * the tool through `ctx.signal`) and after the interrupt grace window the
+   * call surfaces a structured `timeout` tool error — a late success no
+   * longer counts, the run exceeded its contracted budget. Tools must wire
+   * `ctx.signal` into their own transports; per-tool hand-written timeout
+   * timers are the duplication this replaces.
+   */
+  timeoutMs?: number | BivariantTimeout<S>;
   execute(input: z.infer<S>, ctx: ToolContext): Promise<ToolResult>;
   /**
    * When set, overrides the permission-level parallel rule for this call.
    * Return true only when the call is safe to run concurrently with other
    * tools in the same turn. Fail-closed: throw/undefined → exclusive.
    * Default (omit): `read` / `network` parallelize; `write` / `execute` do not.
+   *
+   * Tool-author obligation: the permission tier is about what the user
+   * approves, not about scheduling. A `read`-tier tool that mutates shared
+   * session control state, user-interaction ordering, or a shared cursor or
+   * registry MUST declare `concurrencySafe: () => false` with a one-line
+   * comment naming the mutated state. Pure reads rely on the tier default.
+   * Hidden file writes must be atomic or serialized internally — overlapping
+   * `network` calls are the common case that breaks a naive cache write.
+   * `core/test/toolContractMatrix.test.ts` snapshots every built-in tool's
+   * posture; a change there is a reviewed audit decision, not noise.
    */
   concurrencySafe?(input: z.infer<S>): boolean;
   /**

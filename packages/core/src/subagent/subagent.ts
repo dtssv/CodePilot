@@ -8,7 +8,7 @@ export {
   resolveSubagentPermissions,
   resolveWorktreeRoots,
   type SubagentFactoryOptions,
-} from "./runner.js";
+} from "@codepilot/subagent/runner.js";
 export { assessSubagentOutcome } from "@codepilot/subagent/outcome.js";
 // Output degeneration detectors live in a standalone module (no agent/session
 // deps) so the live streaming loop can use them too without a circular import.

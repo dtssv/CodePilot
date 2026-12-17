@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { ToolDef, ToolResult } from "@codepilot/toolkernel/types.js";
 import { resolveNetworkApproval, urlHost } from "@codepilot/permissions/networkDomains.js";
 import { privateNetGate } from "./web_fetch.js";
+import { linkedAbortController } from "./abortController.js";
 
 const schema = z.object({
   url: z.string().url().describe("http(s) URL to request."),
@@ -91,6 +92,7 @@ export const apiRequestTool: ToolDef<typeof schema> = {
     "or bodyBase64 (binary), truncated, finalUrl.",
   inputSchema: schema,
   permission: "network",
+  timeoutMs: (input) => input.timeout_ms ?? 30_000,
   networkTarget(input) {
     const host = urlHost(input.url) ?? "";
     const method = input.method ?? (input.body !== undefined ? "POST" : "GET");
@@ -114,14 +116,7 @@ export const apiRequestTool: ToolDef<typeof schema> = {
     if (netBlock) return { content: `api_request ${netBlock}`, isError: true };
 
     const method = input.method ?? (input.body !== undefined ? "POST" : "GET");
-    const timeout = input.timeout_ms ?? 30_000;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    const onAbort = () => controller.abort();
-    if (ctx.signal) {
-      if (ctx.signal.aborted) controller.abort();
-      else ctx.signal.addEventListener("abort", onAbort, { once: true });
-    }
+    const { controller, release: releaseAbortLink } = linkedAbortController(ctx.signal);
     // Under domain approval a cross-host redirect would carry the request —
     // method, headers and body included — onto a host the user never granted.
     const sameHostOnly = resolveNetworkApproval(ctx.config) === "ask";
@@ -219,8 +214,7 @@ export const apiRequestTool: ToolDef<typeof schema> = {
       };
       return { content: JSON.stringify(envelope), isError: false };
     } finally {
-      clearTimeout(timer);
-      ctx.signal?.removeEventListener("abort", onAbort);
+      releaseAbortLink();
     }
   },
 };

@@ -13,9 +13,11 @@ import { resolve as pathResolve } from "node:path";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps } from "@codepilot/agentloop/agent.js";
 import { prepareCall } from "./session-utils.js";
-import { lookupModelReasoning, wireForEntry } from "../config/modelReasoning.js";
+import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
 import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
 import { pendingSystemNotices } from "./systemNotices.js";
+import { collectInstructionLayers } from "@codepilot/memory/memory.js";
+import { redactSecrets } from "@codepilot/trust/redact.js";
 import { visibleHistory } from "@codepilot/context/compaction.js";
 import {
   claimSteeringItems,
@@ -24,7 +26,7 @@ import {
   type SteeringItem,
 } from "./session-steer.js";
 import { openWorkspaceTracker, type HistoryHost } from "./session-history.js";
-import { readFileOrNull } from "./snapshots.js";
+import { readFileOrNull } from "@codepilot/session-store/snapshots.js";
 import {
   NON_MUTATING_TOOLS,
   persistAutoAcceptModeSuggestions,
@@ -93,6 +95,7 @@ export function assembleTurnDeps(
       // dedicated child). Keep AgentDeps.persistentShell optional for later.
       diagnosticsProvider: host.diagnosticsProviderChain(),
       postWrite: host.postWrite,
+      redactText: redactSecrets,
       redactPatterns: host.redactPatterns,
       toolResultReplay: host.toolResultReplay,
       displayJobInput: attachJobCommandForDisplay,
@@ -105,6 +108,8 @@ export function assembleTurnDeps(
       dedupCache: host.dedupCache,
       fileObservations: host.fileObservations,
       compactedDroppedPaths: host.compactedDroppedPaths,
+      startupInstructionSources: async () =>
+        new Set((await collectInstructionLayers(host.cwd)).map((layer) => layer.source)),
       relevantMemories: host.pendingRelevantMemories ?? undefined,
       drainSteering: (opts) => {
         const scope = opts?.scope ?? "all";

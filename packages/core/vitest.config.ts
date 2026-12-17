@@ -56,7 +56,7 @@ export default defineConfig({
  // Coverage gate, raised after measurement: the suite actually
  // sits at lines 84 / functions 88 / branches 80 — the old 60% floor was
  // a pre-provider-tests artifact. These carry 4-6 points of headroom for
- // OS/CI variance; the per-file ratchet (scripts/check-coverage-ratchet.mjs)
+ // OS/CI variance; the per-file ratchet (the retired coverage ratchet)
  // is the precise regression instrument, this is the coarse backstop.
         lines: 78,
         functions: 80,

@@ -2,7 +2,7 @@
 // memory pipeline/recall, cache warming, and the auto-compact breaker.
 
 import { buildProviderMessages} from "@codepilot/agentloop/agent-messages.js";
-import type { CheckpointHook } from "./checkpoints.js";
+import type { CheckpointHook } from "@codepilot/context/checkpoints.js";
 import { buildProviderToolDefs, decideLazyMcp } from "@codepilot/agentloop/toolSelection.js";
 import { cacheTtlMs, decideCacheWarm } from "@codepilot/context/cacheWarmer.js";
 import type { CacheFriendlySummaryPrefix, CompactionOptions, CompactionResult } from "@codepilot/context/compaction.js";
@@ -34,7 +34,7 @@ import {
   buildCheckpointSnapshot,
   readCheckpoint,
   writeCheckpointFromSnapshot,
-} from "./checkpoints.js";
+} from "@codepilot/context/checkpoints.js";
 import { CHECKPOINT_BELOW_COMPACTION_RATIO, DEFAULT_AUTOCOMPACT_MAX_FAILURES } from "./session-helpers.js";
 import { prepareCall, callTitleModel, deriveTitleFromText, isWeakTitleSource, sanitizeTitle } from "./session-utils.js";
 
@@ -61,7 +61,7 @@ export type PrecompactCache = {
   replacement: Event[];
 } | null;
 
-export interface CompactionEconomyHost {
+interface CompactionEconomyHost {
   providerOverride?: import("@codepilot/contracts/chatProvider.js").ChatProvider;
   id: string;
   cwd: string;
@@ -218,7 +218,7 @@ export function precomputeKey(host: CompactionEconomyHost, extraInstructions: st
 
 /** Run `compact()` for the given trigger, reusing a valid turn-boundary
  * pre-computation when its fingerprint still matches the current history. */
-export function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): CacheFriendlySummaryPrefix | undefined {
+function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): CacheFriendlySummaryPrefix | undefined {
   // The prefix is built regardless of which model will summarize: when the
   // summariser is the conversation model the provider cache is warm, and when
   // it is the small model the verbatim replay still beats a lossy serialized
@@ -253,7 +253,7 @@ export function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): Ca
 
 /** Verbatim tail kept by summary compaction: 15% of the model window,
  * never below 8k, so the active exchange survives the cut. */
-export function compactionKeepRecentTokens(host: CompactionEconomyHost): number {
+function compactionKeepRecentTokens(host: CompactionEconomyHost): number {
   return defaultKeepRecentTokens(
     host.config.contextWindow ?? lookupContextWindow(host.model).contextWindow,
   );

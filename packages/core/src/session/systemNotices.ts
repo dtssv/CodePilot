@@ -1,6 +1,6 @@
 import { visibleHistory } from "@codepilot/context/compaction.js";
 import { sessionPrompt } from "./session-prompt.js";
-import type { LifecycleHost } from "./session-lifecycle.js";
+import type { LifecycleHost } from "./sessionLifecycleTypes.js";
 import type { SystemNoticeEvent } from "@codepilot/contracts/events.js";
 // Durable system-notice delivery helpers. Notices are control events in the
 // authoritative JSONL; a successful provider request carrying their ids is the
