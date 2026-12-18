@@ -51,7 +51,8 @@ for (const name of ["model-costs", "model-reasoning"]) {
 import { createHash } from "node:crypto";
 
 function sha256Hex(text) {
-  return createHash("sha256").update(text, "utf-8").digest("hex");
+  // Hash the LF-normalized text so a CRLF checkout hashes the same bytes as CI.
+  return createHash("sha256").update(text.replace(/\r\n/g, "\n"), "utf-8").digest("hex");
 }
 
 try {

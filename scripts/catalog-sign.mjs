@@ -35,7 +35,8 @@ function canonicalJson(value) {
 }
 
 function sha256Hex(text) {
-  return createHash("sha256").update(text, "utf-8").digest("hex");
+  // Hash the LF-normalized text so a CRLF checkout signs the same bytes CI serves.
+  return createHash("sha256").update(text.replace(/\r\n/g, "\n"), "utf-8").digest("hex");
 }
 
 if (!existsSync(KEY_PATH)) {

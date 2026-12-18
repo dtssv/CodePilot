@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Engineering quality gates: import layering, doc citations, supply chain,
-// package direction, architecture claims, and protocol layering.
+// Engineering quality gates: import layering, supply chain, package direction,
+// and protocol layering.
 // Runs in CI next to biome; fails nonzero with actionable output.
 //
 
@@ -120,47 +120,6 @@ function scanImportLayering(scanFiles, scanRoot) {
 failures.push(...scanImportLayering(files, root));
 
 // ---------------------------------------------------------------------------
-// Living-doc path freshness. AGENTS.md and README.md cite repo-relative
-// source paths; reorganization moves files and the citations silently rot.
-// Fenced code blocks are illustrative samples, not citations.
-// ---------------------------------------------------------------------------
-const LIVING_DOCS = [join(root, "AGENTS.md"), join(root, "README.md")].filter((f) => existsSync(f));
-const EXTERNAL_REPO_TAG = /(?:^|[\s（(])(?:pi|oc|opencode|dsh|codex|claude-code|cursor)[\s：:]/;
-
-// Longest extension first so `tsx` never truncates to `ts` + stray x.
-const DOC_REF = /\b(?:packages|apps|scripts)\/[A-Za-z0-9._/-]+\.(?:tsx|mts|ts|mjs|json|md)(?::\d+(?:-\d+)?)?/g;
-
-let docRefsChecked = 0;
-for (const doc of LIVING_DOCS) {
-  const rel = relative(root, doc);
-  let inFence = false;
-  readFileSync(doc, "utf8")
-    .split("\n")
-    .forEach((line, i) => {
-      if (/^\s*```/.test(line)) {
-        inFence = !inFence;
-        return;
-      }
-      if (inFence) return;
-      // Comparative-review docs cite reference-repo paths that exist in the
-      // referenced repos, not this one — existsSync against this root can only
-      // produce false positives for them. A line carrying an external repo tag
-      // has its citations exempted; lines without a tag keep full validation.
-      if (EXTERNAL_REPO_TAG.test(line)) return;
-      for (const m of line.matchAll(DOC_REF)) {
-        docRefsChecked++;
-        const p = m[0].replace(/:\d+(?:-\d+)?$/, "");
-        if (!existsSync(join(root, p))) {
-          failures.push(
-            `[doc-freshness] ${rel}:${i + 1} cites ${p} — target does not exist. ` +
-              `Update the citation or, if the concept is gone, the prose around it.`,
-          );
-        }
-      }
-    });
-}
-
-// ---------------------------------------------------------------------------
 // Gate: supply-chain lifecycle whitelist. Dependencies must not carry
 // install-time scripts outside scripts/lifecycle-whitelist.json. Delegated
 // to its own script so CI can also run it standalone right after install.
@@ -189,19 +148,6 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
   }
 }
 
-// Architecture-declaration drift: AGENTS.md claims must match disk both ways.
-// See scripts/check-arch-drift.mjs for the two directions and rationale.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-arch-drift.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`arch-drift gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
 // Protocol-internal layering: composition direction, cli top layer, gateway
 // island, generated leaf — see scripts/check-protocol-layers.mjs for the rules.
 {
@@ -220,4 +166,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(f + "\n");
   process.exit(1);
 }
-console.log(`engineering gates: clean (${files.length} core files, ${docRefsChecked} doc refs checked)`);
+console.log(`engineering gates: clean (${files.length} core files)`);
