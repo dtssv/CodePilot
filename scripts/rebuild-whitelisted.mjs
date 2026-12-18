@@ -3,8 +3,9 @@
 // install. The whitelist is the single source of truth: only packages a human
 // reviewed ever execute lifecycle scripts in this repo.
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -84,6 +85,65 @@ function quoteCmd(arg) {
   return `"${arg.replace(/"/g, '""')}"`;
 }
 
+function fail(detail) {
+  if (process.env.GITHUB_ACTIONS) process.stdout.write(`::error::${detail}\n`);
+  process.stderr.write(`${detail}\n`);
+  process.exit(1);
+}
+
+// pnpm store layout: node_modules/.pnpm/<name>@<version>/node_modules/<name>
+function packageDir(name) {
+  const storeDir = join(root, "node_modules", ".pnpm");
+  if (!existsSync(storeDir)) return null;
+  const prefix = name.startsWith("@") ? `${name.replace("/", "+")}@` : `${name}@`;
+  const entry = readdirSync(storeDir).find((e) => e.startsWith(prefix));
+  if (!entry) return null;
+  const dir = join(storeDir, entry, "node_modules", ...name.split("/"));
+  return existsSync(join(dir, "package.json")) ? dir : null;
+}
+
+// pnpm 9 runs `node-gyp` from its own dist (10.2.0). That copy does not
+// recognize Visual Studio 2026, which is the only compiler on windows-latest.
+// Its wrapper only consults npm_config_node_gyp when the script shells out to
+// the name `node-gyp`; the log shows pnpm invoking the bundled file directly.
+// Run the install script ourselves with node-gyp 12.1.0, which maps VS 18.
+let nodeGyp12;
+function ensureNodeGyp12() {
+  if (nodeGyp12) return nodeGyp12;
+  const dir = join(tmpdir(), "codepilot-node-gyp-12.1.0");
+  const gyp = join(dir, "node_modules", "node-gyp", "bin", "node-gyp.js");
+  if (!existsSync(gyp)) {
+    mkdirSync(dir, { recursive: true });
+    const line = `npm install --silent --prefix ${quoteCmd(dir)} node-gyp@12.1.0`;
+    const result = spawnSync("cmd.exe", ["/d", "/s", "/c", line], {
+      cwd: root,
+      stdio: "inherit",
+      windowsVerbatimArguments: true,
+    });
+    if (result.status !== 0 || !existsSync(gyp)) fail(`failed to install node-gyp@12.1.0 (${gyp})`);
+  }
+  nodeGyp12 = gyp;
+  return gyp;
+}
+
+function runNativeInstall(name) {
+  const dir = packageDir(name);
+  if (!dir) fail(`cannot find ${name} in the pnpm store`);
+  const script = readPkg(join(dir, "package.json")).scripts?.install ?? "";
+  const gyp = ensureNodeGyp12();
+  const rewritten = script.replace(/\bnode-gyp\b/g, `node ${quoteCmd(gyp)}`);
+  const bin = join(dir, "..", ".bin");
+  const pathValue = `${bin};${process.env.Path ?? process.env.PATH ?? ""}`;
+  process.stdout.write(`${name} install: ${rewritten}\n`);
+  const result = spawnSync("cmd.exe", ["/d", "/s", "/c", rewritten], {
+    cwd: dir,
+    stdio: "inherit",
+    env: { ...process.env, PATH: pathValue, Path: pathValue },
+    windowsVerbatimArguments: true,
+  });
+  if (result.status !== 0) fail(`${name} install exited ${result.status ?? "null"}`);
+}
+
 // Windows cannot spawn pnpm.cmd without a shell, and shell:true concatenates
 // arguments without quoting, so `--filter @scope/pkg` is re-parsed by cmd.
 // One quoted command line avoids that. Prefer the pnpm already on PATH (the
@@ -115,6 +175,14 @@ for (const name of targets) {
   const key = `${owner}\0${name}`;
   if (rebuilt.has(key)) continue;
   rebuilt.add(key);
+  const dir = packageDir(name);
+  const script = dir ? (readPkg(join(dir, "package.json")).scripts?.install ?? "") : "";
+  // Only the Windows compiler lookup is broken. Linux and macOS keep using
+  // `pnpm rebuild`, which compiles Node 20 (no prebuild) with the system toolchain.
+  if (process.platform === "win32" && script.includes("node-gyp")) {
+    runNativeInstall(name);
+    continue;
+  }
   process.stdout.write(`pnpm --filter ${owner} rebuild ${name}\n`);
   runPnpm(["--filter", owner, "rebuild", name]);
 }
