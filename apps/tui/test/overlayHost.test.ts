@@ -17,8 +17,12 @@ function renderText(el: React.ReactElement, columns = 100): string {
   });
   const app = render(el, { stdout: out as never, debug: true, patchConsole: false });
   app.unmount();
+  // Ink's CI unmount appends `lastOutput + "\n"`. Debug mode never stores
+  // lastOutput, so that frame is a blank line after the real paint.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI
-  return (out.frames.at(-1) ?? "").replace(/\u001b\[[0-9;]*m/g, "");
+  const frames = out.frames.map((frame) => frame.replace(/\u001b\[[0-9;]*m/g, ""));
+  const painted = [...frames].reverse().find((frame) => frame.trim().length > 0);
+  return painted ?? frames.at(-1) ?? "";
 }
 
 const selectOverlay = {

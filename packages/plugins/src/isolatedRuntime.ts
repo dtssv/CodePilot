@@ -16,9 +16,9 @@ function nodeExecutesTypeScript(): boolean {
   return ts === true || ts === "strip" || ts === "transform";
 }
 
-// Built trees ship runtimeWorker.js beside this file. Source checkouts have
-// the .ts, which current Node strips directly; Node 20 does not, so tests
-// there fork the emitted dist worker instead.
+// Built trees ship runtimeWorker.js beside this file. Source checkouts keep
+// the .ts. CI always has a fresh dist build; use that there, because Node 20
+// cannot run the .ts worker even when it advertises type stripping.
 function resolveWorkerPath(): string {
   if (embeddedWorkerPath !== null && existsSync(embeddedWorkerPath)) {
     return embeddedWorkerPath;
@@ -26,14 +26,11 @@ function resolveWorkerPath(): string {
   const dir = dirname(fileURLToPath(import.meta.url));
   const js = join(dir, "runtimeWorker.js");
   if (existsSync(js)) return js;
+  const distJs = join(dir, "..", "dist", "runtimeWorker.js");
+  if (existsSync(distJs) && (!nodeExecutesTypeScript() || process.env.CI)) return distJs;
   const ts = join(dir, "runtimeWorker.ts");
-  if (existsSync(ts)) {
-    if (!nodeExecutesTypeScript()) {
-      const distJs = join(dir, "..", "dist", "runtimeWorker.js");
-      if (existsSync(distJs)) return distJs;
-    }
-    return ts;
-  }
+  if (existsSync(ts)) return ts;
+  if (existsSync(distJs)) return distJs;
   return js;
 }
 const WORKER_PATH = resolveWorkerPath();
