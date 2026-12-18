@@ -107,7 +107,13 @@ async function main() {
         results.push({ rec, verdict: "baseline", detail: "unmutated baseline fails" });
         continue;
       }
-      if (base.output.includes(rec.expectFail)) {
+      // The default reporter prints every passing title. Needles taken from
+      // those titles ("parent prefix before") are not a leaked assertion.
+      const baselineBody = base.output
+        .split("\n")
+        .filter((line) => !line.includes("✓") && !line.includes("✔"))
+        .join("\n");
+      if (baselineBody.includes(rec.expectFail)) {
         results.push({ rec, verdict: "elsewhere", detail: "expectFail text already printed by the passing baseline" });
         continue;
       }
