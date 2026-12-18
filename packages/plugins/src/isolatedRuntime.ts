@@ -116,7 +116,11 @@ export class IsolatedPluginRuntime {
         ));
         return;
       }
+      // Vitest launches tests with `--conditions source`, and fork copies
+      // execArgv. The worker must resolve package exports to dist JavaScript;
+      // Node 20 cannot load the TypeScript `source` target.
       const child = fork(WORKER_PATH, [], {
+        execArgv: [],
         stdio: ["ignore", "inherit", "inherit", "ipc"],
         env: scrubbedWorkerEnv(),
       });
