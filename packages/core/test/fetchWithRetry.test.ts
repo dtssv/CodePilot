@@ -161,7 +161,8 @@ describe("segmented retry budgets", () => {
         return new Response("data: x\n\n", { status: 200 });
       };
       const isTransient = (m: string) => m.includes("ENETUNREACH") || m.includes("stream ended");
-      const consume = (res: Response) =>
+      const consume = (_res: Response) =>
+        // biome-ignore lint/correctness/useYield: the mock fails on the first read, before any chunk
         (async function* (): AsyncGenerator<any> {
           throw new Error("read ENETUNREACH");
         })();

@@ -120,8 +120,11 @@ jobs:
           node scripts/rebuild-whitelisted.mjs
 
       # gen:schema reads the compiled wire schemas from protocol/dist.
+      # The trailing `...` builds workspace dependencies first. Protocol's
+      # types resolve through @codepilot/core's dist, which a lone filter
+      # build never produces.
       - name: Build protocol
-        run: pnpm --filter @codepilot/protocol build
+        run: pnpm --filter "@codepilot/protocol..." build
 
       - name: "Gate: generated schema diff"
         # Fails when a wire-type change lands without regenerating

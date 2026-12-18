@@ -449,10 +449,13 @@ export async function runInSubprocess(
   const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
 
-  // Stage the runner + the user code + the store snapshot in a temp dir.
-  // Reads are always permitted by the sandbox (`/ ro`), so the child can read
-  // its own script.
-  const base = ctx.scratchDir ?? os.tmpdir();
+  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
+  // Private tmp bind-mounts over /tmp inside the jail, so a runner staged in
+  // the host temp directory is invisible to the child (MODULE_NOT_FOUND).
+  // The session scratch dir and the policy scratch root are bind-mounted at
+  // their real paths and stay readable.
+  const base = ctx.scratchDir ?? (policy.tmpWrite === "private" ? policy.scratchDir : os.tmpdir());
+  await fs.mkdir(base, { recursive: true });
   const dir = await fs.mkdtemp(path.join(base, "codemode-"));
   const runnerPath = path.join(dir, "runner.cjs");
   const codePath = path.join(dir, "user.js");
@@ -474,7 +477,6 @@ export async function runInSubprocess(
   const inner = isJsRuntime
     ? `${shellQuoteArg(nodeBin)} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`
     : `${shellQuoteArg(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`;
-  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
   const wrapped = wrapCommand(inner, policy);
 
   const isWin = process.platform === "win32";

@@ -15,7 +15,7 @@ import { jobObjectLauncherPath,
   slirp4netnsPath,
 } from "./backend.js";
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
-import { buildSeatbeltProfile, sshAgentForwardTarget } from "./seatbeltProfile.js";
+import { buildSeatbeltProfile, runtimeToolchainRoots, sshAgentForwardTarget } from "./seatbeltProfile.js";
 export { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "./seatbeltProfile.js";
 import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "@codepilot/contracts/sandbox.js";
 
@@ -589,6 +589,7 @@ export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = hom
     add(resolve(home, rel));
   }
   for (const p of policy.readableRoots ?? []) add(p);
+  for (const p of runtimeToolchainRoots(home)) add(p);
   return [...roots];
 }
 
