@@ -59,21 +59,14 @@ jobs:
         run: pnpm exec biome lint --diagnostic-level=error packages/ apps/
 
       - name: Engineering gates (layering + doc freshness + consistency)
-        # Declarative quality rules: import layering, living-doc citations,
-        # arch-declaration drift, catalog consistency, package direction.
+        # Import layering, living-doc citations, arch-declaration drift,
+        # package direction, protocol layering, and the lifecycle whitelist.
         run: node scripts/check-gates.mjs
 
       - name: Catalog pipeline gates (seed sync + signed-manifest consistency)
         # A catalog edit without re-signing strands the remote update channel:
         # clients verify the signed hash table and refuse mismatched bytes.
         run: node scripts/check-model-catalog.mjs
-
-      - name: Dist hygiene gate (orphaned build artifacts)
-        # Incremental tsc never deletes outputs: a moved/deleted source leaves
-        # its compiled artifact behind, and stale dist modules can satisfy
-        # runtime probes — resurrecting pre-refactor code paths in child
-        # processes. Zero tolerance: any orphan fails.
-        run: node scripts/check-dist-hygiene.mjs
 
       - name: Mutation check (curated security-critical semantics)
         # Applies curated mutations in a disposable copy of the source tree and

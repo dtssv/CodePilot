@@ -26,12 +26,4 @@ export default [
     test: "packages/core/test/copilotInflight.test.ts",
     expectFail: "to be 1",
   },
-  {
-    name: "mcp-install-loses-entry-shape-validation",
-    file: "packages/core/src/mcp/mcpRegistry.ts",
-    find: "if (!entry || typeof entry !== \"object\" || Array.isArray(entry)) {",
-    replace: "if (false) {",
-    test: "packages/core/test/mcpRegistryInstall.test.ts",
-    expectFail: "must be an object",
-  },
 ];

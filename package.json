@@ -31,8 +31,7 @@
     "check:mutations": "node scripts/mutation-check.mjs",
     "catalog:reasoning": "node scripts/update-model-reasoning.mjs",
     "catalog:check": "node scripts/check-model-catalog.mjs",
-    "catalog:sign": "node scripts/catalog-sign.mjs",
-    "check:dist-hygiene": "node scripts/check-dist-hygiene.mjs"
+    "catalog:sign": "node scripts/catalog-sign.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.12",

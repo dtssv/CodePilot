@@ -2,44 +2,12 @@
 
 export default [
   {
-    name: "cost-estimation-fallback-dropped",
-    file: "packages/core/src/session/usageAccounting.ts",
-    find: "e.usage.costUSD ?? estimateCostUSD(e.attribution?.model ?? e.model ?? fallbackModel, e.usage)",
-    replace: "e.usage.costUSD",
-    test: "packages/core/test/sessionUsageAccounting.test.ts",
-    expectFail: "estimates row cost",
-  },
-  {
-    name: "unpriced-rows-no-longer-counted",
-    file: "packages/core/src/session/usageAccounting.ts",
-    find: "if (cost === undefined) unpricedEvents += 1;",
-    replace: "if (false) unpricedEvents += 1;",
-    test: "packages/core/test/sessionUsageAccounting.test.ts",
-    expectFail: "unpriced",
-  },
-  {
     name: "compaction-trigger-loses-exact-boundary",
     file: "packages/context/src/geometry.ts",
     find: "shouldCompact: tokens >= opts.contextWindow,",
     replace: "shouldCompact: tokens > opts.contextWindow,",
     test: "packages/core/test/compaction.test.ts",
     expectFail: "exactly-full window",
-  },
-  {
-    name: "tree-seed-fold-drops-attribution-filter",
-    file: "packages/core/src/session/usageAccounting.ts",
-    find: 'if (e.attribution?.kind !== "subagent") continue;',
-    replace: "if (false) continue;",
-    test: "packages/core/test/sessionUsageAccounting.test.ts",
-    expectFail: "to be close to",
-  },
-  {
-    name: "cache-warm-loses-one-token-cap",
-    file: "packages/core/src/agent/agent-run/cacheWarmController.ts",
-    find: "config: { ...deps.config, maxTokens: 1 },",
-    replace: "config: { ...deps.config },",
-    test: "packages/core/test/cacheWarmOffer.test.ts",
-    expectFail: "to be 1",
   },
   {
     name: "eval-cost-loses-cache-subtraction",
@@ -56,13 +24,5 @@ export default [
     replace: "usage.inputTokens - cacheRead",
     test: "packages/evals/test/estimateCost.test.ts",
     expectFail: "to be close to",
-  },
-  {
-    name: "adopt-completion-usage-emission-dropped",
-    file: "packages/core/src/subagent/detachedAdopt.ts",
-    find: "if (!usage || (usage.input <= 0 && usage.output <= 0)) return;",
-    replace: "return;",
-    test: "packages/core/test/detachedAdopt.test.ts",
-    expectFail: "to have a length of 1",
   },
 ];

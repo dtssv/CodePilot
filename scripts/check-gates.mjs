@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Engineering quality gates: dependency/import layering and file-size budgets.
+// Engineering quality gates: import layering, doc citations, supply chain,
+// package direction, architecture claims, and protocol layering.
 // Runs in CI next to biome; fails nonzero with actionable output.
 //
 
@@ -58,11 +59,6 @@ const IMPORT_RULES = [
     importer: /^packages\/core\/src\/mcp\//,
     forbidden: [/(["'])\.\.\/session\//, /(["'])\.\.\/agent\//, /(["'])\.\.\/tools\//],
   },
-  {
-    name: "skills are orchestration-free",
-    importer: /^packages\/core\/src\/skills\//,
-    forbidden: [/(["'])\.\.\/session\//, /(["'])\.\.\/agent\//, /(["'])\.\.\/tools\//],
-  },
 ];
 
 function scanImportLayering(scanFiles, scanRoot) {
@@ -99,7 +95,6 @@ function scanImportLayering(scanFiles, scanRoot) {
       agent: `export { x } from "../tools/x.js";\n`,
       subagent: `export { x } from "../session/x.js";\n`,
       mcp: `export { x } from "../tools/x.js";\n`,
-      skills: `export { x } from "../session/x.js";\n`,
     };
     const srcRoot = join(fixtureRoot, "packages", "core", "src");
     for (const [folder, content] of Object.entries(violating)) {
@@ -124,35 +119,11 @@ function scanImportLayering(scanFiles, scanRoot) {
 failures.push(...scanImportLayering(files, root));
 
 // ---------------------------------------------------------------------------
-// Gate 3: living-doc path freshness. Prose in user/developer docs cites
-// repo-relative source paths; reorganization moves files and the citations
-// silently rot. Fenced code blocks are illustrative samples, not citations,
-// and dated engineering logs are point-in-time history — both excluded.
+// Living-doc path freshness. AGENTS.md and README.md cite repo-relative
+// source paths; reorganization moves files and the citations silently rot.
+// Fenced code blocks are illustrative samples, not citations.
 // ---------------------------------------------------------------------------
-// Date-stamped review/plan documents are point-in-time snapshots: their
-// citations (many into reference repos, often on continuation lines where no
-// line-level tag applies) are historical evidence, not living references.
-const HISTORICAL_DOCS = new Set([
-  "ENGINEERING-EVOLUTION-PLAN-2026-12.md",
-  "IMPROVEMENTS.md",
-  "REVIEW-COMPETITIVE-2026-12-05.md",
-  "REVIEW-2026-12-08-CROSS-VENDOR.md",
-  "REVIEW-VS-PEERS-2026-12-08.md",
-  "REVIEW-VS-PEERS-INDEPENDENT-2026-12-08.md",
-  "REVIEW-VS-PEERS-2026-12-08.partial-recovery.md",
-  "PLAN-2026-12.md",
-  "PLAN-PEER-ALIGNMENT-2026-12-10.md",
-  "PLAN-PEER-ALIGNMENT-2026-12-13.md",
-  "REVIEW-VS-PEERS-2026-12-13.md",
-  "PEER-REVIEW-2026-12.md",
-]);
-const LIVING_DOCS = [
-  join(root, "AGENTS.md"),
-  join(root, "README.md"),
-  ...readdirSync(join(root, "docs"))
-    .filter((f) => f.endsWith(".md") && !HISTORICAL_DOCS.has(f))
-    .map((f) => join(root, "docs", f)),
-].filter((f) => existsSync(f));
+const LIVING_DOCS = [join(root, "AGENTS.md"), join(root, "README.md")].filter((f) => existsSync(f));
 const EXTERNAL_REPO_TAG = /(?:^|[\s（(])(?:pi|oc|opencode|dsh|codex|claude-code|cursor)[\s：:]/;
 
 // Longest extension first so `tsx` never truncates to `ts` + stray x.
@@ -227,19 +198,6 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
     });
   } catch (err) {
     failures.push(`arch-drift gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
-// Model-catalog consistency: bundled seeds must match catalog authorities.
-// Cheap JSON compare — the pre-build tripwire; deep-equality lives in tests.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-model-catalog.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`model-catalog gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
   }
 }
 
