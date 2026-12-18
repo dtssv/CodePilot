@@ -183,14 +183,6 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           node scripts/rebuild-whitelisted.mjs
 
-      # Workspace packages export types from dist/; typecheck needs a prior build
-      # on a clean runner (local trees often already have dist/ from `pnpm build`).
-      - name: Build
-        run: pnpm build
-
-      - name: Typecheck
-        run: pnpm typecheck
-
       - name: Install bwrap + slirp4netns (Linux enforced-egress test)
         # The sandboxEnforcedProxy integration suite self-skips without these
         # binaries — installing them makes the enforced-egress path execute in
@@ -223,6 +215,10 @@ jobs:
           # GitHub runs this script with `bash -eo pipefail`; `-e` would exit at
           # the failing pipeline below and skip every diagnostic after it.
           set +e
+          if find packages apps -mindepth 2 -maxdepth 2 -type d \( -name dist -o -name dist-embed \) -print -quit | grep .; then
+            echo "clean-dist source-plane job started with build artifacts present"
+            exit 1
+          fi
           pnpm -r --no-bail test 2>&1 | tee test-output.log
           code=$?
           if [ $code -ne 0 ]; then
@@ -248,6 +244,15 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit $code
+
+      # Workspace packages export types from dist/; typecheck needs a prior build
+      # on a clean runner. Build only after the clean-dist source-plane test run
+      # so pre-existing artifacts can never satisfy the tests accidentally.
+      - name: Build
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
 
       - name: Upload test log
         if: failure()

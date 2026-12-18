@@ -319,10 +319,12 @@ export function useSessionOps({
   );
 
   const decidePermission = useCallback(
-    async (resolution: PermissionResolution) => {
-      const req = live.current.permission;
+    async (resolution: PermissionResolution, requestId?: string) => {
+      const req = requestId
+        ? live.current.pending?.permissions.find((p) => p.requestId === requestId)
+        : live.current.permission;
       if (!req) return;
-      dispatch({ type: "permission-resolved" });
+      dispatch({ type: "permission-resolved", requestId: req.requestId });
       try {
         // Split a decline-with-feedback object into decision + message.
         // `{ decision: "abort" }` carries no feedback.

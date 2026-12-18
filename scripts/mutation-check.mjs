@@ -42,8 +42,17 @@ function stageCopy() {
     join(root, "packages") + "/",
     join(tmp, "packages") + "/",
   ], { stdio: "pipe" });
-  for (const f of ["package.json", "tsconfig.base.json"]) {
-    if (existsSync(join(root, f))) writeFileSync(join(tmp, f), readFileSync(join(root, f)));
+  for (const f of [
+    "package.json",
+    "tsconfig.base.json",
+    "scripts/vitest-leaf.config.mjs",
+    "scripts/vitest-leaf-setup.mjs",
+  ]) {
+    if (existsSync(join(root, f))) {
+      const target = join(tmp, f);
+      execFileSync("mkdir", ["-p", dirname(target)], { stdio: "pipe" });
+      writeFileSync(target, readFileSync(join(root, f)));
+    }
   }
   symlinkSync(join(root, "node_modules"), join(tmp, "node_modules"), "dir");
   return tmp;
@@ -64,10 +73,14 @@ async function runTest(copyRoot, testRel) {
         env: { ...process.env, CODEPILOT_TEST_FORKS: "1", CI: "1" },
       },
     );
-    return { pass: true, output: stdout + stderr };
+    return { pass: true, output: stripAnsi(stdout + stderr) };
   } catch (err) {
-    return { pass: false, output: String(err.stdout ?? "") + String(err.stderr ?? "") + String(err.message ?? "") };
+    return { pass: false, output: stripAnsi(String(err.stdout ?? "") + String(err.stderr ?? "") + String(err.message ?? "")) };
   }
+}
+
+function stripAnsi(text) {
+  return text.replace(/\u001b\[[0-9;]*m/g, "");
 }
 
 function applyMutation(copyRoot, rec, revert) {
@@ -83,10 +96,34 @@ function applyMutation(copyRoot, rec, revert) {
   return { ok: true };
 }
 
+function validateRecords(records) {
+  const problems = [];
+  for (const rec of records) {
+    for (const [kind, rel] of [["mutation target", rec.file], ["test", rec.test]]) {
+      const path = join(root, rel);
+      if (!existsSync(path)) {
+        problems.push(`${rec.name}: ${kind} ${rel} does not exist`);
+        continue;
+      }
+      if (kind === "mutation target") {
+        const src = readFileSync(path, "utf8");
+        const hits = src.split(rec.find).length - 1;
+        if (hits !== 1) problems.push(`${rec.name}: find string occurs ${hits} times in ${rel} (need exactly 1)`);
+      }
+    }
+  }
+  return problems;
+}
+
 async function main() {
   const records = await loadRecords();
   if (records.length === 0) {
     console.error("no mutation records matched");
+    process.exit(2);
+  }
+  const recordProblems = validateRecords(records);
+  if (recordProblems.length > 0) {
+    console.error(`mutation records are stale:\n  ${recordProblems.join("\n  ")}`);
     process.exit(2);
   }
   console.error(`staging source copy…`);

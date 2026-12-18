@@ -1,7 +1,10 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: { conditions: ["source"] },
+  ssr: { resolve: { conditions: ["source"] } },
   test: {
+    deps: { inline: [/@codepilot/] },
     include: ["test/**/*.test.ts"],
     environment: "node",
     testTimeout: 60_000,

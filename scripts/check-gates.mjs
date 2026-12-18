@@ -145,6 +145,9 @@ const HISTORICAL_DOCS = new Set([
   "PLAN-PEER-ALIGNMENT-2026-12-13.md",
   "REVIEW-VS-PEERS-2026-12-13.md",
   "PEER-REVIEW-2026-12.md",
+  "PEER-REVIEW-2026-12-17.md",
+  "PLAN-PEER-ALIGNMENT-2026-12-17.md",
+  "REVIEW-VS-PEERS-2026-12-17.md",
 ]);
 const LIVING_DOCS = [
   join(root, "AGENTS.md"),
@@ -201,6 +204,19 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
     });
   } catch (err) {
     failures.push(`lifecycle-script whitelist violated:\n${String(err.stderr ?? err.message)}`);
+  }
+}
+
+// Source-plane consistency: workspace tests must not silently mix source and
+// stale artifact implementations. The checker carries its own negative fixtures.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-source-plane.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`source-plane gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
   }
 }
 

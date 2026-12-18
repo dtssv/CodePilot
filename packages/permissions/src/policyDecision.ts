@@ -4,9 +4,10 @@
 
 import { isAbsolute, resolve } from "node:path";
 import type { PermissionMode } from "@codepilot/contracts/modes.js";
-import type { PermissionDecision, PolicyProvenance } from "@codepilot/contracts/permissions.js";
-import type { PolicyDecisionDetailed } from "@codepilot/contracts/permissions.js";
+import type { PermissionDecision, PolicyDecisionDetailed, PolicyProvenance } from "@codepilot/contracts/permissions.js";
+
 export type { PolicyDecisionDetailed } from "@codepilot/contracts/permissions.js";
+
 import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
 import {
   checkDangerousCommand,
@@ -16,23 +17,23 @@ import {
   sensitivePathHit,
 } from "@codepilot/sandbox/sandbox.js";
 import {
+  bashAllowRule,
+  bashSensitiveReadHit,
+  extractPrimaryArg,
+  extractWritePaths,
+  firstMatch,
+  firstSegmentMatch,
+  hasIndirectExecution,
+  isSandboxEscalation,
+  READ_ONLY_RULE,
+} from "./bashRules.js";
+import {
   effectiveBashCwd,
   extractBashWriteTargets,
   gitConfigMutationHit,
   isReadOnlyCommand,
   parseCommand,
 } from "./commandSafety.js";
-import {
-  READ_ONLY_RULE,
-  bashAllowRule,
-  hasIndirectExecution,
-  bashSensitiveReadHit,
-  extractPrimaryArg,
-  extractWritePaths,
-  firstMatch,
-  firstSegmentMatch,
-  isSandboxEscalation,
-} from "./bashRules.js";
 import {
   allHostsCoveredByDomainRules,
   domainRuleFor,
@@ -49,7 +50,7 @@ export interface PolicyDecisionRules {
 }
 
 export interface PolicyDecisionInput {
-  tool: Pick<ToolPermissionDescriptor, "name" | "permission" | "mcpMeta" | "networkTarget" | "container">;
+  tool: Pick<ToolPermissionDescriptor, "name" | "permission" | "source" | "mcpMeta" | "networkTarget" | "container">;
   input: unknown;
   cwd: string;
   mode?: PermissionMode;
@@ -94,7 +95,7 @@ export interface PolicyDecisionInput {
    * content is not in the model's working knowledge this session (never
    * read, or read and later evicted by compaction). Blind-overwriting such a
    * file destroys content nobody in the loop has seen, so the write asks. */
-  unreadWriteTarget?: (path: string) => boolean;
+  unreadWriteTarget?: (path: string) => boolean | "unobserved" | "evicted";
 }
 
 /** Fully structured decision: the terminal verdict plus its provenance and
@@ -478,21 +479,34 @@ function evaluateBasePolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDet
   }
 
   // 6b. Read-before-write soft gate. An explicit allow rule above already
-  // vouched for the write; everything else — including auto-edit/yolo mode
-  // defaults below — pauses when the target exists on disk but was never
-  // read (or was evicted by compaction): overwriting content the model has
-  // not seen is a correctness hazard no permission tier can excuse.
+  // vouched for the write. Interactive `ask` mode pauses when the target
+  // exists on disk but was never read (or was evicted by compaction). In
+  // auto-edit/yolo the built-in file tools instead rely on their live-disk
+  // write guards: full overwrites fail closed with read-first feedback and
+  // surgical edits validate their context before writing, so unattended runs
+  // do not park behind a prompt the model can resolve itself. Third-party
+  // write tools cannot carry that guarantee and still ask.
   if (req.unreadWriteTarget && tool.permission === "write" && !bash) {
+    const liveDiskValidated =
+      (tool.source === undefined || tool.source === "builtin") &&
+      (tool.name === "write_file" || tool.name === "edit_file" || tool.name === "apply_patch" || tool.name === "notebook_edit");
+    const unattendedMode = mode === "auto-edit" || mode === "yolo";
     const writePaths = extractWritePaths(tool.name, input);
     const candidates = writePaths.length > 0 ? writePaths : primary ? [primary] : [];
     for (const p of candidates) {
-      if (req.unreadWriteTarget(p)) {
-        return askAt("write target has not been read this session", {
-          kind: "read-before-write",
-          detail: "unread-write-target",
-          subject: p,
-        });
-      }
+      const unread = req.unreadWriteTarget(p);
+      if (!unread) continue;
+      // Never-observed built-in file writes can safely fall through in
+      // unattended modes because their execution-time guards validate live
+      // disk. A compaction eviction is different: the tool guard may still
+      // carry a byte-level observation even though the model no longer does,
+      // so that case keeps the human prompt.
+      if (unattendedMode && liveDiskValidated && unread !== "evicted") continue;
+      return askAt("write target has not been read this session", {
+        kind: "read-before-write",
+        detail: unread === "evicted" ? "compaction-evicted-write-target" : "unread-write-target",
+        subject: p,
+      });
     }
   }
 

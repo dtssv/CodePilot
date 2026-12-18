@@ -44,9 +44,15 @@ registerSessionDeleteArtifactsGc(async (cwd) => { await gcProjectArtifacts(cwd);
 registerPluginCatalogLoader(<T,>(kind: string, opts?: { force?: boolean }) => loadCatalogDocument<T>(kind as never, opts));
 registerMcpCatalogLoader(<T,>(kind: string, opts?: { force?: boolean }) => loadCatalogDocument<T>(kind as never, opts));
 {
-  // Under vitest's source condition the sibling .js exists only in dist — probe both.
+  // Compiled runtime uses the sibling JS emitter output. Source-plane tests run
+  // this file as TypeScript, where the equivalent child entry is the TS source.
   const sibling = fileURLToPath(new URL("./detachedChild.js", import.meta.url));
-  wireDetachedChildEntry(existsSync(sibling) ? sibling : fileURLToPath(new URL("../../dist/session/detachedChild.js", import.meta.url)));
+  if (existsSync(sibling)) {
+    wireDetachedChildEntry(sibling);
+  } else {
+    const source = fileURLToPath(new URL("./detachedChild.ts", import.meta.url));
+    wireDetachedChildEntry(source, { source: true });
+  }
 }
 
 export function countMessages(events: ReadonlyArray<Event>): number {

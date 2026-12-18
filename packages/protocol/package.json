@@ -7,55 +7,68 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
     "./acp": {
+      "source": "./src/acp.ts",
       "types": "./dist/acp.d.ts",
       "import": "./dist/acp.js"
     },
     "./agent-app": {
+      "source": "./src/agent-app.ts",
       "types": "./dist/agent-app.d.ts",
       "import": "./dist/agent-app.js"
     },
     "./build-info": {
+      "source": "./src/buildInfo.ts",
       "types": "./dist/buildInfo.d.ts",
       "import": "./dist/buildInfo.js"
     },
     "./cli": {
+      "source": "./src/cli.ts",
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js"
     },
     "./engine-connect": {
+      "source": "./src/engineConnect.ts",
       "types": "./dist/engineConnect.d.ts",
       "import": "./dist/engineConnect.js"
     },
     "./package.json": "./package.json",
     "./paths": {
+      "source": "./src/paths.ts",
       "types": "./dist/paths.d.ts",
       "import": "./dist/paths.js"
     },
     "./rpc": {
+      "source": "./src/rpc.ts",
       "types": "./dist/rpc.d.ts",
       "import": "./dist/rpc.js"
     },
     "./serve-info": {
+      "source": "./src/serve-info.ts",
       "types": "./dist/serve-info.d.ts",
       "import": "./dist/serve-info.js"
     },
     "./tool-meta": {
+      "source": "./src/toolMeta.ts",
       "types": "./dist/toolMeta.d.ts",
       "import": "./dist/toolMeta.js"
     },
     "./wire-client": {
+      "source": "./src/generated/wireClient.ts",
       "types": "./dist/generated/wireClient.d.ts",
       "import": "./dist/generated/wireClient.js"
     },
     "./wire-types": {
+      "source": "./src/server/wireTypes.ts",
       "types": "./dist/server/wireTypes.d.ts",
       "import": "./dist/server/wireTypes.js"
     },
     "./ws": {
+      "source": "./src/ws.ts",
       "types": "./dist/ws.d.ts",
       "import": "./dist/ws.js"
     }

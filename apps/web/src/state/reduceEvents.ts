@@ -7,14 +7,14 @@
 import type { Event } from "@codepilot/core";
 import {
   clearTransientProjectionRows,
+  type ProjectionNoticeCopy,
   projectTranscriptIntoState,
   upsertSubagentRun,
-  type ProjectionNoticeCopy,
 } from "@codepilot/ui-kit";
-import type { PendingPermission, PendingQuestion } from "../protocol/client.js";
 import { t } from "../i18n.js";
-import { initialState } from "./reduceCore.js";
+import type { PendingPermission, PendingQuestion } from "../protocol/client.js";
 import type { AppState, SubagentRun } from "./reduceCore.js";
+import { initialState } from "./reduceCore.js";
 import type { Row } from "./rows.js";
 import { webTranscriptProjection } from "./transcriptProjection.js";
 
@@ -36,7 +36,8 @@ export function showPrompts(state: AppState, pending: PendingPrompts | undefined
   const q = pending ?? { permissions: [], questions: [] };
   const mine = (sessionId: string): boolean =>
     Boolean(state.sessionId) && sessionId === state.sessionId;
-  const permission = q.permissions.find((p) => mine(p.sessionId));
+  const permissions = q.permissions.filter((p) => mine(p.sessionId));
+  const permission = permissions[0];
   const question = q.questions.find((x) => mine(x.sessionId));
   const waiting = state.status === "waiting_permission" || state.status === "waiting_question";
   const status = permission
@@ -46,7 +47,7 @@ export function showPrompts(state: AppState, pending: PendingPrompts | undefined
       : live && waiting
         ? "thinking"
         : state.status;
-  return { ...state, pending: q, permission, question, status };
+  return { ...state, pending: q, permission, permissions, question, status };
 }
 
 function applySubagent(state: AppState, e: Extract<Event, { type: "subagent" }>): AppState {
@@ -119,7 +120,7 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
   if (!hostProjection) return state;
 
   const projected = hostProjection.projection;
-  let next = hostProjection.state;
+  const next = hostProjection.state;
 
   switch (e.type) {
     case "message": {
@@ -160,6 +161,16 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
             : "thinking";
       }
       break;
+  }
+
+  if (e.type === "permission_decision" && e.requestId) {
+    const q = pendingOf(next);
+    if (q.permissions.some((p) => p.requestId === e.requestId)) {
+      return showPrompts(next, {
+        ...q,
+        permissions: q.permissions.filter((p) => p.requestId !== e.requestId),
+      });
+    }
   }
   return next;
 }

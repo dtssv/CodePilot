@@ -11,13 +11,14 @@
  * rule, feedback, stop) compressed into a hint line. Every legacy number/letter
  * binding still fires, so muscle memory is unaffected. ←→/↑↓+↵ mouse-free.
  */
-import React from "react";
-import { Box, useInput } from "ink";
-import { Text } from "./safeText.js";
+
 import type { PermissionResolution } from "@codepilot/core";
-import { changeCounts, color, glyph, oneLine, patchTouches, toolCategory, toolTarget, toolVerb } from "./theme.js";
+import { Box, useInput } from "ink";
+import React from "react";
 import { isEscape } from "./keys.js";
+import { Text } from "./safeText.js";
 import { ShellCommand } from "./TranscriptView.js";
+import { changeCounts, color, glyph, oneLine, patchTouches, toolCategory, toolTarget, toolVerb } from "./theme.js";
 
 export interface PermissionPromptProps {
   toolName: string;
@@ -38,6 +39,8 @@ export interface PermissionPromptProps {
    * available regardless of alwaysProposal. */
   sandboxExpand?: { path: string };
   sandboxEscalation?: true;
+  /** Additional approval requests already raised behind this one. */
+  queued?: { toolName: string; input: unknown }[];
   onDecide: (resolution: PermissionResolution) => void;
   /** `e` — one-shot model explanation of what this call does and its risk.
    * Absent when the session cannot explain (no provider); the key is hidden
@@ -271,6 +274,20 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
           always grants: {props.alwaysProposal.rules.map((r) => oneLine(ruleDisplay(r), 60)).join("  ·  ")}
           {props.alwaysProposal.exact ? " (exact line only)" : ""}
         </Text>
+      ) : null}
+
+      {props.queued && props.queued.length > 0 ? (
+        <Box flexDirection="column" marginTop={1}>
+          <Text color={color.warn}>
+            {props.queued.length + 1} approvals are pending; each starts only after its own approval.
+          </Text>
+          {props.queued.slice(0, 4).map((q, i) => (
+            <Text key={`${q.toolName}-${i}`} color={color.faint}>
+              {i + 2}. {q.toolName} {oneLine(toolTarget(q.input) || "", 72)}
+            </Text>
+          ))}
+          {props.queued.length > 4 ? <Text color={color.faint}>… +{props.queued.length - 4} more</Text> : null}
+        </Box>
       ) : null}
 
       {preview ? <LivePreview text={preview} /> : <DetailPreview toolName={toolName} input={input} />}

@@ -964,6 +964,7 @@ export function App(props: AppProps): React.ReactElement {
             alwaysProposal={pendingPerm.alwaysProposal}
             sandboxExpand={pendingPerm.sandboxExpand}
             sandboxEscalation={pendingPerm.sandboxEscalation}
+            queued={state.queuedPermissions}
             onDecide={onPermissionDecide}
             {...(typeof (session as unknown as { explainPermission?: unknown }).explainPermission === "function"
               ? {

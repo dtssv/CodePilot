@@ -1,4 +1,4 @@
-import type { PlanStep, PermissionResolution, QuestionAnswers } from "@codepilot/core";
+import type { PermissionResolution, PlanStep, QuestionAnswers } from "@codepilot/core";
 import type { PendingPermission, PendingQuestion } from "../../protocol/client.js";
 import type { Activity, SubagentRun, UiStatus } from "../../state/reducer.js";
 import type { Row } from "../../state/rows.js";
@@ -9,6 +9,8 @@ export interface TranscriptProps {
   rows: Row[];
   status: UiStatus;
   permission?: PendingPermission;
+  /** All unanswered permissions for this session; cards can be decided independently. */
+  permissions?: PendingPermission[];
   question?: PendingQuestion;
   activity?: Activity;
   density?: Density;
@@ -17,7 +19,7 @@ export interface TranscriptProps {
   plan?: PlanStep[];
  /** Render the latest plan as a full card (off when a side panel shows it). */
   planInline?: boolean;
-  onDecide(resolution: PermissionResolution): void;
+  onDecide(resolution: PermissionResolution, requestId?: string): void;
   onAnswer(answers: QuestionAnswers): void;
   onRetry(): void;
  /** Sub-agents spawned by `task` calls, keyed by the parent tool call id. */

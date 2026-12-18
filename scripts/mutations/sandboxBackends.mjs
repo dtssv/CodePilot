@@ -4,9 +4,9 @@ export default [
   {
     name: "win32-jobobject-loses-fail-closed",
     file: "packages/sandbox/src/wrap.ts",
-    find: "if (!helper) {",
+    find: "if (helper) {",
     replace: "if (false) {",
     test: "packages/core/test/win32Jobobject.test.ts",
-    expectFail: "expected true to be false",
+    expectFail: "expect(wrapped.shell).toBe(helper);",
   },
 ];

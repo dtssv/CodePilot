@@ -277,6 +277,10 @@ type EventBody =
   | {
       type: "permission_decision";
       invocationId: string;
+      /** Interactive prompt id when this decision resolved a user-facing request.
+       * Lets clients and prompt routers retire the exact card even when the
+       * waiter was unlocked by another Always grant rather than answered. */
+      requestId?: string;
       /** Model-visible call id when adjudicating a direct call. */
       toolCallId?: string;
       /** Outer call when this decision belongs to a nested invocation. */

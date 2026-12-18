@@ -32,7 +32,8 @@
     "catalog:reasoning": "node scripts/update-model-reasoning.mjs",
     "catalog:check": "node scripts/check-model-catalog.mjs",
     "catalog:sign": "node scripts/catalog-sign.mjs",
-    "check:dist-hygiene": "node scripts/check-dist-hygiene.mjs"
+    "check:dist-hygiene": "node scripts/check-dist-hygiene.mjs",
+    "check:source-plane": "node scripts/check-source-plane.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.12",

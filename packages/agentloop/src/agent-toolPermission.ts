@@ -6,19 +6,19 @@
 // the already-shaped tool result.
 
 import { randomUUID } from "node:crypto";
-import type { Event, PermissionDecisionAuditScope, PermissionDecisionAuditSource } from "@codepilot/contracts/events.js";
-import type { AgentDeps } from "./agent.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
-import type { ToolExecResult } from "./agent-tools.js";
+import type { Event, PermissionDecisionAuditScope, PermissionDecisionAuditSource } from "@codepilot/contracts/events.js";
 import {
   describeInvalidResolution,
   normalizePermissionResolution,
 } from "@codepilot/contracts/permissionResolution.js";
+import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
 import { permissionDenialContent } from "@codepilot/permissions/permissions.js";
-import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
+import type { AgentDeps } from "./agent.js";
+import type { ToolExecResult } from "./agent-tools.js";
 
-type ToolPermissionOutcome =
+export type ToolPermissionOutcome =
   | { kind: "proceed"; decidedPolicyVersion: number; modeSwitchAlways: false | "session" | "project" }
   | { kind: "short"; result: ToolExecResult };
 
@@ -32,12 +32,18 @@ export async function resolveToolPermission(args: {
   endToolSpan: (err?: Error) => void;
   tracer: ReturnType<typeof import("@codepilot/telemetry/telemetry.js").getTracer>;
   toolSpan: unknown;
+  /** Batch-preflighted outcome for this exact invocation. User-approved calls
+   * remain approved unless policy now denies the call outright. */
+  predecided?: ToolPermissionOutcome;
   reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence;
 }): Promise<ToolPermissionOutcome> {
   const { tc, deps, tool, effectiveInput, emit, endToolSpan, tracer, reviewEvidence } = args;
   const toolSpan = args.toolSpan as { spanId: string } | undefined;
  // Permission check.
   const check = deps.permissions.preflightDetailed(tool, effectiveInput);
+  if (args.predecided && (args.predecided.kind === "short" || check.decision !== "deny")) {
+    return args.predecided;
+  }
   const auditPolicyVersion = deps.permissions.policyAuditRevision;
   let decision: import("@codepilot/contracts/permissions.js").PermissionDecision = "allow";
  // Set when the host declines WITH a correction message — surfaced to the
@@ -60,6 +66,7 @@ export async function resolveToolPermission(args: {
   let permSource: PermissionDecisionAuditSource = "policy";
   let grantedRules: string[] | undefined;
   let handlerErrorReason: string | undefined;
+  let interactiveRequestId: string | undefined;
   if (check.decision === "ask") {
  // Non-interactive permission modes resolve a would-be prompt without the UI.
   // `dont-ask` denies every ask; `auto` routes SOFT asks to a background
@@ -169,6 +176,7 @@ export async function resolveToolPermission(args: {
     } else {
       await emit({ type: "status", status: "waiting_permission" });
       const reqId = `perm_${randomUUID()}`;
+      interactiveRequestId = reqId;
       const req = deps.permissions.buildRequest(reqId, tool, effectiveInput, check);
       // bash_kill / write_stdin only pass job_id — attach the real command
       // so the approval UI is not opaque JSON.
@@ -342,6 +350,7 @@ export async function resolveToolPermission(args: {
   const decidedPolicyVersion = deps.permissions.policyVersion;
   await emit(buildPermissionDecisionEvent({
     invocationId: tc.id,
+    ...(interactiveRequestId ? { requestId: interactiveRequestId } : {}),
     toolCallId: tc.id,
     tool: tc.name,
     decision: decision === "deny" ? "deny" : "allow",

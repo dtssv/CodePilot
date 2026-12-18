@@ -7,14 +7,17 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
     "./reasoning": {
+      "source": "./src/config/reasoningEffort.ts",
       "types": "./dist/config/reasoningEffort.d.ts",
       "import": "./dist/config/reasoningEffort.js"
     },
     "./invocation-ledger": {
+      "source": "./src/session/invocationLedger.ts",
       "types": "./dist/session/invocationLedger.d.ts",
       "import": "./dist/session/invocationLedger.js"
     },

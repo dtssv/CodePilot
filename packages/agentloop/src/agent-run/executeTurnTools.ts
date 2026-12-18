@@ -1,13 +1,13 @@
 // Tool-batch drain, result emission, structured tool blocks, and progress accounting.
 
+import type { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
+import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
-import { redactForTranscript } from "../redaction.js";
-import { enforceToolResultBudget } from "../agent-toolBudget.js";
-import { runOneTool, type ToolExecResult } from "../agent-tools.js";
-import { withExecLedger, type ExecLedger } from "./execLedger.js";
+import { getTracer } from "@codepilot/telemetry/telemetry.js";
+import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { invocationForTool, unexecutedInvocationFinished } from "@codepilot/toolkernel/toolInvocation.js";
 import { effectiveToolInterrupt } from "@codepilot/toolkernel/types.js";
 import {
@@ -16,20 +16,20 @@ import {
 } from "../agent-convergence.js";
 import {
   hasUnparsedInput,
-  WRITE_SIBLING_FAILED_CALL,
-  MALFORMED_CALL,
   PLAN_ONLY_TURN,
   sealTruncatedResult,
-  TRUNCATED_CALL,
 } from "../agent-resume.js";
-import { stubResultFor } from "./loop-algebra.js";
+import { enforceToolResultBudget } from "../agent-toolBudget.js";
+import { resolveToolPermission, type ToolPermissionOutcome } from "../agent-toolPermission.js";
+import { runOneTool, type ToolExecResult } from "../agent-tools.js";
+import { redactForTranscript } from "../redaction.js";
 import {
+  cancelledExclusiveStub,
   parallelSafeFromTools,
   ToolScheduler,
-  cancelledExclusiveStub,
 } from "../toolScheduler.js";
-import type { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
-import type { AgentDeps } from "@codepilot/agentkernel/types.js";
+import { type ExecLedger, withExecLedger } from "./execLedger.js";
+import { stubResultFor } from "./loop-algebra.js";
 
 /** Mutable progress/stall state carried across turns by the agent loop. */
 export interface TurnProgressState {
@@ -78,6 +78,69 @@ interface ExecuteTurnToolsResult {
   progressFacts: TurnProgressFacts;
 }
 
+/** Interactive permission resolution for every still-pending ask in the sealed
+ * batch. Starting these together lets clients present the whole approval batch
+ * at once; each execution then waits only for its own already-raised decision. */
+function startBatchPermissionPreflight(args: {
+  toolCalls: ToolUseBlock[];
+  atSeal: { state: string; ran: boolean }[];
+  deps: AgentDeps;
+  emit: (e: Event) => Promise<void>;
+  agentMode: AgentMode;
+  reviewEvidence: () => ReviewEvidence;
+}): {
+  outcomes: Map<string, ToolPermissionOutcome>;
+  wait(tc: ToolUseBlock): Promise<void>;
+} {
+  const { toolCalls, atSeal, deps, emit, agentMode, reviewEvidence } = args;
+  const outcomes = new Map<string, ToolPermissionOutcome>();
+  const pending = new Map<string, Promise<void>>();
+  const tracer = getTracer();
+  for (let i = 0; i < toolCalls.length; i++) {
+    const tc = toolCalls[i]!;
+    const snapshot = atSeal[i];
+    if (!snapshot || snapshot.ran || snapshot.state !== "pending" || hasUnparsedInput(tc)) continue;
+    const tool = deps.tools.get(tc.name);
+    if (!tool || filterToolsByMode([tool], agentMode).length === 0) continue;
+    let effectiveInput: unknown = tc.input;
+    if (tool.prepareArguments) {
+      try {
+        const prepared = tool.prepareArguments(tc.input);
+        if (prepared !== undefined) effectiveInput = prepared;
+      } catch {
+        effectiveInput = tc.input;
+      }
+    }
+    if (deps.permissions.preflightDetailed(tool, effectiveInput).decision !== "ask") continue;
+    const work = resolveToolPermission({
+      tc,
+      deps,
+      tool,
+      effectiveInput,
+      emit,
+      endToolSpan: () => undefined,
+      tracer,
+      toolSpan: undefined,
+      reviewEvidence,
+    }).then(
+      (outcome) => {
+        outcomes.set(tc.id, outcome);
+      },
+      () => {
+        // A preflight transport/audit failure must not fail the batch. The
+        // normal in-execution permission path remains the authoritative fallback.
+      },
+    );
+    pending.set(tc.id, work);
+  }
+  return {
+    outcomes,
+    async wait(tc) {
+      await pending.get(tc.id);
+    },
+  };
+}
+
 /** Drain one assistant turn's tool batch, emit results in call order, and update stall state. */
 export async function executeTurnTools(
   params: ExecuteTurnToolsParams,
@@ -119,12 +182,24 @@ export async function executeTurnTools(
       interruptForTool: (tc) => effectiveToolInterrupt(deps.tools.get(tc.name)),
       run: (tc, signal) => withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, signal, reviewEvidence))(tc),
     });
+  // Per-call lifecycle at the moment the batch is sealed (before discard()).
+  const atSeal = scheduler.snapshot();
+  const permissionPreflight = startBatchPermissionPreflight({
+    toolCalls,
+    atSeal,
+    deps,
+    emit,
+    agentMode,
+    reviewEvidence,
+  });
   const runCall = (tc: ToolUseBlock, signal?: AbortSignal): Promise<ToolExecResult> =>
     hasUnparsedInput(tc)
       ? Promise.resolve(stubForUnparsed(tc))
-      : withExecLedger(execLedger, (c) => runOneTool(c, deps, emit, agentMode, doomLoop, signal, reviewEvidence))(tc);
-  // Per-call lifecycle at the moment the batch is sealed (before discard()).
-  const atSeal = scheduler.snapshot();
+      : permissionPreflight.wait(tc).then(() =>
+          withExecLedger(execLedger, (c) =>
+            runOneTool(c, deps, emit, agentMode, doomLoop, signal, reviewEvidence, permissionPreflight.outcomes),
+          )(tc),
+        );
   if (truncated) {
     // Output hit the token ceiling: only the unparseable debris is refused.
     // Fully-parsed pending calls are complete model intent and run normally;

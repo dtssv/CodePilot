@@ -11,20 +11,20 @@ import type {
   UsageInfo,
 } from "@codepilot/core";
 import {
+  type ActivitySnapshot,
   addUsageInfo,
   isTransientRateLimitMessage,
-  type ActivitySnapshot,
   type TurnBudgetSnapshot,
 } from "@codepilot/ui-kit";
-import type {
-  Row,
-} from "./rows.js";
 import type {
   PendingPermission,
   PendingQuestion,
 } from "../protocol/client.js";
-import { applyEvent, clearTransientRetryRows, pendingOf, showPrompts } from "./reduceEvents.js";
 import type { PendingPrompts } from "./reduceEvents.js";
+import { applyEvent, clearTransientRetryRows, pendingOf, showPrompts } from "./reduceEvents.js";
+import type {
+  Row,
+} from "./rows.js";
 
 export type UiStatus = "idle" | "thinking" | "waiting_permission" | "waiting_question" | "compacting";
 
@@ -45,6 +45,8 @@ export interface AppState {
   plan: PlanStep[];
   usage: UsageInfo;
   permission?: PendingPermission;
+  /** Every unanswered permission for the session on screen, oldest first. */
+  permissions?: PendingPermission[];
   question?: PendingQuestion;
  /** Banner text for transient notices (mode switches, forks, errors). */
   notice?: string;

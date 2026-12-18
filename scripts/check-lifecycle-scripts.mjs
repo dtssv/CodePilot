@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 // Supply-chain gate: no dependency may run install-time lifecycle scripts
 // (preinstall/install/postinstall) unless it is whitelisted in
-// scripts/lifecycle-whitelist.json. The scan walks the installed pnpm store
-// layout — deterministic for the tree actually installed on this machine.
-// `prepublish` is ignored: it runs at the author's publish time, not on install.
-
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+// scripts/lifecycle-whitelist.json. `prepublish` is ignored: it runs at the
+// author's publish time, not on install.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,24 +37,63 @@ function* iterInstalledPackageJsons(storeDir) {
   }
 }
 
-const offenders = new Map();
-for (const pj of iterInstalledPackageJsons(join(root, "node_modules", ".pnpm"))) {
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(pj, "utf-8"));
-  } catch {
-    continue;
+export function findLifecycleOffenders(storeDir, whitelistPackages) {
+  const offenders = new Map();
+  for (const pj of iterInstalledPackageJsons(storeDir)) {
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(pj, "utf-8"));
+    } catch {
+      continue;
+    }
+    const scripts = parsed.scripts ?? {};
+    const hits = LIFECYCLE_KEYS.filter((k) => typeof scripts[k] === "string" && scripts[k].trim());
+    if (hits.length === 0) continue;
+    const name = parsed.name ?? pj;
+    if (whitelistPackages[name]) continue;
+    const version = parsed.version ?? "?";
+    if (!offenders.has(name)) offenders.set(name, new Set());
+    offenders.get(name).add(`${version} [${hits.join(",")}]`);
   }
-  const scripts = parsed.scripts ?? {};
-  const hits = LIFECYCLE_KEYS.filter((k) => typeof scripts[k] === "string" && scripts[k].trim());
-  if (hits.length === 0) continue;
-  const name = parsed.name ?? pj;
-  if (whitelist[name]) continue;
-  const version = parsed.version ?? "?";
-  if (!offenders.has(name)) offenders.set(name, new Set());
-  offenders.get(name).add(`${version} [${hits.join(",")}]`);
+  return offenders;
 }
 
+function writeInstalledPackage(storeDir, artifactDir, packageName, packageJson) {
+  const packageDir = join(storeDir, artifactDir, "node_modules", ...packageName.split("/"));
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(join(packageDir, "package.json"), JSON.stringify(packageJson));
+}
+
+function selfTest() {
+  const fixture = mkdtempSync(join(tmpdir(), "lifecycle-gate-"));
+  try {
+    const store = join(fixture, ".pnpm");
+    writeInstalledPackage(store, "bad@1.0.0", "bad", {
+      name: "bad",
+      version: "1.0.0",
+      scripts: { postinstall: "node evil.js" },
+    });
+    writeInstalledPackage(store, "good@1.0.0", "@scope/good", {
+      name: "@scope/good",
+      version: "1.0.0",
+      scripts: { postinstall: "node approved.js" },
+    });
+    writeInstalledPackage(store, "clean@1.0.0", "clean", {
+      name: "clean",
+      version: "1.0.0",
+      scripts: { prepublish: "echo publish-time only" },
+    });
+    const offenders = findLifecycleOffenders(store, { "@scope/good": { reason: "fixture" } });
+    if (!offenders.has("bad") || offenders.size !== 1) {
+      throw new Error(`lifecycle self-test offenders wrong: ${[...offenders.keys()].join(",")}`);
+    }
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+selfTest();
+const offenders = findLifecycleOffenders(join(root, "node_modules", ".pnpm"), whitelist);
 if (offenders.size > 0) {
   process.stderr.write(
     "Lifecycle-script gate: dependencies outside the whitelist carry install-time scripts.\n" +

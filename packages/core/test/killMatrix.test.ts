@@ -1,5 +1,5 @@
 // Kill matrix: real-process SIGKILL crash recovery. The child harness
-// (helpers/crashChild.mjs) runs a scripted scenario against the compiled core
+// (helpers/crashChild.mjs) runs a scripted scenario against source core
 // and kills itself at a precise execution point. The parent then reloads the
 // session in-process — the dead pid makes the writer lease reclaimable, which
 // is exactly what a crash looks like in production — and asserts the durable
@@ -9,8 +9,9 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { Session } from "../src/session/session.js";
@@ -30,6 +31,8 @@ import { projectStatePath } from "@codepilot/paths/projectState.js";
 import { createServer, type Server } from "node:http";
 
 const CHILD = join(__dirname, "helpers", "crashChild.mjs");
+const require = createRequire(import.meta.url);
+const TSX_CLI = join(dirname(require.resolve("tsx/package.json")), "dist", "cli.mjs");
 
 interface CrashOutcome {
   signal: string | null;
@@ -42,7 +45,7 @@ function runChild(cfg: { sessionId: string; cwd: string; scenario: string; black
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      [CHILD, JSON.stringify(cfg)],
+      [TSX_CLI, "--conditions=source", CHILD, JSON.stringify(cfg)],
       { timeout: 25_000 },
       (err, stdout, stderr) => {
         // execFile reports a killed child via err.code === null + signal, or

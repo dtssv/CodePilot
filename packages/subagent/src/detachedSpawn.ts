@@ -10,6 +10,7 @@ import { terminateTree } from "@codepilot/sandbox/terminateTree.js";
 import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -56,9 +57,20 @@ export function detachedUsageFromWire(u: {
 /** Child-entry port: the detached-child trampoline lives in the composition
  * layer that owns the session wiring, so the host registers its absolute path
  * once per process. */
-let wiredChildEntry: string | undefined;
-export function wireDetachedChildEntry(path: string): void {
-  wiredChildEntry = path;
+let wiredChildEntry: { path: string; source: boolean } | undefined;
+export function wireDetachedChildEntry(path: string, opts?: { source?: boolean }): void {
+  wiredChildEntry = { path, source: opts?.source === true };
+}
+
+function sourceLaunch(entry: string): { command: string; args: string[] } | null {
+  try {
+    const require = createRequire(import.meta.url);
+    const tsxPackage = require.resolve("tsx/package.json");
+    const tsxCli = join(tsxPackage.slice(0, -"package.json".length), "dist", "cli.mjs");
+    return { command: process.execPath, args: [tsxCli, "--conditions=source", entry] };
+  } catch {
+    return null;
+  }
 }
 
 /** Resolve how to re-exec THIS runtime as a codepilot CLI — the same
@@ -68,8 +80,13 @@ function resolveSelfLaunch(): { command: string; args: string[] } {
   const unified = (globalThis as { __CODEPILOT_UNIFIED__?: boolean }).__CODEPILOT_UNIFIED__ === true;
   const isBunCompiled = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
   if (unified && isBunCompiled) return { command: process.execPath, args: [] };
-  if (wiredChildEntry && existsSync(wiredChildEntry)) {
-    return { command: process.execPath, args: [wiredChildEntry] };
+  if (wiredChildEntry && existsSync(wiredChildEntry.path)) {
+    if (wiredChildEntry.source) {
+      const launch = sourceLaunch(wiredChildEntry.path);
+      if (launch) return launch;
+    } else {
+      return { command: process.execPath, args: [wiredChildEntry.path] };
+    }
   }
   const entry = process.argv[1];
   return entry ? { command: process.execPath, args: [entry] } : { command: process.execPath, args: [] };

@@ -278,9 +278,10 @@ export function AgentLayout({
                   activity={state.activity}
                   plan={state.plan}
                   permission={state.permission}
+                  permissions={state.permissions}
                   question={state.question}
                   planInline={remote}
-                  onDecide={(d) => void cp.decidePermission(d)}
+                  onDecide={(d, requestId) => void cp.decidePermission(d, requestId)}
                   onAnswer={(a) => void cp.answerQuestion(a)}
                   onRetry={() => void cp.retryLast()}
                   onOpenPath={(p) => setPreview(parseReference(p).path)}

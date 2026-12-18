@@ -1,10 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-
-import { HostBridge } from "../protocol/bridge.js";
-import type { Codepilot } from "../state/useCodepilot.js";
-import { sameCwd } from "../prefs.js";
-import { t } from "../i18n.js";
-import { Transcript } from "../components/Transcript.js";
 import {
   Composer,
   SessionList,
@@ -12,9 +6,8 @@ import {
 } from "../components/Chrome.js";
 import { FeatureDialogHost, isFeatureSection } from "../components/FeatureDialog.js";
 import { FeatureOverflowMenu } from "../components/FeatureMenu.js";
-import { FindOverlay } from "../components/FindOverlay.js";
 import { useFindShortcut } from "../components/FindBar.js";
-import { SettingsPanel } from "../components/SettingsPanel.js";
+import { FindOverlay } from "../components/FindOverlay.js";
 import {
   AlertIcon,
   ChatIcon,
@@ -25,11 +18,17 @@ import {
   SpinnerIcon,
   WrenchIcon,
 } from "../components/Icons.js";
-import type { LayoutProps } from "./layoutTypes.js";
-import { scrollSignature, shortCwd } from "./helpers.js";
-import { useComposer } from "./useComposer.js";
-import { ReconnectBanner } from "./ReconnectBanner.js";
+import { SettingsPanel } from "../components/SettingsPanel.js";
+import { Transcript } from "../components/Transcript.js";
+import { t } from "../i18n.js";
+import { sameCwd } from "../prefs.js";
+import { HostBridge } from "../protocol/bridge.js";
+import type { Codepilot } from "../state/useCodepilot.js";
 import { EmbeddedFiles } from "./EmbeddedFiles.js";
+import { scrollSignature, shortCwd } from "./helpers.js";
+import type { LayoutProps } from "./layoutTypes.js";
+import { ReconnectBanner } from "./ReconnectBanner.js";
+import { useComposer } from "./useComposer.js";
 
 export function EmbeddedLayout({
   cp,
@@ -298,9 +297,10 @@ export function EmbeddedLayout({
               activity={state.activity}
               plan={state.plan}
               permission={state.permission}
+              permissions={state.permissions}
               question={state.question}
               density="compact"
-              onDecide={(d) => void cp.decidePermission(d)}
+              onDecide={(d, requestId) => void cp.decidePermission(d, requestId)}
               onAnswer={(a) => void cp.answerQuestion(a)}
               onRetry={() => void cp.retryLast()}
               onOpenPath={onOpenFile}

@@ -6,7 +6,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -15,7 +16,9 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const cliReplDist = fileURLToPath(new URL("../dist/cli/cliRepl.js", import.meta.url));
+const cliReplSource = fileURLToPath(new URL("../src/cli/cliRepl.ts", import.meta.url));
+const require = createRequire(import.meta.url);
+const tsxCli = join(dirname(require.resolve("tsx/package.json")), "dist", "cli.mjs");
 
 function replHome(): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-repl-pipe-"));
@@ -29,10 +32,10 @@ function replHome(): string {
 }
 
 function runPipedRepl(input: string, home: string): { status: number | null; stderr: string } {
-  const driver = `import(${JSON.stringify("file://" + cliReplDist)}).then(async (m) => {
+  const driver = `import(${JSON.stringify("file://" + cliReplSource)}).then(async (m) => {
     process.exitCode = await m.cmdRepl([], { local: true, cwd: ${JSON.stringify(home)} });
   })`;
-  const r = spawnSync(process.execPath, ["--input-type=module", "-e", driver], {
+  const r = spawnSync(process.execPath, [tsxCli, "--conditions=source", "--input-type=module", "-e", driver], {
     input,
     env: { ...process.env, HOME: home },
     timeout: 25_000,

@@ -35,9 +35,11 @@ function grantSummary(proposal: NonNullable<PendingPermission["alwaysProposal"]>
 export function PermissionCard({
   req,
   onDecide,
+  autoFocus = true,
 }: {
   req: PendingPermission;
-  onDecide(resolution: PermissionResolution): void;
+  onDecide(resolution: PermissionResolution, requestId?: string): void;
+  autoFocus?: boolean;
 }): React.ReactElement {
   const allowRef = useRef<HTMLButtonElement>(null);
   // Decline-with-feedback: when the user clicks "Deny with feedback", reveal a
@@ -69,7 +71,9 @@ export function PermissionCard({
       : "";
   const showTriggers =
     triggers && triggers.length > 0 && !(triggers.length === 1 && triggers[0]!.trim() === wholeCommand);
-  useEffect(() => allowRef.current?.focus(), [req.requestId]);
+  useEffect(() => {
+    if (autoFocus) allowRef.current?.focus();
+  }, [req.requestId, autoFocus]);
   useEffect(() => {
     if (feedbackMode) feedbackRef.current?.focus();
   }, [feedbackMode]);
@@ -125,6 +129,7 @@ export function PermissionCard({
                   e.preventDefault();
                   onDecide(
                     feedback.trim().length > 0 ? { decision: "deny", feedback: feedback.trim() } : "deny",
+                    req.requestId,
                   );
                 } else if (e.key === "Escape") {
                   e.preventDefault();
@@ -152,6 +157,7 @@ export function PermissionCard({
                 onClick={() =>
                   onDecide(
                     feedback.trim().length > 0 ? { decision: "deny", feedback: feedback.trim() } : "deny",
+                    req.requestId,
                   )
                 }
                 className="cp-btn-danger"
@@ -167,19 +173,19 @@ export function PermissionCard({
             </button>
             <button
               type="button"
-              onClick={() => onDecide({ decision: "abort" })}
+              onClick={() => onDecide({ decision: "abort" }, req.requestId)}
               title={t("Refuse this call and stop the whole turn")}
               className="cp-btn-ghost"
             >
               {t("Deny & stop")}
             </button>
-            <button type="button" onClick={() => onDecide("deny")} className="cp-btn-danger">
+            <button type="button" onClick={() => onDecide("deny", req.requestId)} className="cp-btn-danger">
               {t("Deny")}
             </button>
             {alwaysAvailable && !req.sandboxExpand && !req.sandboxEscalation ? (
               <button
                 type="button"
-                onClick={() => onDecide("always-project")}
+                onClick={() => onDecide("always-project", req.requestId)}
                 title={
                   net
                     ? t("Save $RULE to this project's permissions.allow").replaceAll("$RULE", net.rule)
@@ -195,7 +201,7 @@ export function PermissionCard({
             {alwaysAvailable ? (
             <button
               type="button"
-              onClick={() => onDecide("always")}
+              onClick={() => onDecide("always", req.requestId)}
               title={
                 req.sandboxExpand
                   ? t("Save this folder to sandbox.writablePaths for future sessions")
@@ -226,7 +232,7 @@ export function PermissionCard({
                       : t("Always allow")}
             </button>
             ) : null}
-            <button ref={allowRef} type="button" onClick={() => onDecide("allow")} className="cp-btn-primary">
+            <button ref={allowRef} type="button" onClick={() => onDecide("allow", req.requestId)} className="cp-btn-primary">
               <CheckIcon className="h-3 w-3" />
               {req.sandboxExpand
                 ? t("Allow folder once")

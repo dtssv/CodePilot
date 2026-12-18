@@ -1,7 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-
-import { endsInError, formatTokens, groupRows, type Block, type TurnPart } from "../../state/selectors.js";
 import { t } from "../../i18n.js";
+import { type Block, endsInError, formatTokens, groupRows, type TurnPart } from "../../state/selectors.js";
 import { stripThinking } from "../../state/stripThinking.js";
 import { LogoMark } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
@@ -129,6 +128,7 @@ function MainTranscript({
   rows,
   status,
   permission,
+  permissions,
   question,
   activity,
   plan,
@@ -175,7 +175,24 @@ function MainTranscript({
       ))}
       {showThinking && <ActivityRow activity={activity} plan={plan} />}
       {status === "compacting" && <ThinkingRow label={t("Compacting context")} />}
-      {permission && <PermissionCard req={permission} onDecide={onDecide} />}
+      {(() => {
+        const pendingPermissions = permissions ?? (permission ? [permission] : []);
+        return (
+          <>
+            {pendingPermissions.length > 1 ? (
+              <div className="rounded-xl border border-[var(--color-warn)]/30 bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
+                {t("$COUNT approvals are pending; approve each one independently — approved work can start immediately").replace(
+                  "$COUNT",
+                  String(pendingPermissions.length),
+                )}
+              </div>
+            ) : null}
+            {pendingPermissions.map((req, index) => (
+              <PermissionCard key={req.requestId} req={req} onDecide={onDecide} autoFocus={index === 0} />
+            ))}
+          </>
+        );
+      })()}
       {question && <QuestionCard req={question} onAnswer={onAnswer} />}
       <SelectionActions rootRef={rootRef} onAddToChat={onAddToChat} />
     </div>

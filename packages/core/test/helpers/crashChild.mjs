@@ -1,5 +1,6 @@
-// Crash-matrix child process. Plain JS so it runs under plain node against the
-// COMPILED core (dist/) — a real process we can SIGKILL mid-execution, which is
+// Crash-matrix child process. Plain JS so the harness can reach test-only
+// internals while running against source core through tsx — a real process we
+// can SIGKILL mid-execution, which is
 // the only faithful way to test crash recovery: the writer lease keys on pid
 // liveness, and in-process simulation can never reclaim it.
 //
@@ -8,7 +9,7 @@
 // Prints lifecycle markers to stdout (READY, PROMPT_ACCEPTED). Death by SIGKILL
 // is the expected end state for every scenario; exiting 0 or 3 = harness failure.
 
-import { Session } from "../../dist/index.js";
+import { Session } from "../../src/index.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 

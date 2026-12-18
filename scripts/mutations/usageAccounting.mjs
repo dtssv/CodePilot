@@ -3,7 +3,7 @@
 export default [
   {
     name: "cost-estimation-fallback-dropped",
-    file: "packages/core/src/session/usageAccounting.ts",
+    file: "packages/context/src/usageAccounting.ts",
     find: "e.usage.costUSD ?? estimateCostUSD(e.attribution?.model ?? e.model ?? fallbackModel, e.usage)",
     replace: "e.usage.costUSD",
     test: "packages/core/test/sessionUsageAccounting.test.ts",
@@ -11,7 +11,7 @@ export default [
   },
   {
     name: "unpriced-rows-no-longer-counted",
-    file: "packages/core/src/session/usageAccounting.ts",
+    file: "packages/context/src/usageAccounting.ts",
     find: "if (cost === undefined) unpricedEvents += 1;",
     replace: "if (false) unpricedEvents += 1;",
     test: "packages/core/test/sessionUsageAccounting.test.ts",
@@ -27,7 +27,7 @@ export default [
   },
   {
     name: "tree-seed-fold-drops-attribution-filter",
-    file: "packages/core/src/session/usageAccounting.ts",
+    file: "packages/context/src/usageAccounting.ts",
     find: 'if (e.attribution?.kind !== "subagent") continue;',
     replace: "if (false) continue;",
     test: "packages/core/test/sessionUsageAccounting.test.ts",
@@ -35,7 +35,7 @@ export default [
   },
   {
     name: "cache-warm-loses-one-token-cap",
-    file: "packages/core/src/agent/agent-run/cacheWarmController.ts",
+    file: "packages/agentloop/src/agent-run/cacheWarmController.ts",
     find: "config: { ...deps.config, maxTokens: 1 },",
     replace: "config: { ...deps.config },",
     test: "packages/core/test/cacheWarmOffer.test.ts",
@@ -59,7 +59,7 @@ export default [
   },
   {
     name: "adopt-completion-usage-emission-dropped",
-    file: "packages/core/src/subagent/detachedAdopt.ts",
+    file: "packages/subagent/src/detachedAdopt.ts",
     find: "if (!usage || (usage.input <= 0 && usage.output <= 0)) return;",
     replace: "return;",
     test: "packages/core/test/detachedAdopt.test.ts",

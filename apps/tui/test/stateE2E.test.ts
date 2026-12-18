@@ -299,6 +299,61 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     expect(tools[0]!.tool.status).toBe("ok");
   });
 
+  it("retires a queued permission when its decision is adjudicated elsewhere", () => {
+    let state: TuiState = initialState({
+      sessionId: "s2b",
+      cwd: "/tmp/proj",
+      model: "claude-sonnet-4-5",
+      permissionMode: "ask",
+      agentMode: "agent",
+    });
+    state = reducer(state, { type: "set-busy", busy: true });
+    state = reducer(state, {
+      type: "permission-pending",
+      req: { requestId: "pr-head", toolName: "bash", input: { command: "npm test" }, reason: "run" },
+    });
+    state = reducer(state, {
+      type: "permission-pending",
+      req: { requestId: "pr-queued", toolName: "bash", input: { command: "npm build" }, reason: "run" },
+    });
+    expect(state.permission?.requestId).toBe("pr-head");
+    expect(state.queuedPermissions?.map((p) => p.requestId)).toEqual(["pr-queued"]);
+
+    state = reducer(state, {
+      type: "event",
+      event: {
+        type: "permission_decision",
+        invocationId: "tc2",
+        toolCallId: "tc2",
+        requestId: "pr-queued",
+        tool: "bash",
+        decision: "allow",
+        source: "user",
+        scope: "once",
+        policyVersion: 1,
+      },
+    });
+    expect(state.permission?.requestId).toBe("pr-head");
+    expect(state.queuedPermissions).toBeUndefined();
+
+    state = reducer(state, {
+      type: "event",
+      event: {
+        type: "permission_decision",
+        invocationId: "tc1",
+        toolCallId: "tc1",
+        requestId: "pr-head",
+        tool: "bash",
+        decision: "allow",
+        source: "user",
+        scope: "once",
+        policyVersion: 1,
+      },
+    });
+    expect(state.permission).toBeUndefined();
+    expect(state.status).toBe("thinking");
+  });
+
   it("accumulates reasoning deltas and preserves them through the final message", () => {
     let state: TuiState = initialState({
       sessionId: "sr",

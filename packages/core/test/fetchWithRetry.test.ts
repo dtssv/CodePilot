@@ -164,6 +164,7 @@ describe("segmented retry budgets", () => {
       const consume = (res: Response) =>
         (async function* (): AsyncGenerator<any> {
           throw new Error("read ENETUNREACH");
+          yield undefined;
         })();
       const events: any[] = [];
       const run = (async () => {

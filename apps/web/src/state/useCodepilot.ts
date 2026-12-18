@@ -119,7 +119,7 @@ export interface Codepilot {
   setModelReasoningEffort(choice: ReasoningEffortChoice | undefined): Promise<void>;
  /** Set the intensity every model without its own override follows. */
   setDefaultReasoningEffort(effort: ReasoningEffort | undefined): Promise<void>;
-  decidePermission(resolution: PermissionResolution): Promise<void>;
+  decidePermission(resolution: PermissionResolution, requestId?: string): Promise<void>;
   answerQuestion(answers: QuestionAnswers): Promise<void>;
   notify(text?: string): void;
  /** Leave the current session and show the home/empty screen. */

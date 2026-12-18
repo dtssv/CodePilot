@@ -226,6 +226,14 @@ function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscrib
     if (entry.backlog.length > EVENT_BACKLOG_CAP) {
       entry.backlog.splice(0, entry.backlog.length - EVENT_BACKLOG_CAP);
     }
+    // A prompt can be settled inside the session without a holder answer —
+    // notably when one Always grant unlocks another in-flight waiter, or when
+    // abort wins the permission race. The durable decision carries the core
+    // prompt id; retire the corresponding wire prompt so it is neither
+    // replayed nor left answerable after its invocation no longer waits.
+    if (e.type === "permission_decision" && e.requestId) {
+      settlePrompt(entry, `${session.id}#${e.requestId}`, e.decision === "allow" ? "allow" : "deny", null);
+    }
  // Fan out to every current holder. Fire-and-forget; the peer logs failures.
     for (const holder of entry.holders) {
       void holder.peer

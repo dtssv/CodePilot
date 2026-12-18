@@ -26,11 +26,11 @@ import type {
   SessionResumeResult,
 } from "@codepilot/protocol";
 import { Peer, PROTOCOL_VERSION, RpcError } from "@codepilot/protocol/rpc";
+import { WireClient } from "@codepilot/protocol/wire-client";
 import * as clientConfig from "./clientConfig.js";
 import { buildUrl } from "./clientErrors.js";
 import * as clientGateway from "./clientGateway.js";
 import * as clientPlugins from "./clientPlugins.js";
-import { WireClient } from "@codepilot/protocol/wire-client";
 import * as clientSession from "./clientSession.js";
 import type {
   ClientCallbacks,
@@ -205,6 +205,7 @@ export class CodepilotClient {
           ...(p.sandboxEscalation ? { sandboxEscalation: true as const } : {}),
           ...(p.preview ? { preview: p.preview } : {}),
           ...(p.networkDomain ? { networkDomain: p.networkDomain } : {}),
+          ...(p.alwaysProposal ? { alwaysProposal: p.alwaysProposal } : {}),
         });
  // The server waits for a separate `permission/respond` call, so the
  // reverse request itself is answered immediately.

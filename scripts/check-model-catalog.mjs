@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
  * Model-catalog consistency gate: the bundled offline seeds must stay
- * byte-equal to their catalog JSON authorities. A hand-edit of either side
- * without regenerating fails here — the catalogs are pipeline artifacts,
- * not source files.
- *
- * Cheap + OS-independent (pure JSON compare), safe for the pre-build gate.
+ * byte-equal to their catalog JSON authorities, and the signed manifest must
+ * cover exactly the catalog bytes on disk. A hand-edit without regenerating
+ * fails here — the catalogs are pipeline artifacts, not source files.
  */
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -16,84 +16,117 @@ function modelsOf(path) {
   return JSON.parse(readFileSync(path, "utf8")).models;
 }
 
-let failed = false;
-
-for (const name of ["model-costs", "model-reasoning"]) {
-  const authority = join(ROOT, "catalog", `${name}.json`);
-  const seed = join(ROOT, "packages", "core", "catalog", `${name}.json`);
-  let a;
-  let s;
-  try {
-    a = modelsOf(authority);
-    s = modelsOf(seed);
-  } catch (err) {
-    console.error(`model-catalog: unreadable ${name}.json: ${err.message}`);
-    failed = true;
-    continue;
-  }
-  if (JSON.stringify(a) !== JSON.stringify(s)) {
-    console.error(
-      `model-catalog: packages/core/catalog/${name}.json diverges from catalog/${name}.json — regenerate, do not hand-edit one side`,
-    );
-    failed = true;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Signed-manifest consistency: with catalog signing, an edit to any catalog
-// file WITHOUT re-running scripts/catalog-sign.mjs leaves a manifest whose
-// signed hashes no longer match the bytes — every client would refuse the
-// update channel. The crypto verification itself is pinned by the package
-// test suite; this gate is the fast pre-build tripwire that the signed hash
-// table covers exactly the bytes on disk.
-// ---------------------------------------------------------------------------
-import { createHash } from "node:crypto";
-
 function sha256Hex(text) {
   return createHash("sha256").update(text, "utf-8").digest("hex");
 }
 
-try {
-  const manifest = JSON.parse(readFileSync(join(ROOT, "catalog", "manifest.json"), "utf8"));
-  if (!manifest.signature?.value) {
-    console.error("model-catalog: catalog/manifest.json carries no signature — run scripts/catalog-sign.mjs");
-    failed = true;
-  } else if (!/^\d{4}-\d{2}-\d{2}/.test(manifest.updatedAt ?? "")) {
-    console.error("model-catalog: manifest updatedAt missing or malformed");
-    failed = true;
-  } else {
-    for (const [name, entry] of Object.entries(manifest.catalogs ?? {})) {
-      let bytes;
-      try {
-        bytes = readFileSync(join(ROOT, "catalog", entry.file), "utf8");
-      } catch {
-        console.error(`model-catalog: manifest entry "${name}" points at unreadable ${entry.file}`);
-        failed = true;
-        continue;
-      }
-      if (sha256Hex(bytes) !== entry.sha256) {
-        console.error(
-          `model-catalog: catalog/${entry.file} changed without re-signing — run scripts/catalog-sign.mjs`,
-        );
-        failed = true;
-      }
+export function evaluateCatalogTree(treeRoot) {
+  const failures = [];
+  for (const name of ["model-costs", "model-reasoning"]) {
+    const authority = join(treeRoot, "catalog", `${name}.json`);
+    const seed = join(treeRoot, "packages", "core", "catalog", `${name}.json`);
+    let a;
+    let s;
+    try {
+      a = modelsOf(authority);
+      s = modelsOf(seed);
+    } catch (err) {
+      failures.push(`unreadable ${name}.json: ${err.message}`);
+      continue;
     }
-    // The mirror copy clients actually bundle must be the same signed document.
-    const mirror = JSON.parse(readFileSync(join(ROOT, "packages", "core", "catalog", "manifest.json"), "utf8"));
-    if (JSON.stringify(mirror) !== JSON.stringify(manifest)) {
-      console.error("model-catalog: packages/core/catalog/manifest.json diverges from catalog/manifest.json");
-      failed = true;
+    if (JSON.stringify(a) !== JSON.stringify(s)) {
+      failures.push(`packages/core/catalog/${name}.json diverges from catalog/${name}.json — regenerate, do not hand-edit one side`);
     }
   }
-} catch (err) {
-  console.error(`model-catalog: manifest consistency check unreadable: ${err.message}`);
-  failed = true;
+
+  try {
+    const manifest = JSON.parse(readFileSync(join(treeRoot, "catalog", "manifest.json"), "utf8"));
+    if (!manifest.signature?.value) {
+      failures.push("catalog/manifest.json carries no signature — run scripts/catalog-sign.mjs");
+    } else if (!/^\d{4}-\d{2}-\d{2}/.test(manifest.updatedAt ?? "")) {
+      failures.push("manifest updatedAt missing or malformed");
+    } else {
+      for (const [name, entry] of Object.entries(manifest.catalogs ?? {})) {
+        let bytes;
+        try {
+          bytes = readFileSync(join(treeRoot, "catalog", entry.file), "utf8");
+        } catch {
+          failures.push(`manifest entry "${name}" points at unreadable ${entry.file}`);
+          continue;
+        }
+        if (sha256Hex(bytes) !== entry.sha256) {
+          failures.push(`catalog/${entry.file} changed without re-signing — run scripts/catalog-sign.mjs`);
+        }
+      }
+      const mirror = JSON.parse(readFileSync(join(treeRoot, "packages", "core", "catalog", "manifest.json"), "utf8"));
+      if (JSON.stringify(mirror) !== JSON.stringify(manifest)) {
+        failures.push("packages/core/catalog/manifest.json diverges from catalog/manifest.json");
+      }
+    }
+  } catch (err) {
+    failures.push(`manifest consistency check unreadable: ${err.message}`);
+  }
+  return failures;
 }
 
-// The TS bundled seeds are covered by the package tests (deep equality with
-// ordering tolerance); this gate is the fast pre-build tripwire for the JSON
-// layer both sides are generated from.
-if (failed) {
+function writeJson(path, value) {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+}
+
+function writeCatalogFixture(treeRoot) {
+  const catalogs = {
+    "model-costs.json": { models: [{ id: "m", cost: 1 }] },
+    "model-reasoning.json": { models: [{ id: "m", reasoning: true }] },
+  };
+  const manifest = {
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    signature: { value: "fixture-signature" },
+    catalogs: {},
+  };
+  for (const [file, value] of Object.entries(catalogs)) {
+    const text = JSON.stringify(value, null, 2) + "\n";
+    mkdirSync(join(treeRoot, "catalog"), { recursive: true });
+    writeFileSync(join(treeRoot, "catalog", file), text);
+    writeJson(join(treeRoot, "packages", "core", "catalog", file), value);
+    manifest.catalogs[file.replace(/\.json$/, "")] = { file, sha256: sha256Hex(text) };
+  }
+  writeJson(join(treeRoot, "catalog", "manifest.json"), manifest);
+  writeJson(join(treeRoot, "packages", "core", "catalog", "manifest.json"), manifest);
+}
+
+function selfTest() {
+  const clean = mkdtempSync(join(tmpdir(), "catalog-gate-clean-"));
+  const dirty = mkdtempSync(join(tmpdir(), "catalog-gate-dirty-"));
+  const unsigned = mkdtempSync(join(tmpdir(), "catalog-gate-unsigned-"));
+  try {
+    writeCatalogFixture(clean);
+    if (evaluateCatalogTree(clean).length !== 0) {
+      throw new Error(`clean catalog fixture produced failures: ${evaluateCatalogTree(clean).join("; ")}`);
+    }
+
+    writeCatalogFixture(dirty);
+    writeJson(join(dirty, "packages", "core", "catalog", "model-costs.json"), { models: [{ id: "m", cost: 2 }] });
+    if (!evaluateCatalogTree(dirty).some((failure) => failure.includes("model-costs.json diverges"))) {
+      throw new Error("catalog self-test missed authority/seed divergence");
+    }
+
+    writeCatalogFixture(unsigned);
+    writeFileSync(join(unsigned, "catalog", "model-costs.json"), JSON.stringify({ models: [{ id: "m", cost: 3 }] }) + "\n");
+    if (!evaluateCatalogTree(unsigned).some((failure) => failure.includes("changed without re-signing"))) {
+      throw new Error("catalog self-test missed an unsigned catalog edit");
+    }
+  } finally {
+    rmSync(clean, { recursive: true, force: true });
+    rmSync(dirty, { recursive: true, force: true });
+    rmSync(unsigned, { recursive: true, force: true });
+  }
+}
+
+selfTest();
+const failures = evaluateCatalogTree(ROOT);
+if (failures.length > 0) {
+  for (const failure of failures) console.error(`model-catalog: ${failure}`);
   console.error("model-catalog gate: FAILED");
   process.exit(1);
 }

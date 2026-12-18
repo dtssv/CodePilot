@@ -19,6 +19,7 @@ export function permissionInputHash(input: unknown): string {
 
 export function buildPermissionDecisionEvent(input: {
   invocationId: string;
+  requestId?: string;
   toolCallId?: string;
   parentToolCallId?: string;
   tool: string;
@@ -34,6 +35,7 @@ export function buildPermissionDecisionEvent(input: {
   return {
     type: "permission_decision",
     invocationId: input.invocationId,
+    ...(input.requestId ? { requestId: input.requestId } : {}),
     ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}),
     ...(input.parentToolCallId ? { parentToolCallId: input.parentToolCallId } : {}),
     tool: input.tool,

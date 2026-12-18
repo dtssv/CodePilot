@@ -43,7 +43,7 @@ export default [
   },
   {
     name: "detached-feed-drops-estimation-fallback",
-    file: "packages/core/src/tools/taskDetached.ts",
+    file: "packages/subagent/src/taskDetached.ts",
     find: "const usd = usage.costUSD ?? estimateCostUSD(args.input.model, usage) ?? 0;",
     replace: "const usd = usage.costUSD ?? 0;",
     test: "packages/core/test/taskDetached.test.ts",
@@ -51,7 +51,7 @@ export default [
   },
   {
     name: "team-detached-feed-removed",
-    file: "packages/core/src/tools/taskDetached.ts",
+    file: "packages/subagent/src/taskDetached.ts",
     find: "if (usd > 0) dc.treeCostLedger?.track(usd);",
     replace: "if (false) dc.treeCostLedger?.track(usd);",
     test: "packages/core/test/taskDetached.test.ts",
@@ -59,7 +59,7 @@ export default [
   },
   {
     name: "detached-spawn-gate-removed",
-    file: "packages/core/src/tools/taskDetached.ts",
+    file: "packages/subagent/src/taskDetached.ts",
     find: "if (args.dc.treeCostLedger?.exceeded) {",
     replace: "if (false) {",
     test: "packages/core/test/taskDetached.test.ts",
@@ -67,7 +67,7 @@ export default [
   },
   {
     name: "spawn-refusal-removed",
-    file: "packages/core/src/subagent/runner.ts",
+    file: "packages/subagent/src/runner.ts",
     find: "if (opts.treeCostLedger?.exceeded) {",
     replace: "if (false) {",
     test: "packages/core/test/subagentCostBudget.test.ts",

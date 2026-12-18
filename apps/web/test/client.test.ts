@@ -1,20 +1,20 @@
 // Browser protocol client, driven against a fake WebSocket that plays the
 // server side. Exercises the real `Peer` from @codepilot/protocol/rpc.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Event } from "@codepilot/core";
+import { RpcError } from "@codepilot/protocol/rpc";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildUrl,
   CodepilotClient,
   describeError,
-  parseServeUrl,
-  sessionLockedOwner,
   type PendingPermission,
   type PendingQuestion,
+  parseServeUrl,
+  sessionLockedOwner,
 } from "../src/protocol/client.js";
 import { BrowserWebSocketTransport } from "../src/protocol/transport.js";
-import { RpcError } from "@codepilot/protocol/rpc";
 
 // --- Fake WebSocket -------------------------------------------------------
 
@@ -262,10 +262,15 @@ describe("CodepilotClient", () => {
         toolName: "bash",
         input: { command: "rm -rf build" },
         reason: "destructive",
+        alwaysProposal: { rules: ["bash(rm -rf build)"], exact: true },
       },
     });
     await tick();
-    expect(harness.permissions[0]).toMatchObject({ requestId: "s1#r1", toolName: "bash" });
+    expect(harness.permissions[0]).toMatchObject({
+      requestId: "s1#r1",
+      toolName: "bash",
+      alwaysProposal: { rules: ["bash(rm -rf build)"], exact: true },
+    });
  // The dialog decides later; the reverse request itself is acknowledged now
  // so the server is not left waiting on the transport.
     const ack = socket.requests().find((m) => m.id === 99);

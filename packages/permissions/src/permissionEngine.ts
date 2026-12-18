@@ -268,12 +268,12 @@ export class PermissionEngine {
     return this.networkApproval;
   }
 
-  private unreadWriteProbe?: (path: string) => boolean;
+  private unreadWriteProbe?: (path: string) => boolean | "unobserved" | "evicted";
 
   /** Wire the session's read-before-write probe (exists-on-disk but never
    * read, or evicted by compaction). Optional: hosts without file observation
    * keep the legacy behavior. */
-  setUnreadWriteProbe(fn: ((path: string) => boolean) | undefined): void {
+  setUnreadWriteProbe(fn: ((path: string) => boolean | "unobserved" | "evicted") | undefined): void {
     this.unreadWriteProbe = fn;
     this.bumpPolicyVersion();
   }

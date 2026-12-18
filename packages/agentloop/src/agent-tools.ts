@@ -2,36 +2,29 @@
 // checks, PreToolUse/PostToolUse hooks, doom-loop detection, Zod validation,
 // and telemetry spans.
 
-import type { ToolExecResult } from "@codepilot/agentkernel/types.js";
 import { randomUUID } from "node:crypto";
-import { boundProviderCall, boundWireModel } from "./providerCall.js";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { invalidInputContent, validateToolOutput, type ToolContext } from "@codepilot/toolkernel/types.js";
-import { ToolTimeoutError, withToolTimeout } from "@codepilot/toolkernel/toolTimeout.js";
-import { backstopToolOutput } from "@codepilot/toolkernel/backstop.js";
-import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
-import { resolveToolPermission } from "./agent-toolPermission.js";
-import { finalizeToolResultText } from "./toolResultFinalize.js";
-import type {
-  AgentDeps,
-  AgentRunInput,
-} from "@codepilot/agentkernel/types.js";
-import type { ToolUseBlock, ToolErrorInfo } from "@codepilot/contracts/blocks.js";
+import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
+import type { AgentDeps, ToolExecResult } from "@codepilot/agentkernel/types.js";
+import { estimateEventTokens } from "@codepilot/context/compaction.js";
+import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
+import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
+import { normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
+import type { HookEngine } from "@codepilot/hooks/hooks.js";
+import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
+import { getTracer } from "@codepilot/telemetry/telemetry.js";
 import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";
-import { effectiveToolInterrupt } from "@codepilot/toolkernel/types.js";
-import { PermissionEngine, permissionDenialContent } from "@codepilot/permissions/permissions.js";
-import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
-import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
-import type { HookEngine } from "@codepilot/hooks/hooks.js";
-import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
+import { ToolTimeoutError, withToolTimeout } from "@codepilot/toolkernel/toolTimeout.js";
+import { effectiveToolInterrupt, invalidInputContent, type ToolContext, validateToolOutput } from "@codepilot/toolkernel/types.js";
+import { resolveToolPermission, type ToolPermissionOutcome } from "./agent-toolPermission.js";
+import { boundProviderCall, boundWireModel } from "./providerCall.js";
 import { redactForTranscript } from "./redaction.js";
-import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
-import { estimateEventTokens } from "@codepilot/context/compaction.js";
-import { getTracer } from "@codepilot/telemetry/telemetry.js";
+import { finalizeToolResultText } from "./toolResultFinalize.js";
+
 export type { ToolExecResult } from "@codepilot/agentkernel/types.js";
 
 // --- Token estimate helper --------------------------------------------------
@@ -126,6 +119,7 @@ export async function runOneTool(
   doomLoop?: DoomLoopDetector,
   toolSignal?: AbortSignal,
   reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence,
+  predecidedPermissions?: Map<string, ToolPermissionOutcome>,
 ): Promise<ToolExecResult> {
   const beganAt = Date.now();
   const invocation = invocationForTool(deps.tools.get(tc.name));
@@ -163,6 +157,7 @@ export async function runOneTool(
       doomLoop,
       toolSignal,
       reviewEvidence,
+      predecidedPermissions,
     );
     await emitLifecycle("finished", { ok: result.isError !== true, error: result.error });
     return result;
@@ -382,6 +377,7 @@ async function runOneToolImpl(
   doomLoop?: DoomLoopDetector,
   toolSignal?: AbortSignal,
   reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence,
+  predecidedPermissions?: Map<string, ToolPermissionOutcome>,
 ): Promise<ToolExecResult> {
   let effectiveSignal = mergeAbortSignals(deps.signal, toolSignal);
  // Telemetry: one child span per tool call (no-op when disabled).
@@ -451,6 +447,8 @@ async function runOneToolImpl(
     doomLoopPreWarn = gate.preWarn;
   }
 
+  const predecided = predecidedPermissions?.get(tc.id);
+  if (predecided) predecidedPermissions?.delete(tc.id);
   const permOutcome = await resolveToolPermission({
     tc,
     deps,
@@ -460,6 +458,7 @@ async function runOneToolImpl(
     endToolSpan,
     tracer,
     toolSpan,
+    ...(predecided ? { predecided } : {}),
     reviewEvidence,
   });
   if (permOutcome.kind === "short") return permOutcome.result;

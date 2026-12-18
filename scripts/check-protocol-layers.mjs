@@ -1,21 +1,10 @@
 #!/usr/bin/env node
 // Internal layering gate for packages/protocol/src. The rules freeze the
-// dependency order measured in the tree; they
-// exist to stop the two failure modes already seen in this package: handlers
-// importing their composition root (the SUPPORTED_MODES inversion, fixed when
-// this gate was introduced) and independent islands quietly growing tentacles
-// into server internals.
-//
-// Frozen rules:
-//  1. Nothing under server/ imports the composition root server.ts — the
-//     composer depends on handlers, never the reverse.
-//  2. Nothing in server/, gateway/ or generated/ imports cli/ modules —
-//     cli is the top layer.
-//  3. gateway/ is an independent island: no imports into server/ at all.
-//  4. generated/ stays leaf-ish: no imports of handlers, context, or the
-//     composition root (wire type schemas are its one sanctioned dependency).
-
-import { readFileSync, readdirSync, statSync } from "node:fs";
+// dependency order measured in the tree; they exist to stop handlers importing
+// their composition root and independent islands growing back into server
+// internals.
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname, relative, resolve } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -30,53 +19,79 @@ function* walk(dir) {
   }
 }
 
-const IMPORT_RE = /(?:import|export)[\s\S]{0,200}?from\s+['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]/g;
+const IMPORT_RE = /(?:import|export)[\s\S]{0,200}?from\s+['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]|import\s*['"](\.[^'"]+)['"]/g;
 
 function stripJs(p) {
   return p.replace(/\.js$/, "");
 }
 
-const violations = [];
-let scanned = 0;
+export function scanProtocolLayers(srcRoot) {
+  const violations = [];
+  let scanned = 0;
+  for (const file of walk(srcRoot)) {
+    scanned++;
+    const rel = relative(srcRoot, file).replaceAll("\\", "/");
+    const text = readFileSync(file, "utf8");
+    for (const m of text.matchAll(IMPORT_RE)) {
+      const spec = m[1] ?? m[2] ?? m[3];
+      if (!spec) continue;
+      const targetAbs = stripJs(resolve(dirname(file), spec)).replaceAll("\\", "/");
+      const target = relative(srcRoot, targetAbs).replaceAll("\\", "/");
+      if (target.startsWith("..")) continue;
 
-for (const file of walk(SRC)) {
-  scanned++;
-  const rel = relative(SRC, file).replaceAll("\\", "/");
-  const text = readFileSync(file, "utf8");
-  for (const m of text.matchAll(IMPORT_RE)) {
-    const spec = m[1] ?? m[2];
-    if (!spec) continue;
-    const targetAbs = stripJs(resolve(dirname(file), spec)).replaceAll("\\", "/");
-    const target = relative(SRC, targetAbs).replaceAll("\\", "/");
-    if (target.startsWith("..")) continue; // outside the package — not this gate's concern
+      const inServer = rel.startsWith("server/");
+      const inGateway = rel.startsWith("gateway/");
+      const inGenerated = rel.startsWith("generated/");
+      const targetIsCompositionRoot = target === "server";
+      const targetIsCli = target === "cli" || target.startsWith("cli/");
+      const targetIsServerTree = target === "server" || target.startsWith("server/");
+      const targetIsHandler = target.startsWith("server/handlers/");
 
-    const inServer = rel.startsWith("server/");
-    const inGateway = rel.startsWith("gateway/");
-    const inGenerated = rel.startsWith("generated/");
-    const targetIsCompositionRoot = target === "server";
-    const targetIsCli = target === "cli" || target.startsWith("cli/");
-    const targetIsServerTree = target === "server" || target.startsWith("server/");
-    const targetIsHandler = target.startsWith("server/handlers/");
+      if (inServer && targetIsCompositionRoot) {
+        violations.push(`${rel}: imports composition root server.ts (rule 1 — composer direction is one-way)`);
+      }
+      if ((inServer || inGateway || inGenerated) && targetIsCli) {
+        violations.push(`${rel}: imports cli/ module ${target} (rule 2 — cli is the top layer)`);
+      }
+      if (inGateway && targetIsServerTree) {
+        violations.push(`${rel}: gateway island imports server tree ${target} (rule 3)`);
+      }
+      if (inGenerated && (targetIsHandler || target === "server/context" || targetIsCompositionRoot)) {
+        violations.push(`${rel}: generated leaf imports ${target} (rule 4 — only wire type schemas are sanctioned)`);
+      }
+    }
+  }
+  return { violations, scanned };
+}
 
-    // Rule 1: server/ internals never import the composition root.
-    if (inServer && targetIsCompositionRoot) {
-      violations.push(`${rel}: imports composition root server.ts (rule 1 — composer direction is one-way)`);
+function selfTest() {
+  const fixture = mkdtempSync(join(tmpdir(), "protocol-layers-"));
+  try {
+    const src = join(fixture, "src");
+    for (const dir of ["server/handlers", "gateway", "generated", "cli"]) {
+      mkdirSync(join(src, dir), { recursive: true });
     }
-    // Rule 2: server/, gateway/, generated/ never import cli/.
-    if ((inServer || inGateway || inGenerated) && targetIsCli) {
-      violations.push(`${rel}: imports cli/ module ${target} (rule 2 — cli is the top layer)`);
+    writeFileSync(join(src, "server", "rootward.ts"), 'import "../server.js";\n');
+    writeFileSync(join(src, "server", "cliward.ts"), 'import "../cli/x.js";\n');
+    writeFileSync(join(src, "gateway", "serverward.ts"), 'import "../server/context.js";\n');
+    writeFileSync(join(src, "generated", "handlerward.ts"), 'import "../server/handlers/h.js";\n');
+    writeFileSync(join(src, "server", "clean.ts"), 'import "./other.js";\n');
+    const hits = scanProtocolLayers(src).violations;
+    for (const marker of ["server/rootward.ts", "server/cliward.ts", "gateway/serverward.ts", "generated/handlerward.ts"]) {
+      if (!hits.some((hit) => hit.startsWith(`${marker}:`))) {
+        throw new Error(`protocol-layer self-test missed ${marker}: ${hits.join("; ")}`);
+      }
     }
-    // Rule 3: gateway/ is an island — no server/ imports at all.
-    if (inGateway && targetIsServerTree) {
-      violations.push(`${rel}: gateway island imports server tree ${target} (rule 3)`);
+    if (hits.some((hit) => hit.startsWith("server/clean.ts:"))) {
+      throw new Error("protocol-layer self-test clean control produced a hit");
     }
-    // Rule 4: generated/ never imports handlers or context or the root.
-    if (inGenerated && (targetIsHandler || target === "server/context" || targetIsCompositionRoot)) {
-      violations.push(`${rel}: generated leaf imports ${target} (rule 4 — only wire type schemas are sanctioned)`);
-    }
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
   }
 }
 
+selfTest();
+const { violations, scanned } = scanProtocolLayers(SRC);
 if (violations.length > 0) {
   console.error(`protocol layering gate: ${violations.length} violation(s)`);
   for (const v of violations) console.error(`  ${v}`);

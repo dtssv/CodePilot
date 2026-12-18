@@ -281,8 +281,8 @@ export function wireSessionPermissions(host: AssemblyHost): void {
   host.permissionEngine.setUnreadWriteProbe((p) => {
     const abs = pathResolve(host.cwd, p);
     if (!existsSync(abs)) return false;
-    if (host.compactedDroppedPaths.has(abs)) return true;
-    return !host.fileObservations.has(abs);
+    if (host.compactedDroppedPaths.has(abs)) return "evicted";
+    return !host.fileObservations.has(abs) ? "unobserved" : false;
   });
   // Seed the engine's view of the in-boundary working set: delivery roots and
   // any configured extra working directories (the boundary policy itself is

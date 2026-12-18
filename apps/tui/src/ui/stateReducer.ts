@@ -196,6 +196,19 @@ function applyWireEvent(state: TuiState, ev: Event): TuiState {
   if (ev.type === "tool_result" && next.status !== "idle") {
     next.status = state.busy ? "thinking" : state.status;
   }
+  if (ev.type === "permission_decision" && ev.requestId) {
+    const requestId = ev.requestId;
+    const queued = next.queuedPermissions ?? [];
+    if (next.permission?.requestId === requestId) {
+      const [following, ...rest] = queued;
+      next.permission = following;
+      next.queuedPermissions = rest.length > 0 ? rest : undefined;
+      if (!following && next.status === "waiting_permission") next.status = "thinking";
+    } else if (queued.some((p) => p.requestId === requestId)) {
+      const remaining = queued.filter((p) => p.requestId !== requestId);
+      next.queuedPermissions = remaining.length > 0 ? remaining : undefined;
+    }
+  }
   return next;
 }
 

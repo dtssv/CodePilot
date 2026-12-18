@@ -1,14 +1,14 @@
 // Transcript reducer: events in, rows out.
 
-import { describe, expect, it } from "vitest";
 
 import type { Event } from "@codepilot/core";
+import { describe, expect, it } from "vitest";
 import {
+  type Action,
+  type AppState,
   addUsage,
   initialState,
   reducer,
-  type Action,
-  type AppState,
 } from "../src/state/reducer.js";
 import type { Row } from "../src/state/rows.js";
 
@@ -567,6 +567,7 @@ describe("prompts are scoped to their session", () => {
   it("queues parallel permission requests instead of overwriting them", () => {
     let s = open(initialState("/w"), "s1");
     for (const id of ["s1#1", "s1#2", "s1#3"]) s = reducer(s, { type: "permission", req: perm("s1", id) });
+    expect(s.permissions?.map((p) => p.requestId)).toEqual(["s1#1", "s1#2", "s1#3"]);
     const seen: string[] = [];
     while (s.permission) {
       seen.push(s.permission.requestId);
@@ -782,5 +783,28 @@ describe("permission_decision annotation", () => {
     ] as Event[];
     const state = drive(events);
     expect(tools(state)[0]?.tool.permission?.source).toBe("classifier");
+  });
+
+  it("retires the matching pending prompt when a decision is adjudicated elsewhere", () => {
+    let state = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [],
+    } as never);
+    state = reducer(state, {
+      type: "permission",
+      req: {
+        requestId: "perm-auto-unlocked",
+        sessionId: "s1",
+        toolName: "bash",
+        input: { command: "npm test" },
+        reason: "needs approval",
+      },
+    });
+    expect(state.permissions).toHaveLength(1);
+    state = reducer(state, { type: "event", event: permEvent({ requestId: "perm-auto-unlocked" }) });
+    expect(state.permissions ?? []).toHaveLength(0);
+    expect(state.permission).toBeUndefined();
   });
 });

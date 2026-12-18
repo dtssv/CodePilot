@@ -452,6 +452,8 @@ export const ZH_BASE: Record<string, string> = {
   "Switched provider": "已切换服务商",
   "Something went wrong": "出错了",
   "Permission required": "需要你的批准",
+  "$COUNT approvals are pending; approve each one independently — approved work can start immediately":
+    "有 $COUNT 个审批待处理；可分别批准，已批准的工作会立即开始执行",
   "Tool $TOOL will execute a shell command.": "工具 $TOOL 将执行 shell 命令。",
   "Tool $TOOL will modify files.": "工具 $TOOL 将修改文件。",
   "Tool $TOOL will access the network.": "工具 $TOOL 将访问网络。",

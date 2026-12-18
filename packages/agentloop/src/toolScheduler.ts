@@ -18,13 +18,13 @@
  // transcript must carry its real result (see {@link retryGate}).
 
 import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
+import { type EffectiveToolInterruptContract, effectiveToolInterrupt, type PermissionLevel } from "@codepilot/toolkernel/types.js";
 import {
   isParallelSafeTool,
   normalizeToolConcurrency,
   runToolsWithBarrier,
 } from "./agent-barrier.js";
 import type { ToolExecResult } from "./agent-tools.js";
-import { effectiveToolInterrupt, type EffectiveToolInterruptContract, type PermissionLevel } from "@codepilot/toolkernel/types.js";
 
 type ToolSchedulerRun = (tc: ToolUseBlock, signal?: AbortSignal) => Promise<ToolExecResult>;
 
@@ -87,9 +87,11 @@ export function parallelSafeFromTools(
 export function cancelledExclusiveStub(): ToolExecResult {
   return {
     content:
-      "Skipped: an earlier write/execute tool call in this batch failed; dependent exclusive calls were not started.",
+      "This tool call never started: an earlier write/execute call in the same batch failed, so the " +
+      "remaining write/execute calls were cancelled before running. It had no effect. Check the failure " +
+      "first, then re-issue the calls that are still needed.",
     isError: true,
-    error: { code: "cancelled", retryable: false, origin: "runtime" },
+    error: { code: "superseded", retryable: true, origin: "runtime" },
   };
 }
 

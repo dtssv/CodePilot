@@ -1,7 +1,10 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: { conditions: ["source"] },
+  ssr: { resolve: { conditions: ["source"] } },
   test: {
+    deps: { inline: [/@codepilot/] },
  // The state layer and protocol client are pure TypeScript, so they run in
  // node without a DOM. Components are deliberately thin wrappers over that
  // logic — the interesting behaviour is tested here, not through a
