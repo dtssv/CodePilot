@@ -146,6 +146,7 @@ export function registerSystemMethods(peer: Peer, ctx: ServerContext): void {
       provider?: ProviderName;
       baseURL?: string;
       apiKey?: string;
+      headers?: Record<string, string>;
     },
     {
       models: Array<{
