@@ -2,7 +2,8 @@
 // interleaving, byte-exact UTF-8 truncation, and binary-output elision.
 // Pure subprocess layer — no tool schema, permissions, or artifact logic.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { modelShellEnv, type ShellEnvOptions } from "@codepilot/sandbox/sandbox.js";
 
@@ -225,6 +226,98 @@ export function signalNumber(sig: NodeJS.Signals): number | null {
   return map[sig] ?? null;
 }
 
+const SANDBOX_SUPERVISORS = new Set(["bwrap", "sandbox-exec"]);
+
+function commandName(comm: string): string {
+  const base = comm.split(/[/\\]/).pop() ?? comm;
+  return base;
+}
+
+/** Host-visible children of a pid. The sandboxed shell is a child of bwrap
+ * even when `--new-session` put it in another session. */
+function childPids(pid: number): number[] {
+  if (process.platform === "linux") {
+    try {
+      const raw = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim();
+      if (!raw) return [];
+      return raw.split(/\s+/).map(Number).filter((n) => n > 0);
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function commandOf(pid: number): string {
+  if (process.platform === "linux") {
+    try {
+      return commandName(readFileSync(`/proc/${pid}/comm`, "utf8").trim());
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function darwinProcessTree(): Map<number, { comm: string; children: number[] }> {
+  const table = new Map<number, { comm: string; children: number[] }>();
+  const ensure = (pid: number): { comm: string; children: number[] } => {
+    let row = table.get(pid);
+    if (!row) {
+      row = { comm: "", children: [] };
+      table.set(pid, row);
+    }
+    return row;
+  };
+  try {
+    const out = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" });
+    for (const line of out.split("\n")) {
+      const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)/);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      const ppid = Number(match[2]);
+      ensure(pid).comm = commandName(match[3] ?? "");
+      ensure(ppid).children.push(pid);
+    }
+  } catch {
+    /* ps unavailable — caller falls back to the process group */
+  }
+  return table;
+}
+
+/**
+ * Deliver a cooperative signal to the user's shell inside bwrap / sandbox-exec.
+ * A process-group signal stops at `--new-session`, and killing the supervisor
+ * SIGKILLs that shell via `--die-with-parent` before its trap can run.
+ * Returns false when no supervisor is in the tree so the caller signals the
+ * group, which is the unsandboxed shell that owns the trap.
+ */
+function signalInsideSandbox(rootPid: number, sig: NodeJS.Signals): boolean {
+  if (process.platform !== "linux" && process.platform !== "darwin") return false;
+  const darwin = process.platform === "darwin" ? darwinProcessTree() : null;
+  const kids = (pid: number): number[] => darwin?.get(pid)?.children ?? childPids(pid);
+  const comm = (pid: number): string => darwin?.get(pid)?.comm ?? commandOf(pid);
+  let sawSupervisor = false;
+  const targets: number[] = [];
+  const walk = (pid: number, under: boolean): void => {
+    const supervisor = SANDBOX_SUPERVISORS.has(comm(pid));
+    if (supervisor) sawSupervisor = true;
+    const next = under || supervisor;
+    if (next && !supervisor) targets.push(pid);
+    for (const child of kids(pid)) walk(child, next);
+  };
+  walk(rootPid, false);
+  if (!sawSupervisor || targets.length === 0) return false;
+  for (const pid of targets) {
+    try {
+      process.kill(pid, sig);
+    } catch {
+      /* already exited */
+    }
+  }
+  return true;
+}
+
 export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
   return new Promise((resolve) => {
     // Own process group so we can signal the shell and its grandchildren.
@@ -291,7 +384,7 @@ export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       killed = true;
       if (termCause === null) termCause = cause;
       if (graceTimer) return;
-      killGroup("SIGINT");
+      if (!(pgid && signalInsideSandbox(pgid, "SIGINT"))) killGroup("SIGINT");
       graceTimer = setTimeout(() => {
         killGroup("SIGTERM");
         graceTimer = setTimeout(() => {

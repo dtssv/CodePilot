@@ -280,7 +280,9 @@ describe("sessionIndex (SQLite metadata index)", () => {
 
       // Reach into the DB and set a stale user_version so the next open sees a
       // schema mismatch and must rebuild.
-      const req = createRequire(import.meta.url);
+      // better-sqlite3 belongs to session-store. Resolving from this test file
+      // misses it under pnpm's isolated node_modules.
+      const req = createRequire(new URL("../../session-store/package.json", import.meta.url));
       const DatabaseCtor = req("better-sqlite3") as typeof import("better-sqlite3");
       const raw = new DatabaseCtor(join(d, "index.db"));
       raw.pragma("user_version = 0");

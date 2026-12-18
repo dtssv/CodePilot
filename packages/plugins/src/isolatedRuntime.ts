@@ -11,18 +11,30 @@ import { existsSync } from "node:fs";
 import { reconstituteDeps, serializeDeps, type WireDeps } from "./runtimeIpc.js";
 import { embeddedWorkerPath } from "./workerEmbed.ts";
 
-// Built trees ship runtimeWorker.js beside this file; source checkouts (tests,
-// dev) have only the .ts, which node >=23 executes directly via type stripping.
+function nodeExecutesTypeScript(): boolean {
+  const ts = (process.features as { typescript?: boolean | string } | undefined)?.typescript;
+  return ts === true || ts === "strip" || ts === "transform";
+}
+
+// Built trees ship runtimeWorker.js beside this file. Source checkouts have
+// the .ts, which current Node strips directly; Node 20 does not, so tests
+// there fork the emitted dist worker instead.
 function resolveWorkerPath(): string {
   if (embeddedWorkerPath !== null && existsSync(embeddedWorkerPath)) {
     return embeddedWorkerPath;
   }
   const dir = dirname(fileURLToPath(import.meta.url));
-  for (const ext of [".js", ".ts"]) {
-    const p = join(dir, `runtimeWorker${ext}`);
-    if (existsSync(p)) return p;
+  const js = join(dir, "runtimeWorker.js");
+  if (existsSync(js)) return js;
+  const ts = join(dir, "runtimeWorker.ts");
+  if (existsSync(ts)) {
+    if (!nodeExecutesTypeScript()) {
+      const distJs = join(dir, "..", "dist", "runtimeWorker.js");
+      if (existsSync(distJs)) return distJs;
+    }
+    return ts;
   }
-  return join(dir, "runtimeWorker.js");
+  return js;
 }
 const WORKER_PATH = resolveWorkerPath();
 

@@ -280,7 +280,7 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
   // git's (non-credential) config are needed for toolchain path resolution.
   lines.push(
     `(allow file-read* (literal "/") (literal "/private") (literal "/var") ` +
-      `(literal "/private/var") (literal "/etc") (literal "/Users") ` +
+      `(literal "/private/var") (literal "/etc") (literal "/opt") (literal "/Users") ` +
       `(literal ${sbplString(homedir())}) ` +
       `(literal ${sbplString(resolve(homedir(), ".gitconfig"))}))`,
   );

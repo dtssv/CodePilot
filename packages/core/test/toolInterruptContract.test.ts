@@ -138,7 +138,9 @@ describe("tool interrupt contract", () => {
         readArtifact: async () => "",
       } as never,
     );
-    setTimeout(() => controller.abort(), 50);
+    // The trap has to be installed inside the jail before the abort. bwrap and
+    // sandbox-exec both take longer than a few dozen milliseconds to reach it.
+    setTimeout(() => controller.abort(), 600);
     const result = await run;
     expect(result.content).toContain("cleanup-ran");
   });
