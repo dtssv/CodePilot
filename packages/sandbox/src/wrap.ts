@@ -516,6 +516,12 @@ export function wrapCommand(
   for (const root of bindableRoots(policy.writableRoots)) {
     args.push("--bind", root, root);
   }
+  // Readable escape hatches must be mounted after the private /tmp overlay.
+  // A path under the host temp dir is hidden by that bind otherwise, so
+  // readablePaths would not actually open it.
+  for (const root of bindableRoots(policy.readableRoots ?? [])) {
+    args.push("--ro-bind", root, root);
+  }
   // Re-bind protected metadata read-only (after the rw binds, so this wins).
   for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
     if (existsSync(p)) args.push("--ro-bind", p, p);
