@@ -269,6 +269,16 @@ jobs:
         with:
           node-version: "20"
 
+      # better-sqlite3 publishes no Node 20 prebuild, so install falls through to
+      # node-gyp. windows-latest only has Visual Studio 2026, which node-gyp
+      # gained in 12.1.0; Node 20's bundled copy stops at VS 2022.
+      - name: Install node-gyp for Visual Studio 2026
+        run: |
+          npm install --global node-gyp@12.1.0
+          $prefix = (npm prefix -g).Trim()
+          Add-Content -Path $env:GITHUB_PATH -Value $prefix
+          & "$prefix\node-gyp.cmd" --version
+
       - name: Get pnpm store directory
         shell: bash
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
