@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const whitelist = JSON.parse(readFileSync(join(root, "scripts", "lifecycle-whitelist.json"), "utf-8")).packages ?? {};
@@ -78,14 +78,32 @@ if (orphans.length) {
 }
 if (orphans.length === targets.length) process.exit(0);
 
-// shell:true — Windows rejects spawn of pnpm.cmd / corepack.cmd without a shell.
-// Prefer corepack so the packageManager pin is honoured when it is installed;
-// GitHub's pnpm/action-setup puts pnpm itself on PATH when corepack is absent.
+function quoteCmd(arg) {
+  if (arg.length === 0) return '""';
+  if (!/[\s"&|<>^%]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '""')}"`;
+}
+
+// Windows cannot spawn pnpm.cmd without a shell, and shell:true concatenates
+// arguments without quoting, so `--filter @scope/pkg` is re-parsed by cmd.
+// One quoted command line avoids that. Prefer the pnpm already on PATH (the
+// one that just installed the tree); corepack is only the fallback.
 function runPnpm(args) {
-  const corepack = spawnSync("corepack", ["--version"], { stdio: "ignore", shell: true });
-  const cmd = corepack.status === 0 ? "corepack" : "pnpm";
-  const full = corepack.status === 0 ? ["pnpm", ...args] : args;
-  execFileSync(cmd, full, { cwd: root, stdio: "inherit", shell: true });
+  const pnpm = spawnSync("pnpm", ["--version"], { stdio: "ignore", shell: true });
+  const command = pnpm.status === 0 ? ["pnpm", ...args] : ["corepack", "pnpm", ...args];
+  const line = command.map(quoteCmd).join(" ");
+  const result = process.platform === "win32"
+    ? spawnSync("cmd.exe", ["/d", "/s", "/c", line], {
+        cwd: root,
+        stdio: "inherit",
+        windowsVerbatimArguments: true,
+      })
+    : spawnSync(command[0], command.slice(1), { cwd: root, stdio: "inherit" });
+  if (result.status !== 0) {
+    const detail = `${line} exited ${result.status ?? "null"}`;
+    if (process.env.GITHUB_ACTIONS) process.stdout.write(`::error::${detail}\n`);
+    process.exit(result.status || 1);
+  }
 }
 
 // One importer per native package is enough: the binding lives in the shared

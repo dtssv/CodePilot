@@ -282,9 +282,29 @@ jobs:
             ${{ runner.os }}-node20-pnpm-store-
 
       - name: Install dependencies
+        shell: bash
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/rebuild-whitelisted.mjs
+          set +e
+          pnpm install --frozen-lockfile --ignore-scripts > install.log 2>&1
+          code=$?
+          cat install.log
+          if [ "$code" -ne 0 ]; then
+            grep -E 'ERR_|ERROR|ELIFECYCLE|error ' install.log | head -30 | while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              echo "::error::$line"
+            done
+            exit "$code"
+          fi
+          node scripts/rebuild-whitelisted.mjs > rebuild.log 2>&1
+          code=$?
+          cat rebuild.log
+          if [ "$code" -ne 0 ]; then
+            tail -30 rebuild.log | while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              echo "::error::$line"
+            done
+            exit "$code"
+          fi
 
       - name: Build
         run: pnpm build
