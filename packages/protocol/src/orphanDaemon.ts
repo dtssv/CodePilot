@@ -58,6 +58,9 @@ export function spawnOrphanDaemon(
     stdio: "ignore",
     windowsHide: true,
     detached: true,
+    // Node quotes the /c string and turns `start ""` into `start \"\"`, which
+    // cmd rejects. Pass the line through so paths with spaces survive.
+    windowsVerbatimArguments: process.platform === "win32",
   });
   try {
     child.unref();
