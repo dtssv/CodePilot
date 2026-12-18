@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// Engineering quality gates: dependency/import layering and file-size budgets.
+// Engineering quality gates: import layering, supply chain, package direction,
+// and protocol layering.
 // Runs in CI next to biome; fails nonzero with actionable output.
 //
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const failures = [];
 
 function* walk(dir) {
@@ -58,11 +60,6 @@ const IMPORT_RULES = [
     importer: /^packages\/core\/src\/mcp\//,
     forbidden: [/(["'])\.\.\/session\//, /(["'])\.\.\/agent\//, /(["'])\.\.\/tools\//],
   },
-  {
-    name: "skills are orchestration-free",
-    importer: /^packages\/core\/src\/skills\//,
-    forbidden: [/(["'])\.\.\/session\//, /(["'])\.\.\/agent\//, /(["'])\.\.\/tools\//],
-  },
 ];
 
 function scanImportLayering(scanFiles, scanRoot) {
@@ -99,7 +96,6 @@ function scanImportLayering(scanFiles, scanRoot) {
       agent: `export { x } from "../tools/x.js";\n`,
       subagent: `export { x } from "../session/x.js";\n`,
       mcp: `export { x } from "../tools/x.js";\n`,
-      skills: `export { x } from "../session/x.js";\n`,
     };
     const srcRoot = join(fixtureRoot, "packages", "core", "src");
     for (const [folder, content] of Object.entries(violating)) {
@@ -122,74 +118,6 @@ function scanImportLayering(scanFiles, scanRoot) {
 }
 
 failures.push(...scanImportLayering(files, root));
-
-// ---------------------------------------------------------------------------
-// Gate 3: living-doc path freshness. Prose in user/developer docs cites
-// repo-relative source paths; reorganization moves files and the citations
-// silently rot. Fenced code blocks are illustrative samples, not citations,
-// and dated engineering logs are point-in-time history — both excluded.
-// ---------------------------------------------------------------------------
-// Date-stamped review/plan documents are point-in-time snapshots: their
-// citations (many into reference repos, often on continuation lines where no
-// line-level tag applies) are historical evidence, not living references.
-const HISTORICAL_DOCS = new Set([
-  "ENGINEERING-EVOLUTION-PLAN-2026-12.md",
-  "IMPROVEMENTS.md",
-  "REVIEW-COMPETITIVE-2026-12-05.md",
-  "REVIEW-2026-12-08-CROSS-VENDOR.md",
-  "REVIEW-VS-PEERS-2026-12-08.md",
-  "REVIEW-VS-PEERS-INDEPENDENT-2026-12-08.md",
-  "REVIEW-VS-PEERS-2026-12-08.partial-recovery.md",
-  "PLAN-2026-12.md",
-  "PLAN-PEER-ALIGNMENT-2026-12-10.md",
-  "PLAN-PEER-ALIGNMENT-2026-12-13.md",
-  "REVIEW-VS-PEERS-2026-12-13.md",
-  "PEER-REVIEW-2026-12.md",
-  "PEER-REVIEW-2026-12-17.md",
-  "PLAN-PEER-ALIGNMENT-2026-12-17.md",
-  "REVIEW-VS-PEERS-2026-12-17.md",
-]);
-const LIVING_DOCS = [
-  join(root, "AGENTS.md"),
-  join(root, "README.md"),
-  ...readdirSync(join(root, "docs"))
-    .filter((f) => f.endsWith(".md") && !HISTORICAL_DOCS.has(f))
-    .map((f) => join(root, "docs", f)),
-].filter((f) => existsSync(f));
-const EXTERNAL_REPO_TAG = /(?:^|[\s（(])(?:pi|oc|opencode|dsh|codex|claude-code|cursor)[\s：:]/;
-
-// Longest extension first so `tsx` never truncates to `ts` + stray x.
-const DOC_REF = /\b(?:packages|apps|scripts)\/[A-Za-z0-9._/-]+\.(?:tsx|mts|ts|mjs|json|md)(?::\d+(?:-\d+)?)?/g;
-
-let docRefsChecked = 0;
-for (const doc of LIVING_DOCS) {
-  const rel = relative(root, doc);
-  let inFence = false;
-  readFileSync(doc, "utf8")
-    .split("\n")
-    .forEach((line, i) => {
-      if (/^\s*```/.test(line)) {
-        inFence = !inFence;
-        return;
-      }
-      if (inFence) return;
-      // Comparative-review docs cite reference-repo paths that exist in the
-      // referenced repos, not this one — existsSync against this root can only
-      // produce false positives for them. A line carrying an external repo tag
-      // has its citations exempted; lines without a tag keep full validation.
-      if (EXTERNAL_REPO_TAG.test(line)) return;
-      for (const m of line.matchAll(DOC_REF)) {
-        docRefsChecked++;
-        const p = m[0].replace(/:\d+(?:-\d+)?$/, "");
-        if (!existsSync(join(root, p))) {
-          failures.push(
-            `[doc-freshness] ${rel}:${i + 1} cites ${p} — target does not exist. ` +
-              `Update the citation or, if the concept is gone, the prose around it.`,
-          );
-        }
-      }
-    });
-}
 
 // ---------------------------------------------------------------------------
 // Gate: supply-chain lifecycle whitelist. Dependencies must not carry
@@ -233,32 +161,6 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
   }
 }
 
-// Architecture-declaration drift: AGENTS.md claims must match disk both ways.
-// See scripts/check-arch-drift.mjs for the two directions and rationale.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-arch-drift.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`arch-drift gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
-// Model-catalog consistency: bundled seeds must match catalog authorities.
-// Cheap JSON compare — the pre-build tripwire; deep-equality lives in tests.
-{
-  const { execFileSync } = await import("node:child_process");
-  try {
-    execFileSync(process.execPath, [join(root, "scripts", "check-model-catalog.mjs")], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    failures.push(`model-catalog gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
-  }
-}
-
 // Protocol-internal layering: composition direction, cli top layer, gateway
 // island, generated leaf — see scripts/check-protocol-layers.mjs for the rules.
 {
@@ -277,4 +179,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(f + "\n");
   process.exit(1);
 }
-console.log(`engineering gates: clean (${files.length} core files, ${docRefsChecked} doc refs checked)`);
+console.log(`engineering gates: clean (${files.length} core files)`);

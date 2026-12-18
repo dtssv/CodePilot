@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { startRedirectListener } from "@codepilot/mcp/mcpOAuthCallback.js";
 
 async function start(expectedState = "state-1") {
-  const listener = startRedirectListener(0, expectedState, 50);
+  // Coverage instrumentation on CI can miss a 50ms redirect window.
+  const listener = startRedirectListener(0, expectedState, 2_000);
   if (!listener.server.listening) await once(listener.server, "listening");
   const port = (listener.server.address() as AddressInfo).port;
   return { ...listener, url: `http://127.0.0.1:${port}` };

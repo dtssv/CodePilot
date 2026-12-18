@@ -17,7 +17,8 @@
         }
       },
       "required": [
-        "sessionId"
+        "sessionId",
+        "event"
       ],
       "additionalProperties": false
     },
@@ -31,7 +32,8 @@
         "usage": {}
       },
       "required": [
-        "sessionId"
+        "sessionId",
+        "usage"
       ],
       "additionalProperties": false
     },
@@ -69,7 +71,8 @@
               "event": {}
             },
             "required": [
-              "seq"
+              "seq",
+              "event"
             ],
             "additionalProperties": false
           }
@@ -245,6 +248,9 @@
       "properties": {
         "engine": {}
       },
+      "required": [
+        "engine"
+      ],
       "additionalProperties": false
     },
     "SystemUpdateApplyResult": {
@@ -330,7 +336,132 @@
         "id": {
           "type": "string"
         },
-        "preset": {},
+        "preset": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "copilot",
+                "gemini",
+                "azure",
+                "bedrock"
+              ]
+            },
+            "displayName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "baseURL": {
+              "type": "string",
+              "minLength": 1
+            },
+            "apiKey": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1
+            },
+            "smallModel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "azureApiVersion": {
+              "type": "string",
+              "minLength": 1
+            },
+            "apiStyle": {
+              "type": "string",
+              "enum": [
+                "chat",
+                "responses"
+              ]
+            },
+            "bedrockApi": {
+              "type": "string",
+              "enum": [
+                "openai",
+                "messages"
+              ]
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "modelCapabilities": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "contextWindowMax": {
+                    "type": "integer",
+                    "exclusiveMinimum": true,
+                    "minimum": 0
+                  },
+                  "contextWindow": {
+                    "type": "integer",
+                    "exclusiveMinimum": true,
+                    "minimum": 0
+                  },
+                  "modalities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "image",
+                        "audio",
+                        "video"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "maxOutputTokens": {
+                    "type": "integer",
+                    "exclusiveMinimum": true,
+                    "minimum": 0
+                  },
+                  "reasoningEffortChoices": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "contextWindow",
+                  "modalities"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "provider"
+          ],
+          "additionalProperties": false
+        },
         "setActive": {
           "type": "boolean"
         },
@@ -340,7 +471,8 @@
         }
       },
       "required": [
-        "id"
+        "id",
+        "preset"
       ],
       "additionalProperties": false
     },
@@ -2212,7 +2344,8 @@
           "type": "string",
           "enum": [
             "repo",
-            "user"
+            "user",
+            "session"
           ]
         }
       },
@@ -2228,7 +2361,8 @@
           "type": "string",
           "enum": [
             "repo",
-            "user"
+            "user",
+            "session"
           ]
         },
         "allow": {
@@ -2244,6 +2378,12 @@
           }
         },
         "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "escalation": {
           "type": "array",
           "items": {
             "type": "string"
@@ -2280,7 +2420,8 @@
           "type": "string",
           "enum": [
             "repo",
-            "user"
+            "user",
+            "session"
           ]
         }
       },
@@ -2386,6 +2527,33 @@
         },
         "pluginName": {
           "type": "string"
+        },
+        "alwaysProposal": {
+          "type": "object",
+          "properties": {
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "exact": {
+              "type": "boolean"
+            },
+            "triggers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rules"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -2410,7 +2578,8 @@
       },
       "required": [
         "sessionId",
-        "requestId"
+        "requestId",
+        "questions"
       ],
       "additionalProperties": false
     },

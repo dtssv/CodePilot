@@ -15,7 +15,7 @@ import { jobObjectLauncherPath,
   slirp4netnsPath,
 } from "./backend.js";
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
-import { buildSeatbeltProfile, sshAgentForwardTarget } from "./seatbeltProfile.js";
+import { buildSeatbeltProfile, runtimeToolchainRoots, sshAgentForwardTarget } from "./seatbeltProfile.js";
 export { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "./seatbeltProfile.js";
 import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "@codepilot/contracts/sandbox.js";
 
@@ -426,6 +426,9 @@ export function wrapCommand(
       "--cap-drop",
       "ALL",
       "--new-session",
+      // The inner pid namespace does not die with a host-side SIGKILL of the
+      // bwrap supervisor unless this is set. Timeouts kill that supervisor.
+      "--die-with-parent",
       "--ro-bind",
       "/",
       "/",
@@ -456,10 +459,13 @@ export function wrapCommand(
     if (networkDenied(policy)) args.push("--unshare-net");
     const inner = `cd ${shellQuote(wslCwd)} || exit 127; ${withPrivateTmpEnv(command, policy, winPathToWsl(policy.privateTmpDir))}`;
     args.push("--", "/bin/sh", "-c", inner);
+    // `wsl.exe -e` executes a program; it does not parse a shell string. One
+    // argv of the quoted bwrap line makes WSL look up an executable by that
+    // whole name (`execvpe(...) failed`) and the command never starts.
     return {
       command: args.map(shellQuote).join(" "),
       shell: "wsl.exe",
-      shellArgs: ["-e"],
+      shellArgs: ["-e", "/bin/sh", "-c"],
       sandboxed: true,
       backend,
     };
@@ -490,6 +496,9 @@ export function wrapCommand(
     "--cap-drop",
     "ALL",
     "--new-session",
+    // The inner pid namespace does not die with a host-side SIGKILL of the
+    // bwrap supervisor unless this is set. Timeouts kill that supervisor.
+    "--die-with-parent",
   ];
   if (policy.strictReadModel) {
     // Strict reads: empty tmpfs root, then only the allowlisted system and
@@ -509,6 +518,12 @@ export function wrapCommand(
   }
   for (const root of bindableRoots(policy.writableRoots)) {
     args.push("--bind", root, root);
+  }
+  // Readable escape hatches must be mounted after the private /tmp overlay.
+  // A path under the host temp dir is hidden by that bind otherwise, so
+  // readablePaths would not actually open it.
+  for (const root of bindableRoots(policy.readableRoots ?? [])) {
+    args.push("--ro-bind", root, root);
   }
   // Re-bind protected metadata read-only (after the rw binds, so this wins).
   for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
@@ -589,6 +604,7 @@ export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = hom
     add(resolve(home, rel));
   }
   for (const p of policy.readableRoots ?? []) add(p);
+  for (const p of runtimeToolchainRoots(home)) add(p);
   return [...roots];
 }
 

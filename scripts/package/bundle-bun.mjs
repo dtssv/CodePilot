@@ -46,7 +46,7 @@ const fixups = {
     }));
     // @codepilot/core probes its own version via require("…/package.json"),
     // which has no backing file in Bun's virtual FS. Inline it to a literal
-    // (mirrors scripts/package/bundle-node.mjs for the CLI).
+    // Inline package.json so the compiled binary can still report its version.
     b.onLoad({ filter: /packages[\\/]core[\\/]dist[\\/].*\.js$/ }, (args) => {
       let code = readFileSync(args.path, "utf8");
       code = code.replace(

@@ -11,18 +11,27 @@ import { existsSync } from "node:fs";
 import { reconstituteDeps, serializeDeps, type WireDeps } from "./runtimeIpc.js";
 import { embeddedWorkerPath } from "./workerEmbed.ts";
 
-// Built trees ship runtimeWorker.js beside this file; source checkouts (tests,
-// dev) have only the .ts, which node >=23 executes directly via type stripping.
+function nodeExecutesTypeScript(): boolean {
+  const ts = (process.features as { typescript?: boolean | string } | undefined)?.typescript;
+  return ts === true || ts === "strip" || ts === "transform";
+}
+
+// Built trees ship runtimeWorker.js beside this file. Source checkouts keep
+// the .ts. CI always has a fresh dist build; use that there, because Node 20
+// cannot run the .ts worker even when it advertises type stripping.
 function resolveWorkerPath(): string {
   if (embeddedWorkerPath !== null && existsSync(embeddedWorkerPath)) {
     return embeddedWorkerPath;
   }
   const dir = dirname(fileURLToPath(import.meta.url));
-  for (const ext of [".js", ".ts"]) {
-    const p = join(dir, `runtimeWorker${ext}`);
-    if (existsSync(p)) return p;
-  }
-  return join(dir, "runtimeWorker.js");
+  const js = join(dir, "runtimeWorker.js");
+  if (existsSync(js)) return js;
+  const distJs = join(dir, "..", "dist", "runtimeWorker.js");
+  if (existsSync(distJs) && (!nodeExecutesTypeScript() || process.env.CI)) return distJs;
+  const ts = join(dir, "runtimeWorker.ts");
+  if (existsSync(ts)) return ts;
+  if (existsSync(distJs)) return distJs;
+  return js;
 }
 const WORKER_PATH = resolveWorkerPath();
 
@@ -107,7 +116,11 @@ export class IsolatedPluginRuntime {
         ));
         return;
       }
+      // Vitest launches tests with `--conditions source`, and fork copies
+      // execArgv. The worker must resolve package exports to dist JavaScript;
+      // Node 20 cannot load the TypeScript `source` target.
       const child = fork(WORKER_PATH, [], {
+        execArgv: [],
         stdio: ["ignore", "inherit", "inherit", "ipc"],
         env: scrubbedWorkerEnv(),
       });

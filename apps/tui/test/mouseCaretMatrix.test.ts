@@ -77,7 +77,8 @@ describe("caret parking stdout matrix", () => {
     const tail = writes.join("");
     expect(tail).toContain("frame line\n");
     expect(tail).toContain("7");
-    expect(tail).toMatch(new RegExp("\\u001b\\[\\d+;\\d+H"));
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI CUP is a control sequence
+    expect(tail).toMatch(/\[\d+;\d+H/);
     caret.stdout.write("next\n");
     expect(writes.join("")).toContain("8");
     caret.dispose();

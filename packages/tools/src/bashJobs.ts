@@ -203,7 +203,8 @@ export async function spawnBackgroundJob(spec: SpawnJobSpec): Promise<Background
     cwd: spec.cwd,
     env,
     stdio: ["pipe", "pipe", "pipe"],
-    detached: true,
+    windowsHide: true,
+    detached: process.platform !== "win32",
   });
   return registerBackgroundJob({
     proc,

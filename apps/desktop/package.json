@@ -31,7 +31,7 @@
     "appId": "com.codepilot.agent",
     "productName": "CodePilot Agent",
     "copyright": "CodePilot",
-    "asar": true,
+    "asar": false,
     "files": [
       "dist/**/*",
       "package.json"

@@ -156,7 +156,7 @@ export class WireClient {
     return this.peer.request("config/get", params);
   }
 
-  configListRemoteModels(params: {providerId?:string;  provider?:ProviderName;  baseURL?:string;  apiKey?:string;}): Promise<{models:Array<{id:string;  contextWindowMax?:number;  modalities?:Array<"text"|"image"|"audio"|"video">;  maxOutputTokens?:number;}>;}> {
+  configListRemoteModels(params: {providerId?:string;  provider?:ProviderName;  baseURL?:string;  apiKey?:string;  headers?:Record<string, string>;}): Promise<{models:Array<{id:string;  contextWindowMax?:number;  modalities?:Array<"text"|"image"|"audio"|"video">;  maxOutputTokens?:number;}>;}> {
     return this.peer.request("config/listRemoteModels", params);
   }
 

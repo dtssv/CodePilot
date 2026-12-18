@@ -5,7 +5,7 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
@@ -77,6 +77,31 @@ function seatbeltSocketAccess(lines: string[], sock: string): void {
   for (const dir of ancestors) {
     lines.push(`(allow file-read* (literal ${sbplString(dir)}))`);
   }
+}
+
+/** Directories that hold the running interpreter and CI toolchain caches.
+ * GitHub macOS runners install Node under ~/hostedtoolcache, outside the
+ * static system roots, so a deny-default profile cannot exec it otherwise. */
+export function runtimeToolchainRoots(home: string = homedir()): string[] {
+  const roots = new Set<string>();
+  const add = (p: string | undefined): void => {
+    if (!p) return;
+    const abs = resolve(p);
+    if (!existsSync(abs)) return;
+    try {
+      roots.add(realpathSync(abs));
+    } catch {
+      roots.add(abs);
+    }
+  };
+  const execDir = dirname(process.execPath);
+  add(execDir);
+  if (basename(execDir).toLowerCase() === "bin") add(dirname(execDir));
+  add(process.env.RUNNER_TOOL_CACHE);
+  add(resolve(home, "hostedtoolcache"));
+  add("/Library/Developer/CommandLineTools");
+  add("/Library/Frameworks");
+  return [...roots];
 }
 
 /**
@@ -217,6 +242,7 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
     resolve(home, "Library", "pnpm"),
     resolve(home, "Library", "Java"),
     resolve(home, "Library", "Caches"),
+    ...runtimeToolchainRoots(home),
     // The per-user temp tree — but only this user's own root, not the
     // wholesale `/private/var/folders`: other applications' cache and temp
     // content under it is exactly the read surface the strict model exists
@@ -254,7 +280,7 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
   // git's (non-credential) config are needed for toolchain path resolution.
   lines.push(
     `(allow file-read* (literal "/") (literal "/private") (literal "/var") ` +
-      `(literal "/private/var") (literal "/etc") (literal "/Users") ` +
+      `(literal "/private/var") (literal "/etc") (literal "/opt") (literal "/Users") ` +
       `(literal ${sbplString(homedir())}) ` +
       `(literal ${sbplString(resolve(homedir(), ".gitconfig"))}))`,
   );
@@ -283,6 +309,7 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
     openChain(tmpdir());
   }
   for (const root of writeRoots) openChain(root);
+  for (const root of runtimeToolchainRoots(home)) openChain(root);
   if (chainLiterals.size > 0) {
     lines.push(
       `(allow file-read* ${[...chainLiterals].map((d) => `(literal ${sbplString(d)})`).join(" ")})`,
@@ -302,9 +329,16 @@ function buildStrictSeatbeltProfile(policy: ResolvedSandbox): string {
     lines.push(`(allow file-read* (literal ${sbplString(resolve(home, rel))}))`);
   }
   // Loader mappings for system/toolchain dylibs and frameworks.
+  const mapRoots = [
+    "/System",
+    "/usr/lib",
+    "/Library",
+    "/opt/homebrew",
+    "/usr/local",
+    ...runtimeToolchainRoots(home),
+  ];
   lines.push(
-    '(allow file-map-executable (subpath "/System") (subpath "/usr/lib") ' +
-      '(subpath "/Library") (subpath "/opt/homebrew") (subpath "/usr/local"))',
+    `(allow file-map-executable ${mapRoots.map((p) => `(subpath ${sbplString(p)})`).join(" ")})`,
   );
   lines.push("(deny file-write*)");
   for (const root of writeRoots) {

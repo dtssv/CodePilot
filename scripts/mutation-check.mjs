@@ -12,7 +12,7 @@
 // Exit 0 only when every mutation is killed.
 
 import { execFileSync, execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -55,6 +55,13 @@ function stageCopy() {
     }
   }
   symlinkSync(join(root, "node_modules"), join(tmp, "node_modules"), "dir");
+  // Leaf packages load their vitest config from scripts/. Without these files
+  // the copy cannot even start that baseline.
+  for (const rel of ["scripts/vitest-leaf.config.mjs", "scripts/vitest-leaf-setup.mjs"]) {
+    const dest = join(tmp, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, readFileSync(join(root, rel)));
+  }
   return tmp;
 }
 
@@ -85,12 +92,13 @@ function stripAnsi(text) {
 
 function applyMutation(copyRoot, rec, revert) {
   const p = join(copyRoot, rec.file);
-  const src = readFileSync(p, "utf-8");
+  const original = readFileSync(p, "utf-8");
+  const src = original.replace(/\r\n/g, "\n");
   if (revert === undefined) {
-    const hits = src.split(rec.find).length - 1;
+    const hits = src.split(rec.find.replace(/\r\n/g, "\n")).length - 1;
     if (hits !== 1) return { ok: false, error: `find string occurs ${hits} times (need exactly 1)` };
-    writeFileSync(p, src.replace(rec.find, rec.replace));
-    return { ok: true, original: src };
+    writeFileSync(p, src.replace(rec.find.replace(/\r\n/g, "\n"), rec.replace));
+    return { ok: true, original };
   }
   writeFileSync(p, revert);
   return { ok: true };
@@ -144,7 +152,13 @@ async function main() {
         results.push({ rec, verdict: "baseline", detail: "unmutated baseline fails" });
         continue;
       }
-      if (base.output.includes(rec.expectFail)) {
+      // The default reporter prints every passing title. Needles taken from
+      // those titles ("parent prefix before") are not a leaked assertion.
+      const baselineBody = base.output
+        .split("\n")
+        .filter((line) => !line.includes("✓") && !line.includes("✔"))
+        .join("\n");
+      if (baselineBody.includes(rec.expectFail)) {
         results.push({ rec, verdict: "elsewhere", detail: "expectFail text already printed by the passing baseline" });
         continue;
       }
@@ -170,7 +184,11 @@ async function main() {
   console.log("\nmutation check results:");
   for (const { rec, verdict, detail } of results) {
     const mark = verdict === "killed" ? "killed   " : verdict === "survived" ? "SURVIVED " : verdict.toUpperCase().padEnd(8);
-    if (verdict !== "killed") bad++;
+    if (verdict !== "killed") {
+      bad++;
+      const one = (detail ?? "").replace(/\s+/g, " ").slice(0, 300);
+      console.log(`::error::mutation ${rec.name}: ${verdict}${one ? ` — ${one}` : ""}`);
+    }
     console.log(`  ${mark} ${rec.name} (${rec.file})`);
     if (verdict !== "killed" && detail) console.log(`    ${detail.split("\n").filter(Boolean).slice(-4).join("\n    ")}`);
   }

@@ -215,10 +215,14 @@ describe("read model visibility", () => {
     await s.lifecycle.dispose();
   });
 
-  it("non-darwin platforms do not carry a read model at all", async () => {
+  it("linux exposes the strict read model; other non-darwin platforms do not", async () => {
     if (process.platform === "darwin") return;
     const s = await createSession({ cwd: workDir });
-    expect(s.sandbox.getSandboxStatus().readModel).toBeUndefined();
+    if (process.platform === "linux") {
+      expect(s.sandbox.getSandboxStatus().readModel).toBe("strict");
+    } else {
+      expect(s.sandbox.getSandboxStatus().readModel).toBeUndefined();
+    }
     await s.lifecycle.dispose();
   });
 });

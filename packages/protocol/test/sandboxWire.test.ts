@@ -25,9 +25,9 @@ describe("probeSandboxStatusWire", () => {
     expect(status.unavailable).toBe(false);
   });
 
-  it("darwin probes expose the strict read model", () => {
+  it("darwin and linux probes expose the strict read model", () => {
     const status = probeSandboxStatusWire("workspace-write", {}, "/tmp");
-    if (process.platform === "darwin") {
+    if (process.platform === "darwin" || process.platform === "linux") {
       expect(status.readModel === "strict" || status.readModel === "open" || status.readModel === "legacy").toBe(true);
     } else {
       expect(status.readModel).toBeUndefined();

@@ -9,15 +9,17 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function modelsOf(path) {
   return JSON.parse(readFileSync(path, "utf8")).models;
 }
 
 function sha256Hex(text) {
-  return createHash("sha256").update(text, "utf-8").digest("hex");
+  // Hash the LF-normalized text so a CRLF checkout hashes the same bytes as CI.
+  return createHash("sha256").update(text.replace(/\r\n/g, "\n"), "utf-8").digest("hex");
 }
 
 export function evaluateCatalogTree(treeRoot) {

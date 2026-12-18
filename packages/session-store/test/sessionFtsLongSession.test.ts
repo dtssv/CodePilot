@@ -37,6 +37,7 @@ describe("derivedIndex FTS long-session coverage", () => {
     const id = "sess_long";
     writeFileSync(join(dir, `${id}.jsonl`), sessionLines(150, 120, "zebra_needle"));
     const index = openSessionIndex(dir);
+    expect(index, "better-sqlite3 should be available in tests").not.toBeNull();
     try {
       const hits = await index.search("zebra_needle");
       expect(hits.some((h) => h.id === id)).toBe(true);

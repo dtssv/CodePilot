@@ -101,8 +101,10 @@ export class PersistentShell {
       cwd: this.opts.cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],
- // Detach so we can signal the whole process group on timeout.
-      detached: true,
+      windowsHide: true,
+ // Detach so we can signal the whole process group on timeout. On Windows
+ // that flag drops wsl.exe's pipes, and a negative-pid kill is unavailable.
+      detached: process.platform !== "win32",
     });
     this.child = child;
     let stdoutBuf = "";

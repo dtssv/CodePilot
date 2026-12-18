@@ -23,7 +23,7 @@ describe("bash output UTF-8 boundary safety", () => {
     const unit = "aé日🎉";
     const perLine = unit.repeat(25); // 25*(1+2+3+4) = 250 bytes per line
     const lines = 400; // ~100KB — beyond every output cap
-    const script = `python3 -c "print(('${perLine}\\n') * ${lines}, end='')"`;
+    const script = `node -e "process.stdout.write(('${perLine}\\n').repeat(${lines}))"`;
     const r = await bashTool.execute({ command: script, timeout: 30_000 }, makeCtx(cwd));
     expect(r.isError).not.toBe(true);
     // No manufactured mojibake anywhere in the visible output.
@@ -35,7 +35,7 @@ describe("bash output UTF-8 boundary safety", () => {
   it("small multibyte output round-trips byte-exactly", async () => {
     const cwd = mkdtempSync(join(realpathSync(tmpdir()), "u8-"));
     const r = await bashTool.execute(
-      { command: `python3 -c "print('héllo 日🎉 world')"`, timeout: 10_000 },
+      { command: `node -e "process.stdout.write('héllo 日🎉 world\\n')"`, timeout: 10_000 },
       makeCtx(cwd),
     );
     expect(r.content).toContain("héllo 日🎉 world");

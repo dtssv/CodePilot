@@ -449,10 +449,13 @@ export async function runInSubprocess(
   const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
 
-  // Stage the runner + the user code + the store snapshot in a temp dir.
-  // Reads are always permitted by the sandbox (`/ ro`), so the child can read
-  // its own script.
-  const base = ctx.scratchDir ?? os.tmpdir();
+  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
+  // Private tmp bind-mounts over /tmp inside the jail, so a runner staged in
+  // the host temp directory is invisible to the child (MODULE_NOT_FOUND).
+  // The session scratch dir and the policy scratch root are bind-mounted at
+  // their real paths and stay readable.
+  const base = ctx.scratchDir ?? (policy.tmpWrite === "private" ? policy.scratchDir : os.tmpdir());
+  await fs.mkdir(base, { recursive: true });
   const dir = await fs.mkdtemp(path.join(base, "codemode-"));
   const runnerPath = path.join(dir, "runner.cjs");
   const codePath = path.join(dir, "user.js");
@@ -474,13 +477,23 @@ export async function runInSubprocess(
   const inner = isJsRuntime
     ? `${shellQuoteArg(nodeBin)} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`
     : `${shellQuoteArg(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`;
-  const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, ctx.cwd));
   const wrapped = wrapCommand(inner, policy);
 
   const isWin = process.platform === "win32";
   const shell =
     wrapped.shell ?? (isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
   const shellArgs = wrapped.shellArgs ?? (isWin ? ["/d", "/s", "/c"] : ["-c"]);
+  // On Windows the runner is this host's Node. wsl-bwrap is a Linux jail and
+  // cannot execute node.exe (the distro often has no Linux node either), and
+  // cmd.exe does not understand the POSIX quotes in the wrapped command line.
+  // The script already runs in a vm context with no require/fs; nested bash()
+  // calls still go through the host sandbox.
+  const runnerArgs = isJsRuntime
+    ? [runnerPath, codePath, hasTools, storeSnapshotPath, hasAgent, hasLlm, hasAgents, hasFetch]
+    : [CODE_MODE_RUNNER_SUBCOMMAND, runnerPath, codePath, hasTools, storeSnapshotPath, hasAgent, hasLlm, hasAgents, hasFetch];
+  const hostRunner = isWin
+    ? { command: nodeBin, args: runnerArgs }
+    : { command: shell, args: [...shellArgs, wrapped.command] };
 
   let result: unknown;
   let error: string | undefined;
@@ -488,11 +501,13 @@ export async function runInSubprocess(
   let toolCallCount = 0;
 
   await new Promise<void>((resolve) => {
-    const child = spawn(shell, [...shellArgs, wrapped.command], {
+    const child = spawn(hostRunner.command, hostRunner.args, {
       cwd: ctx.cwd,
       env: modelShellEnv(process.env, ctx.config?.shellEnv),
       stdio: ["pipe", "pipe", "pipe"],
-      detached: true,
+      windowsHide: true,
+      // Windows `detached` drops wsl.exe's pipes. Process-group kill is Unix-only.
+      detached: process.platform !== "win32",
     });
     let settled = false;
     let outBuf = "";

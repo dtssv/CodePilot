@@ -3,21 +3,19 @@
 // SPA over `file://` and connects via `?ws=&token=`.
 
 import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, shell } from "electron";
+import { spawn } from "node:child_process";
 import net from "node:net";
-import os from "node:os";
 import { createRequire } from "node:module";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { existsSync, writeFileSync } from "node:fs";
 
 import {
   readLiveServeInfo,
   isDaemonBinaryStale,
-  shouldReplaceDaemonByBuildTime,
   clearServeInfo,
   type ServeInfo,
 } from "@codepilot/protocol/serve-info";
-import { spawnOrphanDaemon, probeBinaryBuildTime } from "@codepilot/protocol/engine-connect";
 import { parseReference } from "@codepilot/protocol/paths";
 
 import { findWebRoot, initialFolder, loadSettings, saveSettings } from "./settings.js";
@@ -49,27 +47,32 @@ function resolveWebRoot(): string | null {
 }
 
 /**
- * Prefer the installed unified `codepilot` binary for the shared daemon.
- * Spawning Electron (`process.execPath` + ELECTRON_RUN_AS_NODE) ties the
- * daemon's lifetime to the Desktop app — quitting the window can take the
- * server down and leave an attached TUI unable to run tasks.
+ * The protocol CLI bundled with this app. The desktop package is not an asar:
+ * pnpm workspace links point outside apps/desktop, and asarUnpack realpath's
+ * those links into an electron-builder "must be under apps/desktop" error.
+ * Electron-as-node also cannot read an asar, so the engine has to be a real file.
  */
-function resolveSharedDaemonBinary(): string | null {
-  const name = process.platform === "win32" ? "codepilot.exe" : "codepilot";
-  const candidates = [join(os.homedir(), ".codepilot", "bin", name)];
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (dir) candidates.push(join(dir, name));
+function bundledEngineScript(): string | null {
+  let cli: string;
+  try {
+    const pkg = require.resolve("@codepilot/protocol/package.json");
+    cli = join(pkg, "..", "dist", "cli.js");
+  } catch {
+    return null;
   }
-  for (const p of candidates) {
-    if (existsSync(p)) return p;
+  const marker = `app.asar${sep}`;
+  if (cli.includes(marker)) {
+    const unpacked = cli.replace(marker, `app.asar.unpacked${sep}`);
+    if (existsSync(unpacked)) return unpacked;
   }
-  return null;
+  return existsSync(cli) ? cli : null;
 }
 
 /**
- * Resolve the shared-daemon launch command. Requires a real `codepilot` binary
- * so quitting Desktop cannot tear down the server other clients (TUI / IDE)
- * still share. Never spawn via Electron `execPath` + ELECTRON_RUN_AS_NODE.
+ * Desktop hosts the shared server with the engine shipped in this app.
+ * It does not spawn the installed `codepilot` binary: that is a console
+ * process, and closing its window drops every client (`transport ended`).
+ * A daemon someone else already started is reused by the caller.
  */
 function daemonLaunch(): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   // Serve the SPA over HTTP so a paired phone can load it: /remote/pair
@@ -84,43 +87,48 @@ function daemonLaunch(): { command: string; args: string[]; env: NodeJS.ProcessE
   // advertises loopback so local discovery is unaffected.
   if (settings.lanAccess) serveArgs.push("--host", "0.0.0.0");
 
-  const bin = resolveSharedDaemonBinary();
-  if (!bin) {
+  const script = bundledEngineScript();
+  if (!script) {
     throw new Error(
-      "Shared daemon needs the CodePilot CLI at ~/.codepilot/bin/codepilot " +
-        "(or on PATH). Install the CLI, then reopen Desktop — do not host the " +
-        "daemon inside the Electron app (quitting would kill it for TUI/IDE).",
+      "Desktop could not find its bundled engine (@codepilot/protocol). Rebuild the app.",
     );
   }
   return {
-    command: bin,
-    args: serveArgs,
-    env: { ...process.env, CODEPILOT_CLIENT: "desktop" },
+    command: process.execPath,
+    args: [script, ...serveArgs],
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", CODEPILOT_CLIENT: "desktop" },
   };
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Desktop's replacement vote against a live daemon. Desktop only ever hosts
- * the daemon from the installed CLI binary, so the comparison is that binary's
- * probed buildTime against the daemon's advertised one. Falls back to the
- * legacy mtime heuristic when the probe carries no information.
+ * Desktop's replacement vote against a live daemon. The engine shipped inside
+ * Desktop is compared by file mtime — probing Electron itself would launch the GUI.
  */
 async function daemonIsOutdated(existing: ServeInfo): Promise<boolean> {
-  const bin = resolveSharedDaemonBinary();
-  const probe = bin ? await probeBinaryBuildTime(bin, []) : null;
-  if (probe !== null && probe > 0) {
-    return shouldReplaceDaemonByBuildTime(existing.buildTime, probe);
-  }
-  if (probe === null) return isDaemonBinaryStale(existing);
-  return false;
+  const script = bundledEngineScript();
+  if (!script) return false;
+  return isDaemonBinaryStale(existing, script);
+}
+
+/** Hidden engine process. No console window, and not the installed CLI. */
+function startBundledDaemon(cwd: string): void {
+  const launch = daemonLaunch();
+  const child = spawn(launch.command, launch.args, {
+    cwd,
+    env: launch.env,
+    detached: true,
+    windowsHide: true,
+    stdio: "ignore",
+  });
+  child.unref();
 }
 
 /**
- * Prefer an already-running loopback daemon (the one the web client / IDE
- * plugins share); otherwise orphan-spawn one and wait for its lockfile. The
- * daemon is not a child of Electron (avoids quit "background process" prompts).
+ * Prefer an already-running loopback daemon (shared with web / IDE); otherwise
+ * start the engine bundled in this app. That process is hidden — Desktop does
+ * not open a `codepilot` console.
  */
 async function discoverOrStartDaemon(cwd: string): Promise<ServeInfo> {
   const existing = await readLiveServeInfo();
@@ -158,11 +166,7 @@ async function discoverOrStartDaemon(cwd: string): Promise<ServeInfo> {
     }
   }
 
-  const launch = daemonLaunch();
-  spawnOrphanDaemon(launch.command, launch.args, {
-    cwd,
-    env: launch.env,
-  });
+  startBundledDaemon(cwd);
 
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {

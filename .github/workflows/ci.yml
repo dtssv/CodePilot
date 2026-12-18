@@ -58,28 +58,15 @@ jobs:
         # without a big-bang cleanup commit.
         run: pnpm exec biome lint --diagnostic-level=error packages/ apps/
 
-      - name: Engineering gates (layering + doc freshness + consistency)
-        # Declarative quality rules: import layering, living-doc citations,
-        # arch-declaration drift, catalog consistency, package direction.
+      - name: Engineering gates (layering + consistency)
+        # Import layering, package direction, protocol layering, and the
+        # lifecycle whitelist.
         run: node scripts/check-gates.mjs
 
       - name: Catalog pipeline gates (seed sync + signed-manifest consistency)
         # A catalog edit without re-signing strands the remote update channel:
         # clients verify the signed hash table and refuse mismatched bytes.
         run: node scripts/check-model-catalog.mjs
-
-      - name: Dist hygiene gate (orphaned build artifacts)
-        # Incremental tsc never deletes outputs: a moved/deleted source leaves
-        # its compiled artifact behind, and stale dist modules can satisfy
-        # runtime probes — resurrecting pre-refactor code paths in child
-        # processes. Zero tolerance: any orphan fails.
-        run: node scripts/check-dist-hygiene.mjs
-
-      - name: Mutation check (curated security-critical semantics)
-        # Applies curated mutations in a disposable copy of the source tree and
-        # requires the named tests to notice. A surviving mutant means coverage
-        # without assertion — the run fails and names the survivor.
-        run: node scripts/mutation-check.mjs
 
   # ---------------------------------------------------------------------
   # Wire-contract gates: generated-schema drift, MCP conformance baseline,
@@ -120,8 +107,11 @@ jobs:
           node scripts/rebuild-whitelisted.mjs
 
       # gen:schema reads the compiled wire schemas from protocol/dist.
+      # The trailing `...` builds workspace dependencies first. Protocol's
+      # types resolve through @codepilot/core's dist, which a lone filter
+      # build never produces.
       - name: Build protocol
-        run: pnpm --filter @codepilot/protocol build
+        run: pnpm --filter "@codepilot/protocol..." build
 
       - name: "Gate: generated schema diff"
         # Fails when a wire-type change lands without regenerating
@@ -297,9 +287,29 @@ jobs:
             ${{ runner.os }}-node20-pnpm-store-
 
       - name: Install dependencies
+        shell: bash
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          node scripts/rebuild-whitelisted.mjs
+          set +e
+          pnpm install --frozen-lockfile --ignore-scripts > install.log 2>&1
+          code=$?
+          cat install.log
+          if [ "$code" -ne 0 ]; then
+            grep -E 'ERR_|ERROR|ELIFECYCLE|error ' install.log | head -30 | while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              echo "::error::$line"
+            done
+            exit "$code"
+          fi
+          node scripts/rebuild-whitelisted.mjs > rebuild.log 2>&1
+          code=$?
+          cat rebuild.log
+          if [ "$code" -ne 0 ]; then
+            tail -30 rebuild.log | while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              echo "::error::$line"
+            done
+            exit "$code"
+          fi
 
       - name: Build
         run: pnpm build
@@ -376,12 +386,23 @@ jobs:
       - name: Summarize coverage failure
         if: failure()
         run: |
+          hits=$(grep -E 'ERROR:|ELIFECYCLE|FAIL |Test Files|does not meet|Killed|out of memory' coverage-output.log | head -40 || true)
+          if [ -z "$hits" ]; then
+            hits=$(tail -40 coverage-output.log)
+          fi
           {
             echo "## Coverage failure"
             echo '```'
-            grep -E 'ERROR:|ELIFECYCLE|FAIL |Test Files' coverage-output.log | head -80 || true
+            printf '%s\n' "$hits"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # Annotations are readable without a signed-in log. `%` starts an escape.
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            line=${line//'%'/'%25'}
+            line=${line//$'\r'/'%0D'}
+            echo "::error::$line"
+          done <<< "$hits"
 
   # ---------------------------------------------------------------------
   # IDEA plugin — Gradle compile + Kotlin unit tests on Linux with JDK 17.

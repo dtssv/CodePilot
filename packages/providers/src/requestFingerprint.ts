@@ -40,6 +40,20 @@ export function normalizeValue(
     for (const [actual, placeholder] of paths) {
       if (actual && text.includes(actual)) text = text.split(actual).join(placeholder);
     }
+    // Host facts inside <environment> are true but not a contract: kernel
+    // version, shell path, timezone and arch differ across CI runners and
+    // would otherwise rewrite every golden. The block's shape stays hashed.
+    text = text.replace(/<environment>[\s\S]*?<\/environment>/g, (block) =>
+      block
+        .replace(/^arch: .+$/m, "arch: <arch>")
+        .replace(/^os: .+$/m, "os: <os>")
+        .replace(/^shell: .+$/m, "shell: <shell>")
+        .replace(/^timezone: .+$/m, "timezone: <tz>"),
+    );
+    // Tool results and paths keep the host separator. Goldens are written
+    // with forward slashes; fold Windows separators so both runners hash
+    // the same request.
+    text = text.replace(/\\/g, "/");
     // Session/message/tool ids and uuids → stable placeholders, whether the
     // whole value is an id or ids are embedded in a composite string.
     return text.replace(EMBEDDED_ID, (fragment) => {

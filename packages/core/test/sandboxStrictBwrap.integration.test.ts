@@ -101,9 +101,11 @@ describe.skipIf(!enabled)("strict bwrap read containment (linux)", () => {
     writeFileSync(outside, "original");
     const run = makeRunner(cwd);
     try {
-      expect((await run(`echo escaped > ${outside}`)).code).not.toBe(0);
-      expect((await run(`echo x | tee ${outside}`)).code).not.toBe(0);
-      expect((await run(`python3 -c 'open("${outside}","a").write("py")' 2>/dev/null`)).code).not.toBe(0);
+      // Private /tmp is a writable overlay, so a redirect at the host temp path
+      // can exit 0 inside the jail. Containment is the host file staying put.
+      await run(`echo escaped > ${outside}`);
+      await run(`echo x | tee ${outside}`);
+      await run(`python3 -c 'open("${outside}","a").write("py")' 2>/dev/null`);
       expect(readFileSync(outside, "utf-8")).toBe("original");
     } finally {
       rmSync(outside, { force: true });
