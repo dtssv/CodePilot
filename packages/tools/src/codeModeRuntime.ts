@@ -483,6 +483,17 @@ export async function runInSubprocess(
   const shell =
     wrapped.shell ?? (isWin ? (process.env.COMSPEC ?? "cmd.exe") : "/bin/sh");
   const shellArgs = wrapped.shellArgs ?? (isWin ? ["/d", "/s", "/c"] : ["-c"]);
+  // On Windows the runner is this host's Node. wsl-bwrap is a Linux jail and
+  // cannot execute node.exe (the distro often has no Linux node either), and
+  // cmd.exe does not understand the POSIX quotes in the wrapped command line.
+  // The script already runs in a vm context with no require/fs; nested bash()
+  // calls still go through the host sandbox.
+  const runnerArgs = isJsRuntime
+    ? [runnerPath, codePath, hasTools, storeSnapshotPath, hasAgent, hasLlm, hasAgents, hasFetch]
+    : [CODE_MODE_RUNNER_SUBCOMMAND, runnerPath, codePath, hasTools, storeSnapshotPath, hasAgent, hasLlm, hasAgents, hasFetch];
+  const hostRunner = isWin
+    ? { command: nodeBin, args: runnerArgs }
+    : { command: shell, args: [...shellArgs, wrapped.command] };
 
   let result: unknown;
   let error: string | undefined;
@@ -490,11 +501,13 @@ export async function runInSubprocess(
   let toolCallCount = 0;
 
   await new Promise<void>((resolve) => {
-    const child = spawn(shell, [...shellArgs, wrapped.command], {
+    const child = spawn(hostRunner.command, hostRunner.args, {
       cwd: ctx.cwd,
       env: modelShellEnv(process.env, ctx.config?.shellEnv),
       stdio: ["pipe", "pipe", "pipe"],
-      detached: true,
+      windowsHide: true,
+      // Windows `detached` drops wsl.exe's pipes. Process-group kill is Unix-only.
+      detached: process.platform !== "win32",
     });
     let settled = false;
     let outBuf = "";

@@ -867,9 +867,12 @@ describe("wrapCommand", () => {
       expect(w.command).toContain("TMPDIR");
       expect(w.command).toContain("TMP=");
       expect(w.command).toContain("TEMP=");
-      expect(w.command).toContain(p.privateTmpDir);
+      const tmpInCommand = backend === "wsl-bwrap" ? winPathToWsl(p.privateTmpDir) : p.privateTmpDir;
+      expect(w.command).toContain(tmpInCommand);
       if (backend === "wsl-bwrap") {
         expect(w.command).toContain("|| exit 127; export TMPDIR=");
+        expect(w.shell).toBe("wsl.exe");
+        expect(w.shellArgs).toEqual(["-e", "/bin/sh", "-c"]);
       }
     }
   });

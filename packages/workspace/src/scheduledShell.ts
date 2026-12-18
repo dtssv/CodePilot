@@ -78,7 +78,7 @@ export async function runScheduledShellCommand(
     ...(opts.backend !== undefined ? { backend: opts.backend } : {}),
   });
   const win = process.platform === "win32";
-  const shell = win ? (process.env.COMSPEC ?? "cmd.exe") : (wrapped.shell ?? process.env.SHELL ?? "/bin/sh");
+  const shell = wrapped.shell ?? (win ? (process.env.COMSPEC ?? "cmd.exe") : (process.env.SHELL ?? "/bin/sh"));
   const shellArgs = wrapped.shellArgs ?? (win ? ["/c"] : ["-c"]);
   const timeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
 
@@ -87,11 +87,12 @@ export async function runScheduledShellCommand(
       cwd: task.cwd,
       env: schedulerShellEnv(),
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
       // Own process group so the timeout signals the shell wrapper and its
       // grandchildren together — the direct child is often a sandbox shim
       // whose death alone leaves the real command orphaned and holding the
-      // output pipes open.
-      detached: true,
+      // output pipes open. On Windows the flag drops wsl.exe pipes.
+      detached: process.platform !== "win32",
     });
     let out = "";
     const append = (chunk: Buffer): void => {

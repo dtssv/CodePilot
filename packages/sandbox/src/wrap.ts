@@ -459,10 +459,13 @@ export function wrapCommand(
     if (networkDenied(policy)) args.push("--unshare-net");
     const inner = `cd ${shellQuote(wslCwd)} || exit 127; ${withPrivateTmpEnv(command, policy, winPathToWsl(policy.privateTmpDir))}`;
     args.push("--", "/bin/sh", "-c", inner);
+    // `wsl.exe -e` executes a program; it does not parse a shell string. One
+    // argv of the quoted bwrap line makes WSL look up an executable by that
+    // whole name (`execvpe(...) failed`) and the command never starts.
     return {
       command: args.map(shellQuote).join(" "),
       shell: "wsl.exe",
-      shellArgs: ["-e"],
+      shellArgs: ["-e", "/bin/sh", "-c"],
       sandboxed: true,
       backend,
     };

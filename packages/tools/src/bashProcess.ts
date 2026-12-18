@@ -327,7 +327,11 @@ export function runCommand(cmd: string, opts: RunOpts): Promise<RunResult> {
       cwd: opts.cwd,
       env: modelShellEnv(process.env, opts.shellEnv),
       stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
+      windowsHide: true,
+      // Windows `detached` (CREATE_NEW_PROCESS_GROUP) drops wsl.exe's pipes,
+      // so a jailed command exits with empty stdout and stderr. Process-group
+      // kill is Unix-only; Windows already falls back to child.kill.
+      detached: process.platform !== "win32",
     });
     let killed = false;
     let settled = false;
