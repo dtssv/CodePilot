@@ -7,9 +7,9 @@
 export default [
   {
     name: "parent-prefix-order-reversed",
-    file: "packages/session-store/src/forkChain.ts",
-    find: "[...loadSessionEventsSync(dir, parentId, seen), ...events]",
-    replace: "[...events, ...loadSessionEventsSync(dir, parentId, seen)]",
+    file: "packages/session-store/src/forkMerge.ts",
+    find: "acc = [...acc, ...links[i]!.parsed.events];",
+    replace: "acc = [...links[i]!.parsed.events, ...acc];",
     test: "packages/core/test/session/forkLineage.test.ts",
     expectFail: "parent prefix before",
   },

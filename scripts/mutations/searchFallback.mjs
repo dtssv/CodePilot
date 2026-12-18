@@ -7,7 +7,7 @@ export default [
     file: "packages/tools/src/web_search/providers/duckduckgo.ts",
     find: "const hits = parseDuckDuckGoHtml(await res.text());\n    if (hits.length > 0) return hits.slice(0, max);",
     replace: "const hits = parseDuckDuckGoHtml(await res.text());\n    return hits.slice(0, max);",
-    test: "packages/core/test/duckduckgoFallback.test.ts",
+    test: "packages/tools/test/duckduckgoFallback.test.ts",
     expectFail: "to be greater than 0",
   },
   {

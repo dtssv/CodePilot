@@ -62,8 +62,8 @@ async function main() {
 
   mkdirSync(dirname(outfile), { recursive: true });
   const esbuild = resolveEsbuild();
-  // ESM → CJS: import.meta.url becomes undefined unless we shim it. Same
-  // treatment as bundle-node.mjs so createRequire + version probes work.
+  // ESM → CJS: import.meta.url becomes undefined unless we shim it, which
+  // createRequire and version probes need.
   const importMetaShim =
     "var __cp_import_meta_url = require('url').pathToFileURL(__filename).href;";
   let coreVersion = "0.0.0";

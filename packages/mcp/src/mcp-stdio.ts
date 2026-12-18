@@ -3,8 +3,8 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { BaseJsonRpcClient, McpRequestTimeoutError } from "./mcp-jsonrpc.js";
 import type { JsonRpcRequest, JsonRpcResponse } from "./mcp-jsonrpc.js";
 import { McpInitializeRejectedError } from "./mcpStateless.js";
@@ -118,6 +118,28 @@ interface McpSpawnSpec {
  * confined to the workspace, private temp and package caches; credential paths are
  * unreadable. Windows is skipped: the WSL jail cannot run a Windows executable.
  */
+/** Host temp trees the private `/tmp` mount hides. A server script staged
+ * there is invisible to the child unless its directory is bound again
+ * afterwards. */
+function underHostTemp(abs: string): boolean {
+  const temps = [resolve(tmpdir()), "/tmp", "/private/tmp"];
+  if (process.env.TMPDIR) temps.push(resolve(process.env.TMPDIR));
+  if (process.env.TEMP) temps.push(resolve(process.env.TEMP));
+  return temps.some((t) => abs === t || abs.startsWith(t.endsWith(sep) ? t : t + sep));
+}
+
+/** Directories of command material that live on the host temp mount. */
+function tempMaterialDirs(command: string | undefined, args: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const p of [command, ...args]) {
+    if (!p || p.startsWith("-")) continue;
+    const abs = resolve(p);
+    if (!existsSync(abs) || !underHostTemp(abs)) continue;
+    dirs.add(dirname(abs));
+  }
+  return [...dirs];
+}
+
 export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportContext): McpSpawnSpec {
   const plain: McpSpawnSpec = { file: config.command!, args: config.args ?? [], sandbox: null };
   const sb = ctx?.sandbox;
@@ -125,6 +147,7 @@ export function mcpSpawnSpec(config: McpStdioServerConfig, ctx?: McpTransportCon
   const extra = (typeof config.sandbox === "object" ? (config.sandbox.writablePaths ?? []) : []).map((p) =>
     p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p,
   );
+  extra.push(...tempMaterialDirs(config.command, config.args ?? []));
   const policy = resolveSandbox(
     {
       ...sb,

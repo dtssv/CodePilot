@@ -426,6 +426,9 @@ export function wrapCommand(
       "--cap-drop",
       "ALL",
       "--new-session",
+      // The inner pid namespace does not die with a host-side SIGKILL of the
+      // bwrap supervisor unless this is set. Timeouts kill that supervisor.
+      "--die-with-parent",
       "--ro-bind",
       "/",
       "/",
@@ -490,6 +493,9 @@ export function wrapCommand(
     "--cap-drop",
     "ALL",
     "--new-session",
+    // The inner pid namespace does not die with a host-side SIGKILL of the
+    // bwrap supervisor unless this is set. Timeouts kill that supervisor.
+    "--die-with-parent",
   ];
   if (policy.strictReadModel) {
     // Strict reads: empty tmpfs root, then only the allowlisted system and

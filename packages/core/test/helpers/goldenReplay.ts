@@ -9,13 +9,14 @@
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { Event } from "../../src/types.js";
 import { projectStateRoot } from "@codepilot/paths/projectState.js";
 import { fingerprintProviderCalls, normalizeValue, stableStringify } from "@codepilot/providers/requestFingerprint.js";
 export { fingerprintProviderCalls } from "@codepilot/providers/requestFingerprint.js";
 
-const GOLDEN_DIR = new URL("../golden/", import.meta.url).pathname;
+const GOLDEN_DIR = fileURLToPath(new URL("../golden/", import.meta.url));
 
 /** Fields whose values are nondeterministic across runs (ids, timestamps,
  * durations). They are replaced by stable placeholders keyed on first

@@ -5,8 +5,9 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 
 // Exact workspace-dependency allowances for the kernel chain. Apps are
 // measured for cycles but not constrained to a single shape: a host may

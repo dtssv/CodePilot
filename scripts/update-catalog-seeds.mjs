@@ -20,7 +20,7 @@ const targets = [
   {
     json: "packages/core/catalog/mcp-markets.json",
     pick: (d) => d.markets,
-    out: "packages/core/src/mcp/mcpMarketsSeed.ts",
+    out: "packages/mcp/src/mcpMarketsSeed.ts",
     header: 'import type { McpMarketLink } from "./mcpRegistry.js";\n\n',
     type: "McpMarketLink[]",
     name: "INLINE_MCP_MARKETS_SEED",
@@ -29,7 +29,7 @@ const targets = [
   {
     json: "packages/core/catalog/search-engines.json",
     pick: (d) => d.engines,
-    out: "packages/core/src/config/searchEnginesSeed.ts",
+    out: "packages/tools/src/searchEnginesSeed.ts",
     header: 'import type { SearchEngineTemplate } from "./searchEngines.js";\n\n',
     type: "SearchEngineTemplate[]",
     name: "INLINE_SEARCH_ENGINES_SEED",
@@ -38,7 +38,7 @@ const targets = [
   {
     json: "packages/core/catalog/plugins.json",
     pick: (d) => d,
-    out: "packages/core/src/plugins/pluginsSeed.ts",
+    out: "packages/plugins/src/pluginsSeed.ts",
     header: "",
     type: "{ version?: number; updatedAt?: string; plugins?: unknown }",
     name: "INLINE_PLUGINS_SEED",
