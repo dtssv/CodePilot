@@ -324,9 +324,6 @@ importers:
       '@codepilot/toolkernel':
         specifier: workspace:*
         version: link:../toolkernel
-      '@codepilot/trust':
-        specifier: workspace:*
-        version: link:../trust
       playwright-core:
         specifier: 1.66.0
         version: 1.66.0
@@ -593,9 +590,6 @@ importers:
 
   packages/protocol:
     dependencies:
-      '@codepilot/browser':
-        specifier: workspace:*
-        version: link:../browser
       '@codepilot/contracts':
         specifier: workspace:^
         version: link:../contracts

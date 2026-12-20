@@ -315,6 +315,9 @@ export {
   applyUpdate, checkEngineUpdate, currentInstalledVersion, runUpdateCheck, 
   startSelfUpdateWatcher
 } from "./config/selfUpdate.js";
+export {
+  importBrowserLoginState, listBrowserImportSources, persistCookiesToJar, readCookieJar
+} from "./session/browserLoginState.js";
 export { installProcessGuards } from "./processGuards.js";
 export type {
   EngineUpdateInfo

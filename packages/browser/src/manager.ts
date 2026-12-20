@@ -1,14 +1,17 @@
 import { BrowserError } from "./errors.js";
 import { type RefNode, RefTable } from "./refs.js";
 import { renderSnapshotText } from "./snapshot.js";
-import type { BrowserActionResult, BrowserBackend, BrowserImage, BrowserSnapshot, BrowserTabState } from "./types.js";
-import { readCookieJar } from "./cookieImport.js";
+import type { BrowserActionResult, BrowserBackend, BrowserCookieInput, BrowserImage, BrowserSnapshot, BrowserTabState } from "./types.js";
 
 export interface BrowserSessionManagerOptions {
   /** Lazy factory: the backend (and its browser process) is only acquired when
    * the first browser operation actually runs, so sessions that never touch a
    * browser cost nothing. */
   backendFactory: () => Promise<BrowserBackend> | BrowserBackend;
+  /** Optional host-supplied login-state seed. The browser leaf deliberately
+   * does not own secret-at-rest persistence; core injects the encrypted-jar
+   * reader where that feature is composed. */
+  seedCookies?: () => Promise<BrowserCookieInput[]>;
 }
 
 interface TabEntry {
@@ -39,7 +42,7 @@ export class BrowserSessionManager {
         // only because the user ran an explicit import, which is the consent.
         // Failure degrades silently: seeding must never block browser use.
         try {
-          const jar = await readCookieJar();
+          const jar = (await this.options.seedCookies?.()) ?? [];
           if (jar.length > 0) await backend.addCookies(jar);
         } catch {
           /* seeding is best-effort */

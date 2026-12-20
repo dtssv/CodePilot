@@ -10,7 +10,7 @@
  * never holds keychain privileges it did not explicitly ask the user for. */
 import { execFile } from "node:child_process";
 import { createDecipheriv, pbkdf2Sync, createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -204,65 +204,4 @@ export async function importCookiesFromSource(
     }
   }
   return out;
-}
-
-// ---------------------------------------------------------------------------
-// Cookie jar: imported login state persists at rest so every later browser
-// session can be seeded, not just the one the import ran in. The jar is
-// encrypted with the same machine-bound secret machinery as config apiKeys —
-// plaintext cookies are bearer tokens and never touch disk unencrypted.
-
-import { encryptSecretLarge, decryptSecretLarge, isEncryptedSecretLarge } from "@codepilot/trust/secretCrypto.js";
-
-interface CookieJarDoc {
-  version: 1;
-  importedAt: string;
-  source: string;
-  cookies: ImportedCookie[];
-}
-
-function jarFilePath(home: string = homedir()): string {
-  return join(home, ".codepilot", "browser-cookies.json");
-}
-
-/** Persist imported cookies into the encrypted jar, replacing the jar's
- * previous contents for that source — a re-import is a refresh, and cookies
- * the source no longer holds should not linger as stale bearer tokens. */
-export async function persistCookiesToJar(
-  sourceId: string,
-  cookies: ImportedCookie[],
-  home: string = homedir(),
-): Promise<string> {
-  // Merge over other sources' entries: read what the jar already holds,
-  // drop rows from this source, append the fresh set.
-  const existing = await readCookieJar(home).catch(() => [] as ImportedCookie[]);
-  const keep = existing.filter((c) => (c as ImportedCookie & { __source?: string }).__source !== sourceId);
-  const tagged = cookies.map((c) => ({ ...c, __source: sourceId }));
-  const doc: CookieJarDoc = {
-    version: 1,
-    importedAt: new Date().toISOString(),
-    source: sourceId,
-    cookies: [...keep, ...tagged] as ImportedCookie[],
-  };
-  const encrypted = await encryptSecretLarge(JSON.stringify(doc));
-  const path = jarFilePath(home);
-  mkdirSync(join(home, ".codepilot"), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ enc: encrypted }) + "\n", { mode: 0o600 });
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    /* best-effort */
-  }
-  return path;
-}
-
-/** Read and decrypt the jar. Absent or undecryptable jars degrade to an
- * empty jar — seeding is a bonus, never a reason to fail a browser launch. */
-export async function readCookieJar(home: string = homedir()): Promise<ImportedCookie[]> {
-  const path = jarFilePath(home);
-  if (!existsSync(path)) return [];
-  const parsed = JSON.parse(readFileSync(path, "utf-8")) as { enc?: string };
-  if (!parsed.enc || !isEncryptedSecretLarge(parsed.enc)) return [];
-  const doc = JSON.parse(await decryptSecretLarge(parsed.enc)) as CookieJarDoc;
-  return Array.isArray(doc.cookies) ? doc.cookies : [];
 }

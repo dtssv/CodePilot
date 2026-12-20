@@ -75,6 +75,7 @@ import { LspManager } from "@codepilot/workspace/lsp.js";
 import type { PostWrite } from "@codepilot/workspace/postWrite.js";
 import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
 import { BrowserSessionManager } from "@codepilot/browser/manager.js";
+import { readCookieJar } from "./browserLoginState.js";
 import { createBrowserTools } from "@codepilot/browser/tools.js";
 import { createDefaultBackendFactory } from "@codepilot/browser/factory.js";
 import { browserHostChannel } from "../browserHostRegistry.js";
@@ -138,6 +139,7 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
         backendFactory: createDefaultBackendFactory(host.config.browser, {
           desktopChannel: () => browserHostChannel(host.id),
         }),
+        seedCookies: () => readCookieJar(),
       });
     }
     for (const tool of createBrowserTools({
