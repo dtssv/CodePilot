@@ -209,6 +209,12 @@ jobs:
             echo "clean-dist source-plane job started with build artifacts present"
             exit 1
           fi
+          # The isolated plugin worker runs in a real child Node process outside
+          # Vitest's source-condition resolver. Build only that package's
+          # dependency cone after the clean-tree check so the child has the
+          # JavaScript worker it must fork; the host-side tests still exercise
+          # the source plane through Vitest.
+          pnpm --filter "@codepilot/plugins..." build
           pnpm -r --no-bail test 2>&1 | tee test-output.log
           code=$?
           if [ $code -ne 0 ]; then
