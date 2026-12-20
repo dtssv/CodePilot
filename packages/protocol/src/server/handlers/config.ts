@@ -174,18 +174,57 @@ export async function handleConfigUpsertProvider(
   if (!params?.id || !params.preset?.provider) {
     throw new RpcError(ErrorCode.InvalidParams, "id and preset.provider required");
   }
- // Preserve existing apiKey when the client sends an empty placeholder.
-  const cwd = ctx.defaultCwd;
-  let existingKey: string | undefined;
-  try {
-    const loaded = await loadConfigWithSources(cwd);
-    existingKey = loaded.config.providers?.[params.id]?.apiKey;
-  } catch {
- /* ignore */
-  }
   const preset: ProviderPreset = { ...params.preset };
-  if ((!preset.apiKey || preset.apiKey === "") && existingKey) {
-    preset.apiKey = existingKey;
+  // Guided setup must never clear what the user already configured.
+  // Inheritance reads the RAW file — the schema loader strips keys it does
+  // not know, which would destroy forward-compatible and provider-specific
+  // customizations before the merge ever saw them.
+  let storedRaw: Record<string, unknown> | undefined;
+  try {
+    const { raw } = await readUserConfigFile();
+    const storedProviders = raw.providers as Record<string, unknown> | undefined;
+    const entry = storedProviders?.[params.id];
+    if (entry && typeof entry === "object") storedRaw = { ...(entry as Record<string, unknown>) };
+  } catch {
+    /* ignore — a missing or unreadable file just means nothing to inherit */
+  }
+  if ((!preset.apiKey || preset.apiKey === "") && typeof storedRaw?.apiKey === "string" && storedRaw.apiKey) {
+    preset.apiKey = storedRaw.apiKey;
+  }
+  if (storedRaw) {
+    // Keys absent from the client payload inherit the stored value outright.
+    for (const [key, value] of Object.entries(storedRaw)) {
+      if (key === "apiKey") continue;
+      if ((preset as Record<string, unknown>)[key] === undefined) {
+        (preset as Record<string, unknown>)[key] = value;
+      }
+    }
+    // The wizard pre-fills its form with template defaults and posts them
+    // back verbatim — a payload scalar that exactly equals the template
+    // default is an untouched field, not a user choice, so a differing
+    // stored value is a customization and wins. Model selection arrays are
+    // excluded: those ARE the wizard's deliberate payload.
+    const templates = await listProviderTemplates({}).catch(() => [] as Awaited<ReturnType<typeof listProviderTemplates>>);
+    // The precise path is the template the wizard says it used; the wire
+    // schema strips that field, so the operative match is by provider —
+    // a payload scalar echoing ANY same-provider template's default is an
+    // untouched field either way.
+    const templateId = (preset as Record<string, unknown>).fromTemplate;
+    const candidates = templates.filter((t) =>
+      (typeof templateId === "string" && templateId ? t.id === templateId : false) ||
+      t.provider === preset.provider,
+    );
+    for (const key of ["baseURL", "smallModel", "apiStyle", "bedrockApi"] as const) {
+      const incoming = (preset as Record<string, unknown>)[key];
+      const storedValue = storedRaw[key];
+      if (incoming === undefined || storedValue === undefined || incoming === storedValue) continue;
+      const echoesTemplate = candidates.some(
+        (t) => (t as unknown as Record<string, unknown>)[key] === incoming,
+      );
+      if (echoesTemplate) {
+        (preset as Record<string, unknown>)[key] = storedValue;
+      }
+    }
   }
   const providers = await upsertUserProvider(params.id, preset);
   if (params.setActive) {
