@@ -1,5 +1,5 @@
 // Leaf-ownership characterization for the convergence/stall step policies —
-// the doom-loop guardrail semantics. P4 item 5 migration. These policies are
+// the doom-loop guardrail semantics. These policies are
 // pure stateful units: beforeSend reads snapshots, afterStep mutates the
 // run-owned progress bag. Tests pin the exact accounting matrices.
 import { describe, expect, test } from "vitest";

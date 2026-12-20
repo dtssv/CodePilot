@@ -1,7 +1,6 @@
 // Leaf-ownership characterization tests for the plugins package's pure
-// decision modules — P4 item 5 test-ownership migration. These pin existing
-// behavior contracts in the leaf that owns them; verification-type tests
-// have no red phase by design (the behavior is already correct).
+// decision modules. These pin existing behavior contracts in the leaf
+// that owns them.
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

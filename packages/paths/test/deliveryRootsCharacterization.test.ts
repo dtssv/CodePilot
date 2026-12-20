@@ -1,4 +1,4 @@
-// Leaf-ownership characterization for delivery-root extraction — P4 item 5.
+// Leaf-ownership characterization for delivery-root extraction.
 // Security shape: extraction feeds writable-root auto-grants, so both lanes
 // matter — prose false positives must not widen the writable surface, and
 // genuine roots must never be silently dropped.

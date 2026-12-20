@@ -1,4 +1,4 @@
-// Leaf-ownership characterization for install/discover — P4 item 5 migration.
+// Leaf-ownership characterization for install/discover.
 // HOME is redirected by the shared leaf setup, so install machinery writes
 // only into the per-run temp home.
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";

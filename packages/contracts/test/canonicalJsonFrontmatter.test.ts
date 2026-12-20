@@ -1,4 +1,4 @@
-// Leaf-ownership characterization for canonicalJson + frontmatter — P4 item 5.
+// Leaf-ownership characterization for canonicalJson + frontmatter.
 // canonicalJson is the integrity foundation of audit chains and replay
 // fingerprints: logically-equal values MUST hash identically regardless of
 // insertion order, and the serialization must never reorder arrays.
