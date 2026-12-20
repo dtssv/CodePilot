@@ -186,7 +186,8 @@ export class BrowserSessionManager {
 
   async traceStop() {
     const backend = await this.acquireBackend();
-    return backend.traceStop();
+    const zip = await backend.traceStop();
+    return { zip, backendKind: backend.kind };
   }
 
   async consoleEntries(tabId: string) {

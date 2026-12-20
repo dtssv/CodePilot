@@ -51,7 +51,7 @@ describe("playwright backend trace capture (real chrome)", () => {
     await backend.close();
   }, 20_000);
 
-  run("advertises trace capability; desktop stays honest", async () => {
+  run("both backends advertise trace capability", async () => {
     const backend = await createPlaywrightBackend({ executablePath: exe!, headless: true });
     expect(backend.capabilities().trace).toBe(true);
     await backend.close();
@@ -59,9 +59,7 @@ describe("playwright backend trace capture (real chrome)", () => {
     const desktop = createDesktopBackend({
       channel: { send: () => Promise.resolve(null), onEvent: () => {} },
     });
-    expect(desktop.capabilities().trace).toBe(false);
-    await expect(desktop.traceStart()).rejects.toThrow(/unsupported|not/i);
-    await expect(desktop.traceStop()).rejects.toThrow(/unsupported|not/i);
+    expect(desktop.capabilities().trace).toBe(true);
     await desktop.close();
   }, 20_000);
 });

@@ -4,9 +4,9 @@
 // config gates, and stamp the untrusted-content contract onto everything a
 // page produced.
 
-import { z } from "zod";
-import type { ToolDef, ToolContext, ToolResult } from "@codepilot/toolkernel/types.js";
 import { sanitizeUntrustedMcpText } from "@codepilot/mcp/mcpResultSanitize.js";
+import type { ToolContext, ToolDef, ToolResult } from "@codepilot/toolkernel/types.js";
+import { z } from "zod";
 import { BrowserError } from "./errors.js";
 import type { BrowserSessionManager } from "./manager.js";
 
@@ -659,13 +659,17 @@ export function createBrowserTools(deps: BrowserToolsDeps): ToolDef[] {
           await manager.traceStart();
           return { content: "trace recording started — every tab shares the one capture until browser_trace stop." };
         }
-        const zip = await manager.traceStop();
+        const { zip, backendKind } = await manager.traceStop();
         let artifactNote = "";
         if (ctx.artifact) {
           const ref = await ctx.artifact(zip, "browser-trace.zip");
           artifactNote = ` (artifact: ${ref})`;
         }
-        return { content: `trace stopped — ${zip.length} bytes zipped${artifactNote}. Open with the playwright trace viewer.` };
+        const viewer =
+          backendKind === "playwright"
+            ? "Open with the playwright trace viewer."
+            : "Desktop archives unpack to plain JSONL timelines and PNG screenshots — no special viewer needed.";
+        return { content: `trace stopped — ${zip.length} bytes zipped${artifactNote}. ${viewer}` };
       } catch (err) {
         return failure(err);
       }

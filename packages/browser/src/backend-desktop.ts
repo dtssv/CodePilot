@@ -5,13 +5,14 @@
 // executeJavaScript — the same functions the playwright backend passes as
 // closures, shared verbatim from pagePrimitives.
 
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { stat, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BrowserError } from "./errors.js";
 import { extractInPage, focusInPage, locateInPage, writeInPage } from "./pagePrimitives.js";
+import { zipStore } from "./traceArchive.js";
 import type {
   BrowserActionResult,
   BrowserBackend,
@@ -199,6 +200,16 @@ export function createDesktopBackend(options: DesktopBackendOptions): BrowserBac
       tab.console.length = 0;
       tab.network.length = 0;
       tab.downloads.length = 0;
+      if (trace) {
+        // Passive navigation — the user driving the visible browser, or the
+        // page navigating itself. The action spine never sees these, so the
+        // timeline records them with a queued state capture of their own.
+        appendTraceLine({ type: "navigated", ts: Date.now(), tabId: event.tabId, url: event.url });
+        const tabIdAtEvent = event.tabId;
+        void enqueueCapture(tabIdAtEvent, "navigated").then((entry) => {
+          if (entry && trace) appendTraceLine(entry);
+        });
+      }
     }
   });
 
@@ -221,6 +232,140 @@ export function createDesktopBackend(options: DesktopBackendOptions): BrowserBac
     return channel.send({ kind: "evaluate", tabId, source });
   }
 
+  async function snapshotImpl(tabId: string, maxNodes: number): Promise<BrowserSnapshot> {
+    const tab = requireTab(tabId);
+    const source = invokeSource(extractInPage as never, [maxNodes]);
+    const raw = (await evaluateRaw(tabId, source)) as SnapshotNode[] | null;
+    if (!Array.isArray(raw)) {
+      throw new BrowserError("document_changed", "snapshot extraction failed in the desktop host; take a fresh snapshot");
+    }
+    return { tabId, generation: tab.generation, nodes: raw };
+  }
+
+  async function screenshotImpl(tabId: string): Promise<BrowserImage> {
+    requireTab(tabId);
+    const outcome = (await channel.send({ kind: "capture", tabId })) as {
+      pngBase64?: string;
+      width?: number;
+      height?: number;
+    } | null;
+    if (!outcome?.pngBase64) {
+      throw new BrowserError("unsupported", "the desktop host returned no capture");
+    }
+    return {
+      bytes: new Uint8Array(Buffer.from(outcome.pngBase64, "base64")),
+      width: outcome.width ?? 0,
+      height: outcome.height ?? 0,
+    };
+  }
+
+  // Trace recording: the desktop realization of the forensic contract. The
+  // playwright backend produces its own trace.zip; here the archive is built
+  // from the machinery this backend actually has — a timeline of actions, a
+  // snapshot+screenshot state capture after each, passive navigation events,
+  // and the network/console rings, spooled to disk as they happen and zipped
+  // on stop. Captures serialize through one chain so passive and action-driven
+  // captures never interleave corruptly; capture failures degrade the entry,
+  // never the action under observation.
+  interface TraceRuntime {
+    spoolDir: string;
+    seq: number;
+    stateIndex: number;
+    startedAt: number;
+    captureChain: Promise<void>;
+  }
+
+  let trace: TraceRuntime | null = null;
+  // Forensic completeness argues for a larger extraction budget than the
+  // interactive snapshot default — the archive is read after the fact, where
+  // a truncated tree is evidence permanently lost.
+  const TRACE_SNAPSHOT_MAX_NODES = 2000;
+
+  function appendTraceLine(entry: Record<string, unknown>): void {
+    if (!trace) return;
+    entry.seq = trace.seq++;
+    appendFileSync(join(trace.spoolDir, "timeline.jsonl"), `${JSON.stringify(entry)}\n`);
+  }
+
+  async function captureStateEntry(tabId: string, trigger: string): Promise<Record<string, unknown> | null> {
+    if (!trace) return null;
+    const idx = trace.stateIndex++;
+    const tab = tabs.get(tabId);
+    const entry: Record<string, unknown> = {
+      type: "state",
+      ts: Date.now(),
+      trigger,
+      tabId,
+      url: tab?.url,
+      generation: tab?.generation,
+    };
+    const stem = `states/${String(idx).padStart(4, "0")}`;
+    const errors: string[] = [];
+    const [snap, shot] = await Promise.allSettled([snapshotImpl(tabId, TRACE_SNAPSHOT_MAX_NODES), screenshotImpl(tabId)]);
+    if (!trace) return null;
+    if (snap.status === "fulfilled") {
+      const file = `${stem}.snapshot.json`;
+      writeFileSync(
+        join(trace.spoolDir, file),
+        JSON.stringify({ tabId, generation: snap.value.generation, url: tab?.url, capturedAt: Date.now(), nodes: snap.value.nodes }),
+      );
+      entry.snapshotFile = file;
+    } else {
+      errors.push(`snapshot: ${snap.reason instanceof Error ? snap.reason.message : String(snap.reason)}`);
+    }
+    if (shot.status === "fulfilled") {
+      const file = `${stem}.screenshot.png`;
+      writeFileSync(join(trace.spoolDir, file), Buffer.from(shot.value.bytes));
+      entry.screenshotFile = file;
+    } else {
+      errors.push(`screenshot: ${shot.reason instanceof Error ? shot.reason.message : String(shot.reason)}`);
+    }
+    if (errors.length > 0) entry.captureError = errors.join("; ");
+    return entry;
+  }
+
+  function enqueueCapture(tabId: string, trigger: string): Promise<Record<string, unknown> | null> {
+    if (!trace) return Promise.resolve(null);
+    const run = trace.captureChain.then(() => captureStateEntry(tabId, trigger));
+    trace.captureChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Wrap a mutation with the forensic record: the action line, then the state
+   * the action produced. The capture target resolves after the body runs
+   * because openTab only learns its tabId inside the body. */
+  async function tracedMutation<T>(
+    action: string,
+    detail: Record<string, unknown>,
+    captureTabId: string | null | (() => string | null),
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!trace) return fn();
+    const ts = Date.now();
+    let outcome: T | undefined;
+    let errorValue: unknown;
+    let actionError: string | undefined;
+    let threw = false;
+    try {
+      outcome = await fn();
+    } catch (err) {
+      threw = true;
+      errorValue = err;
+      actionError = err instanceof Error ? err.message : String(err);
+    }
+    const resolvedTabId = typeof captureTabId === "function" ? captureTabId() : captureTabId;
+    const stateEntry = resolvedTabId && tabs.has(resolvedTabId) ? await enqueueCapture(resolvedTabId, threw ? "action-error" : "action") : null;
+    const entry: Record<string, unknown> = { type: "action", ts, action, detail, durationMs: Date.now() - ts };
+    if (actionError) entry.error = actionError;
+    appendTraceLine(entry);
+    if (stateEntry) appendTraceLine(stateEntry);
+    if (threw) throw errorValue;
+    return outcome as T;
+  }
+
   return {
     kind: "desktop",
 
@@ -229,207 +374,256 @@ export function createDesktopBackend(options: DesktopBackendOptions): BrowserBac
       // partition-scoped capture — a plain-browser host without the bridges
       // fails honestly at the command boundary. Multi-frame extraction stays
       // out of scope.
-      return { network: true, console: true, upload: true, download: true, multiFrame: false, trace: false };
+      return { network: true, console: true, upload: true, download: true, multiFrame: false, trace: true };
     },
 
     async openTab(input: { url?: string; active?: boolean }): Promise<BrowserTabState> {
-      if (detached) throw new BrowserError("unsupported", "the desktop browser host is detached");
-      await ensureDownloadsConfigured();
-      const tabId = `tab_${crypto.randomUUID()}`;
-      const outcome = (await channel.send({ kind: "openTab", tabId, url: input.url, active: input.active ?? true })) as {
-        url?: string;
-        title?: string;
-      } | null;
-      const tab: TabRuntime = {
-        generation: 1,
-        url: outcome?.url ?? input.url ?? "about:blank",
-        title: outcome?.title ?? "",
-        console: [],
-        network: [],
-        downloads: [],
-      };
-      tabs.set(tabId, tab);
-      return stateOf(tabId, tab);
+      let createdId: string | null = null;
+      return tracedMutation("openTab", { url: input.url }, () => createdId, async () => {
+        if (detached) throw new BrowserError("unsupported", "the desktop browser host is detached");
+        await ensureDownloadsConfigured();
+        const tabId = `tab_${crypto.randomUUID()}`;
+        const outcome = (await channel.send({ kind: "openTab", tabId, url: input.url, active: input.active ?? true })) as {
+          url?: string;
+          title?: string;
+        } | null;
+        const tab: TabRuntime = {
+          generation: 1,
+          url: outcome?.url ?? input.url ?? "about:blank",
+          title: outcome?.title ?? "",
+          console: [],
+          network: [],
+          downloads: [],
+        };
+        tabs.set(tabId, tab);
+        createdId = tabId;
+        return stateOf(tabId, tab);
+      });
     },
 
     async closeTab(tabId: string): Promise<void> {
-      requireTab(tabId);
-      tabs.delete(tabId);
-      await channel.send({ kind: "closeTab", tabId });
+      return tracedMutation("closeTab", { tabId }, null, async () => {
+        requireTab(tabId);
+        tabs.delete(tabId);
+        await channel.send({ kind: "closeTab", tabId });
+      });
     },
 
     async navigate(tabId: string, url: string): Promise<BrowserTabState> {
-      const tab = requireTab(tabId);
-      const outcome = (await channel.send({ kind: "navigate", tabId, url })) as { url?: string; title?: string } | null;
-      tab.url = outcome?.url ?? url;
-      tab.title = outcome?.title ?? tab.title;
-      // the host's navigated event does the generation bump; the outcome just
-      // confirms the target
-      return stateOf(tabId, tab);
+      return tracedMutation("navigate", { url }, tabId, async () => {
+        const tab = requireTab(tabId);
+        const outcome = (await channel.send({ kind: "navigate", tabId, url })) as { url?: string; title?: string } | null;
+        tab.url = outcome?.url ?? url;
+        tab.title = outcome?.title ?? tab.title;
+        // the host's navigated event does the generation bump; the outcome just
+        // confirms the target
+        return stateOf(tabId, tab);
+      });
     },
 
     async snapshot(tabId: string, opts: { maxNodes: number }): Promise<BrowserSnapshot> {
-      const tab = requireTab(tabId);
-      const source = invokeSource(extractInPage as never, [opts.maxNodes]);
-      const raw = (await evaluateRaw(tabId, source)) as SnapshotNode[] | null;
-      if (!Array.isArray(raw)) {
-        throw new BrowserError("document_changed", "snapshot extraction failed in the desktop host; take a fresh snapshot");
-      }
-      return { tabId, generation: tab.generation, nodes: raw };
+      return snapshotImpl(tabId, opts.maxNodes);
     },
 
     async screenshot(tabId: string): Promise<BrowserImage> {
-      requireTab(tabId);
-      const outcome = (await channel.send({ kind: "capture", tabId })) as {
-        pngBase64?: string;
-        width?: number;
-        height?: number;
-      } | null;
-      if (!outcome?.pngBase64) {
-        throw new BrowserError("unsupported", "the desktop host returned no capture");
-      }
-      return {
-        bytes: new Uint8Array(Buffer.from(outcome.pngBase64, "base64")),
-        width: outcome.width ?? 0,
-        height: outcome.height ?? 0,
-      };
+      return screenshotImpl(tabId);
     },
 
     async click(tabId: string, backendKey: string): Promise<BrowserActionResult> {
-      const tab = requireTab(tabId);
-      const box = (await evaluateRaw(tabId, invokeSource(locateInPage as never, [backendKey]))) as {
-        found: boolean;
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-      } | null;
-      if (!box?.found) {
-        throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
-      }
-      await channel.send({
-        kind: "click",
-        tabId,
-        x: Math.round(box.x + box.width / 2),
-        y: Math.round(box.y + box.height / 2),
+      return tracedMutation("click", { backendKey }, tabId, async () => {
+        const tab = requireTab(tabId);
+        const box = (await evaluateRaw(tabId, invokeSource(locateInPage as never, [backendKey]))) as {
+          found: boolean;
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        } | null;
+        if (!box?.found) {
+          throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
+        }
+        await channel.send({
+          kind: "click",
+          tabId,
+          x: Math.round(box.x + box.width / 2),
+          y: Math.round(box.y + box.height / 2),
+        });
+        return resultOf(tabId, tab);
       });
-      return resultOf(tabId, tab);
     },
 
     async fill(tabId: string, backendKey: string, text: string): Promise<BrowserActionResult> {
-      const tab = requireTab(tabId);
-      const focused = await evaluateRaw(tabId, invokeSource(focusInPage as never, [backendKey]));
-      if (focused !== true) {
-        throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
-      }
-      const written = await evaluateRaw(tabId, invokeSource(writeInPage as never, [{ backendKey, text }]));
-      if (written !== true) {
-        throw new BrowserError("document_changed", "the element no longer accepts input; take a fresh snapshot");
-      }
-      return resultOf(tabId, tab);
+      return tracedMutation("fill", { backendKey, text }, tabId, async () => {
+        const tab = requireTab(tabId);
+        const focused = await evaluateRaw(tabId, invokeSource(focusInPage as never, [backendKey]));
+        if (focused !== true) {
+          throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
+        }
+        const written = await evaluateRaw(tabId, invokeSource(writeInPage as never, [{ backendKey, text }]));
+        if (written !== true) {
+          throw new BrowserError("document_changed", "the element no longer accepts input; take a fresh snapshot");
+        }
+        return resultOf(tabId, tab);
+      });
     },
 
     async press(tabId: string, key: string): Promise<BrowserActionResult> {
-      const tab = requireTab(tabId);
-      await channel.send({ kind: "key", tabId, key });
-      return resultOf(tabId, tab);
+      return tracedMutation("press", { key }, tabId, async () => {
+        const tab = requireTab(tabId);
+        await channel.send({ kind: "key", tabId, key });
+        return resultOf(tabId, tab);
+      });
     },
 
     async scroll(tabId: string, deltaX: number, deltaY: number): Promise<BrowserActionResult> {
-      const tab = requireTab(tabId);
-      await channel.send({ kind: "wheel", tabId, deltaX, deltaY });
-      return resultOf(tabId, tab);
+      return tracedMutation("scroll", { deltaX, deltaY }, tabId, async () => {
+        const tab = requireTab(tabId);
+        await channel.send({ kind: "wheel", tabId, deltaX, deltaY });
+        return resultOf(tabId, tab);
+      });
     },
 
     async evaluate(tabId: string, source: string): Promise<unknown> {
-      requireTab(tabId);
-      return evaluateRaw(tabId, source);
+      return tracedMutation("evaluate", { source }, tabId, async () => {
+        requireTab(tabId);
+        return evaluateRaw(tabId, source);
+      });
     },
 
     async upload(tabId: string, backendKey: string, paths: string[]): Promise<BrowserActionResult> {
-      const tab = requireTab(tabId);
-      const validated: string[] = [];
-      for (const raw of paths.slice(0, 10)) {
-        const abs = resolve(raw);
-        const st = await stat(abs).catch(() => null);
-        if (!st?.isFile()) throw new Error(`not a readable file: ${raw}`);
-        if (st.size > 100 * 1024 * 1024) throw new Error(`exceeds the 100MB upload cap: ${raw}`);
-        validated.push(abs);
-      }
-      if (validated.length === 0) throw new Error("upload requires at least one file path");
-      const marked = (await evaluateRaw(tabId, invokeSource(markUploadTargetInPage as never, [backendKey]))) as string | null;
-      if (marked === "missing") {
-        throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
-      }
-      if (marked !== "ok") {
-        throw new Error("the referenced element is not a file input");
-      }
-      try {
-        // Two rounds: the first carries paths only — co-located daemons pay
-        // zero copy and zero transport. Files the host reports missing are
-        // re-sent with inline bytes, capped because base64 over the wire is
-        // the transport cost the path round exists to avoid.
-        const INLINE_FILE_CAP = 20 * 1024 * 1024;
-        // base64 expands 4/3 and the websocket ceiling is 32MB — 20MB of
-        // payload stays safely inside it with envelope slack.
-        const INLINE_TOTAL_CAP = 20 * 1024 * 1024;
-        const first = (await channel.send({
-          kind: "upload",
-          tabId,
-          files: validated.map((p) => ({ path: p })),
-          allowMissingResult: true,
-        })) as { missing?: string[] } | null;
-        const missing = Array.isArray(first?.missing) ? first.missing : [];
-        if (missing.length > 0) {
-          const sizes = new Map<string, number>();
-          for (const p of validated) {
-            const st = await stat(p).catch(() => null);
-            sizes.set(p, st?.size ?? 0);
-          }
-          let total = 0;
-          for (const p of missing) {
-            const size = sizes.get(p) ?? 0;
-            total += size;
-            if (size > INLINE_FILE_CAP) {
+      return tracedMutation("upload", { backendKey, paths }, tabId, async () => {
+        const tab = requireTab(tabId);
+        const validated: string[] = [];
+        for (const raw of paths.slice(0, 10)) {
+          const abs = resolve(raw);
+          const st = await stat(abs).catch(() => null);
+          if (!st?.isFile()) throw new Error(`not a readable file: ${raw}`);
+          if (st.size > 100 * 1024 * 1024) throw new Error(`exceeds the 100MB upload cap: ${raw}`);
+          validated.push(abs);
+        }
+        if (validated.length === 0) throw new Error("upload requires at least one file path");
+        const marked = (await evaluateRaw(tabId, invokeSource(markUploadTargetInPage as never, [backendKey]))) as string | null;
+        if (marked === "missing") {
+          throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
+        }
+        if (marked !== "ok") {
+          throw new Error("the referenced element is not a file input");
+        }
+        try {
+          // Two rounds: the first carries paths only — co-located daemons pay
+          // zero copy and zero transport. Files the host reports missing are
+          // re-sent with inline bytes, capped because base64 over the wire is
+          // the transport cost the path round exists to avoid.
+          const INLINE_FILE_CAP = 20 * 1024 * 1024;
+          // base64 expands 4/3 and the websocket ceiling is 32MB — 20MB of
+          // payload stays safely inside it with envelope slack.
+          const INLINE_TOTAL_CAP = 20 * 1024 * 1024;
+          const first = (await channel.send({
+            kind: "upload",
+            tabId,
+            files: validated.map((p) => ({ path: p })),
+            allowMissingResult: true,
+          })) as { missing?: string[] } | null;
+          const missing = Array.isArray(first?.missing) ? first.missing : [];
+          if (missing.length > 0) {
+            const sizes = new Map<string, number>();
+            for (const p of validated) {
+              const st = await stat(p).catch(() => null);
+              sizes.set(p, st?.size ?? 0);
+            }
+            let total = 0;
+            for (const p of missing) {
+              const size = sizes.get(p) ?? 0;
+              total += size;
+              if (size > INLINE_FILE_CAP) {
+                throw new Error(
+                  `not present on the desktop machine and exceeds the 20MB inline transport cap: ${p} — place the file on the desktop host or use a smaller file`,
+                );
+              }
+            }
+            if (total > INLINE_TOTAL_CAP) {
               throw new Error(
-                `not present on the desktop machine and exceeds the 20MB inline transport cap: ${p} — place the file on the desktop host or use a smaller file`,
+                `missing upload files total ${total} bytes, beyond the 20MB inline transport cap — place the files on the desktop host`,
               );
             }
-          }
-          if (total > INLINE_TOTAL_CAP) {
-            throw new Error(
-              `missing upload files total ${total} bytes, beyond the 20MB inline transport cap — place the files on the desktop host`,
+            const withBytes = await Promise.all(
+              validated.map(async (p) =>
+                missing.includes(p)
+                  ? { path: p, bytesBase64: (await readFile(p)).toString("base64") }
+                  : { path: p },
+              ),
             );
+            const second = (await channel.send({ kind: "upload", tabId, files: withBytes, allowMissingResult: true })) as {
+              missing?: string[];
+            } | null;
+            if (Array.isArray(second?.missing) && second.missing.length > 0) {
+              throw new Error(`upload files could not be staged on the desktop machine: ${second.missing.join(", ")}`);
+            }
           }
-          const withBytes = await Promise.all(
-            validated.map(async (p) =>
-              missing.includes(p)
-                ? { path: p, bytesBase64: (await readFile(p)).toString("base64") }
-                : { path: p },
-            ),
-          );
-          const second = (await channel.send({ kind: "upload", tabId, files: withBytes, allowMissingResult: true })) as {
-            missing?: string[];
-          } | null;
-          if (Array.isArray(second?.missing) && second.missing.length > 0) {
-            throw new Error(`upload files could not be staged on the desktop machine: ${second.missing.join(", ")}`);
-          }
+        } finally {
+          await evaluateRaw(tabId, invokeSource(unmarkUploadTargetInPage as never, [])).catch(() => {});
         }
-      } finally {
-        await evaluateRaw(tabId, invokeSource(unmarkUploadTargetInPage as never, [])).catch(() => {});
-      }
-      return resultOf(tabId, tab);
+        return resultOf(tabId, tab);
+      });
     },
 
     async traceStart(): Promise<void> {
-      // Electron webview tracing is a different format and machinery (the
-      // contentTracing API, not playwright's) — an honest gap, not a silent
-      // emulation.
-      throw new BrowserError("unsupported", "trace capture is not implemented for the desktop backend — use browser.backend 'playwright' for trace flows");
+      if (trace) throw new Error("a trace recording is already active; stop it before starting another");
+      const spoolDir = mkdtempSync(join(tmpdir(), "cp-dtrace-"));
+      mkdirSync(join(spoolDir, "states"), { recursive: true });
+      writeFileSync(join(spoolDir, "timeline.jsonl"), "");
+      trace = { spoolDir, seq: 0, stateIndex: 0, startedAt: Date.now(), captureChain: Promise.resolve() };
+      // Baseline: the state of every tab already open when recording starts —
+      // the reference point the first action's post-state diffs against.
+      for (const tabId of tabs.keys()) {
+        const entry = await enqueueCapture(tabId, "start");
+        if (entry) appendTraceLine(entry);
+      }
     },
 
     async traceStop(): Promise<Uint8Array> {
-      throw new BrowserError("unsupported", "trace capture is not implemented for the desktop backend — use browser.backend 'playwright' for trace flows");
+      if (!trace) throw new Error("no trace recording is active — call traceStart first");
+      const finished = trace;
+      // Reset before finalizing: a failure mid-archive must never wedge the
+      // recorder — the next start has to be possible either way.
+      trace = null;
+      try {
+        await finished.captureChain;
+        const lines: string[] = [];
+        for (const [tabId, tab] of tabs) {
+          for (const entry of tab.network) lines.push(JSON.stringify({ tabId, ...entry }));
+        }
+        writeFileSync(join(finished.spoolDir, "network.jsonl"), lines.length > 0 ? `${lines.join("\n")}\n` : "");
+        lines.length = 0;
+        for (const [tabId, tab] of tabs) {
+          for (const entry of tab.console) lines.push(JSON.stringify({ tabId, ...entry }));
+        }
+        writeFileSync(join(finished.spoolDir, "console.jsonl"), lines.length > 0 ? `${lines.join("\n")}\n` : "");
+        writeFileSync(
+          join(finished.spoolDir, "manifest.json"),
+          JSON.stringify(
+            {
+              format: "codepilot-desktop-trace",
+              version: 1,
+              backend: "desktop",
+              startedAt: finished.startedAt,
+              stoppedAt: Date.now(),
+            },
+            null,
+            2,
+          ),
+        );
+        const entries: Array<{ name: string; bytes: Uint8Array }> = [];
+        for (const top of ["manifest.json", "timeline.jsonl", "network.jsonl", "console.jsonl"]) {
+          entries.push({ name: top, bytes: new Uint8Array(readFileSync(join(finished.spoolDir, top))) });
+        }
+        for (const name of readdirSync(join(finished.spoolDir, "states")).sort()) {
+          entries.push({ name: `states/${name}`, bytes: new Uint8Array(readFileSync(join(finished.spoolDir, "states", name))) });
+        }
+        return zipStore(entries);
+      } finally {
+        rmSync(finished.spoolDir, { recursive: true, force: true });
+      }
     },
 
     async downloadEntries(tabId: string): Promise<import("./types.js").BrowserDownloadEntry[]> {
@@ -450,6 +644,10 @@ export function createDesktopBackend(options: DesktopBackendOptions): BrowserBac
       if (closeSent) return;
       closeSent = true;
       tabs.clear();
+      if (trace) {
+        rmSync(trace.spoolDir, { recursive: true, force: true });
+        trace = null;
+      }
       await channel.send({ kind: "closeBackend" }).catch(() => undefined);
     },
   };
