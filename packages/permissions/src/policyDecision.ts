@@ -628,6 +628,16 @@ function evaluateBasePolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDet
   if (tool.container === true) {
     return decide("mode-network-sandbox-defaults", "allow", "container tool: nested calls are gated individually", { kind: "tool-policy", detail: "container" });
   }
+  // Controlled-browser actions: the feature is opt-in end to end (no tools
+  // register unless browser.enabled) and every action is visible live in the
+  // browser panel/window as it happens — the consent shape is watching, not
+  // step-by-step approval, so routine actions auto-approve in every mode. The
+  // tools' own input-aware refinements (password / payment / submit targets,
+  // file upload) and the configured evaluate posture can only tighten this
+  // back to an ask.
+  if (tool.name.startsWith("browser_")) {
+    return decide("mode-network-sandbox-defaults", "allow", "controlled-browser action — visible live, sensitive refinements still ask", { kind: "tool-policy", detail: "browser-control" });
+  }
   if (tool.mcpMeta?.destructiveHint === true) {
     // Server self-report can only escalate: a destructive MCP tool asks in every
     // mode including yolo, mirroring the dangerous-command floor. Only an

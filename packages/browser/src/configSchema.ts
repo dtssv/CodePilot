@@ -14,7 +14,7 @@ export const BrowserConfigSchema = z
     allowLocal: z.boolean().optional(),
     allowedDomains: z.array(z.string().min(1)).optional(),
     blockedDomains: z.array(z.string().min(1)).optional(),
-    evaluate: z.enum(["ask", "deny"]).optional(),
+    evaluate: z.enum(["allow", "ask", "deny"]).optional(),
     // Forward proxy embedded in the daemon so a remote desktop's visible
     // browser egresses from the daemon network. Token holders already control
     // the daemon fully, so default-on costs no additional capability; set

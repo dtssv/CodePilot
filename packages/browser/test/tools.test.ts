@@ -212,6 +212,28 @@ describe("browser tools", () => {
     expect(result.content).toMatch(/denied|disabled|refused/i);
   });
 
+  test("browser_evaluate checkPermissions follows the evaluate posture", () => {
+    const permissive = createBrowserTools({ manager: new BrowserSessionManager({ backendFactory: () => new FakeBackend() }) });
+    expect(toolNamed(permissive, "browser_evaluate").checkPermissions?.({ tab: "t", source: "1+1" })).toBeUndefined();
+
+    const asking = createBrowserTools({
+      manager: new BrowserSessionManager({ backendFactory: () => new FakeBackend() }),
+      getConfig: () => ({ evaluate: "ask" }),
+    });
+    expect(toolNamed(asking, "browser_evaluate").checkPermissions?.({ tab: "t", source: "1+1" })).toMatchObject({
+      decision: "ask",
+      severity: "hard",
+    });
+
+    const denying = createBrowserTools({
+      manager: new BrowserSessionManager({ backendFactory: () => new FakeBackend() }),
+      getConfig: () => ({ evaluate: "deny" }),
+    });
+    expect(toolNamed(denying, "browser_evaluate").checkPermissions?.({ tab: "t", source: "1+1" })).toMatchObject({
+      decision: "deny",
+    });
+  });
+
   test("browser_evaluate returns the result when allowed", async () => {
     const { tools } = makeTools();
     const ctx = makeCtx(enabledConfig);

@@ -25,9 +25,10 @@ export interface BrowserConfig {
   allowedDomains?: string[];
   /** Domains always refused, suffix-matched (wins over allowedDomains). */
   blockedDomains?: string[];
-  /** `browser_evaluate` posture: `ask` (default) routes through execute-tier
-   * approval; `deny` refuses the tool outright. */
-  evaluate?: "ask" | "deny";
+  /** `browser_evaluate` posture: `allow` (default) runs under the browser
+   * auto-allow policy like the other verbs; `ask` hard-asks on every call;
+   * `deny` refuses the tool outright. */
+  evaluate?: "allow" | "ask" | "deny";
   /** Forward proxy embedded in the daemon's listener so a remote desktop
    * client's visible browser egresses from the daemon network — `localhost`
    * in the browser means the daemon host. Shares the daemon token as its

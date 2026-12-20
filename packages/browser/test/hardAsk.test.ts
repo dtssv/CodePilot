@@ -119,13 +119,10 @@ describe("browser hard-ask heuristics", () => {
     expect(out?.reason).toMatch(/payment|card/i);
   });
 
-  test("evaluate is always a hard non-settleable ask", async () => {
+  test("evaluate carries no constraint by default — the browser policy tier governs it", async () => {
     const { tools } = await setup();
     const evaluate = tools.find((t) => t.name === "browser_evaluate")!;
-    const out = check(evaluate as never, { tab: "tab_s1", source: "1+1" });
-    expect(out?.decision).toBe("ask");
-    expect(out?.severity).toBe("hard");
-    expect(out?.ruleSettleable).toBe(false);
+    expect(check(evaluate as never, { tab: "tab_s1", source: "1+1" })).toBeUndefined();
   });
 
   test("a stale or unknown ref degrades to no constraint rather than throwing", async () => {

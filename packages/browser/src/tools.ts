@@ -16,8 +16,9 @@ export const UNTRUSTED_BANNER =
 export interface BrowserToolsDeps {
   manager: BrowserSessionManager;
   /** Live config accessor so permission adjudication sees hot-reloaded values,
-   * not the construction-time snapshot. Absent in tests → evaluate defaults ask. */
-  getConfig?: () => { evaluate?: "ask" | "deny" } | undefined;
+   * not the construction-time snapshot. Absent in tests → evaluate inherits the
+   * default allow posture. */
+  getConfig?: () => { evaluate?: "allow" | "ask" | "deny" } | undefined;
 }
 
 interface BrowserToolConfig {
@@ -25,7 +26,7 @@ interface BrowserToolConfig {
   allowLocal?: boolean;
   allowedDomains?: string[];
   blockedDomains?: string[];
-  evaluate?: "ask" | "deny";
+  evaluate?: "allow" | "ask" | "deny";
 }
 
 function browserConfig(ctx: ToolContext): BrowserToolConfig {
@@ -426,10 +427,14 @@ export function createBrowserTools(deps: BrowserToolsDeps): ToolDef[] {
     exposure: "deferred",
     concurrencySafe: exclusive,
     checkPermissions: () => {
-      if (deps.getConfig?.()?.evaluate === "deny") {
+      const posture = deps.getConfig?.()?.evaluate;
+      if (posture === "deny") {
         return { decision: "deny" as const, reason: "browser.evaluate is set to \"deny\" in config" };
       }
-      return hardAsk("arbitrary JavaScript in a live page — the high-risk escape hatch is never pre-approvable");
+      if (posture === "ask") {
+        return hardAsk("arbitrary JavaScript in a live page — browser.evaluate is set to \"ask\" in config");
+      }
+      return undefined;
     },
     async execute(input, ctx) {
       const gate = enabledOrError(ctx);
