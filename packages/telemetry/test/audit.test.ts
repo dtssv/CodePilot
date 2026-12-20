@@ -27,15 +27,12 @@ function readRecords(): AuditRecord[] {
   );
 }
 
-// onEvent writes are fire-and-forget; give the microtask/IO a tick to flush.
-const flush = () => new Promise((r) => setTimeout(r, 30));
-
 describe("AuditLogger", () => {
   it("creates a custom directory that does not exist yet", async () => {
     const nested = join(dir, "a", "b");
     const log = new AuditLogger("sess-x", { dir: nested });
     log.onEvent({ type: "tool_call", id: "t1", name: "bash", input: {} });
-    await flush();
+    await log.flushWrites();
     const files = readdirSync(nested).filter((f) => f.endsWith(".jsonl"));
     expect(files).toHaveLength(1);
   });
@@ -47,7 +44,7 @@ describe("AuditLogger", () => {
       { type: "tool_result", toolCallId: "t1", name: "bash", content: "a\nb\nc", isError: false },
     ];
     for (const e of events) log.onEvent(e);
-    await flush();
+    await log.flushWrites();
 
     const recs = readRecords();
     const call = recs.find((r) => r.type === "tool_call");
@@ -73,7 +70,7 @@ describe("AuditLogger", () => {
       policyVersion: 4,
       inputHash: "sha256:abc123",
     });
-    await flush();
+    await log.flushWrites();
     const rec = readRecords().find((r) => r.type === "permission_decision");
     expect(rec).toMatchObject({
       tool: "bash",
@@ -138,7 +135,7 @@ describe("AuditLogger", () => {
       error: { code: "outcome_unknown", retryable: false, origin: "runtime" },
       invocation,
     });
-    await flush();
+    await log.flushWrites();
     const recs = readRecords();
     expect(recs.find((r) => r.type === "tool_call")).toMatchObject({ invocation });
     expect(recs.find((r) => r.type === "tool_result")).toMatchObject({
@@ -373,7 +370,7 @@ describe("AuditLogger", () => {
       name: "web_fetch",
       input: { url: "https://api.example.com", authorization: "Bearer SECRET-TOKEN-123" },
     });
-    await flush();
+    await log.flushWrites();
     const raw = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf-8")).join("");
     expect(raw).toContain("https://api.example.com");
     expect(raw).not.toContain("SECRET-TOKEN-123"); // non-primary keys are dropped
@@ -396,7 +393,7 @@ describe("AuditLogger", () => {
       },
     ];
     for (const e of events) log.onEvent(e);
-    await flush();
+    await log.flushWrites();
 
     const recs = readRecords().filter((r) => r.type === "net_proxy");
     expect(recs).toHaveLength(3);
@@ -426,7 +423,7 @@ describe("AuditLogger", () => {
       { type: "compaction", summary: "earlier" },
     ];
     for (const e of events) log.onEvent(e);
-    await flush();
+    await log.flushWrites();
     const recs = readRecords();
     expect(recs.map((r) => r.type).sort()).toEqual(["compaction", "error"]);
     expect(recs.find((r) => r.type === "error")?.message).toBe("boom");
@@ -435,7 +432,7 @@ describe("AuditLogger", () => {
   it("truncates a very long input summary", async () => {
     const log = new AuditLogger("sess-4", { dir });
     log.onEvent({ type: "tool_call", id: "t1", name: "bash", input: { command: "x".repeat(500) } });
-    await flush();
+    await log.flushWrites();
     const call = readRecords().find((r) => r.type === "tool_call");
     expect(call?.input?.length).toBeLessThanOrEqual(120);
     expect(call?.input?.endsWith("…")).toBe(true);
@@ -450,7 +447,7 @@ describe("AuditLogger", () => {
       name: "bash",
       input: { command: `curl -H "Authorization: Bearer ${token}"` },
     });
-    await flush();
+    await log.flushWrites();
     const raw = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf-8")).join("");
     expect(raw).not.toContain(token);
     expect(raw).toContain("REDACTED");
@@ -460,7 +457,7 @@ describe("AuditLogger", () => {
     const log = new AuditLogger("sess-6", { dir });
     const token = "sk-ant-abcdef0123456789abcdef0123";
     log.onEvent({ type: "error", message: `auth failed with key ${token}`, recoverable: true });
-    await flush();
+    await log.flushWrites();
     const raw = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf-8")).join("");
     expect(raw).not.toContain(token);
   });
@@ -473,7 +470,7 @@ describe("readAuditLog", () => {
     a.onEvent({ type: "tool_call", id: "1", name: "glob", input: { pattern: "**/*.ts" } });
     b.onEvent({ type: "tool_call", id: "2", name: "grep", input: { pattern: "TODO" } });
     a.onEvent({ type: "tool_call", id: "3", name: "ls", input: { path: "/x" } });
-    await flush();
+    await Promise.all([a.flushWrites(), b.flushWrites()]);
 
     const all = await readAuditLog({ dir });
     expect(all.length).toBe(3);
@@ -491,7 +488,7 @@ describe("readAuditLog", () => {
   it("tolerates a torn final line", async () => {
     const log = new AuditLogger("T", { dir });
     log.onEvent({ type: "error", message: "ok", recoverable: false });
-    await flush();
+    await log.flushWrites();
     const file = join(dir, readdirSync(dir)[0]!);
     const fs = await import("node:fs/promises");
     await fs.appendFile(file, '{"ts":"x","sessionId":"T","type":"err', "utf-8"); // truncated JSON
