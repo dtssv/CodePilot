@@ -6,7 +6,7 @@ import { type ToolDef, type ToolRegistry } from "@codepilot/toolkernel/types.js"
 import type { ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
 import { toProviderToolDef } from "@codepilot/toolkernel/schemaCache.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { applyModelToolPolicy, filterToolsByMode, type ToolExposureRule, type EditToolPreference } from "@codepilot/toolkernel/modes.js";
+import { applyModelToolPolicy, filterToolsByMode, filterToolsByModel, type ToolExposureRule, type EditToolPreference } from "@codepilot/toolkernel/modes.js";
 import { isDirectWireTool } from "@codepilot/toolkernel/wirePolicy.js";
 
 // Tool-table construction
@@ -86,9 +86,14 @@ export function selectToolsForTurn(
 ): ToolDef[] {
   let visible = filterToolsByMode(tools.all(), mode);
   // Deferred discovery depends on code_mode being callable. Restricted modes
-  // deny that meta-tool, so shrinking their wire would remove the tools with
-  // no replacement path.
-  const deferredWire = opts.deferredWire === true && mode === "agent";
+  // deny that meta-tool, curated registries such as sub-agents may omit it,
+  // and a per-model exposure rule may drop it. Shrinking the wire in any of
+  // those cases would remove tools with no replacement discovery path.
+  const codeMode = visible.find((t) => t.name === "code_mode");
+  const codeModeReachable =
+    codeMode !== undefined &&
+    (!opts.model || filterToolsByModel([codeMode], opts.model, opts.toolExposure).length > 0);
+  const deferredWire = opts.deferredWire === true && mode === "agent" && codeModeReachable;
   // deferredWire implies MCP/plugin schemas never ride the wire (even if
   // discovery is "eager"); otherwise honour explicit lazy flags.
   if (deferredWire || opts.lazyMcp) {

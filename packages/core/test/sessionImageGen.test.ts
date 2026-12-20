@@ -79,15 +79,15 @@ describe("image_gen wire exposure", () => {
     }
   }
 
-  it("configured endpoints put generation tools on the deferred wire; disabled endpoints do not register them", async () => {
+  it("configured endpoints register generation tools without direct-wire schemas; disabled endpoints do not register them", async () => {
     const enabled = await inspectWire({
       imageGen: { baseURL: "https://img.example/v1", apiKey: "key" },
       videoGen: { baseURL: "https://video.example/v1", apiKey: "key" },
     });
     expect(enabled.registry.get("image_gen")).toBeDefined();
     expect(enabled.registry.get("video_gen")).toBeDefined();
-    expect(enabled.advertised).toContain("image_gen");
-    expect(enabled.advertised).toContain("video_gen");
+    expect(enabled.advertised).not.toContain("image_gen");
+    expect(enabled.advertised).not.toContain("video_gen");
     expect(enabled.advertised).not.toContain("read_image");
 
     const disabled = await inspectWire({

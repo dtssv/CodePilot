@@ -239,11 +239,34 @@ describe("deferredWire policy", () => {
   it("direct-exposure MCP tools ride the wire under deferredWire", () => {
     const reg = new ToolRegistry();
     reg.register(builtin("bash", "execute", "direct"));
+    reg.register(builtin("code_mode", "execute", "direct"));
     reg.register(mcpTool("mcp__srv__doc", "direct"));
     reg.register(mcpTool("mcp__srv__other"));
     const names = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
     expect(names).toContain("mcp__srv__doc");
     expect(names).not.toContain("mcp__srv__other");
+  });
+
+  it("deferredWire falls back to the full table when code_mode is absent", () => {
+    const reg = new ToolRegistry();
+    reg.register(builtin("bash", "execute", "direct"));
+    reg.register(builtin("web_fetch", "network"));
+    const names = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
+    expect(names).toContain("bash");
+    expect(names).toContain("web_fetch");
+  });
+
+  it("dropping code_mode by model policy restores undiscovered tools to the wire", () => {
+    const reg = new ToolRegistry();
+    reg.register(builtin("code_mode", "execute", "direct"));
+    reg.register(builtin("web_fetch", "network"));
+    const names = listAdvertisedToolNames(reg, "agent", {
+      deferredWire: true,
+      model: "gpt-test",
+      toolExposure: [{ models: ["gpt-*"], drop: ["code_mode"] }],
+    });
+    expect(names).not.toContain("code_mode");
+    expect(names).toContain("web_fetch");
   });
 
   it("deferredWire false keeps full agent table including MCP when not lazy", () => {
@@ -261,6 +284,7 @@ describe("deferredWire policy", () => {
 
   it("a name colliding with a direct builtin does not lift mcp/plugin onto the wire", () => {
     const reg = new ToolRegistry();
+    reg.register(builtin("code_mode", "execute", "direct"));
     reg.register({
       ...mcpTool("bash"),
       name: "bash",

@@ -65,7 +65,7 @@ function extForMedia(mediaType: string): string {
 
 export const videoGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } = {
   name: "video_gen",
-  exposure: "direct",
+  exposure: "deferred",
   description:
     "Generate a video from a text description, optionally starting or ending on given images and guided by reference assets. Only call this when the " +
     "user asks for a video — videos are slow and expensive, so tell the user about the likely cost first. " +

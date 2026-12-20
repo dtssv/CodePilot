@@ -11,26 +11,36 @@ import { imageGenTool } from "@codepilot/tools/image_gen.js";
 import { videoGenTool } from "@codepilot/tools/video_gen.js";
 import { toolExposure } from "@codepilot/toolkernel/wirePolicy.js";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import { listAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
+import { buildSubagentToolRegistry } from "@codepilot/subagent/subagentTools.js";
 
 describe("exposure calibration invariants", () => {
-  it("read-discovery family is uniform — glob/grep/read_file/ls share one exposure", () => {
-    // The subagent prompt instructs firing these together in one turn; mixed
-    // exposure makes that instruction impossible for the deferred members
-    // (they would each cost a tools.search round-trip first).
-    const exposures = [globTool, grepTool, readFileTool, lsTool].map((t) => toolExposure(t as ToolDef));
-    expect(new Set(exposures).size).toBe(1);
-    expect(exposures[0]).toBe("direct");
+  it("broad code-search primitives stay direct while directory listing composes through code_mode", () => {
+    // glob/grep/read_file carry the main search loop. ls duplicates the
+    // code_mode ls() helper in normal sessions, so its deferred declaration
+    // keeps one overlapping primitive off the direct wire.
+    for (const tool of [globTool, grepTool, readFileTool]) {
+      expect(toolExposure(tool as ToolDef)).toBe("direct");
+    }
+    expect(toolExposure(lsTool as ToolDef)).toBe("deferred");
   });
 
-  it("media generation is direct-wire when its endpoint is configured", () => {
-    // Generation is explicit user intent and already high-latency/cost; hiding
-    // it behind tools.search/describe adds several LLM round-trips before the
-    // real call. read_image stays deferred for now: it was not the discovery
-    // cost in the incident, and because it is always registered, direct exposure
-    // would tax every ordinary session's wire prefix without evidence that it
-    // reduces provider round-trips.
+  it("sub-agent search keeps glob/grep/read_file/ls together because it has no code_mode discovery path", () => {
+    const registry = buildSubagentToolRegistry("explore");
+    const names = listAdvertisedToolNames(registry, "agent", { deferredWire: true });
+    for (const name of ["glob", "grep", "read_file", "ls"]) {
+      expect(names).toContain(name);
+    }
+  });
+
+  it("media generation is deferred-reachable when its endpoint is configured", () => {
+    // Generation is explicit user intent and already high-latency/cost. The
+    // direct wire does not need to carry two large media schemas in every
+    // configured session: discovery through code_mode reaches the same leaf
+    // tools, while unconfigured endpoints remain visible as latent capability
+    // guidance instead of raw API improvisation.
     for (const tool of [imageGenTool, videoGenTool]) {
-      expect(toolExposure(tool as ToolDef)).toBe("direct");
+      expect(toolExposure(tool as ToolDef)).toBe("deferred");
     }
   });
 });

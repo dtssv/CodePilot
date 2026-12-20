@@ -62,7 +62,7 @@ function extForMedia(mediaType: string): string {
 
 export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } = {
   name: "image_gen",
-  exposure: "direct",
+  exposure: "deferred",
   description:
     "Generate an image from a text description, or edit/transform existing image(s) when `image1` is provided. " +
     "Only call this when the user asks you to create or edit an image; if you think an image would help but the " +

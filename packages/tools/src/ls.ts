@@ -33,11 +33,12 @@ export const lsTool: ToolDef<typeof schema> = {
   name: "ls",
   description:
     "List one directory level (`d name/`, `- file`, `@` symlink). Use `glob` for recursive trees.",
-  // Direct alongside the rest of the read-discovery family: the schema is
-  // three optional fields, and the subagent prompt instructs firing ls in the
-  // same turn as glob/grep/read_file — impossible when the tool must first be
-  // discovered through tools.search.
-  exposure: "direct",
+  // Directory listing is a composition target in normal sessions: code_mode
+  // exposes the same operation as its ls() helper, while sub-agent registries
+  // (which have no code_mode discovery path) still receive the full curated
+  // table. Keeping it off the direct wire avoids a fourth overlapping
+  // read-discovery primitive beside glob/grep/read_file.
+  exposure: "deferred",
   inputSchema: schema,
   outputSchema,
   permission: "read",
