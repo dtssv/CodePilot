@@ -4,7 +4,44 @@
  * the engine never needs to invoke a tool to judge it. Declared with method
  * syntax so a ToolDef whose input type is narrower still satisfies the shape. */
 
+import type { WebSearchConfig } from "./config.js";
+import type { PermissionMode } from "./modes.js";
 import type { NetworkTarget, PermissionLevel } from "./permissions.js";
+import type { ResolvedSandbox } from "./sandbox.js";
+
+/** Read-only execution facts a tool may use for semantic permission refinement.
+ * The values are snapshots of the same policy inputs the generic matrix uses;
+ * they are not grants and must never be mutated by the tool. */
+export interface ToolPermissionCheckContext {
+  cwd: string;
+  permissionMode: PermissionMode;
+  /** Active sandbox policy, absent when sandboxing is off or unresolved. */
+  sandbox?: ResolvedSandbox;
+  /** True only when an OS backend actually jails process execution. */
+  sandboxOsEnforced?: boolean;
+  webSearch?: WebSearchConfig;
+}
+
+/** A tool-authored refinement of the generic permission decision. The result
+ * vocabulary is deliberately restrictive-only: `undefined` means the tool has
+ * no additional semantic constraint; `ask`/`deny` tighten the outcome. There
+ * is no `allow` result because semantic knowledge may never authorize what
+ * rules, floors, sandbox, network, or mode policy did not already allow. */
+
+export type ToolPermissionRefinement =
+  | {
+      decision: "ask";
+      reason: string;
+      severity?: "hard" | "soft";
+      /** Whether an explicit configured or session allow rule may vouch for
+       * this semantic ask. Defaults true: severity controls automatic
+       * adjudication, while a human-authored rule is an explicit grant. */
+      ruleSettleable?: boolean;
+      /** Stable tool-policy detail to record when this refinement is the
+       * deciding cause. Omit for ordinary `tool-semantic` provenance. */
+      policyDetail?: string;
+    }
+  | { decision: "deny"; reason: string };
 
 export interface ToolPermissionDescriptor {
   name: string;
@@ -32,6 +69,17 @@ export interface ToolPermissionDescriptor {
    * be determined (→ ask). Must be pure and cheap — it runs on every preflight. */
   networkTarget?(
     input: unknown,
-    cfg?: { webSearch?: import("./config.js").WebSearchConfig },
+    cfg?: { webSearch?: WebSearchConfig },
   ): NetworkTarget | undefined;
+  /** Input-aware semantic refinement evaluated before the generic permission
+   * matrix and composed monotonically with it. Runs on the prepared but not yet
+   * schema-validated input, so implementations must tolerate malformed values;
+   * use the tool schema to narrow internally when needed. Must be pure, cheap,
+   * and synchronous — never IO, never mutation. Returning `ask` or `deny` can
+   * only make the final decision stricter; it can never override a deny, an
+   * explicit ask, sensitive/.git/system-root floors, sandbox or network gates. */
+  checkPermissions?(
+    input: unknown,
+    ctx: ToolPermissionCheckContext,
+  ): ToolPermissionRefinement | undefined;
 }

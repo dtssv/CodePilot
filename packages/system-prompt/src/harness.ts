@@ -11,7 +11,7 @@ import {
   defaultEnvironmentProvider,
   type EnvironmentSnapshot,
 } from "@codepilot/environment/env.js";
-import type { OutputStyle, SystemPromptContext } from "./types.js";
+import type { OutputStyle, SystemPromptCompositionEntry, SystemPromptContext } from "./types.js";
 
 type HarnessMode = "parent" | "subagent";
 
@@ -29,15 +29,22 @@ export interface VolatileSection {
 export async function buildHarnessSuffix(
   ctx: SystemPromptContext,
   opts: { mode: HarnessMode; modeGuidance?: string; outputStyleGuidance?: string },
-): Promise<{ stable: string; volatile: string }> {
+): Promise<{
+  stable: string;
+  volatile: string;
+  stableSections: SystemPromptCompositionEntry[];
+  volatileSections: SystemPromptCompositionEntry[];
+}> {
   const provider = ctx.environmentProvider ?? defaultEnvironmentProvider;
   const env = await provider.snapshot(ctx.cwd);
 
-  const stableOut: string[] = [];
+  const stableOut: SystemPromptCompositionEntry[] = [];
   // Keep <environment> free of session-mutable fields (delivery_roots,
   // permission, sandbox). Those ride `<runtime>` / sessionNotes so a mid-
   // session grant or mode flip does not rewrite the cached stableContext.
-  stableOut.push(`<environment>
+  stableOut.push({
+    name: "environment",
+    text: `<environment>
 provider: ${ctx.provider ?? "auto"}
 model: ${ctx.model ?? "(default)"}
 session_id: ${ctx.sessionId ?? "(unknown)"}
@@ -50,25 +57,43 @@ workspace_root: ${env.workspaceRoot ?? env.cwd}
 scratch_dir: ${ctx.scratchDir ?? "(unset)"}
 project_state_dir: ${ctx.projectStateDir ?? "(unset)"}
 timezone: ${env.timezone}
-</environment>`);
-  stableOut.push(renderGitIdentityBlock(env.git));
+</environment>`,
+  });
+  stableOut.push({ name: "git", text: renderGitIdentityBlock(env.git) });
   // Instructions render for any caller that loaded them; explore/plan
   // sub-agents omit them so a nested agent does not inherit project rules.
   const instructionsBlock = renderInstructionsBlock(ctx.memory?.instructions);
-  if (instructionsBlock) stableOut.push(instructionsBlock);
+  if (instructionsBlock) stableOut.push({ name: "project-instructions", text: instructionsBlock });
   // Sub-agents: skip memory/skills stubs. Parent still injects them;
   // \`omitMemory\` callers already pass {}.
   if (opts.mode === "parent") {
     const memoryBlock = renderMemoryBlock(ctx.memory);
-    if (memoryBlock) stableOut.push(memoryBlock);
+    if (memoryBlock) stableOut.push({ name: "memory", text: memoryBlock });
     if (ctx.skills && ctx.skills.length > 0) {
       const section = skillsPromptSection(ctx.skills);
-      if (section) stableOut.push(section);
+      if (section) stableOut.push({ name: "skills", text: section });
     }
   }
 
-  const volatile = await buildVolatileHarness(ctx, opts, env);
-  return { stable: stableOut.join("\n\n"), volatile };
+  const volatileSections = await buildVolatileSections(ctx, opts, env);
+  return {
+    stable: stableOut.map((s) => s.text).join("\n\n"),
+    volatile: volatileSections.map((s) => s.text).join("\n\n"),
+    stableSections: stableOut,
+    volatileSections: volatileSections.map((s, index) => ({
+      name: volatileSectionName(s.text, index),
+      text: s.text,
+      reason: s.reason,
+    })),
+  };
+}
+
+function volatileSectionName(text: string, index: number): string {
+  const tag = /^<([a-z_]+)>/.exec(text)?.[1];
+  if (tag) return tag;
+  if (text.startsWith("## Collaboration Modes")) return "collaboration-modes";
+  if (text.startsWith("<plan>")) return "plan";
+  return `volatile-${index}`;
 }
 
 /**

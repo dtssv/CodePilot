@@ -44,6 +44,16 @@ type ConfigHost = {
   contextAnchor: { input: number; eventCount: number } | null;
   foldedToolResultStubs: Map<string, string>;
   permissionEngine: PermissionEngine;
+  /** Live hook engine — consulted by the ModelSwitch decision gate. Optional
+   * so partial hosts (tests, embedders) skip the gate. */
+  hooks?: {
+    hasHooks(event: "ModelSwitch"): boolean;
+    runModelSwitch(payload: { from: string; to: string; provider?: string }): Promise<{
+      action: "allow" | "block";
+      reason?: string;
+      warnings: string[];
+    }>;
+  };
   rebuildSystemPrompt(opts?: { scope?: "full" | "volatile" }): Promise<void>;
   persistEvent(e: Event): Promise<void>;
   notify(e: Event): void;
@@ -170,6 +180,23 @@ export async function setModel(
   assertVirtualModelConfig({ model, virtualModels: host.config.virtualModels });
   const resolved = resolveModelAlias({ ...host.config, model }) ?? model;
   if (resolved === host.model && !providerId) return;
+  // ModelSwitch decision gate: user-configured policy hooks may refuse the
+  // switch (org model allow-lists, cost control). Fires once per real switch
+  // attempt — after validation so typos never reach hooks, before any
+  // mutation so a block leaves the session untouched — and covers the
+  // provider-switch path too, since either way the wire target changes.
+  if (host.hooks?.hasHooks("ModelSwitch")) {
+    const gate = await host.hooks.runModelSwitch({
+      from: host.model,
+      to: resolved,
+      provider: providerId ?? host.activeProviderId,
+    });
+    if (gate.action === "block") {
+      throw new Error(
+        `model switch to "${resolved}" refused by ModelSwitch hook: ${gate.reason ?? "blocked"}`,
+      );
+    }
+  }
   // Apply per-model capabilities (contextWindow, maxOutputTokens) from the
   // provider's `modelCapabilities`, not just the model name — otherwise a
   // model-only switch keeps a stale window. `applyProviderAndModel` is a

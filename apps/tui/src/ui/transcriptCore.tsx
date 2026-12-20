@@ -89,6 +89,7 @@ export function WelcomeBanner({
   agentMode,
   permissionMode,
   connection,
+  environment,
   width,
 }: {
   version: string;
@@ -98,6 +99,10 @@ export function WelcomeBanner({
   agentMode: string;
   permissionMode: string;
   connection?: string;
+  /** Server-computed environment line (search/sandbox posture), rendered
+   * through the shared ui-kit projection — absent before the first remote
+   * fetch settles. */
+  environment?: string;
   width: number;
 }): React.ReactElement {
   const mode = agentMode === "plan" ? "Plan" : agentMode === "chat" ? "Ask" : "Agent";
@@ -129,6 +134,12 @@ export function WelcomeBanner({
         {label("folder")}
         <Text>{shortPath(cwd)}</Text>
       </Text>
+      {environment ? (
+        <Text>
+          {label("env")}
+          <Text color={color.faint}>{environment}</Text>
+        </Text>
+      ) : null}
       {/* A drawn box border, not a repeated string: the rule then follows the
           box's real content width instead of overflowing it and wrapping. */}
       <Box marginTop={1} borderStyle="single" borderTop={false} borderLeft={false} borderRight={false} borderColor={color.edge} width="100%" />

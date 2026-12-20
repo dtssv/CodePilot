@@ -6,6 +6,7 @@
 import type { ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { compactTranscriptToProviderMessages } from "./agent-messages.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /**
  * Whether the CODEPILOT_ASSERT_CONSISTENCY env override forces the throwing
@@ -226,10 +227,10 @@ export async function runConsistencyGate(args: {
   try {
     assertConsistency(args.view, args.events, 8);
   } catch (err) {
-    await args.emitAux({
+    await args.emitAux(withRecoveryHint({
       type: "error",
       message: `consistency check: provider messages diverge from the event log — ${(err as Error).message}`,
       recoverable: true,
-    });
+    }));
   }
 }

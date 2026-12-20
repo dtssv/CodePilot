@@ -1,6 +1,6 @@
 import type { CustomSearchTemplate } from "@codepilot/contracts/config.js";
 import { htmlToText } from "../../web_fetch.js";
-import type { SearchHit, SearchLocale } from "../types.js";
+import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 /**
  * Resolve `${ENV}` references against process env, then optional `fallbacks`
@@ -95,7 +95,7 @@ export async function customSearch(
   const body =
     method === "POST" && tpl.body !== undefined ? interp(tpl.body, false) : undefined;
   const res = await fetch(url, { method, signal, headers, body });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as unknown;
   const arr = dotPath(json, tpl.resultsPath);
   if (!Array.isArray(arr)) {

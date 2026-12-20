@@ -208,6 +208,15 @@ export async function getSandboxStatus(
   return host.wire.sessionSandboxStatus({ sessionId });
 }
 
+/** Server-computed session environment composite for the header chip —
+ * rendered through the shared ui-kit projection, never assembled locally. */
+export async function getEnvironment(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<import("@codepilot/protocol").SessionGetEnvironmentResult> {
+  return host.wire.sessionEnvironment({ sessionId });
+}
+
 export async function describeSessionHooks(
   host: ClientRpcHost,
   sessionId: string,

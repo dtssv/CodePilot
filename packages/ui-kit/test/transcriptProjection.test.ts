@@ -314,6 +314,60 @@ describe("transcript projection durable rows and control-plane effects", () => {
   });
 });
 
+describe("transcript projection compaction degradation", () => {
+  it("carries level, rung trace, and summary failure into the compaction row", () => {
+    const rungs = [
+      { rung: "prune" as const, fired: false, reason: "none", tokensBefore: 100, tokensAfter: 100 },
+      { rung: "summarize" as const, fired: true, reason: "boom", tokensBefore: 100, tokensAfter: 100 },
+      { rung: "hard-trim" as const, fired: true, reason: "trimmed", tokensBefore: 100, tokensAfter: 40 },
+    ];
+    const out = project([], {
+      type: "compaction",
+      summary: "cut without handoff",
+      level: "hard-trim",
+      rungs,
+      summaryFailure: { cause: "error", detail: "boom", outcome: "hard-trim-fallback" },
+    } as Event);
+    expect(skeletons(out.rows)).toEqual([
+      {
+        kind: "compaction",
+        summary: "cut without handoff",
+        foldKind: undefined,
+        level: "hard-trim",
+        rungs,
+        summaryFailure: { cause: "error", detail: "boom", outcome: "hard-trim-fallback" },
+      },
+    ]);
+  });
+});
+
+describe("transcript projection token-budget reset", () => {
+  it("projects the reset boundary as a visible compaction-like row", () => {
+    const rungs = [
+      { rung: "budget-reset" as const, fired: true, reason: "overflow shrink ladder exhausted", tokensBefore: 1000, tokensAfter: 30 },
+    ];
+    const out = project([], {
+      type: "token_budget_reset",
+      trigger: "overflow",
+      reason: "overflow shrink ladder exhausted",
+      message: "fresh context window",
+      tokensBefore: 1000,
+      tokensAfter: 30,
+      level: "hard-trim",
+      rungs,
+    } as Event);
+    expect(skeletons(out.rows)).toEqual([
+      {
+        kind: "compaction",
+        summary: "fresh context window",
+        foldKind: undefined,
+        level: "hard-trim",
+        rungs,
+      },
+    ]);
+  });
+});
+
 describe("transcript projection event coverage", () => {
   it("handles every shared flat-row wire event type", () => {
     const events: Event[] = [

@@ -1,163 +1,49 @@
 import type { ProviderFailureKind } from "./provider.js";
+import type { InputFitResolution } from "./chatProvider.js";
 import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
 import type { HookEventName, HookExecutionOutcome, HookProvenance } from "./hooks.js";
 import type { AgentMode } from "./modes.js";
-import type { PolicyProvenance } from "./permissions.js";
+import type { PolicyProvenance, PreflightPolicyMatrixStep } from "./permissions.js";
 import type { UsageEvent } from "./usage.js";
-import type { FollowUpItem } from "./followUps.js";
+import type { FollowUpItem } from "./followUps.js";import type {
+  EventMeta,
+  ExecutionClaim,
+  InterruptedSealedTool,
+  InterruptedSealedInvocation,
+  InterruptedRunInfo,
+  SystemNoticeEvent,
+  AttemptEvent,
+  PermissionDecisionAuditSource,
+  PermissionDecisionAuditScope,
+  CompactionDiagnosticTrigger,
+  CompactionDiagnosticPhase,
+  CompactionDiagnosticImplementation,
+  CompactionTranscriptLevel,
+  CompactionSummaryFailure,
+  CompactionRungTrace,
+  CompactionActiveWork,
+  CompactionDiagnosticEvent,
+} from "./eventParts.js";
 
-/**
- * Optional envelope fields stamped onto every persisted session event so
- * transcripts can be audited (cwd / branch / version / parent chain)
- * without bloating the live UI event stream.
- */
-export interface EventMeta {
-  /** Epoch ms when the event was produced. */
-  ts?: number;
-  /** Link id of the previous persisted event (`message.id`, `tool_call.id`, …). */
-  parentId?: string;
- /** Unique node id for the in-file branch tree. Absent on legacy events. */
-  nodeId?: string;
- /** Parent node in the branch tree. Null is an explicit branch root; absent
-  * means a legacy linear event or the current leaf supplied by the append path. */
-  treeParent?: string | null;
-  /** Workspace cwd at persist time. */
-  cwd?: string;
-  /** Current git branch when available. */
-  gitBranch?: string;
-  /** `@codepilot/core` version that wrote the event. */
-  version?: string;
-  /** On-disk JSONL event schema version (independent of software version). */
-  schemaVersion?: number;
-}
-
-/** Outcome of sealing a crash-interrupted run: which execution was cut off and
- * how many orphaned tool calls were closed. Carried by the `interrupted_run`
- * event and returned by the boot-time recovery sweep. */
-/** Where a durable-execution claim was when the process died. */
-type ClaimPhase = "sampling" | "tools";
-
-export interface ExecutionClaim {
-  /** Unique id for this execution attempt (one per prompt/turn start). */
-  executionId: string;
-  /** 1-based turn/prompt counter within the session. */
-  turn: number;
-  /** Model id driving the run. */
-  model: string;
-  /** Fingerprint of the history the run started from (event count +
-   * last link id), so a resumer can tell the transcript apart. */
-  fingerprint: string;
-  /** Epoch ms when the claim was taken. */
-  startedAt: number;
-  /** Last persisted event index (0-based) when the claim was written/updated. */
-  lastSeq?: number;
-  /** sampling = provider stream; tools = barrier / tool execution. */
-  phase?: ClaimPhase;
-}
-
-/** Non-sensitive metadata for one tool call sealed during crash recovery.
- * Deliberately omits tool input; id/name/provenance/outcome are enough for a
- * host to explain what may need user verification. */
-export interface InterruptedSealedTool {
-  toolCallId: string;
-  name: string;
-  error: ToolErrorInfo;
-  invocation?: ToolInvocationInfo;
-}
-
-/** Non-sensitive metadata for a nested invocation sealed during crash recovery.
- * These rows explain what happened inside code_mode/tools.call; they never
- * include nested tool input. */
-export interface InterruptedSealedInvocation {
-  invocationId: string;
-  parentToolCallId?: string;
-  /** Sub-agent session scope for a relayed invocation; undefined = main session. */
-  subagentSessionId?: string;
-  /** Session containing the task invocation that spawned the sub-agent scope. */
-  subagentParentSessionId?: string;
-  /** Task invocation in the parent session that spawned the sub-agent scope. */
-  subagentParentToolCallId?: string;
-  name: string;
-  error: ToolErrorInfo;
-  invocation?: ToolInvocationInfo;
-}
-
-export interface InterruptedRunInfo {
-  sessionId: string;
-  /** The claim the interrupted run held, when one was recorded. */
-  claim?: {
-    executionId: string;
-    turn: number;
-    model: string;
-    startedAt: number;
-    lastSeq?: number;
-    phase?: ClaimPhase;
-    fingerprint?: string;
-  };
-  /** How many orphaned tool calls were sealed during recovery. */
-  sealedToolCalls: number;
-  /** Per-call recovery metadata, capped to identification/outcome/provenance —
-   * never tool input. */
-  sealedTools?: InterruptedSealedTool[];
-  /** Nested canonical invocations sealed because their lifecycle was unfinished
-   * when the process crashed. */
-  sealedNestedInvocations?: InterruptedSealedInvocation[];
-  /**
-   * True when the same fingerprint hit `restartLimit` inside the restart
-   * window — auto-resume is suppressed; the host may still offer a manual
-   * Continue.
-   */
-  restartLimited?: boolean;
-}
-
-/** Durable engine-generated control notice. Never a transcript user/assistant
- * message; successful provider request rows carrying its id are the delivery
- * receipt. */
-export interface SystemNoticeEvent {
-  type: "system_notice";
-  id: string;
-  kind: string;
-  text: string;
-  /** Structured correlation for background_subagent_completion notices.
-   * Input-free lifecycle metadata; the human-readable body stays in text. */
-  subagentSessionId?: string;
-  subagentRunSeq?: number;
-  subagentStatus?: "running" | "ok" | "failed" | "interrupted";
-}
-
-/** Durable disposition of one provider sampling attempt. Diagnostic control
- * evidence only: the model-visible transcript is sealed separately, so this
- * row carries classifications and counters but never the raw provider error. */
-export interface AttemptEvent {
-  type: "attempt";
-  turn: number;
-  attemptIndex: number;
-  outcome: "retry" | "sealed" | "aborted" | "error";
-  failureKind?: ProviderFailureKind;
-  finishReason?: string;
-  sealedToolCalls?: number;
-  shrinkStep?: "payload" | "overflow";
-  usage?: {
-    input: number;
-    output: number;
-    cacheRead?: number;
-    cacheWrite?: number;
-  };
-  ts: number;
-}
-
-export type PermissionDecisionAuditSource =
-  | "policy"
-  | "rule"
-  | "user"
-  | "classifier"
-  | "mode"
-  | "headless"
-  | "handler-error"
-  | "abort";
-
-export type PermissionDecisionAuditScope = "once" | "session" | "project" | "auto" | "rule" | "policy";
-
+export type {
+  EventMeta,
+  ExecutionClaim,
+  InterruptedSealedTool,
+  InterruptedSealedInvocation,
+  InterruptedRunInfo,
+  SystemNoticeEvent,
+  AttemptEvent,
+  PermissionDecisionAuditSource,
+  PermissionDecisionAuditScope,
+  CompactionDiagnosticTrigger,
+  CompactionDiagnosticPhase,
+  CompactionDiagnosticImplementation,
+  CompactionTranscriptLevel,
+  CompactionSummaryFailure,
+  CompactionRungTrace,
+  CompactionActiveWork,
+  CompactionDiagnosticEvent,
+} from "./eventParts.js";
 type EventBody =
   | {
       type: "message";
@@ -249,6 +135,30 @@ type EventBody =
       tool?: string;
     }
   /**
+   * Audit record of an extension-point admission decision: schema validation,
+   * trust outcome, failure containment, registration, or lifecycle transition
+   * for plugin/MCP contributions. Written at session construction and reload
+   * so the transcript alone answers why a capability is active or absent —
+   * the same decisions otherwise exist only as ephemeral stderr lines.
+   * Detail is capped and carries no secret material (plugin names/paths and
+   * error summaries only).
+   */
+  | {
+      type: "extension_audit";
+      extension: "plugin" | "mcp";
+      kind:
+        | "schema_validation"
+        | "trust_decision"
+        | "capability_denied"
+        | "registration"
+        | "failure_containment"
+        | "lifecycle";
+      /** Plugin name or MCP server name the decision concerns. */
+      subject: string;
+      outcome: "ok" | "rejected" | "denied" | "error" | "degraded" | "contained";
+      detail?: string;
+    }
+  /**
    * Security audit record of a hook REWRITING data: a PreToolUse hook changing
    * the tool input, or a PostToolUse hook replacing the result. Emitted in
    * addition to the per-hook `hook_execution` row because the rewrite is the
@@ -291,6 +201,11 @@ type EventBody =
       scope: PermissionDecisionAuditScope;
       reason?: string;
       cause?: PolicyProvenance;
+      /** Generic preflight matrix stage reached before settlement/composition.
+       * Kept beside `cause` so audit consumers can distinguish the base-matrix
+       * diagnosis from the final deciding input (for example a session fallback
+       * grant or a restrictive tool-semantic refinement). */
+      matrixStep?: PreflightPolicyMatrixStep;
       policyVersion: number;
       inputHash?: string;
       /** The exact rules a session/project-scoped grant recorded — present only
@@ -408,6 +323,71 @@ type EventBody =
       spanId?: string;
     }
   | {
+ /** Durable manifest of the semantic input channels of one provider request.
+  * The full transcript stays authoritative; this row stores component hashes
+  * and artifact refs for the parts that are not independently reconstructible
+  * from transcript events (system layers, tool schemas, generated suffixes,
+  * plugin-transformed/provider-only messages, provider-native opaque windows).
+  * Control event; never sent to the model. */
+      type: "request_input";
+      /** Same normalized full-request fingerprint carried by the timing row. */
+      inputFingerprint: string;
+      /** Hash of the exact final message array passed to the provider adapter. */
+      wireMessagesHash: string;
+      /** Hash of the message array before generated runtime/trailing suffixes. */
+      baseMessagesHash: string;
+      systemPromptHash?: string;
+      toolsHash?: string;
+      controlsHash: string;
+      nativePrefixHash?: string;
+      systemPromptArtifactRef?: string;
+      toolsArtifactRef?: string;
+      controlsArtifactRef?: string;
+      /** Exact base messages when a plugin transform rewrote them or a
+       * provider-only resume nudge made them diverge from the transcript. */
+      messagesArtifactRef?: string;
+      /** Exact generated suffix messages appended by the harness. */
+      generatedSuffixArtifactRef?: string;
+      nativePrefixArtifactRef?: string;
+      /** Secret-free provider adapter/prepared-call construction snapshot. */
+      providerConfigArtifactRef?: string;
+      /** Exact static/stable/volatile prompt-channel attribution. */
+      promptCompositionArtifactRef?: string;
+      contextTransform: "absent" | "unchanged" | "rewritten";
+      /** Projection used for transcript-derived messages. Non-live projections
+       * require an exact messages artifact because fork-header semantics are
+       * not encoded in ordinary event rows. */
+      transcriptProjection?: "live" | "full-history-fork-raw";
+      runtimeContext: "absent" | "generated";
+      trailingUser: "absent" | "generated";
+      nativePrefixState: "absent" | "adopted-opaque";
+      providerOnlyTrailingCount: number;
+      messageCount: number;
+      toolCount: number;
+      systemPromptBlockCount: number;
+      /** Provider-specific generation-budget resolution when the adapter has
+       * deterministic budget semantics. Records both inputs and effective
+       * outputs so replay can explain the wire values without re-deriving
+       * adapter-private constants. */
+      /** Input-side output-ceiling fit evaluated for this request. Present
+       * when context-window metadata made the fit decidable. */
+      inputFit?: InputFitResolution;
+      outputBudget?: {
+        provider: "anthropic" | "gemini";
+        requestedMaxTokens?: number;
+        hardMaxOutputTokens?: number;
+        requestedThinkingBudget: number;
+        effectiveMaxTokens?: number;
+        effectiveThinkingBudget: number;
+        thinkingEnabled: boolean;
+        answerHeadroom: number;
+        maxTokensClampedToHardCap: boolean;
+        thinkingBudgetClamped: boolean;
+        thinkingDisabledForAnswerRoom: boolean;
+        reasons: string[];
+      };
+    }
+  | {
  /** User-defined bookmark on a tree node, resolving by target in append-only
   * order (last write wins; absent `label` clears). Never part of the model
   * view — labels exist so tree navigation can show meaningful landmarks. */
@@ -464,7 +444,7 @@ type EventBody =
  /** Severest degradation tier this compaction reached (`transcriptLevels`
  * vocabulary). Persisted so replay and diagnostics read the degradation
  * from the log itself instead of re-deriving it from side effects. */
-      level?: "verbatim" | "fold" | "summarize" | "hard-trim";
+      level?: CompactionTranscriptLevel;
  /** `kind: "micro-fold"` stubs: each replaces the matching tool_result body in
   * the model view; the full text stays earlier in the JSONL. */
       folds?: Array<{
@@ -476,14 +456,34 @@ type EventBody =
  /** Per-rung decision trace of the compaction run that produced this
   * boundary: which mechanism fired, why, and tokens before/after each.
   * Absent on logs written before rung tracing existed. */
-      rungs?: Array<{
-        rung: "prune" | "summarize" | "hard-trim";
-        fired: boolean;
-        reason: string;
-        tokensBefore: number;
-        tokensAfter: number;
-      }>;
+      rungs?: CompactionRungTrace[];
+ /** Summary failure classification when this boundary was produced by the
+  * hard-trim fallback. Present on the boundary itself so clients do not have
+  * to correlate a separate diagnostic row. */
+      summaryFailure?: CompactionSummaryFailure;
+ /** Side-effect owners still running at this checkpoint. Replayed into the
+  * model view so compaction cannot make the agent forget work it must poll,
+  * wait for, or interrupt rather than restart. */
+      activeWork?: CompactionActiveWork;
     }
+  | {
+ /** Zero-cost final overflow fallback: this boundary starts a fresh model
+  * context window without calling a summariser and without rewriting any
+  * prior event. The append-only log before it remains authoritative history;
+  * the live model view begins at this boundary. */
+      type: "token_budget_reset";
+      trigger: CompactionDiagnosticTrigger;
+      reason: string;
+      /** Short provider-visible orientation notice; contains no copied old
+       * transcript content. */
+      message: string;
+      tokensBefore: number;
+      tokensAfter: number;
+      /** Reset is the severest degradation tier because no handoff survives. */
+      level: "hard-trim";
+      rungs: CompactionRungTrace[];
+    }
+  | CompactionDiagnosticEvent
  /**
   * A large payload was moved to the artifact store, leaving a head+tail stub in
   * the owning event. Durable record so a fork can replicate, artifact GC can
@@ -524,7 +524,17 @@ type EventBody =
       read: string[];
       modified: string[];
     }
-  | { type: "error"; message: string; recoverable: boolean }
+  | {
+      type: "error";
+      message: string;
+      recoverable: boolean;
+      /** Server-computed next step, attached at emission so every client —
+       * including ones outside the TypeScript rendering kit — can show the
+       * same verbatim guidance. Absent when the message already embeds its
+       * own next step; legacy events predate the field and classify at
+       * render time instead. */
+      recoveryHint?: string;
+    }
   | AttemptEvent
  /** Live output chunk of a running user shell command. Ephemeral by design —
  * notify-only like `message_delta`: never persisted, never in the model-facing

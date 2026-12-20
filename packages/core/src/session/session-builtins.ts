@@ -74,6 +74,10 @@ import type { SessionOptions } from "@codepilot/contracts/session.js";
 import { LspManager } from "@codepilot/workspace/lsp.js";
 import type { PostWrite } from "@codepilot/workspace/postWrite.js";
 import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
+import { BrowserSessionManager } from "@codepilot/browser/manager.js";
+import { createBrowserTools } from "@codepilot/browser/tools.js";
+import { createDefaultBackendFactory } from "@codepilot/browser/factory.js";
+import { browserHostChannel } from "../browserHostRegistry.js";
 
 export type BuiltinHost = {
   /** Live prompt cache — sub-agent prompts reuse the assembled static prefix
@@ -107,6 +111,7 @@ export type BuiltinHost = {
   backgroundSubagents: BackgroundSubagentRegistry;
   skillToolHandle: SkillToolHandle | null;
   lspManager: LspManager | null;
+  browserManager: import("@codepilot/browser/manager.js").BrowserSessionManager | null;
   lastPlanSlug: string | null;
   treeCostLedger?: import("@codepilot/subagent/subagentCostLedger.js").TreeCostLedger;
   /** Live MCP manager (null until startup finishes / when none configured). */
@@ -125,6 +130,23 @@ export function registerSessionBuiltins(host: BuiltinHost): void {
   host.toolRegistry.register(notebookEditTool);
   host.toolRegistry.register(webFetchTool);
   host.toolRegistry.register(webSearchTool);
+  // browser_* tools are opt-in end to end: no registration unless the config
+  // enables the feature, so a disabled browser can never launch a process.
+  if (host.config.browser?.enabled) {
+    if (!host.browserManager) {
+      host.browserManager = new BrowserSessionManager({
+        backendFactory: createDefaultBackendFactory(host.config.browser, {
+          desktopChannel: () => browserHostChannel(host.id),
+        }),
+      });
+    }
+    for (const tool of createBrowserTools({
+      manager: host.browserManager,
+      getConfig: () => host.config.browser,
+    })) {
+      host.toolRegistry.register(tool);
+    }
+  }
   // image_gen / video_gen are opt-in: only register when an endpoint is
   // configured (baseURL + apiKey), since not every provider can generate
   // images. Each session gets its own copy carrying its own endpoint/key:

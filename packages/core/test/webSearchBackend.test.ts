@@ -38,17 +38,25 @@ describe("resolveSearchBackend", () => {
     expect(b).toMatchObject({ provider: "serper", apiKey: "cfg" });
   });
 
-  it("auto-selects brave when BRAVE_API_KEY is present", () => {
+  it("auto defaults to the keyless provider even when keys are present", () => {
     expect(resolveSearchBackend(undefined, { BRAVE_API_KEY: "bk" })).toMatchObject({
-      provider: "brave",
-      apiKey: "bk",
+      provider: "duckduckgo",
     });
-  });
-
-  it("auto-selects serper, then google (with CSE id)", () => {
-    expect(resolveSearchBackend(undefined, { SERPER_API_KEY: "sk" })).toMatchObject({ provider: "serper" });
+    expect(resolveSearchBackend(undefined, { SERPER_API_KEY: "sk" })).toMatchObject({ provider: "duckduckgo" });
     expect(
       resolveSearchBackend(undefined, { GOOGLE_API_KEY: "gk", GOOGLE_CSE_ID: "cx1" }),
+    ).toMatchObject({ provider: "duckduckgo" });
+  });
+
+  it("keyed-first makes the first keyed backend primary", () => {
+    expect(
+      resolveSearchBackend({ strategy: "keyed-first" }, { BRAVE_API_KEY: "bk", SERPER_API_KEY: "sk" }),
+    ).toMatchObject({ provider: "brave", apiKey: "bk" });
+    expect(
+      resolveSearchBackend({ strategy: "keyed-first" }, { SERPER_API_KEY: "sk" }),
+    ).toMatchObject({ provider: "serper" });
+    expect(
+      resolveSearchBackend({ strategy: "keyed-first" }, { GOOGLE_API_KEY: "gk", GOOGLE_CSE_ID: "cx1" }),
     ).toMatchObject({ provider: "google", apiKey: "gk", cx: "cx1" });
   });
 

@@ -53,6 +53,9 @@ export class HookEngine {
       FileChanged: withRuntimeHookProvenance(config?.FileChanged),
       CwdChanged: withRuntimeHookProvenance(config?.CwdChanged),
       WorktreeCreate: withRuntimeHookProvenance(config?.WorktreeCreate),
+      PostToolBatch: withRuntimeHookProvenance(config?.PostToolBatch),
+      WorktreeRemove: withRuntimeHookProvenance(config?.WorktreeRemove),
+      ModelSwitch: withRuntimeHookProvenance(config?.ModelSwitch),
       Notification: withRuntimeHookProvenance(config?.Notification),
       Stop: withRuntimeHookProvenance(config?.Stop),
     };
@@ -229,6 +232,36 @@ export class HookEngine {
     label?: string;
   }): Promise<SimpleHookResult> {
     return this.observationEvents.runWorktreeCreate(payload);
+  }
+
+  /** Observational: fires once after a parallel tool batch drains. Matcher:
+   * regex against the comma-joined tool names in call order. */
+  async runPostToolBatch(payload: {
+    tools: { tool: string; isError: boolean; aborted?: boolean }[];
+  }): Promise<SimpleHookResult> {
+    return this.observationEvents.runPostToolBatch(payload);
+  }
+
+  /** Observational: isolated subagent worktree teardown at end of run —
+   * the symmetric counterpart of WorktreeCreate. Matcher: "*". */
+  async runWorktreeRemove(payload: {
+    path: string;
+    branch?: string;
+    keepBranch?: boolean;
+    agentId?: string;
+  }): Promise<SimpleHookResult> {
+    return this.observationEvents.runWorktreeRemove(payload);
+  }
+
+  /** Decision gate: fires before a mid-session model switch applies. A block
+   * decision refuses the switch; failures close (block) by default — a
+   * policy gate must never silently allow. Matcher: target model name. */
+  async runModelSwitch(payload: {
+    from: string;
+    to: string;
+    provider?: string;
+  }): Promise<PreHookResult> {
+    return this.gateEvents.runModelSwitch(payload);
   }
 
   async runSimple(

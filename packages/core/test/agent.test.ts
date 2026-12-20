@@ -1423,6 +1423,48 @@ describe("runAgent output-token truncation", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("changes reasoning controls when max_tokens is consumed before any visible output", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-"));
+    const provider = new MockProvider();
+    provider.responses = [
+      [
+        { kind: "thinking_delta", messageId: "m1", text: "private analysis with no visible answer" },
+        { kind: "done", finishReason: "max_tokens" },
+      ],
+      [
+        { kind: "text_delta", messageId: "m2", text: "visible recovery" },
+        { kind: "done", finishReason: "stop" },
+      ],
+    ];
+    const f = makeDeps(dir, provider);
+    const deps = f.deps();
+    deps.config = {
+      ...deps.config,
+      maxTokens: 32_000,
+      thinkingBudget: 32_000,
+      reasoningEffort: "high",
+    };
+    const r = await runAgent({ history: [], userText: "solve" }, deps);
+
+    expect(provider.calls.length).toBe(2);
+    expect(provider.calls[0]?.thinkingBudget).toBe(32_000);
+    expect(provider.calls[0]?.reasoningEffort).toBe("high");
+    expect(provider.calls[1]?.thinkingBudget).toBe(0);
+    expect(provider.calls[1]?.reasoningEffort).toBeUndefined();
+    expect(r.finalText).toBe("visible recovery");
+
+    const last = provider.calls[1]!.messages.at(-1)!;
+    expect(last.role).toBe("user");
+    expect(JSON.stringify(last.content)).toContain("Extended reasoning has been disabled");
+
+    const manifests = r.events.filter((e) => e.type === "request_input");
+    expect(manifests).toHaveLength(2);
+    expect(manifests[0]?.type === "request_input" && manifests[1]?.type === "request_input"
+      ? manifests[0].controlsHash !== manifests[1].controlsHash
+      : false).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("gives up resuming after a bounded number of truncated replies", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agent-"));
     const provider = new MockProvider();

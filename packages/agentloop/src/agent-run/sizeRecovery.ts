@@ -15,7 +15,8 @@ import type { ProviderFailureKind } from "@codepilot/providers/transientError.js
 type AttemptSizeRecovery =
   | { kind: "none" }
   | { kind: "payload-shrink"; step: number }
-  | { kind: "overflow-shrink"; step: number; compact: boolean };
+  | { kind: "overflow-shrink"; step: number; compact: boolean }
+  | { kind: "token-budget-reset" };
 
 interface AttemptSizeRecoveryInput {
   failureKind: ProviderFailureKind;
@@ -27,6 +28,10 @@ interface AttemptSizeRecoveryInput {
   compactNowAvailable: boolean;
   /** Whether this turn already ran the one overflow compaction. */
   overflowCompacted: boolean;
+  /** Whether the host can install a zero-cost budget boundary. */
+  tokenBudgetResetAvailable?: boolean;
+  /** Whether this turn already used the final budget-reset fallback. */
+  tokenBudgetResetUsed?: boolean;
 }
 
 function shrinkAction(cause: ShrinkCause, attempt: number): number | null {
@@ -59,6 +64,9 @@ export function decideAttemptSizeRecovery(
           input.compactNowAvailable,
       };
     }
+    if (input.tokenBudgetResetAvailable === true && input.tokenBudgetResetUsed !== true) {
+      return { kind: "token-budget-reset" };
+    }
   }
 
   return { kind: "none" };
@@ -70,6 +78,7 @@ export interface SizeRecoveryState {
   payloadAttempt: number;
   overflowAttempt: number;
   overflowCompacted: boolean;
+  tokenBudgetReset: boolean;
 }
 
 /** Execute the size/validity recovery ladder for one failed attempt:
@@ -97,6 +106,7 @@ export async function executeSizeRecovery(args: {
   turnRetries: number;
   emergencyCompactionEnabled: boolean;
   compactNow: AgentDeps["compactNow"];
+  resetTokenBudget: AgentDeps["resetTokenBudget"];
   transcript: import("./transcriptState.js").RunTranscriptState;
 }): Promise<ProviderMessage[] | undefined> {
   const { failureKind, sawError, state, prepareRegeneration, sendHardBudget, emitAux, emitAttempt, attempt, turnRetries } = args;
@@ -122,6 +132,8 @@ export async function executeSizeRecovery(args: {
     emergencyCompactionEnabled: args.emergencyCompactionEnabled,
     compactNowAvailable: args.compactNow !== undefined,
     overflowCompacted: state.overflowCompacted,
+    tokenBudgetResetAvailable: args.resetTokenBudget !== undefined,
+    tokenBudgetResetUsed: state.tokenBudgetReset,
   });
   if (sizeRecovery.kind === "payload-shrink") {
     const step = sizeRecovery.step;
@@ -147,6 +159,31 @@ export async function executeSizeRecovery(args: {
     if (retried) return retried;
   }
 
+
+  if (sizeRecovery.kind === "token-budget-reset") {
+    state.tokenBudgetReset = true;
+    // Final overflow rung: no model call and no transcript rewrite. The host
+    // appends a boundary; the regenerated request begins after it at the
+    // ordinary budget rather than walking another proportional shrink step.
+    const retried = await tryRegenerationRetry({
+      prepareRegeneration,
+      regenOpts: { hardBudget: sendHardBudget },
+      emitAux,
+      emitAttempt,
+      failureKind,
+      reason: "context overflow — installing a zero-cost token-budget boundary and retrying in a fresh context window",
+      attempt,
+      turnRetries,
+      shrinkStep: "overflow",
+      preStep: async () => {
+        if (!args.resetTokenBudget) return;
+        const next = await args.resetTokenBudget({ trigger: "overflow" });
+        if (next) args.transcript.replaceHistory(next);
+      },
+    });
+    if (retried) return retried;
+  }
+
   if (sizeRecovery.kind === "overflow-shrink") {
     const step = sizeRecovery.step;
     state.overflowAttempt += 1;
@@ -167,7 +204,7 @@ export async function executeSizeRecovery(args: {
       preStep: async () => {
         if (sizeRecovery.compact && args.compactNow) {
           state.overflowCompacted = true;
-          const next = await args.compactNow();
+          const next = await args.compactNow({ trigger: "overflow" });
           if (next) args.transcript.replaceHistory(next);
         }
       },

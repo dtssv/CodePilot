@@ -37,6 +37,7 @@
   "dependencies": {
     "@codepilot/agentkernel": "workspace:*",
     "@codepilot/agentloop": "workspace:*",
+    "@codepilot/browser": "workspace:*",
     "@codepilot/context": "workspace:*",
     "@codepilot/contracts": "workspace:*",
     "@codepilot/environment": "workspace:*",

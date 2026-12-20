@@ -25,6 +25,8 @@ function matrix() {
     permission: t.permission,
     hasOverride: typeof t.concurrencySafe === "function",
     hasOutputSchema: !!t.outputSchema,
+    hasTimeout: t.timeoutMs !== undefined,
+    replay: t.replay,
   }));
 }
 
@@ -68,6 +70,38 @@ describe("tool contract matrix", () => {
       .map((r) => `${r.permission}:${r.hasOverride ? "override" : "tier"}:${r.name}`)
       .sort();
     expect(rows).toMatchSnapshot();
+  });
+});
+
+describe("timeout and replay contracts", () => {
+  it("every network/execute-tier tool declares a wall-clock timeout", () => {
+    // Undeclared means unbounded: a hung network or execute call would pin a
+    // scheduler slot forever. The declaration may be a constant or an
+    // input-dependent function — either proves the author bounded the call.
+    const missing = matrix()
+      .filter((r) => (r.permission === "network" || r.permission === "execute") && !r.hasTimeout)
+      .map((r) => r.name)
+      .sort();
+    expect(missing).toEqual([]);
+  });
+
+  it("mutation-tier tools carry an output schema and an explicit replay posture", () => {
+    const rows = matrix().filter((r) => r.permission === "write" || r.permission === "execute");
+    const noSchema = rows.filter((r) => !r.hasOutputSchema).map((r) => r.name).sort();
+    const noReplay = rows.filter((r) => r.replay === undefined).map((r) => r.name).sort();
+    expect(noSchema).toEqual([]);
+    expect(noReplay).toEqual([]);
+  });
+
+  it("contract coverage counts only go up", () => {
+    const rows = matrix();
+    // Baselines measured when the dimension was introduced; lowering means a
+    // tool dropped its contract (or a contracted tool was removed without
+    // updating the baseline deliberately).
+    const timeoutCount = rows.filter((r) => r.hasTimeout).length;
+    const schemaCount = rows.filter((r) => r.hasOutputSchema).length;
+    expect(timeoutCount).toBeGreaterThanOrEqual(7);
+    expect(schemaCount).toBeGreaterThanOrEqual(21);
   });
 });
 

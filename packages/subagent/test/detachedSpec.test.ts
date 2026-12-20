@@ -1,8 +1,9 @@
+// Detached-subagent wire spec: strict schema surface, traceparent carrier,
+// secret-safety — proven in the package that owns the schemas.
+
 import { describe, expect, it } from "vitest";
 
 import { DetachedSubagentSpecSchema, DetachedSubagentResultSchema } from "@codepilot/subagent/detachedSpec.js";
-import { applyDetachedPermissionSnapshot } from "../src/session/detachedRunner.js";
-import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 
 describe("DetachedSubagentSpec schema", () => {
   const valid = {
@@ -39,26 +40,6 @@ describe("DetachedSubagentSpec schema", () => {
     for (const key of ["apiKey", "token", "secret", "password", "providerKey"]) {
       expect(() => DetachedSubagentSpecSchema.parse({ ...valid, [key]: "x" })).toThrow();
     }
-  });
-
-  it("permission snapshot round-trips effect buckets into a child engine", () => {
-    const parsed = DetachedSubagentSpecSchema.parse({
-      ...valid,
-      permissions: {
-        mode: "auto",
-        rules: ["bash(npm test)"],
-        ruleBuckets: {
-          allow: ["bash(git status)"],
-          ask: ["bash(npm publish *)"],
-          deny: ["bash(rm -rf *)"],
-        },
-      },
-    });
-    const engine = new PermissionEngine({ permissionMode: "auto" });
-    applyDetachedPermissionSnapshot(engine, parsed.permissions);
-    expect(engine.rules().allow).toEqual(["bash(npm test)", "bash(git status)"]);
-    expect(engine.rules().ask).toEqual(["bash(npm publish *)"]);
-    expect(engine.rules().deny).toEqual(["bash(rm -rf *)"]);
   });
 
   it("result schema covers every terminal outcome", () => {

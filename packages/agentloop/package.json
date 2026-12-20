@@ -20,6 +20,11 @@
       "types": "./dist/agent-convergence.d.ts",
       "import": "./dist/agent-convergence.js"
     },
+    "./agent-mediaBudget.js": {
+      "source": "./src/agent-mediaBudget.ts",
+      "types": "./dist/agent-mediaBudget.d.ts",
+      "import": "./dist/agent-mediaBudget.js"
+    },
     "./agent-messages.js": {
       "source": "./src/agent-messages.ts",
       "types": "./dist/agent-messages.d.ts",

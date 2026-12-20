@@ -65,10 +65,15 @@ export interface CustomSearchTemplate {
 }
 
 export interface WebSearchConfig {
- /** Search backend. Defaults to auto: if a provider API key is present
-  * (config or env), that provider is used; otherwise the keyless
-  * DuckDuckGo HTML scraper. */
+ /** Search backend. Defaults to auto mode: a deterministic provider chain
+  * with health cooldowns. Explicitly setting a provider disables fallback. */
   provider?: WebSearchProvider;
+ /** Auto-mode provider ordering. `free-first` (default) tries the keyless
+  * HTML path, then a configured custom endpoint, before spending keyed quota;
+  * `keyed-first` preserves the legacy Brave/Serper/Google-before-keyless
+  * order, with a configured custom endpoint after those keyed providers.
+  * Explicit `provider` ignores this setting because fallback is disabled. */
+  strategy?: "free-first" | "keyed-first";
  /** API key for the chosen backend. Supports `${ENV}` interpolation.
   * When omitted, the tool falls back to the provider's conventional env
   * var (BRAVE_API_KEY / SERPER_API_KEY / GOOGLE_API_KEY). Unused by

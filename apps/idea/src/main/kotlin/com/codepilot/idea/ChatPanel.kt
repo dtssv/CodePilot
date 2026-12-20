@@ -316,11 +316,18 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
                 val toolName = msg.params.get("toolName").asString
                 val reason = msg.params.get("reason")?.asString ?: ""
                 val input = msg.params.get("input")?.toString() ?: ""
+                val profile = msg.params.get("profile")
+                val profileSummary = profile?.takeIf { it.isJsonObject }
+                    ?.asJsonObject?.get("summary")?.takeIf { it.isJsonArray }
+                    ?.asJsonArray?.mapNotNull { if (it.isJsonPrimitive) it.asString else null } ?: emptyList()
+                val profileWarnings = profile?.takeIf { it.isJsonObject }
+                    ?.asJsonObject?.get("warnings")?.takeIf { it.isJsonArray }
+                    ?.asJsonArray?.mapNotNull { if (it.isJsonPrimitive) it.asString else null } ?: emptyList()
                 scope.launch(Dispatchers.IO) {
  // Ack the reverse call first so the server-side promise
  // resolves, then deliver the decision via permission/respond.
                     client?.ackServerRequest(msg.id)
-                    val decision = askUserPermission(toolName, reason, input)
+                    val decision = askUserPermission(toolName, reason, input, profileSummary, profileWarnings)
                     client?.respondPermission(requestId, decision)
                 }
             }
@@ -421,17 +428,20 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
     }
 
  /** Permission dialog with Allow / Always / Deny buttons. */
-    private fun askUserPermission(toolName: String, reason: String, input: String): String {
-        val detail = buildString {
-            append(CodePilotBundle.message("chat.permission.tool")).append(" ").append(toolName).append("\n")
-            if (reason.isNotEmpty()) {
-                append(CodePilotBundle.message("chat.permission.reason")).append(" ").append(reason).append("\n")
-            }
-            if (input.isNotEmpty()) {
-                append(CodePilotBundle.message("chat.permission.input")).append("\n")
-                    .append(prettyJson(input).take(1024))
-            }
-        }
+    private fun askUserPermission(
+        toolName: String,
+        reason: String,
+        input: String,
+        profileSummary: List<String>,
+        profileWarnings: List<String>,
+    ): String {
+        val detail = buildPermissionDetail(
+            toolName,
+            reason,
+            if (input.isNotEmpty()) prettyJson(input).take(1024) else input,
+            profileSummary,
+            profileWarnings,
+        )
         val options = arrayOf(
             CodePilotBundle.message("chat.permission.allow"),
             CodePilotBundle.message("chat.permission.always"),
@@ -628,8 +638,8 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
         appendSystem(txt)
     }
 
-    private fun appendError(message: String) {
-        appendHtml("<div style='margin:6px 0;color:#a00000'><b>Error:</b> ${escape(message)}</div>")
+    private fun appendError(message: String, recoveryHint: String? = null) {
+        appendHtml(buildErrorHtml(message, recoveryHint))
     }
 
  /**
@@ -685,12 +695,6 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
         }
     }
 
-    private fun escape(s: String): String = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&#39;")
 
  /** Open a `path` or `path:line(:col)` reference in the editor. Mirrors
   * WebChatPanel.openFile; disk is never written. */
@@ -886,7 +890,10 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
                     modeAnnounced = true
                 }
             }
-            "error" -> appendError(event.get("message")?.asString ?: "unknown error")
+            "error" -> appendError(
+                event.get("message")?.asString ?: "unknown error",
+                event.get("recoveryHint")?.takeIf { it.isJsonPrimitive }?.asString,
+            )
         }
     }
 
@@ -932,6 +939,54 @@ class ChatPanel(private val project: com.intellij.openapi.project.Project) : Cha
             val path = if (hasShape) head!! else raw
             val line = if (hasShape) anchor!!.groupValues[2].toIntOrNull()?.takeIf { it > 0 } else null
             return path to line
+        }
+
+        /**
+         * Assemble the permission dialog body: tool, reason, and input followed
+         * by the server-computed profile summary and warning lines verbatim.
+         * Those lines are rendered as they arrive — the server already phrased
+         * them for display, so every client shows the same wording.
+         */
+        private fun escape(s: String): String = s
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
+
+        /**
+         * Error row markup: the failure message followed by the
+         * server-computed recovery hint verbatim when the event carries one.
+         * The hint arrives display-ready from the engine — clients outside
+         * the TypeScript rendering kit show the same guidance without
+         * reimplementing the classification.
+         */
+        fun buildErrorHtml(message: String, recoveryHint: String?): String {
+            val base = "<div style='margin:6px 0;color:#a00000'><b>Error:</b> ${escape(message)}"
+            return if (recoveryHint.isNullOrEmpty()) {
+                "$base</div>"
+            } else {
+                "$base<br><span style='color:#666666'>${escape(recoveryHint)}</span></div>"
+            }
+        }
+
+        fun buildPermissionDetail(
+            toolName: String,
+            reason: String,
+            input: String,
+            profileSummary: List<String>,
+            profileWarnings: List<String>,
+        ): String = buildString {
+            append(CodePilotBundle.message("chat.permission.tool")).append(" ").append(toolName).append("\n")
+            if (reason.isNotEmpty()) {
+                append(CodePilotBundle.message("chat.permission.reason")).append(" ").append(reason).append("\n")
+            }
+            for (line in profileSummary + profileWarnings) {
+                append(line).append("\n")
+            }
+            if (input.isNotEmpty()) {
+                append(CodePilotBundle.message("chat.permission.input")).append("\n").append(input)
+            }
         }
     }
 }

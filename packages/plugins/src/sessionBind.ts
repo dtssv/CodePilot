@@ -63,7 +63,7 @@ export function registerPluginEventSink(
  * tool of the same name — the first registration wins and later ones are
  * rejected with a warning, so a plugin cannot silently hijack `bash`/`read_file`.
  */
-export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: { pluginName?: string } = {}): void {
+export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: { pluginName?: string } = {}): import("@codepilot/contracts/registration.js").RegistrationHandle | null {
   // Deep validation: wire-incompatible definitions fail fast here with
   // plugin attribution instead of deep inside a provider request. Errors
   // refuse registration; warnings surface but do not block.
@@ -74,7 +74,7 @@ export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: {
   if (problems.some((prob) => prob.severity === "error")) {
     const nameHint = typeof def?.name === "string" && def.name.trim() ? ` "${def.name.trim()}"` : "";
     process.stderr.write(`[session] plugin tool${nameHint} ignored — invalid definition (see errors above)\n`);
-    return;
+    return null;
   }
   const name = typeof def?.name === "string" ? def.name.trim() : "";
   if (!name) throw new Error("plugin tool is missing a name");
@@ -82,13 +82,13 @@ export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: {
     process.stderr.write(
       `[session] plugin tool "${name}" ignored — a tool with that name already exists\n`,
     );
-    return;
+    return null;
   }
   const schema =
     def.parameters && typeof def.parameters === "object"
       ? def.parameters
       : { type: "object", properties: {} };
-  host.toolRegistry.register({
+  return host.toolRegistry.register({
     name,
     description: typeof def.description === "string" ? def.description : "",
     inputSchema: jsonSchemaToZod(schema as Record<string, unknown>),

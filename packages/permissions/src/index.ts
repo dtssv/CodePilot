@@ -1,3 +1,4 @@
+export * from "./bashHardFloor.js";
 export * from "./bashRules.js";
 export * from "./commandSafety.js";
 export * from "./enrichForDisplay.js";
@@ -6,6 +7,7 @@ export * from "./permissionAudit.js";
 export * from "./permissionClassifier.js";
 export * from "./permissionEngine.js";
 export * from "./permissionRequestBuilder.js";
+export * from "./permissionProfile.js";
 export * from "./permissions.js";
 export * from "./persist.js";
 export * from "./policyDecision.js";

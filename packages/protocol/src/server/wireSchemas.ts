@@ -10,7 +10,7 @@
 
 import { z } from "zod";
 import { PermissionModeSchema, SessionIdSchema } from "./wireSchemaPrims.js";
-import { EventParamsSchema, InitializeParamsSchema, InitializeResultSchema, PermissionRequestParamsSchema, PermissionRespondParamsSchema, PermissionsAddResultSchema, PermissionsEditParamsSchema, PermissionsListParamsSchema, PermissionsListResultSchema, PermissionsRemoveResultSchema, PromptCancelParamsSchema, PromptFollowupRemoveParamsSchema, PromptFollowupSendNowParamsSchema, PromptFollowupUpdateParamsSchema, PromptResolvedParamsSchema, PromptResumeParamsSchema, PromptResumeResultSchema, PromptSendParamsSchema, PromptSendResultSchema, QuestionRequestParamsSchema, QuestionRespondParamsSchema, SessionBranchParamsSchema, SessionBranchTreeParamsSchema, SessionEventsSinceParamsSchema, SessionEventsSinceResultSchema, SessionForkParamsSchema, SessionGetSandboxStatusParamsSchema, SessionGetSandboxStatusResultSchema, SessionHistoryParamsSchema, SessionHistoryResultSchema, SessionInvocationLedgerParamsSchema, SessionInvocationLedgerResultSchema, SessionListResultSchema, SessionNewParamsSchema, SessionResumeParamsSchema, SessionResumeResultSchema, SessionSetModeParamsSchema, SessionSetModelParamsSchema, SessionSetReasoningEffortParamsSchema, SessionSubagentControlParamsSchema, SessionSubagentInterruptResultSchema, SessionSubagentListParamsSchema, SessionSubagentListResultSchema, SessionSubagentWaitResultSchema, UsageParamsSchema } from "./wireSchemaSession.js";
+import { EventParamsSchema, InitializeParamsSchema, InitializeResultSchema, PermissionRequestParamsSchema, PermissionRespondParamsSchema, PermissionsAddResultSchema, PermissionsEditParamsSchema, PermissionsListParamsSchema, PermissionsListResultSchema, PermissionsRemoveResultSchema, PromptCancelParamsSchema, PromptFollowupRemoveParamsSchema, PromptFollowupSendNowParamsSchema, PromptFollowupUpdateParamsSchema, PromptResolvedParamsSchema, PromptResumeParamsSchema, PromptResumeResultSchema, PromptSendParamsSchema, PromptSendResultSchema, QuestionRequestParamsSchema, QuestionRespondParamsSchema, SessionBranchParamsSchema, SessionBranchTreeParamsSchema, SessionEventsSinceParamsSchema, SessionEventsSinceResultSchema, SessionForkParamsSchema, SessionGetEnvironmentParamsSchema, SessionGetEnvironmentResultSchema, SessionGetPermissionProfileParamsSchema, SessionGetPermissionProfileResultSchema, SessionGetSandboxStatusParamsSchema, SessionGetSandboxStatusResultSchema, PermissionProfileWireSchema, SessionHistoryParamsSchema, SessionHistoryResultSchema, SessionInvocationLedgerParamsSchema, SessionInvocationLedgerResultSchema, SessionListResultSchema, SessionNewParamsSchema, SessionResumeParamsSchema, SessionResumeResultSchema, SessionSetModeParamsSchema, SessionSetModelParamsSchema, SessionSetReasoningEffortParamsSchema, SessionSubagentControlParamsSchema, SessionSubagentInterruptResultSchema, SessionSubagentListParamsSchema, SessionSubagentListResultSchema, SessionSubagentWaitResultSchema, UsageParamsSchema } from "./wireSchemaSession.js";
 import { BackgroundSubagentJobSchema, ConfigDeleteProviderParamsSchema, ConfigSetActiveParamsSchema, ConfigUpsertProviderParamsSchema, CopilotAuthSnapshotSchema, CopilotAuthStartParamsSchema, DiagnosticsRequestParamsSchema, DiagnosticsRequestResultSchema, SystemUpdateApplyResultSchema, SystemUpdateCheckResultSchema } from "./wireSchemaSystem.js";
 import { CommandInfoRpcSchema, CommandsExpandParamsSchema, CommandsExpandResultSchema, CommandsListParamsSchema, CommandsListResultSchema, CompletionCancelParamsSchema, CompletionCandidateSchema, GitActionParamsSchema, GitBranchesResultSchema, GitCheckoutParamsSchema, GitCommitMessageResultSchema, GitCommitParamsSchema, GitGenericResultSchema, GitPushPullParamsSchema, InlineCompletionParamsSchema, InlineCompletionResultSchema, SandboxStatusWireSchema, WorkspaceBrowseParamsSchema, WorkspaceBrowseResultSchema, WorkspaceChangedParamsSchema, WorkspaceCompleteParamsSchema, WorkspaceCompleteResultSchema, WorkspaceEntrySchema, WorkspaceGitDiffParamsSchema, WorkspaceGitDiffResultSchema, WorkspaceGitStatusResultSchema, WorkspaceListParamsSchema, WorkspaceListResultSchema, WorkspacePickFolderResultSchema, WorkspaceReadParamsSchema, WorkspaceReadResultSchema, WorkspaceResolveParamsSchema, WorkspaceResolveResultSchema, WorkspaceSearchParamsSchema, WorkspaceSearchResultSchema, WorkspaceStatParamsSchema, WorkspaceStatResultSchema, WorkspaceWatchParamsSchema, WorkspaceWatchResultSchema, WorkspaceWriteParamsSchema, WorkspaceWriteResultSchema } from "./wireSchemaWorkspace.js";
 
@@ -46,6 +46,11 @@ export {
   SessionEventsSinceParamsSchema,
   SessionEventsSinceResultSchema,
   SessionForkParamsSchema,
+  PermissionProfileWireSchema,
+  SessionGetEnvironmentParamsSchema,
+  SessionGetEnvironmentResultSchema,
+  SessionGetPermissionProfileParamsSchema,
+  SessionGetPermissionProfileResultSchema,
   SessionGetSandboxStatusParamsSchema,
   SessionGetSandboxStatusResultSchema,
   SessionHistoryParamsSchema,
@@ -95,6 +100,10 @@ export type {
   SessionEventsSinceParams,
   SessionEventsSinceResult,
   SessionForkParams,
+  SessionGetEnvironmentParams,
+  SessionGetEnvironmentResult,
+  SessionGetPermissionProfileParams,
+  SessionGetPermissionProfileResult,
   SessionGetSandboxStatusParams,
   SessionGetSandboxStatusResult,
   SessionHistoryParams,
@@ -322,8 +331,13 @@ export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
   DiagnosticsRequestParams: DiagnosticsRequestParamsSchema,
   DiagnosticsRequestResult: DiagnosticsRequestResultSchema,
   SandboxStatusWire: SandboxStatusWireSchema,
+  PermissionProfileWire: PermissionProfileWireSchema,
+  SessionGetPermissionProfileParams: SessionGetPermissionProfileParamsSchema,
+  SessionGetPermissionProfileResult: SessionGetPermissionProfileResultSchema,
   SessionGetSandboxStatusParams: SessionGetSandboxStatusParamsSchema,
   SessionGetSandboxStatusResult: SessionGetSandboxStatusResultSchema,
+  SessionGetEnvironmentParams: SessionGetEnvironmentParamsSchema,
+  SessionGetEnvironmentResult: SessionGetEnvironmentResultSchema,
 };
 
 /** RPC method → params schema for server-side trust-boundary validation.
@@ -331,9 +345,27 @@ export const WIRE_SCHEMA_REGISTRY: Record<string, z.ZodTypeAny> = {
  * against these before dispatch (methods not listed still get the sessionId
  * file-name invariant enforced, see registerServer). Notification / outbound
  * params are omitted. */
+const BrowserHostEventParamsSchema = z
+  .object({
+    sessionId: SessionIdSchema,
+    attachmentId: z.string().min(1),
+    event: z.object({ kind: z.string() }).passthrough(),
+  })
+  .strict();
+
+const BrowserHostAttachParamsSchema = z
+  .object({
+    sessionId: SessionIdSchema,
+    surface: z.string(),
+    attachmentId: z.string().min(1),
+  })
+  .strict();
+
 export const METHOD_PARAM_SCHEMAS = {
   initialize: InitializeParamsSchema,
-  "session/new": SessionNewParamsSchema,
+    "browserHost/attach": BrowserHostAttachParamsSchema,
+  "browserHost/event": BrowserHostEventParamsSchema,
+"session/new": SessionNewParamsSchema,
   "session/resume": SessionResumeParamsSchema,
   "session/history": SessionHistoryParamsSchema,
   "session/introspection/invocationLedger": SessionInvocationLedgerParamsSchema,
@@ -346,7 +378,9 @@ export const METHOD_PARAM_SCHEMAS = {
   "session/modes/set": SessionSetModeParamsSchema,
   "session/models/set": SessionSetModelParamsSchema,
   "session/models/setReasoningEffort": SessionSetReasoningEffortParamsSchema,
+  "session/permissions/profile": SessionGetPermissionProfileParamsSchema,
   "session/sandbox/status": SessionGetSandboxStatusParamsSchema,
+  "session/environment": SessionGetEnvironmentParamsSchema,
   "permissions/list": PermissionsListParamsSchema,
   "permissions/add": PermissionsEditParamsSchema,
   "permissions/remove": PermissionsEditParamsSchema,

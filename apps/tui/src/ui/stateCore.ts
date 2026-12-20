@@ -3,7 +3,7 @@
  * ui/state.ts.
  */
 
-import { type AgentMode, type ContentBlock, type Event, type FollowUpItem, type PermissionMode, type PlanStep, type QuestionRequest, type ReasoningEffort, type TeamMessageEvent, type UsageInfo } from "@codepilot/core";
+import { type AgentMode, type ContentBlock, type Event, type FollowUpItem, type PermissionMode, type PermissionProfile, type PlanStep, type QuestionRequest, type ReasoningEffort, type TeamMessageEvent, type UsageInfo } from "@codepilot/core";
 import { toolTarget, type ToolCategory } from "./theme.js";
 import {
   addUsageInfo,
@@ -96,6 +96,12 @@ export interface PendingPermission {
   /** Server-computed always-grant shape: exactly the rules it records, or
    * absent when no grant can settle this ask — buttons hidden, not no-op. */
   alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
+  /** Decision-time shared permission/sandbox explanation. */
+  profile?: PermissionProfile;
+  /** Server-computed deciding cause (rule/floor/boundary + rule scope) —
+   * the approval card's "why triggered" answer, rendered through the shared
+   * ui-kit explanation line. */
+  provenance?: import("@codepilot/core").PolicyProvenance;
 }
 
 export interface TuiState {

@@ -11,13 +11,8 @@
 //  - classifier errors/uncertainty fail closed;
 //  - every outcome is audit-emitted with its source.
 
-import { parseCommand } from "./commandSafety.js";
-import { checkDangerousCommand } from "@codepilot/sandbox/sandbox.js";
-import {
-  bashSensitiveReadHit,
-  hasIndirectExecution,
-  suggestBashRule,
-} from "./bashRules.js";
+import { suggestBashRule } from "./bashRules.js";
+import { bashEscalationHardFloorHit } from "./bashHardFloor.js";
 import type { PermissionClassifier } from "./permissionClassifier.js";
 import { buildClassificationInput } from "./permissionClassifier.js";
 import type { PermissionEngine } from "./permissionEngine.js";
@@ -43,25 +38,116 @@ export interface EscalationEvalDeps {
 
 const OUTPUT_EVIDENCE_CAP = 1_500;
 
-/** True when a retry-with-widened-jail is even worth adjudicating: the command
- * is not independently dangerous in a way no escalation should ever auto-run.
- * Mirrors the hard-floor half of the preflight escalation gate. */
-function escalationHardFloorHit(command: string, cwd: string): string | undefined {
-  if (checkDangerousCommand(command).dangerous) return "dangerous command";
-  if (hasIndirectExecution(parseCommand(command))) return "indirect execution";
-  const sensitive = bashSensitiveReadHit(command, cwd);
-  if (sensitive) return `sensitive path ${sensitive}`;
-  return undefined;
-}
+type EscalationMatrixFacts = {
+  mode: string;
+  floorHit?: string;
+  humanReachable: boolean;
+  classifierAvailable: boolean;
+  useClassifier: boolean;
+  coveredByRule: boolean;
+};
 
-/** Adjudicate one jail-widened retry. The matrix (first match wins):
- *  1. prior escalation Always grant (session rule) → approve;
- *  2. yolo mode → approve (the user already accepted everything);
- *  3. hard-floor commands (dangerous/indirect/sensitive) → human or deny;
- *  4. auto/non-interactive → escalation classifier, uncertain falls to human
- *     when one is reachable, else denies;
- *  5. interactive ask → human prompt;
- *  6. dont-ask/headless without classifier → deny. */
+type EscalationMatrixArgs = {
+  command: string;
+  floorHit?: string;
+  denialKind: SandboxDenialKind;
+  outputEvidence: string;
+  cwd: string;
+  deps: EscalationEvalDeps;
+  justification: string;
+};
+
+type EscalationMatrixRow = {
+  id: string;
+  when(facts: EscalationMatrixFacts): boolean;
+  adjudicate(args: EscalationMatrixArgs): Promise<EscalationVerdict | undefined>;
+};
+
+/** Failure-driven adjudication rows, first match wins. This is deliberately
+ * not the pre-execution policy matrix: preflight decides whether the original
+ * invocation may start at all, while these rows decide only whether a retry
+ * widened beyond the OS jail may run after that invocation failed because of
+ * the jail. The ordering is explicit so rule grants, mode auto-approval,
+ * classifier adjudication, human fallback, and fail-closed denial cannot be
+ * accidentally reordered. */
+const SANDBOX_ESCALATION_ADJUDICATION_MATRIX: readonly EscalationMatrixRow[] = [
+  {
+    id: "session-escalation-rule",
+    when: (f) => f.coveredByRule,
+    adjudicate: async () => ({ approved: true, source: "rule", reason: "prior escalation grant" }),
+  },
+  {
+    id: "yolo-ordinary-escalation",
+    when: (f) => f.mode === "yolo" && !f.floorHit,
+    adjudicate: async () => ({ approved: true, source: "policy", reason: "yolo mode" }),
+  },
+  {
+    id: "hard-floor-dont-ask",
+    when: (f) => Boolean(f.floorHit) && f.mode === "dont-ask",
+    adjudicate: async () => ({ approved: false, source: "none", reason: "dont-ask mode cannot vouch for a hard-floor escalation" }),
+  },
+  {
+    id: "hard-floor-no-human",
+    when: (f) => Boolean(f.floorHit) && !f.humanReachable,
+    adjudicate: async (args) => ({
+      approved: false,
+      source: "none",
+      reason: `${args.floorHit} — human approval required, none available`,
+    }),
+  },
+  {
+    id: "hard-floor-human",
+    when: (f) => Boolean(f.floorHit),
+    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification),
+  },
+  {
+    id: "escalation-classifier",
+    when: (f) => f.useClassifier && f.classifierAvailable,
+    adjudicate: async (args) => {
+      const input = buildClassificationInput(
+        { name: "bash", permission: "execute" },
+        args.command,
+        args.cwd,
+        `SANDBOX ESCALATION (${args.denialKind} denial). Denial evidence from the jailed run:\n` +
+          args.outputEvidence.slice(-OUTPUT_EVIDENCE_CAP),
+        args.deps.evidence,
+      );
+      const verdict = await Promise.resolve()
+        .then(() => args.deps.escalationClassifier!.classify(input, args.deps.signal))
+        .catch(() => ({ decision: "uncertain" as const }));
+      if (verdict.decision === "allow") return { approved: true, source: "classifier" };
+      if (verdict.decision === "deny") return { approved: false, source: "classifier", reason: verdict.reason };
+      if (!args.deps.requestHuman) {
+        return { approved: false, source: "classifier", reason: "classifier uncertain — no human reachable" };
+      }
+      return undefined;
+    },
+  },
+  {
+    id: "no-noninteractive-adjudicator",
+    when: (f) => !f.humanReachable,
+    adjudicate: async (args) => ({
+      approved: false,
+      source: "none",
+      reason: `mode ${args.deps.permissions.getMode()} cannot adjudicate escalation non-interactively`,
+    }),
+  },
+  {
+    id: "dont-ask-no-prompt",
+    when: (f) => f.mode === "dont-ask",
+    adjudicate: async () => ({ approved: false, source: "none", reason: "dont-ask mode" }),
+  },
+  {
+    id: "human-fallback",
+    when: () => true,
+    adjudicate: async (args) => promptHuman(args.deps, args.command, args.justification),
+  },
+];
+
+/** Adjudicate one jail-widened retry through
+ * {@link SANDBOX_ESCALATION_ADJUDICATION_MATRIX}. The rows above are the
+ * post-failure counterpart of preflight: they never decide whether the first
+ * sandboxed invocation may run, only whether its jail-widened retry may run. */
 export async function evaluateSandboxEscalation(args: {
   command: string;
   denialKind: SandboxDenialKind;
@@ -71,66 +157,33 @@ export async function evaluateSandboxEscalation(args: {
 }): Promise<EscalationVerdict> {
   const { command, denialKind, outputEvidence, cwd, deps } = args;
   const mode = deps.permissions.getMode();
-
-  // 1. A prior escalation-scoped Always covers this exact command pattern.
-  if (deps.permissions.escalationCovers(command)) {
-    return { approved: true, source: "rule", reason: "prior escalation grant" };
-  }
-
-  const floorHit = escalationHardFloorHit(command, cwd);
-
-  // 2. yolo auto-approves ordinary escalations — but hard-floor commands
-  // still demand a human even here (same invariant as preflight).
-  if (mode === "yolo" && !floorHit) {
-    return { approved: true, source: "policy", reason: "yolo mode" };
-  }
-
+  const floorHit = bashEscalationHardFloorHit(command, cwd);
   const justification =
     `OS sandbox blocked this command (${denialKind} denial); ` +
     `retrying with ${denialKind === "network" ? "network access widened" : "the jail dropped"} for this one command.`;
-
-  // 3. Hard-floor commands: only a human may vouch, ever.
-  if (floorHit) {
-    if (!deps.requestHuman) {
-      return { approved: false, source: "none", reason: `${floorHit} — human approval required, none available` };
-    }
-    return await promptHuman(deps, command, justification);
+  const facts: EscalationMatrixFacts = {
+    mode,
+    ...(floorHit ? { floorHit } : {}),
+    humanReachable: Boolean(deps.requestHuman),
+    classifierAvailable: Boolean(deps.escalationClassifier),
+    useClassifier: mode === "auto" || (!deps.requestHuman && mode !== "dont-ask"),
+    coveredByRule: deps.permissions.escalationCovers(command),
+  };
+  const matrixArgs: EscalationMatrixArgs = {
+    command,
+    denialKind,
+    outputEvidence,
+    cwd,
+    deps,
+    justification,
+    ...(floorHit ? { floorHit } : {}),
+  };
+  for (const row of SANDBOX_ESCALATION_ADJUDICATION_MATRIX) {
+    if (!row.when(facts)) continue;
+    const verdict = await row.adjudicate(matrixArgs);
+    if (verdict) return verdict;
   }
-
-  // 4. Classifier adjudication for auto mode and non-interactive contexts
-  // (detached children force auto semantics). dont-ask never adjudicates.
-  const useClassifier =
-    mode === "auto" || (!deps.requestHuman && mode !== "dont-ask");
-  if (useClassifier && deps.escalationClassifier) {
-    const input = buildClassificationInput(
-      { name: "bash", permission: "execute" },
-      command,
-      cwd,
-      `SANDBOX ESCALATION (${denialKind} denial). Denial evidence from the jailed run:\n` +
-        outputEvidence.slice(-OUTPUT_EVIDENCE_CAP),
-      deps.evidence,
-    );
-    const verdict = await deps.escalationClassifier.classify(input, deps.signal);
-    if (verdict.decision === "allow") {
-      return { approved: true, source: "classifier" };
-    }
-    if (verdict.decision === "deny") {
-      return { approved: false, source: "classifier", reason: verdict.reason };
-    }
-    // uncertain → fall through to a human when reachable; deny otherwise.
-    if (!deps.requestHuman) {
-      return { approved: false, source: "classifier", reason: "classifier uncertain — no human reachable" };
-    }
-  } else if (!deps.requestHuman) {
-    // No classifier, no human: nothing can vouch.
-    return { approved: false, source: "none", reason: `mode ${mode} cannot adjudicate escalation non-interactively` };
-  }
-
-  // 5. Human prompt (ask mode, auto+uncertain, or hard floor above).
-  if (mode === "dont-ask") {
-    return { approved: false, source: "none", reason: "dont-ask mode" };
-  }
-  return await promptHuman(deps, command, justification);
+  return { approved: false, source: "none", reason: "no escalation adjudication row matched" };
 }
 
 async function promptHuman(

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel } from "@codepilot/ui-kit";
 
 import type { ImageAttachment, PlanStep, SavedUpload } from "@codepilot/core";
 import type { Activity } from "../../state/reducer.js";
@@ -223,13 +224,7 @@ function SystemNotice({ noticeKind, text }: { noticeKind: string; text: string }
   const [open, setOpen] = useState(false);
   const lines = text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
   const head = lines[0] ?? t("System notice");
-  const label = noticeKind === "background_subagent_completion"
-    ? t("Background sub-agent")
-    : noticeKind === "background_job_completion"
-      ? t("Background job")
-      : noticeKind === "sandbox_escalation_verdict"
-        ? t("Sandbox escalation")
-        : t("System notice");
+  const label = noticeKindLabel(noticeKind);
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
@@ -300,6 +295,9 @@ export function MiscRow({
             <div className="min-w-0 flex-1">
               <div className="font-medium">{t("Something went wrong")}</div>
               <div className="mt-0.5 break-words whitespace-pre-wrap opacity-90">{row.message}</div>
+              {(row.recoveryHint ?? errorRecoveryCopy(row.message)) && (
+                <div className="mt-1 text-[11.5px] opacity-80">{row.recoveryHint ?? errorRecoveryCopy(row.message)}</div>
+              )}
             </div>
             {canRetry && (
               <button type="button" onClick={onRetry} className="cp-btn-ghost shrink-0 bg-[var(--color-surface)]">
@@ -311,7 +309,15 @@ export function MiscRow({
         </div>
       );
     case "compaction":
-      return <CompactionNote summary={row.summary} foldKind={row.foldKind} />;
+      return (
+        <CompactionNote
+          summary={row.summary}
+          foldKind={row.foldKind}
+          level={row.level}
+          rungs={row.rungs}
+          summaryFailure={row.summaryFailure}
+        />
+      );
     case "mode":
       return <Divider icon={<SparkIcon className="h-3 w-3" />}>{t("Mode switched to")} {row.mode}</Divider>;
     case "system_notice":
@@ -334,23 +340,57 @@ export function Divider({ icon, children }: { icon: React.ReactNode; children: R
   );
 }
 
-export function CompactionNote({ summary, foldKind }: { summary: string; foldKind?: "summary" | "micro-fold" }): React.ReactElement {
+export function CompactionNote({
+  summary,
+  foldKind,
+  level,
+  rungs,
+  summaryFailure,
+}: {
+  summary: string;
+  foldKind?: "summary" | "micro-fold";
+  level?: "verbatim" | "fold" | "summarize" | "hard-trim";
+  rungs?: Array<{ rung?: string; tokensBefore: number; tokensAfter: number }>;
+  summaryFailure?: { outcome: "aborted" | "hard-trim-fallback" };
+}): React.ReactElement {
   const [open, setOpen] = useState(false);
  // micro-fold is a routine, lossless token prune (old large tool results
  // swapped for retrievable stubs) — present it quietly, not as a scary
  // "context compacted". A real summary compaction is lossy and keeps the
  // original wording.
   const microFold = foldKind === "micro-fold";
-  const label = microFold ? t("Archived large results") : t("Context compacted");
+  const budgetReset = rungs?.some((rung) => "rung" in rung && rung.rung === "budget-reset") === true;
+  const label = compactionTitle({ ...(foldKind ? { foldKind } : {}), budgetReset });
+  const finalRung = rungs?.at(-1);
+  const tokenTrend = finalRung && finalRung.tokensAfter < finalRung.tokensBefore
+    ? `${finalRung.tokensBefore}→${finalRung.tokensAfter} tokens`
+    : undefined;
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full">
         <Divider icon={<LayersIcon className="h-3 w-3" />}>
-          {label} <ChevronIcon open={open} className="h-3 w-3" />
+          {label}
+          {level && level !== "verbatim" && <span className="text-[var(--color-ink-faint)]">· {t("level")} {level}</span>}
+          {(budgetReset || summaryFailure?.outcome === "hard-trim-fallback") && (
+            <span className="text-[var(--color-warn)]">
+              · {budgetReset
+                ? compactionAnnotation({ kind: "budget-reset", form: "short" })
+                : compactionAnnotation({ kind: "hard-trim-fallback", form: "short" })}
+            </span>
+          )}
+          {tokenTrend && <span className="text-[var(--color-ink-faint)]">· {tokenTrend}</span>}
+          <ChevronIcon open={open} className="h-3 w-3" />
         </Divider>
       </button>
       {open && (
         <div className="mt-2 max-h-96 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-3 text-[12px] text-[var(--color-ink-dim)]">
+          {(budgetReset || summaryFailure?.outcome === "hard-trim-fallback") && (
+            <div className="mb-2 rounded border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2 py-1 text-[var(--color-warn)]">
+              {budgetReset
+                ? t("A zero-cost budget boundary was installed, so older context is outside this fresh window.")
+                : t("The summary step failed, so older context was cut without a model-written handoff.")}
+            </div>
+          )}
           {microFold ? (
             <pre className="m-0 whitespace-pre-wrap font-sans text-[12px] leading-[1.55] text-[var(--color-ink-dim)]">
               {summary}

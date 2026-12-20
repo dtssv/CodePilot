@@ -19,12 +19,14 @@ import { homedir } from "node:os";
 import type { HookEventName, HookExecutionOutcome, HookProvenance } from "@codepilot/contracts/hooks.js";
 import type { ToolErrorInfo, ToolInvocationInfo } from "@codepilot/contracts/blocks.js";
 import type { ProviderFailureKind } from "@codepilot/contracts/provider.js";
+import type { PreflightPolicyMatrixStep } from "@codepilot/contracts/permissions.js";
+import type { CompactionDiagnosticEvent } from "@codepilot/contracts/events.js";
 
 export interface AuditRecord {
  /** ISO-8601 timestamp. */
   ts: string;
   sessionId: string;
-  type: "tool_call" | "tool_result" | "tool_invocation" | "permission_decision" | "hook_execution" | "hook_rewrite" | "request" | "system_notice" | "content_replacement" | "error" | "compaction" | "net_proxy";
+  type: "tool_call" | "tool_result" | "tool_invocation" | "permission_decision" | "hook_execution" | "hook_rewrite" | "request" | "system_notice" | "content_replacement" | "error" | "compaction" | "compaction_diagnostic" | "net_proxy";
  /** Tool name for tool_call / tool_result records. */
   tool?: string;
  /** Short, redaction-safe summary of the primary argument. */
@@ -81,10 +83,23 @@ export interface AuditRecord {
   decisionScope?: string;
   reason?: string;
   cause?: unknown;
+  matrixStep?: PreflightPolicyMatrixStep;
   policyVersion?: number;
   inputHash?: string;
   phase?: "started" | "finished";
   durationMs?: number;
+  /** Compaction decision/failure metadata for `compaction_diagnostic` records.
+   * Counts and classifications only — transcript content stays in the session
+   * log and is never copied here. */
+  trigger?: CompactionDiagnosticEvent["trigger"];
+  compactionPhase?: CompactionDiagnosticEvent["phase"];
+  implementation?: CompactionDiagnosticEvent["implementation"];
+  tokensBefore?: number;
+  tokensAfter?: number;
+  cachePreserved?: boolean;
+  fallbackLevel?: CompactionDiagnosticEvent["fallbackLevel"];
+  summaryFailure?: CompactionDiagnosticEvent["summaryFailure"];
+  compactionRungs?: CompactionDiagnosticEvent["rungs"];
   /** Artifact offload metadata for `content_replacement` records. */
   ownerId?: string;
   target?: "tool_result" | "image" | "tool_call_input";

@@ -16,6 +16,8 @@ import { prepareCall } from "./session-utils.js";
 import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
 import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
 import { pendingSystemNotices } from "./systemNotices.js";
+import { adoptNativeCompactionWindow } from "./nativeCompaction.js";
+import { sessionResetTokenBudget } from "./compactionBind.js";
 import { collectInstructionLayers } from "@codepilot/memory/memory.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import { visibleHistory } from "@codepilot/context/compaction.js";
@@ -71,13 +73,7 @@ export function assembleTurnDeps(
             contextManagement: { type: "compaction" as const },
             ...(host.nativeCompactionWindow ? { nativePrefix: host.nativeCompactionWindow } : {}),
             onNativeCompaction: (item: Record<string, unknown>, coverage: number) => {
-              // Shape validation at the trust boundary: the window must be an
-              // item list. Unrecognized shapes are dropped — correctness never
-              // depends on adoption (the server compacts per-request regardless);
-              // adoption is the cost optimization.
-              const window = Array.isArray(item.messages) ? item.messages : undefined;
-              if (!window || window.length === 0 || coverage <= 0) return;
-              host.nativeCompactionWindow = { coversMessages: coverage, items: window };
+              adoptNativeCompactionWindow(host, item, coverage);
             },
           }
         : {}),
@@ -110,6 +106,13 @@ export function assembleTurnDeps(
       compactedDroppedPaths: host.compactedDroppedPaths,
       startupInstructionSources: async () =>
         new Set((await collectInstructionLayers(host.cwd)).map((layer) => layer.source)),
+      transcriptProjection:
+        host.forkedFrom?.fullHistory === true &&
+        !host.persisted
+          .slice(host.inheritedEventCount)
+          .some((e) => e.type === "compaction" && e.kind !== "micro-fold")
+          ? "full-history-fork-raw"
+          : "live",
       relevantMemories: host.pendingRelevantMemories ?? undefined,
       drainSteering: (opts) => {
         const scope = opts?.scope ?? "all";
@@ -382,12 +385,16 @@ export function assembleTurnDeps(
       // OR last provider inputTokens). Force — do not re-gate on the local
       // estimator, which under-counts vs gateway usage and can let requests
       // climb past the configured contextWindow.
-      compactNow: async () => {
+      compactNow: async (opts) => {
         const before = host.events;
-        await host.maybeCompact({ force: true });
+        await host.maybeCompact({ force: true, trigger: opts?.trigger ?? "mid-turn" });
         if (host.events === before) return null;
         return host.events.slice();
       },
+      resetTokenBudget: async (opts) => sessionResetTokenBudget(host, {
+        trigger: opts?.trigger ?? "overflow",
+        reason: "overflow shrink ladder exhausted",
+      }),
       pruneNow: async () => {
         const pruned = await host.maybePruneToolResults();
         if (!pruned) return null;

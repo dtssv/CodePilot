@@ -83,6 +83,7 @@ describe("durable permission audit", () => {
       decision: "allow",
       source: "user",
       scope: "session",
+      matrixStep: "mode-network-sandbox-defaults",
       policyVersion: initialPolicyVersion,
       inputHash: permissionInputHash({ command: "npm test" }),
     });
@@ -112,6 +113,7 @@ describe("durable permission audit", () => {
       source: "rule",
       scope: "rule",
       cause: { kind: "allow-rule", detail: "bash(npm test *)" },
+      matrixStep: "allow-rules",
     });
   });
 

@@ -26,7 +26,7 @@ export { writeStdinTool } from "@codepilot/tools/write_stdin.js";
 export { notebookEditTool } from "@codepilot/tools/notebook_edit.js";
 export type { Notebook, NotebookCell } from "@codepilot/tools/notebook_edit.js";
 export { webFetchTool, htmlToText } from "@codepilot/tools/web_fetch.js";
-export { webSearchTool, parseDuckDuckGoHtml } from "@codepilot/tools/web_search.js";
+export { webSearchTool, parseDuckDuckGoHtml, describeSearchBackend } from "@codepilot/tools/web_search.js";
 export { imageGenTool, resolveImageEndpoint } from "@codepilot/tools/image_gen.js";
 export { videoGenTool, resolveVideoEndpoint } from "@codepilot/tools/video_gen.js";
 export { readFileTool } from "@codepilot/tools/read_file.js";

@@ -142,7 +142,20 @@ export const bashTool: ToolDef<typeof schema> = {
     "(hides non-zero exit codes; output truncation and artifact spill are automatic). " +
     "Large output → artifact. Scratch → scratch_dir.",
   inputSchema: schema,
+  outputSchema: z
+    .object({
+      exitCode: z.number().nullable().optional(),
+      signal: z.string().nullable().optional(),
+      timedOut: z.boolean().optional(),
+      backgroundJobId: z.string().optional(),
+    })
+    .strict(),
   permission: "execute",
+  replay: "never",
+  // The foreground wait is input-bounded (default 60s, zod-capped at 10m) and
+  // a timeout adopts the process into a background job rather than hanging;
+  // the margin covers spawn/teardown and adoption bookkeeping.
+  timeoutMs: (input) => Math.min(input.timeout ?? 60_000, 600_000) + 30_000,
   interrupt: { behavior: "cancel", termination: "terminating", graceMs: 5_000 },
   concurrencySafe: (input) => isConcurrencySafeBash(input.command),
   async execute(input, ctx) {
@@ -203,6 +216,7 @@ export const bashTool: ToolDef<typeof schema> = {
           `${wrapped.sandboxed ? ` [sandboxed: ${wrapped.backend}]` : escalated ? ` [UNSANDBOXED — escalated]` : ""}` +
           `${ptyNote}\n` +
           `Use bash_output(job_id="${job.meta.id}") to read output, write_stdin to send input, bash_kill to stop it.`,
+        structuredContent: { backgroundJobId: job.meta.id },
       };
     }
 
@@ -369,6 +383,7 @@ ${r.stderr}`;
           ` bash_kill to stop it.` +
           head,
         // Not isError: the command is still running — abandoning would waste that work.
+        structuredContent: { timedOut: true, backgroundJobId: job.meta.id },
       };
     }
 
@@ -460,6 +475,11 @@ ${r.stderr}`;
       content,
       isError,
       artifactRef,
+      structuredContent: {
+        exitCode: r.code ?? null,
+        signal: r.signal ?? null,
+        timedOut,
+      },
     };
   },
 };

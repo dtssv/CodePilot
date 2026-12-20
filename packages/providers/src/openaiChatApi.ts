@@ -2,6 +2,7 @@
 // message and request-body translation, including tool definitions and
 // reasoning-effort wiring.
 
+import { clampExplicitMaxTokensToHardCap } from "./outputBudget.js";
 import { applyEffortWire, applyToggleWire } from "./reasoningWire.js";
 import type {
   ProviderMessage,
@@ -174,7 +175,8 @@ export function buildChatBody(opts: StreamChatOptions): Record<string, unknown> 
     stream_options: { include_usage: true },
     messages: buildOpenAIMessages(opts.systemPrompt, opts.messages),
   };
-  if (opts.maxTokens) body.max_tokens = opts.maxTokens;
+  const maxTokens = clampExplicitMaxTokensToHardCap(opts.maxTokens, opts.maxOutputTokens);
+  if (maxTokens !== undefined) body.max_tokens = maxTokens;
   // Stable cache-affinity key so a session's requests reuse the same cached
   // prefix (OpenAI prompt caching is prefix-automatic; this improves routing).
   if (opts.promptCacheKey) body.prompt_cache_key = opts.promptCacheKey;

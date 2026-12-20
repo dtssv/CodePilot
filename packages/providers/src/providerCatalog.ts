@@ -341,6 +341,10 @@ export function resolveModelCapabilities(
     ...(existing?.reasoningEffortChoices?.length
       ? { reasoningEffortChoices: existing.reasoningEffortChoices }
       : {}),
+    ...(existing?.truncationPolicy ? { truncationPolicy: existing.truncationPolicy } : {}),
+    ...(existing?.retryBudget ? { retryBudget: existing.retryBudget } : {}),
+    ...(existing?.autoCompactScope ? { autoCompactScope: existing.autoCompactScope } : {}),
+    ...(existing?.instructionsRef ? { instructionsRef: existing.instructionsRef } : {}),
   };
 }
 

@@ -186,6 +186,7 @@ export class AuditLogger {
           decisionScope: e.scope,
           ...(e.reason ? { reason: this.redact(e.reason) } : {}),
           ...(e.cause ? { cause: e.cause } : {}),
+          ...(e.matrixStep ? { matrixStep: e.matrixStep } : {}),
           policyVersion: e.policyVersion,
           ...(e.inputHash ? { inputHash: e.inputHash } : {}),
         };
@@ -265,6 +266,37 @@ export class AuditLogger {
           ...(e.source !== undefined ? { secretSource: e.source } : {}),
           ...(e.attempts !== undefined ? { attempts: e.attempts } : {}),
           ...(e.failures !== undefined ? { failures: e.failures } : {}),
+        };
+      case "compaction_diagnostic":
+        return {
+          ts,
+          sessionId: this.sessionId,
+          type: "compaction_diagnostic",
+          trigger: e.trigger,
+          compactionPhase: e.phase,
+          implementation: e.implementation,
+          reason: this.redact(e.reason.slice(0, 500)),
+          ...(e.tokensBefore !== undefined ? { tokensBefore: e.tokensBefore } : {}),
+          ...(e.tokensAfter !== undefined ? { tokensAfter: e.tokensAfter } : {}),
+          ...(e.cachePreserved !== undefined ? { cachePreserved: e.cachePreserved } : {}),
+          ...(e.fallbackLevel !== undefined ? { fallbackLevel: e.fallbackLevel } : {}),
+          ...(e.summaryFailure
+            ? {
+                summaryFailure: {
+                  ...e.summaryFailure,
+                  detail: this.redact(e.summaryFailure.detail.slice(0, 500)) ?? "",
+                },
+              }
+            : {}),
+          ...(e.rungs
+            ? {
+                compactionRungs: e.rungs.map((r) => ({
+                  ...r,
+                  reason: this.redact(r.reason.slice(0, 300)) ?? "",
+                })),
+              }
+            : {}),
+          ...this.scopeFields(scope),
         };
       case "error":
         return { ts, sessionId: this.sessionId, type: "error", message: this.redact(e.message.slice(0, 500)) };

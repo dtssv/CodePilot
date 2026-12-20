@@ -695,6 +695,11 @@ export function makeCodeModeTool(
     description: codeModeDescription(orchestration?.sandboxActive !== false),
     inputSchema: schema,
     permission: "execute",
+    replay: "never",
+    // The vm race is input-bounded (default/max enforced in the schema); the
+    // margin covers subprocess spawn and store snapshotting.
+    timeoutMs: (input) =>
+      Math.min(input.timeout_ms ?? DEFAULT_TIMEOUT, MAX_TIMEOUT) + 30_000,
   interrupt: { behavior: "cancel", termination: "terminating", graceMs: 2_000 },
     // Container: this call has no side effect of its own — every helper /
     // tools.call goes through `ctx.callDeferredTool` → `executeLeafTool`, which

@@ -17,6 +17,7 @@ import {
 import { DEFAULT_STOP_HOOK_BLOCK_CAP, DEFAULT_STOP_VERIFY_FORCE_CAP } from "./session-helpers.js";
 import { firstTitleWorthyUserText, isWeakTitleSource } from "@codepilot/context/sessionTitle.js";
 import type { PromptHost } from "./session-prompt-types.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export async function runStopHookContinueLoop(
   host: PromptHost,
@@ -163,7 +164,7 @@ export async function runStopHookContinueLoop(
         const message = isAdvice
           ? `${w} (advisory — the turn ended; set stopVerify.forceContinue to re-run instead)`
           : w;
-        const ev: Event = { type: "error", message, recoverable: true };
+        const ev: Event = withRecoveryHint({ type: "error", message, recoverable: true });
         host.events.push(ev);
         await host.persistEvent(ev).catch(() => undefined);
         host.notify(ev);
@@ -175,13 +176,13 @@ export async function runStopHookContinueLoop(
       // full configured cap.
       const effectiveCap = stopForceContinue ? builtinStopCap : stopCap;
       if (stopContinueCount >= effectiveCap) {
-        const ev: Event = {
+        const ev: Event = withRecoveryHint({
           type: "error",
           message:
             `Stop verify kept blocking after ${effectiveCap} continue(s); ending the turn ` +
             `(set stopHookBlockCap to raise the limit, or stopVerify: "off").`,
           recoverable: true,
-        };
+        });
         host.events.push(ev);
         await host.persistEvent(ev).catch(() => undefined);
         host.notify(ev);

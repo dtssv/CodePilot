@@ -67,6 +67,9 @@ export function renderTranscriptArchive(events: Event[]): string {
       case "compaction":
         blocks.push(`### EARLIER SUMMARY\n\n${e.summary}`);
         break;
+      case "token_budget_reset":
+        blocks.push(`### CONTEXT BUDGET RESET\n\n${e.message}`);
+        break;
       default:
         break;
     }
@@ -82,12 +85,20 @@ export function liveTranscript(persisted: Event[]): Event[] {
   const hidden = rewoundIndices(persisted);
   const visible = (_: Event, i: number): boolean => !hidden.has(i);
   let last = -1;
+  let lastReset = -1;
   for (let i = 0; i < persisted.length; i++) {
     const e = persisted[i]!;
     if (e.type === "compaction" && e.kind !== "micro-fold" && !hidden.has(i)) last = i;
+    if (e.type === "token_budget_reset" && !hidden.has(i)) lastReset = i;
   }
   let live: Event[];
-  if (last < 0) {
+  if (lastReset > last) {
+    const boundary = persisted[lastReset]!;
+    live = [
+      boundary,
+      ...persisted.slice(lastReset + 1).filter((e, j) => !hidden.has(lastReset + 1 + j)),
+    ];
+  } else if (last < 0) {
     live = hidden.size === 0 ? persisted.slice() : persisted.filter(visible);
   } else {
     const c = persisted[last] as Extract<Event, { type: "compaction" }>;

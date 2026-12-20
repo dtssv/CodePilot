@@ -36,6 +36,34 @@ export const ModelCapabilitiesSchema = z
     modalities: z.array(ModelModalitySchema).min(1),
     maxOutputTokens: z.number().int().positive().optional(),
     reasoningEffortChoices: z.array(z.enum(REASONING_EFFORT_CHOICES)).optional(),
+    truncationPolicy: z
+      .object({
+        toolResults: z
+          .object({
+            unit: z.enum(["chars", "tokens"]),
+            budget: z.number().int().positive(),
+            omission: z.enum(["middle", "tail"]).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    retryBudget: z
+      .object({
+        streamAttempts: z.number().int().min(1).max(100).optional(),
+        unreachableRetries: z.number().int().min(0).max(100).optional(),
+        timeoutRetries: z.number().int().min(0).max(20).optional(),
+      })
+      .strict()
+      .optional(),
+    autoCompactScope: z
+      .object({
+        triggerTokens: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
+    instructionsRef: z.string().min(1).optional(),
   })
   .strict()
   .superRefine((val, ctx) => {

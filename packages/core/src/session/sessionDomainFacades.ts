@@ -2,9 +2,11 @@ import { analyzeBudgetUsage } from "@codepilot/context/budgetStats.js";
 import { analyzeCacheWaste } from "@codepilot/context/cacheStats.js";
 import { cacheTtlMs } from "@codepilot/context/cacheWarmer.js";
 import { visibleHistory } from "@codepilot/context/compaction.js";
+import { describeSearchBackend } from "@codepilot/tools/web_search.js";
 import {
   addSavedPermissionRule as addSavedPermissionRuleImpl,
   getPermissionMode as getPermissionModeImpl,
+  getPermissionProfile as getPermissionProfileImpl,
   getPermissionRules as getPermissionRulesImpl,
   isIgnoringPersistedAllows as isIgnoringPersistedAllowsImpl,
   listSavedPermissionRules as listSavedPermissionRulesImpl,
@@ -262,6 +264,23 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
       getToolNames: () => getToolNamesImpl(host),
       filterToolRegistry: (a) => filterToolRegistryImpl(host, a),
       getStatusLineConfig: () => host.config.statusLine,
+      getEnvironment: () => {
+        const out: {
+          model: string;
+          providerId?: string;
+          provider?: string;
+          search: { backend: string; mode: "auto" | "explicit"; keyed: boolean; engineId?: string };
+          profile: import("@codepilot/contracts/permissions.js").PermissionProfile;
+        } = {
+          model: host.model,
+          search: describeSearchBackend(host.config.webSearch),
+          profile: getPermissionProfileImpl(host),
+        };
+        const providerId = getProviderIdImpl(host);
+        if (providerId !== undefined) out.providerId = providerId;
+        if (host.config.provider !== undefined) out.provider = host.config.provider;
+        return out;
+      },
       getRateLimitSnapshot: () => host.rateLimitSnapshot,
       getTornTailRepairs: () => host.tornTailRepairs,
       getHostSurface: () => getHostSurfaceImpl(host),
@@ -291,6 +310,7 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
     },
     permissions: {
       getPermissionMode: () => getPermissionModeImpl(host),
+      getPermissionProfile: () => getPermissionProfileImpl(host),
       setPermissionMode: (m) => setPermissionModeImpl(host, m),
       getPermissionRules: () => getPermissionRulesImpl(host),
       isIgnoringPersistedAllows: () => isIgnoringPersistedAllowsImpl(host),

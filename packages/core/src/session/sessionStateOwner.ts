@@ -123,6 +123,8 @@ export class SessionStateOwner {
  /** Fork provenance persisted in the format header; the inherited parent
   * prefix is merged into `persisted` at load time. */
   forkedFrom?: ForkOrigin;
+  /** Number of events inherited from fork ancestors in the merged log. */
+  inheritedEventCount = 0;
  /** Cached `git rev-parse --abbrev-ref HEAD` for event metadata. */
   gitBranchCache: string | undefined;
   listeners = new Set<(e: Event) => void>();
@@ -313,6 +315,10 @@ export class SessionStateOwner {
   /** Language-server manager backing the `lsp_navigate` tool. Lazily spawns
    * servers per language; stopped on dispose. */
   lspManager: LspManager | null = null;
+ /** Controlled-browser manager for this session. Created lazily with the
+  * tool registration when browser.enabled; disposed with the session so no
+  * browser process outlives its owning session. */
+  browserManager: import("@codepilot/browser/manager.js").BrowserSessionManager | null = null;
   readonly postWrite: PostWrite;
  /** Loopback egress proxy backing a "proxy" network policy. Started in
   * init() when configured; stopped on dispose. */
@@ -372,6 +378,8 @@ export class SessionStateOwner {
  /** The live runtime instance, lazily resolved at the first prompt. */
   runtime: AgentRuntime | null = null;
 
+  permissionRuleScopes?: import("@codepilot/contracts/session.js").SessionOptions["permissionRuleScopes"];
+
   constructor(id: string, opts: SessionStateOwnerOptions) {
     this.id = id;
     this.cwd = opts.cwd;
@@ -421,6 +429,7 @@ export class SessionStateOwner {
     this.mode = opts.agentMode ?? opts.config.agentMode ?? "agent";
     this.autoAcceptModeSuggestions = opts.config.autoAcceptModeSuggestions === true;
     this.hostSurface = opts.hostSurface ?? "cli";
+    this.permissionRuleScopes = opts.permissionRuleScopes;
   }
 
   inboxSeq = 0;

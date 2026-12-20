@@ -44,6 +44,8 @@ export function linkIdForEvent(e: Event): string | undefined {
       return `request:${e.startedAt}`;
     case "compaction":
       return e.keepFrom !== undefined ? `compaction:${e.keepFrom}` : `compaction:${e.ts ?? 0}`;
+    case "compaction_diagnostic":
+      return `compaction-diagnostic:${e.ts ?? 0}`;
     case "error":
       return `error:${e.ts ?? 0}:${e.message.slice(0, 24)}`;
     case "mode":

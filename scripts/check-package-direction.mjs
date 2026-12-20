@@ -36,11 +36,15 @@ const ALLOWED = new Map([
   ["@codepilot/plugins", new Set(["@codepilot/agentkernel", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/mcp", "@codepilot/session-store", "@codepilot/toolkernel", "@codepilot/trust"])],
   ["@codepilot/subagent", new Set(["@codepilot/agentloop", "@codepilot/context", "@codepilot/contracts", "@codepilot/gitops", "@codepilot/hooks", "@codepilot/memory", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/skills", "@codepilot/telemetry", "@codepilot/toolkernel", "@codepilot/tools", "@codepilot/trust", "@codepilot/workspace"])],
   ["@codepilot/tools", new Set(["@codepilot/agentkernel", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/mcp", "@codepilot/memory", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/skills", "@codepilot/toolkernel", "@codepilot/trust", "@codepilot/workspace"])],
-  ["@codepilot/core", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/session-store", "@codepilot/trust", "@codepilot/sandbox", "@codepilot/permissions", "@codepilot/providers", "@codepilot/context", "@codepilot/telemetry", "@codepilot/hooks", "@codepilot/workspace", "@codepilot/mcp", "@codepilot/environment", "@codepilot/gitops", "@codepilot/memory", "@codepilot/skills", "@codepilot/system-prompt", "@codepilot/toolkernel", "@codepilot/agentkernel", "@codepilot/agentloop", "@codepilot/tools", "@codepilot/subagent", "@codepilot/plugins"])],
+  ["@codepilot/core", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/session-store", "@codepilot/trust", "@codepilot/sandbox", "@codepilot/permissions", "@codepilot/providers", "@codepilot/context", "@codepilot/telemetry", "@codepilot/hooks", "@codepilot/workspace", "@codepilot/mcp", "@codepilot/environment", "@codepilot/gitops", "@codepilot/memory", "@codepilot/skills", "@codepilot/system-prompt", "@codepilot/toolkernel", "@codepilot/agentkernel", "@codepilot/agentloop", "@codepilot/tools", "@codepilot/subagent", "@codepilot/plugins", "@codepilot/browser"])],
   ["@codepilot/protocol", new Set(["@codepilot/contracts", "@codepilot/core", "@codepilot/telemetry"])],
   ["@codepilot/sdk", new Set(["@codepilot/core", "@codepilot/protocol"])],
   ["@codepilot/evals", new Set(["@codepilot/core"])],
   ["@codepilot/ui-kit", new Set(["@codepilot/contracts"])],
+  // Controlled-browser leaf: tool shells need the kernel contract, snapshot
+  // sanitization reuses the MCP untrusted-text pipe, config types live in
+  // contracts. No upward edges — session/core compose it.
+  ["@codepilot/browser", new Set(["@codepilot/contracts", "@codepilot/toolkernel", "@codepilot/mcp"])],
 ]);
 
 // Category layer order from the package-structure plan. The exact ALLOWED map
@@ -78,6 +82,7 @@ const CATEGORY = new Map([
   ["@codepilot/subagent", { tier: 5, rank: 1 }],
   ["@codepilot/plugins", { tier: 5, rank: 2 }],
   ["@codepilot/system-prompt", { tier: 5, rank: 3 }],
+  ["@codepilot/browser", { tier: 5, rank: 4 }],
 
   ["@codepilot/core", { tier: 6, rank: 0 }],
   ["@codepilot/protocol", { tier: 6, rank: 1 }],

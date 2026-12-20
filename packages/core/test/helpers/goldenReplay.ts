@@ -25,18 +25,39 @@ const GOLDEN_DIR = fileURLToPath(new URL("../golden/", import.meta.url));
 // Id-shaped fragments anywhere inside a string (whole values AND composites
 // like a WAL `fingerprint` of "1:msg_<uuid>"). Each distinct fragment maps to
 // one stable placeholder so cross-references stay consistent within a run.
+function normalizeArtifactRefs(value: unknown, refs: Map<string, string>): unknown {
+  if (typeof value === "string") {
+    if (!/^art_[a-f0-9]{16,128}$/.test(value)) return value;
+    if (!refs.has(value)) refs.set(value, `<art${refs.size}>`);
+    return refs.get(value)!;
+  }
+  if (Array.isArray(value)) return value.map((v) => normalizeArtifactRefs(v, refs));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = normalizeArtifactRefs(v, refs);
+    }
+    return out;
+  }
+  return value;
+}
+
 /** Normalize a persisted transcript into its deterministic golden shape.
  * `cwd` is the scenario working directory: it and the per-project state root
  * derived from it are replaced with placeholders throughout. */
 export function normalizeTranscript(events: readonly Event[], cwd = ""): unknown[] {
   const ids = new Map<string, string>();
+  const artifactRefs = new Map<string, string>();
   const paths: Array<[string, string]> = cwd
     ? [
         [projectStateRoot(cwd), "<project-state>"],
         [cwd, "<cwd>"],
       ]
     : [];
-  return events.map((e) => normalizeValue(e, ids, paths));
+  // Artifact refs are exact content hashes. The manifest/component hashes pin
+  // semantic drift; the refs themselves include volatile wall-clock/env bytes
+  // by design, so goldens preserve only their repeat identity.
+  return events.map((e) => normalizeArtifactRefs(normalizeValue(e, ids, paths), artifactRefs));
 }
 
 export interface GoldenComparison {

@@ -58,6 +58,27 @@ export interface AssistantAccumulator {
   done: boolean;
 }
 
+/** Deterministic input-side output-ceiling fit. This is derivation metadata
+ * for diagnostics/replay, not a provider wire field: the fitted value is
+ * carried in `maxTokens`, while this object explains why it changed. */
+export interface InputFitResolution {
+  /** Total context window used for the fit. */
+  contextWindow: number;
+  /** Heuristic token estimate of the complete provider input. */
+  inputTokensEstimate: number;
+  /** Reserved allowance for tokenizer mismatch and provider framing. */
+  safetyMarginTokens: number;
+  /** Output tokens left after input and safety margin, before flooring. */
+  availableOutputTokens: number;
+  /** Output ceiling before input fitting when one was known. */
+  requestedMaxTokens?: number;
+  /** Ceiling after input fitting. */
+  effectiveMaxTokens: number;
+  /** True when input pressure reduced the output ceiling. */
+  maxTokensFittedToInput: boolean;
+  reasons: string[];
+}
+
 export interface StreamChatOptions {
   model: string;
   messages: ProviderMessage[];
@@ -77,7 +98,20 @@ export interface StreamChatOptions {
  * explicit knob ignore it. */
   promptCacheKey?: string;
   signal?: AbortSignal;
+  /** Caller-requested total output ceiling. Thinking, visible answer text,
+   * and tool-call arguments all share this budget. */
   maxTokens?: number;
+  /** Model/provider hard output ceiling when known. This is constraint
+   * metadata for adapter-side budget resolution, not a separate wire field. */
+  maxOutputTokens?: number;
+ /** Input-side fit that produced `maxTokens`, when one was applied or
+  * evaluated. Diagnostic metadata only; adapters must not serialize this
+  * object itself into provider requests. */
+  inputFit?: InputFitResolution;
+ /** Per-model transient-retry budgets resolved from model capabilities.
+  * Host-side control metadata: adapters use it to tune retry behavior and
+  * must never serialize it into provider requests. */
+  retryBudget?: import("./modelCapabilities.js").ModelRetryBudget;
  /** Model reasoning effort. Providers that support it
  * (OpenAI o-series, DeepSeek) pass this through; others ignore it. */
   reasoningEffort?: ReasoningEffort;
@@ -242,6 +276,11 @@ export interface ChatProvider {
    * or to drive compaction. Providers without the API fall back to the heuristic.
    */
   countTokens?(opts: CountTokensOptions): Promise<CountTokensResult>;
+  /** JSON-serializable, secret-free description of the adapter generation and
+   * construction-time wire behavior (endpoints, dialect, cache policy, retry
+   * policy, wrapper/failover composition). Credentials and credential-bearing
+   * header values must never appear here; header names may be listed. */
+  describeConfiguration?(): Record<string, unknown>;
 }
 
 export interface CountTokensOptions {

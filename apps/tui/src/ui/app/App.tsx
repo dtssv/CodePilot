@@ -61,6 +61,7 @@ import { useModeAppliers } from "./useModeAppliers.js";
 import { useSessionPicker } from "./useSessionPicker.js";
 import { useStartupLifecycle } from "./useStartupLifecycle.js";
 import { countImageTokens, useTurnControl } from "./useTurnControl.js";
+import { environmentHeaderLine } from "@codepilot/ui-kit";
 
 export type { AppProps, ConnectionInfo } from "./types.js";
 
@@ -539,6 +540,12 @@ export function App(props: AppProps): React.ReactElement {
     selectOverlay !== null ||
     textOverlay !== null;
 
+  // Render-time read is deliberate: in-process the composite is recomputed
+  // per call, remote it is a cache refreshed on connect/preset/model change —
+  // either way the banner never displays a stale posture after a switch.
+  const envSnapshot = (
+    session as unknown as { getEnvironmentSnapshot?: () => import("@codepilot/ui-kit").EnvironmentHeaderInput | null }
+  )?.getEnvironmentSnapshot?.() ?? null;
   const welcome = (
     <WelcomeBanner
       version="1.0.0"
@@ -548,6 +555,7 @@ export function App(props: AppProps): React.ReactElement {
       agentMode={state.agentMode}
       permissionMode={state.permissionMode}
       connection={connectionLabel(connection)}
+      environment={envSnapshot ? environmentHeaderLine(envSnapshot) : undefined}
       width={size.cols}
     />
   );
@@ -959,6 +967,7 @@ export function App(props: AppProps): React.ReactElement {
             toolName={pendingPerm.toolName}
             input={pendingPerm.input}
             reason={pendingPerm.reason}
+            provenance={pendingPerm.provenance}
             preview={pendingPerm.preview}
             networkDomain={pendingPerm.networkDomain}
             alwaysProposal={pendingPerm.alwaysProposal}

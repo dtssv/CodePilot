@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSessionEnvironment } from "./useSessionEnvironment.js";
 import { FilePreview } from "../components/AgentView.js";
 import { BrowserPanel } from "../components/BrowserPanel.js";
+import { AgentBrowserPanel } from "../components/AgentBrowserPanel.js";
+import { BrowserHostController } from "../browser/controller.js";
+import { onBrowserHostAgentActive } from "../browser/hostClient.js";
+import { maybeConfigureBrowserTunnel } from "../browser/tunnel.js";
 import {
   Composer,
   ConnectScreen,
@@ -67,6 +72,7 @@ export function WebLayout({
   const [workspaceMax, setWorkspaceMax] = useState(false);
   const [showTrajectory, setShowTrajectory] = useState(false);
   const [showGit, setShowGit] = useState(false);
+  const envLine = useSessionEnvironment(cp.client, state.sessionId, state.status);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showFind, setShowFind] = useState(false);
@@ -81,6 +87,71 @@ export function WebLayout({
   }, []);
   const [preview, setPreview] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
+  const [agentBrowserOpen, setAgentBrowserOpen] = useState(false);
+  const agentBrowserContainerRef = useRef<HTMLDivElement>(null);
+  const browserHostRef = useRef<BrowserHostController | null>(null);
+  // Remote daemons mean the visible browser must egress from the daemon's
+  // network or `localhost` points at the wrong machine. The decision is pure
+  // topology; activation re-runs when the connection changes so a redialed
+  // endpoint re-applies.
+  useEffect(() => {
+    if (!surface.desktop || state.connection !== "connected") return;
+    const endpoint = cp.client.daemonEndpoint();
+    const desktop = window.codepilotDesktop;
+    void maybeConfigureBrowserTunnel({
+      desktop:
+        desktop?.configureBrowserTunnel !== undefined
+          ? { configureBrowserTunnel: (config) => desktop.configureBrowserTunnel!(config) }
+          : undefined,
+      endpoint: endpoint ? { url: endpoint.url, token: endpoint.token } : undefined,
+      partition: "codepilot-agent",
+    });
+  }, [surface.desktop, state.connection, cp.client]);
+  // Offer this client's visible browser to the daemon for the active session.
+  // Desktop surfaces only; the offer is a capability, not a control transfer —
+  // the panel opens on its own when the agent actually starts browsing.
+  useEffect(() => {
+    if (!surface.desktop || state.connection !== "connected" || !state.sessionId) return;
+    const transport = cp.client.browserHostTransport();
+    const container = agentBrowserContainerRef.current;
+    if (!transport || !container) return;
+    if (browserHostRef.current?.transport !== transport) {
+      // A reconnect swaps the peer underneath the transport: the daemon has
+      // already dropped every attachment of the dead connection, so the stale
+      // controller is worthless — rebuild and re-offer on the live one.
+      browserHostRef.current?.dispose();
+      browserHostRef.current = new BrowserHostController({
+        transport,
+        container,
+        createWebviewElement: () => {
+          // The agent browser lives in its own isolated partition: cookies and
+          // storage never mix with the operator's browsing, and the session is
+          // the only thing the tunnel proxy may re-route — the application's
+          // own daemon connection must keep its direct path.
+          const element = document.createElement("webview");
+          element.setAttribute("partition", "codepilot-agent");
+          return element as never;
+        },
+      });
+    }
+    void browserHostRef.current.attachSession(state.sessionId);
+  }, [surface.desktop, state.connection, state.sessionId, cp.client]);
+  // Dispose the controller only when the desktop surface itself goes away.
+  useEffect(() => {
+    if (!surface.desktop) return;
+    return () => {
+      browserHostRef.current?.dispose();
+      browserHostRef.current = null;
+    };
+  }, [surface.desktop]);
+  // Visible consent: the panel opens on its own the moment the agent starts
+  // driving the browser — watching it work IS the consent surface.
+  useEffect(() => {
+    if (!surface.desktop) return;
+    return onBrowserHostAgentActive((active) => {
+      if (active) setAgentBrowserOpen(true);
+    });
+  }, [surface.desktop]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   // Desktop in-app browser: links call window.__codepilotOpenBrowser.
   useEffect(() => {
@@ -371,6 +442,11 @@ export function WebLayout({
               {state.cwd}
             </span>
           )}
+          {envLine && state.sessionId && (
+            <span className="cp-chip hidden max-w-80 truncate lg:inline-flex" title={envLine}>
+              {envLine}
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-1.5 [-webkit-app-region:no-drag]">
             <button
               type="button"
@@ -530,6 +606,17 @@ export function WebLayout({
           onOpenExternally={
             window.codepilotDesktop ? (u) => window.open(u, "_blank", "noopener,noreferrer") : undefined
           }
+        />
+      )}
+      {surface.desktop && (
+        <AgentBrowserPanel
+          open={agentBrowserOpen}
+          onClose={() => setAgentBrowserOpen(false)}
+          onStop={() => {
+            browserHostRef.current?.stop();
+            setAgentBrowserOpen(false);
+          }}
+          containerRef={agentBrowserContainerRef}
         />
       )}
       {preview && (

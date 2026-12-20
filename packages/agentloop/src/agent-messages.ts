@@ -22,6 +22,7 @@ import { formatUploadNote } from "@codepilot/contracts/uploadNote.js";
 import {
   estimateEventTokens,
   foldToolResults,
+  formatCompactionActiveWork,
   trimEventsToBudget,
 } from "@codepilot/context/compaction.js";
 import { estimateTokens } from "@codepilot/context/tokens.js";
@@ -411,9 +412,18 @@ export function compactTranscriptToProviderMessages(
       pushResult({ type: "tool_result", toolCallId: e.toolCallId, content: e.content, isError: e.isError, name: e.name }, imgs);
       continue;
     }
+    if (e.type === "token_budget_reset") {
+      closeOpenCalls();
+      push("user", [{ type: "text", text: `[Context budget reset]\n${e.message}` }]);
+      continue;
+    }
     if (e.type === "compaction") {
       closeOpenCalls();
-      push("user", [{ type: "text", text: `[Earlier conversation summary]\n${e.summary}` }]);
+      const activeWork = formatCompactionActiveWork(e.activeWork);
+      push("user", [{
+        type: "text",
+        text: `[Earlier conversation summary]\n${e.summary}${activeWork ? `\n\n${activeWork}` : ""}`,
+      }]);
       continue;
     }
     if (e.type === "branch_summary") {

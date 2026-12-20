@@ -16,11 +16,12 @@ import {
   resolveNetworkApproval,
 } from "@codepilot/permissions/networkDomains.js";
 import { webFetchTool, webSearchTool } from "../src/tools/index.js";
+import { executeLeafTool } from "@codepilot/tools/executeLeaf.js";
 import { searchBackendHosts, webSearchHosts } from "@codepilot/tools/web_search/backend.js";
 import { formatSandboxPromptNote, resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { loadConfigWithSources, validateConfig } from "../src/config/config.js";
 import { networkDefaultsNoticeText, takeNetworkDefaultsNotice } from "@codepilot/sandbox/networkNotice.js";
-import type { ToolContext, ToolDef } from "@codepilot/toolkernel/types.js";
+import { ToolRegistry, type ToolContext, type ToolDef } from "@codepilot/toolkernel/types.js";
 
 const fetchT = webFetchTool as ToolDef;
 const searchT = webSearchTool as ToolDef;
@@ -194,6 +195,15 @@ describe("PermissionEngine: network tier by domain", () => {
     });
     expect(allowPrimary.preflight(searchT, { query: "q" })).toBe("ask");
 
+    // The approval request proposes exactly those all-host rules, so an
+    // always grant cannot accidentally cover only the primary provider.
+    const grantSource = new PermissionEngine({ permissionMode: "ask", webSearch });
+    const req = grantSource.buildRequest("req-multi-search", searchT, { query: "q" });
+    expect(req.alwaysProposal?.rules).toEqual([
+      "web_search(domain:html.duckduckgo.com)",
+      "web_search(domain:www.bing.com)",
+    ]);
+
     // Allow covering every contacted host allows.
     const allowAll = new PermissionEngine({
       permissionMode: "ask",
@@ -203,6 +213,46 @@ describe("PermissionEngine: network tier by domain", () => {
       },
     });
     expect(decisionOf(allowAll.preflight(searchT, { query: "q" }))).toBe("allow");
+  });
+
+  it("nested execution records every displayed multi-host search grant", async () => {
+    const hosts = ["html.duckduckgo.com", "www.bing.com"];
+    const nestedSearch: ToolDef = {
+      name: "web_search",
+      description: "search",
+      inputSchema: z.object({ query: z.string() }),
+      permission: "network",
+      networkTarget: () => ({ hosts, kind: "search", method: "GET" }),
+      execute: async () => ({ content: "results" }),
+    };
+    const registry = new ToolRegistry();
+    registry.register(nestedSearch);
+    const engine = new PermissionEngine({ permissionMode: "ask" });
+    const onPermissionRequest = vi.fn(async () => "always" as const);
+    const events: Array<Record<string, unknown>> = [];
+    const ctx: ToolContext = {
+      cwd: process.cwd(),
+      artifact: async () => "artifact",
+      readArtifact: async () => "",
+      emitEvent: async (event) => {
+        events.push(event as Record<string, unknown>);
+      },
+    };
+    const deps = { tools: registry, mode: "agent" as const, permissions: engine, onPermissionRequest, ctx };
+
+    const first = await executeLeafTool("web_search", { query: "one" }, deps);
+    expect(first.isError).not.toBe(true);
+    expect(onPermissionRequest).toHaveBeenCalledTimes(1);
+    const granted = [
+      "web_search(domain:html.duckduckgo.com)",
+      "web_search(domain:www.bing.com)",
+    ];
+    expect(onPermissionRequest.mock.calls[0]![0].alwaysProposal?.rules).toEqual(granted);
+    expect(events.find((event) => event.type === "permission_decision")).toMatchObject({ grantedRules: granted });
+
+    const second = await executeLeafTool("web_search", { query: "two" }, deps);
+    expect(second.isError).not.toBe(true);
+    expect(onPermissionRequest).toHaveBeenCalledTimes(1);
   });
 
   it("compatibility: explicit sandbox.network full / permissions.network full auto-allow", () => {
@@ -269,9 +319,29 @@ describe("web_search provider hosts", () => {
       ),
     ).toEqual(["searx.lan"]);
     expect(searchBackendHosts({ provider: "custom", custom: { url: "https://${MISSING}/s" } as never }, {})).toEqual([]);
-    // Auto chain: primary first, fallbacks after, deduplicated.
+    // Auto free-first chain: keyless hosts first, keyed fallbacks after, deduplicated.
     expect(webSearchHosts(undefined, { SERPER_API_KEY: "k" })).toEqual([
+      "html.duckduckgo.com",
+      "www.bing.com",
       "google.serper.dev",
+    ]);
+    expect(webSearchHosts({ strategy: "keyed-first" }, { SERPER_API_KEY: "k" })).toEqual([
+      "google.serper.dev",
+      "html.duckduckgo.com",
+      "www.bing.com",
+    ]);
+    const withCustom = {
+      custom: { url: "https://search.internal.example/search?q={query}" },
+    } as const;
+    expect(webSearchHosts(withCustom, { SERPER_API_KEY: "k" })).toEqual([
+      "html.duckduckgo.com",
+      "www.bing.com",
+      "search.internal.example",
+      "google.serper.dev",
+    ]);
+    expect(webSearchHosts({ ...withCustom, strategy: "keyed-first" }, { SERPER_API_KEY: "k" })).toEqual([
+      "google.serper.dev",
+      "search.internal.example",
       "html.duckduckgo.com",
       "www.bing.com",
     ]);

@@ -49,6 +49,13 @@ export const artifactCreateTool: ToolDef<typeof createSchema> = {
     "root serves only what you publish. Iterate with artifact_update at the same URL. " +
     "Not for workspace files — this publishes copies.",
   inputSchema: createSchema,
+  outputSchema: z
+    .object({
+      id: z.string(),
+      title: z.string(),
+      url: z.string().optional(),
+    })
+    .strict(),
   // Write tier: publishing creates world-visible content (to anyone reaching
   // the daemon), not just internal state.
   permission: "write",
@@ -64,7 +71,10 @@ export const artifactCreateTool: ToolDef<typeof createSchema> = {
         ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
         cwd: ctx.cwd,
       });
-      return { content: `Published "${info.title}" — ${await present(info)}` };
+      return {
+        content: `Published "${info.title}" — ${await present(info)}`,
+        structuredContent: { id: info.id, title: info.title, url: await urlFor(info.id) },
+      };
     } catch (err) {
       return {
         content: err instanceof ArtifactError ? err.message : `artifact publish failed: ${(err as Error).message}`,
@@ -89,6 +99,13 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
     "Replace a published artifact's files at the same id and URL. The whole bundle is replaced " +
     "atomically — include every file the new version needs, not just changed ones.",
   inputSchema: updateSchema,
+  outputSchema: z
+    .object({
+      id: z.string(),
+      title: z.string(),
+      url: z.string().optional(),
+    })
+    .strict(),
   permission: "write",
   interrupt: { behavior: "block" },
   replay: "never",
@@ -100,7 +117,10 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
         files: input.files,
         ...(input.entry !== undefined ? { entry: input.entry } : {}),
       });
-      return { content: `Updated "${info.title}" — ${await present(info)}` };
+      return {
+        content: `Updated "${info.title}" — ${await present(info)}`,
+        structuredContent: { id: info.id, title: info.title, url: await urlFor(info.id) },
+      };
     } catch (err) {
       return {
         content: err instanceof ArtifactError ? err.message : `artifact update failed: ${(err as Error).message}`,
@@ -168,13 +188,22 @@ export const artifactDeleteTool: ToolDef<typeof deleteSchema> = {
   description: "Delete a published artifact. Its URL stops serving immediately.",
   inputSchema: deleteSchema,
   permission: "write",
+  outputSchema: z
+    .object({
+      id: z.string(),
+      deleted: z.boolean(),
+    })
+    .strict(),
   interrupt: { behavior: "block" },
   replay: "never",
   async execute(input) {
     try {
       const store = new ArtifactStore();
       await store.delete(input.id);
-      return { content: `Deleted artifact ${input.id}.` };
+      return {
+        content: `Deleted artifact ${input.id}.`,
+        structuredContent: { id: input.id, deleted: true },
+      };
     } catch (err) {
       return {
         content: err instanceof ArtifactError ? err.message : `artifact delete failed: ${(err as Error).message}`,

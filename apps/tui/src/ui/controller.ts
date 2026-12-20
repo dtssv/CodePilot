@@ -7,6 +7,7 @@ import type {
   CodepilotConfig,
   GoalRunResult,
   PermissionResolution,
+  PermissionProfile,
   PermissionMode,
   QuestionAnswers,
   QuestionRequest,
@@ -80,6 +81,8 @@ export interface PendingPermission {
   /** Server-computed always-grant shape: exactly the rules it records, or
    * absent when no grant can settle this ask — buttons hidden, not no-op. */
   alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
+  /** Decision-time shared permission/sandbox explanation. */
+  profile?: PermissionProfile;
 }
 
 /**

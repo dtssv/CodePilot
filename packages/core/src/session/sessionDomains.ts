@@ -122,6 +122,17 @@ export interface SessionIntrospectionDomain {
   getToolNames(): string[];
   filterToolRegistry(allowedTools: string[]): void;
   getStatusLineConfig(): import("@codepilot/contracts/statusLine.js").StatusLineConfig | undefined;
+  /** Server-computed environment composite for session headers: endpoint,
+   * display-safe search backend projection, resolved permission profile.
+   * Recomputed on read — posture changes (mode/preset/model switch) are
+   * reflected immediately, never a frozen snapshot. */
+  getEnvironment(): {
+    model: string;
+    providerId?: string;
+    provider?: string;
+    search: { backend: string; mode: "auto" | "explicit"; keyed: boolean; engineId?: string };
+    profile: import("@codepilot/contracts/permissions.js").PermissionProfile;
+  };
   getRateLimitSnapshot(): { requestsRemaining?: number; tokensRemaining?: number; resetsInSeconds?: number } | undefined;
   getTornTailRepairs(): number;
   getHostSurface(): "cli" | "tui" | "vscode" | "idea";
@@ -169,6 +180,7 @@ export interface SessionTurnsDomain {
 /** Permission policy surface: modes, rules, presets. */
 export interface SessionPermissionsDomain {
   getPermissionMode(): import("@codepilot/contracts/modes.js").PermissionMode;
+  getPermissionProfile(): import("@codepilot/contracts/permissions.js").PermissionProfile;
   setPermissionMode(mode: import("@codepilot/contracts/modes.js").PermissionMode): import("@codepilot/contracts/modes.js").PermissionMode | Promise<import("@codepilot/contracts/modes.js").PermissionMode>;
   getPermissionRules(): ReturnType<typeof import("@codepilot/permissions/sessionBind.js").getPermissionRules>;
   isIgnoringPersistedAllows(): boolean;

@@ -208,7 +208,30 @@ export function projectTranscriptEvent<R, P>(
       return result(
         appendSkeleton(
           rows,
-          { kind: "compaction", summary: event.summary, foldKind: event.kind },
+          {
+            kind: "compaction",
+            summary: event.summary,
+            foldKind: event.kind,
+            ...(event.level ? { level: event.level } : {}),
+            ...(event.rungs ? { rungs: event.rungs } : {}),
+            ...(event.summaryFailure ? { summaryFailure: event.summaryFailure } : {}),
+          },
+          adapter,
+          context,
+        ),
+        at,
+      );
+
+    case "token_budget_reset":
+      return result(
+        appendSkeleton(
+          rows,
+          {
+            kind: "compaction",
+            summary: event.message,
+            level: event.level,
+            rungs: event.rungs,
+          },
           adapter,
           context,
         ),
@@ -288,20 +311,20 @@ export function projectTranscriptEvent<R, P>(
           {},
           {
             notice: { kind: "transient_error" },
-            error: { message: event.message, recoverable: event.recoverable, transient },
+            error: { message: event.message, recoverable: event.recoverable, transient, ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}) },
           },
         );
       }
       return result(
         appendSkeleton(
           rows,
-          { kind: "error", message: event.message, recoverable: event.recoverable },
+          { kind: "error", message: event.message, recoverable: event.recoverable, ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}) },
           adapter,
           context,
         ),
         at,
         {},
-        { error: { message: event.message, recoverable: event.recoverable, transient } },
+        { error: { message: event.message, recoverable: event.recoverable, transient, ...(event.recoveryHint ? { recoveryHint: event.recoveryHint } : {}) } },
       );
     }
 

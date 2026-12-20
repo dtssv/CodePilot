@@ -52,6 +52,11 @@
       "source": "./src/metricsProjection.ts",
       "types": "./dist/metricsProjection.d.ts",
       "import": "./dist/metricsProjection.js"
+    },
+    "./traceBundle.js": {
+      "source": "./src/traceBundle.ts",
+      "types": "./dist/traceBundle.d.ts",
+      "import": "./dist/traceBundle.js"
     }
   },
   "scripts": {

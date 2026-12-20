@@ -356,6 +356,32 @@ export const PermissionsRemoveResultSchema = z.object({
 
 export type PermissionsRemoveResult = z.infer<typeof PermissionsRemoveResultSchema>;
 
+export const PermissionProfileWireSchema = z.object({
+  permissionMode: PermissionModeSchema,
+  sandboxMode: z.enum(["off", "workspace-write", "read-only"]),
+  backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-jobobject", "none"]),
+  enforcement: z.enum(["full", "partial", "unavailable"]),
+  missing: z.array(z.enum(["os-sandbox", "network-namespace", "network-proxy-os-enforcement", "filesystem-write", "filesystem-write-unverified", "sensitive-read-floor-unverified"])),
+  network: z.object({
+    mode: z.enum(["off", "full", "proxy"]),
+    allowCount: z.number().int().nonnegative(),
+    enforcement: z.enum(["enforced", "best-effort", "unavailable"]).optional(),
+    defaulted: z.boolean().optional(),
+  }),
+  filesystem: z.object({
+    strictReadModel: z.boolean(),
+    writableRootCount: z.number().int().nonnegative(),
+    readableRootCount: z.number().int().nonnegative(),
+    protectedSubpathCount: z.number().int().nonnegative(),
+  }),
+  classifierActive: z.boolean(),
+  ignoringPersistedAllows: z.boolean(),
+  summary: z.array(z.string()),
+  warnings: z.array(z.string()),
+});
+
+export type PermissionProfileWire = z.infer<typeof PermissionProfileWireSchema>;
+
 export const PermissionRequestParamsSchema = z.object({
   sessionId: SessionId,
   requestId: z.string(),
@@ -390,6 +416,8 @@ export const PermissionRequestParamsSchema = z.object({
       why: z.string().optional(),
     })
     .optional(),
+  /** Decision-time shared permission/sandbox explanation for approval UI. */
+  profile: PermissionProfileWireSchema.optional(),
 });
 
 export type PermissionRequestParams = z.infer<typeof PermissionRequestParamsSchema>;
@@ -408,6 +436,37 @@ export const PromptResolvedParamsSchema = z.object({
 });
 
 export type PromptResolvedParams = z.infer<typeof PromptResolvedParamsSchema>;
+
+
+export const SessionGetPermissionProfileParamsSchema = z.object({ sessionId: SessionId });
+
+export type SessionGetPermissionProfileParams = z.infer<typeof SessionGetPermissionProfileParamsSchema>;
+
+export const SessionGetPermissionProfileResultSchema = z.object({ profile: PermissionProfileWireSchema });
+
+export type SessionGetPermissionProfileResult = z.infer<typeof SessionGetPermissionProfileResultSchema>;
+
+export const SessionGetEnvironmentParamsSchema = z.object({ sessionId: SessionId });
+
+export type SessionGetEnvironmentParams = z.infer<typeof SessionGetEnvironmentParamsSchema>;
+
+/** Server-computed session environment composite: the one answer clients
+ * render in their session header. Search backend projection is display-safe
+ * by construction — `keyed` is a boolean, credential material never crosses. */
+export const SessionGetEnvironmentResultSchema = z.object({
+  model: z.string(),
+  providerId: z.string().optional(),
+  provider: z.string().optional(),
+  search: z.object({
+    backend: z.string(),
+    mode: z.enum(["auto", "explicit"]),
+    keyed: z.boolean(),
+    engineId: z.string().optional(),
+  }),
+  profile: PermissionProfileWireSchema,
+});
+
+export type SessionGetEnvironmentResult = z.infer<typeof SessionGetEnvironmentResultSchema>;
 
 export const SessionGetSandboxStatusParamsSchema = z.object({ sessionId: SessionId });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   enforceToolResultBudget,
   MAX_TOOL_RESULT_CHARS_PER_MESSAGE,
+  resolveToolResultBudgetPolicy,
 } from "@codepilot/agentloop/agent-toolBudget.js";
 
 describe("enforceToolResultBudget", () => {
@@ -46,6 +47,50 @@ describe("enforceToolResultBudget", () => {
     expect(out[2]!.content).toBe("ok");
     expect(out.some((i) => i.artifactRef)).toBe(true);
     expect(out.some((i) => i.content.includes("omitted"))).toBe(true);
+  });
+
+
+  it("uses token units and preserves the retrieval path while enforcing the aggregate budget", async () => {
+    const arts = new Map<string, string>();
+    const estimate = (text: string) => Math.ceil(text.length / 10);
+    const out = await enforceToolResultBudget(
+      [
+        { content: "a".repeat(900), name: "read_file" },
+        { content: "b".repeat(900), name: "grep" },
+      ],
+      async (text, hint) => {
+        const ref = `art_${arts.size}_${hint}`;
+        arts.set(ref, text);
+        return ref;
+      },
+      { unit: "tokens", budget: 100, omission: "middle", estimate },
+    );
+    const total = out.reduce((sum, item) => sum + estimate(item.content), 0);
+    expect(total).toBeLessThanOrEqual(100);
+    expect(out.every((item) => item.artifactRef)).toBe(true);
+    expect(out.some((item) => item.content.includes("100 tokens"))).toBe(true);
+    expect(out.some((item) => item.content.includes("read_artifact"))).toBe(true);
+  });
+
+  it("tail omission keeps the head only when the model policy selects it", async () => {
+    const body = `${"head\n".repeat(200)}MIDDLE-${"x".repeat(2_000)}${"tail\n".repeat(200)}`;
+    const out = await enforceToolResultBudget(
+      [{ content: body, name: "bash" }],
+      async () => "artifact1",
+      { unit: "chars", budget: 1_000, omission: "tail", estimate: (text) => text.length },
+    );
+    expect(out[0]!.content).toContain("head");
+    expect(out[0]!.content).not.toContain("tail");
+    expect(out[0]!.content).toContain("full output in artifact artifact1");
+  });
+
+  it("resolves model-capability policy and falls back to a conservative token default", () => {
+    expect(resolveToolResultBudgetPolicy({
+      contextWindow: 100_000,
+      modalities: ["text"],
+      truncationPolicy: { toolResults: { unit: "chars", budget: 1234, omission: "tail" } },
+    })).toMatchObject({ unit: "chars", budget: 1234, omission: "tail", source: "model-capability" });
+    expect(resolveToolResultBudgetPolicy(undefined)).toMatchObject({ unit: "tokens", source: "default" });
   });
 
   it("default budget matches the exported constant", () => {

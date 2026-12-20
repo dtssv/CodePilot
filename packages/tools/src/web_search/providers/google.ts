@@ -1,7 +1,7 @@
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { htmlToText } from "../../web_fetch.js";
 import { googleDateRestrict } from "../backend.js";
-import type { SearchHit, SearchLocale } from "../types.js";
+import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 export async function googleSearch(
   query: string,
@@ -29,7 +29,7 @@ export async function googleSearch(
   if (dr) params.set("dateRestrict", dr);
   const url = `${base}?${params.toString()}`;
   const res = await fetch(url, { signal, headers: { accept: "application/json" } });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as {
     items?: Array<{ title?: string; link?: string; snippet?: string }>;
   };

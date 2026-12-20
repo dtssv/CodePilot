@@ -23,8 +23,8 @@
     "build": "tsc -b",
     "typecheck": "tsc --noEmit",
     "dev": "tsx src/cli.tsx",
-    "test": "vitest run --passWithNoTests",
-    "test:coverage": "vitest run --passWithNoTests --coverage"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/core": "workspace:*",

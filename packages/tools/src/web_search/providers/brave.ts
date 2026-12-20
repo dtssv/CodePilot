@@ -1,7 +1,7 @@
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { htmlToText } from "../../web_fetch.js";
 import { braveFreshness } from "../backend.js";
-import type { SearchHit, SearchLocale } from "../types.js";
+import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 export async function braveSearch(
   query: string,
@@ -23,7 +23,7 @@ export async function braveSearch(
     signal,
     headers: { accept: "application/json", "x-subscription-token": backend.apiKey },
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as {
     web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
   };

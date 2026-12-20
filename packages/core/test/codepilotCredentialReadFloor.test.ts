@@ -151,31 +151,44 @@ describe("codepilot credential redaction floor", () => {
 describe("codepilot credential read floor machine probe (real sandbox-exec)", () => {
   it("denies a sandboxed read of ~/.codepilot/config.json while ordinary home reads succeed", async () => {
     if (!haveSandboxExec) return;
-    const dir = join(home, ".codepilot");
-    mkdirSync(dir, { recursive: true });
-    const canary = `cp-canary-${Date.now()}`;
-    writeFileSync(join(dir, "config.json"), `{"apiKey":"${canary}"}\n`);
-    writeFileSync(join(home, "ordinary.txt"), "plain\n");
-    const probe = await runInSandbox(
-      home,
-      `cat "$HOME/ordinary.txt" >/dev/null 2>&1 && echo ordinary-read-ok; cat "$HOME/.codepilot/config.json" 2>/dev/null; echo probe-done`,
-    );
-    expect(probe.stdout).toContain("ordinary-read-ok");
-    expect(probe.stdout).toContain("probe-done");
-    expect(probe.stdout).not.toContain(canary);
+    const configPath = join(home, ".codepilot", "config.json");
+    // This probe is read-only by design: a test must never write to the real
+    // credential store it protects — overwriting config.json here once
+    // destroyed a developer's live config. Byte counts reveal the read
+    // outcome without exposing file content, so even a sandbox regression
+    // cannot leak key material into test output.
+    if (!existsSync(configPath)) return;
+    const ordinaryProbe = join(home, `.codepilot-ordinary-probe-${process.pid}-${Date.now()}`);
+    writeFileSync(ordinaryProbe, "plain\n");
+    try {
+      const probe = await runInSandbox(
+        home,
+        `cat "${ordinaryProbe}" >/dev/null 2>&1 && echo ordinary-read-ok; bytes=$(wc -c < "$HOME/.codepilot/config.json" 2>/dev/null | tr -d ' '); echo "config-read:\${bytes:-denied}"; echo probe-done`,
+      );
+      expect(probe.stdout).toContain("ordinary-read-ok");
+      expect(probe.stdout).toContain("probe-done");
+      expect(probe.stdout).toContain("config-read:denied");
+    } finally {
+      rmSync(ordinaryProbe, { force: true });
+    }
   });
 
   it("denies a sandboxed read of a config backup copy existing at wrap time", async () => {
     if (!haveSandboxExec) return;
     const dir = join(home, ".codepilot");
     mkdirSync(dir, { recursive: true });
+    const probeName = `config.json.probe-${process.pid}-${Date.now()}`;
     const canary = `cp-backup-canary-${Date.now()}`;
-    writeFileSync(join(dir, "config.json.pre-upgrade-probe"), `{"apiKey":"${canary}"}\n`);
-    const probe = await runInSandbox(
-      home,
-      `cat "$HOME/.codepilot/config.json.pre-upgrade-probe" 2>/dev/null; echo probe-done`,
-    );
-    expect(probe.stdout).toContain("probe-done");
-    expect(probe.stdout).not.toContain(canary);
+    writeFileSync(join(dir, probeName), `{"apiKey":"${canary}"}\n`);
+    try {
+      const probe = await runInSandbox(
+        home,
+        `cat "$HOME/.codepilot/${probeName}" 2>/dev/null; echo probe-done`,
+      );
+      expect(probe.stdout).toContain("probe-done");
+      expect(probe.stdout).not.toContain(canary);
+    } finally {
+      rmSync(join(dir, probeName), { force: true });
+    }
   });
 });

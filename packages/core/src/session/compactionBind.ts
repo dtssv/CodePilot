@@ -11,24 +11,41 @@ import {
 import { historyArchivePath } from "./session-utils.js";
 import { type ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import type { Event } from "@codepilot/contracts/events.js";
+import type {
+  CompactionActiveWork,
+  CompactionDiagnosticTrigger,
+  Event,
+} from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { CompactionResult } from "@codepilot/context/compaction.js";
 import {
+  ACTIVE_WORK_ITEM_CAP,
+  ACTIVE_WORK_TEXT_CHARS,
   applyToolResultPruneOverlays,
   defaultKeepRecentTokens,
   estimateEventTokens,
   FORCED_SHRINK_RATIO,
   mergeCompactInstructions,
+  liveTranscript,
   microFoldEventFromPlan,
   planToolResultPrune,
   renderTranscriptArchive,
   resolveCompactionPolicy,
   shouldCompact,
+  visibleHistory,
 } from "@codepilot/context/compaction.js";
 import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
 import { levelForPressure } from "@codepilot/context/transcriptLevels.js";
 import { compactionKeepFrom, newCompactionEvents } from "@codepilot/session-store/compactionDiff.js";
+import { listJobs } from "@codepilot/tools/bashJobs.js";
+import {
+  mergeLiveBackgroundSubagentJobs,
+  projectBackgroundSubagentJobs,
+} from "@codepilot/subagent/backgroundJobs.js";
+import type { BackgroundSubagentMeta } from "@codepilot/subagent/subagentJobs.js";
+import { redactSecrets, type RedactionPattern } from "@codepilot/trust/redact.js";
+import { emitCompactionDiagnostic } from "./compactionDiagnostics.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 type SystemPromptCache = {
   staticPrefix: string;
@@ -55,7 +72,7 @@ export type CompactHost = {
   mode: AgentMode;
   providerOverride: ChatProvider | undefined;
   hooks: HookEngine;
-  maybeCompact(opts?: { force?: boolean; focus?: string }): Promise<void>;
+  maybeCompact(opts?: { force?: boolean; focus?: string; trigger?: CompactionDiagnosticTrigger }): Promise<void>;
   runCompaction(
     trigger: number,
     force: boolean,
@@ -79,7 +96,72 @@ export type CompactHost = {
     reason: string,
     detail: { streak: number; before: number; after: number },
   ): void;
+  /** Workspace key for the bash-job registry. Optional only so narrow test
+   * doubles can exercise compaction without job machinery. */
+  cwd?: string;
+  /** Process-local background-subagent registry; merged over the durable
+   * projection when a checkpoint snapshot is taken. */
+  backgroundSubagents?: { list(): BackgroundSubagentMeta[] };
+  redactPatterns?: readonly RedactionPattern[];
 };
+
+function activeWorkText(text: string, patterns: readonly RedactionPattern[] | undefined): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  const redacted = redactSecrets(oneLine, patterns);
+  return redacted.length <= ACTIVE_WORK_TEXT_CHARS
+    ? redacted
+    : `${redacted.slice(0, ACTIVE_WORK_TEXT_CHARS - 1)}…`;
+}
+
+/** Snapshot side-effect owners at checkpoint-commit time. Bash jobs are
+ * limited to the compacting session and its running subagents so another
+ * session sharing the cwd cannot leak across a trust boundary. */
+export function collectCompactionActiveWork(
+  host: Pick<CompactHost, "id" | "persisted" | "cwd" | "backgroundSubagents" | "redactPatterns">,
+): CompactionActiveWork | undefined {
+  const liveSubagents = host.backgroundSubagents?.list() ?? [];
+  const allSubagentJobs = mergeLiveBackgroundSubagentJobs(
+    projectBackgroundSubagentJobs(visibleHistory(host.persisted)),
+    liveSubagents,
+  );
+  const subagentJobs = allSubagentJobs.filter((job) => job.status === "running");
+  const subagents = subagentJobs
+    .slice(0, ACTIVE_WORK_ITEM_CAP)
+    .map((job) => ({
+      sessionId: job.sessionId,
+      objective: activeWorkText(job.objective, host.redactPatterns),
+      ...(job.parentToolCallId ? { parentToolCallId: job.parentToolCallId } : {}),
+      ...(job.runSeq !== undefined ? { runSeq: job.runSeq } : {}),
+      ...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
+      status: "running" as const,
+    }));
+
+  // A subagent can exit while a shell job it spawned keeps running. Ownership
+  // is therefore accepted from every subagent that belongs to this session,
+  // not just still-running ones; the job itself is the active side effect.
+  const ownerIds = new Set([host.id, ...allSubagentJobs.map((job) => job.sessionId)]);
+  const backgroundJobs = (host.cwd ? listJobs(host.cwd) : [])
+    .filter((job) =>
+      job.status === "running" &&
+      job.ownerSessionId !== undefined &&
+      ownerIds.has(job.ownerSessionId),
+    )
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.id.localeCompare(b.id))
+    .slice(0, ACTIVE_WORK_ITEM_CAP)
+    .map((job) => ({
+      id: job.id,
+      command: activeWorkText(job.displayCommand ?? job.command, host.redactPatterns),
+      ...(job.ownerSessionId ? { ownerSessionId: job.ownerSessionId } : {}),
+      ...(job.startedAt ? { startedAt: job.startedAt } : {}),
+      status: "running" as const,
+    }));
+
+  if (backgroundJobs.length === 0 && subagents.length === 0) return undefined;
+  return {
+    ...(backgroundJobs.length > 0 ? { backgroundJobs } : {}),
+    ...(subagents.length > 0 ? { subagents } : {}),
+  };
+}
 
 
 /**
@@ -88,19 +170,23 @@ export type CompactHost = {
  * (that pass drops the same region; rewriting it first only busts the cache).
  * Returns true when a micro-fold event was appended.
  */
-export async function sessionMaybePruneToolResults(host: CompactHost): Promise<boolean> {
+async function sessionMaybePruneToolResultsInner(host: CompactHost): Promise<boolean> {
   if (host.disposed) return false;
   // Default OFF: rewriting already-sent tool_result bodies busts the
   // prompt-cache prefix. Opt in with `toolResultPrune: true`.
   if (host.config.toolResultPrune !== true) return false;
 
-  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
+  const modelCaps = capabilitiesForModel(host.config, host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, modelCaps);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   const trigger = resolveCompactionPolicy({
     window,
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
+    ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+      : {}),
   }).hardTrigger;
   const aboutToAutoCompact =
     host.config.autoCompact !== false &&
@@ -133,6 +219,116 @@ export async function sessionMaybePruneToolResults(host: CompactHost): Promise<b
   return true;
 }
 
+
+/** Final overflow fallback: install a fresh budget boundary without a model
+ * request. Unlike the compaction ladder this does not construct a rewritten
+ * replacement transcript: every prior event remains byte-for-byte in the
+ * append-only log, and the new durable control row is simply the point where
+ * the live model view restarts. */
+export type TokenBudgetResetHost = Pick<
+  CompactHost,
+  | "disposed"
+  | "events"
+  | "persisted"
+  | "lastProviderInputTokens"
+  | "contextAnchor"
+  | "foldedToolResultStubs"
+  | "persistEvent"
+  | "notify"
+  | "contextChangedForNextTurn"
+>;
+
+export async function sessionResetTokenBudget(
+  host: TokenBudgetResetHost,
+  opts: { trigger?: CompactionDiagnosticTrigger; reason?: string } = {},
+): Promise<Event[] | null> {
+  if (host.disposed) return null;
+  const trigger = opts.trigger ?? "overflow";
+  const reason = opts.reason ?? "overflow recovery exhausted";
+  const tokensBefore = estimateEventTokens(host.events, estimateTokens);
+  const message =
+    "A zero-cost token-budget boundary was installed after repeated context overflow. " +
+    "Earlier conversation remains in the durable session log but is outside this fresh context window. " +
+    "Continue from the current filesystem, the user's latest request, and any post-boundary evidence; " +
+    "re-read exact files instead of guessing what earlier context contained.";
+  const base = {
+    type: "token_budget_reset" as const,
+    trigger,
+    reason,
+    message,
+    tokensBefore,
+    tokensAfter: 0,
+    level: "hard-trim" as const,
+    rungs: [],
+  };
+  const tokensAfter = estimateEventTokens([base as Event], estimateTokens);
+  const reset: Event = {
+    ...base,
+    tokensAfter,
+    rungs: [{
+      rung: "budget-reset",
+      fired: true,
+      reason,
+      tokensBefore,
+      tokensAfter,
+    }],
+  } as Event;
+
+  await host.persistEvent(reset);
+  const live = liveTranscript(host.persisted);
+  // Read-only/store-denied hosts cannot install a durable boundary. Leave the
+  // transcript untouched rather than silently dropping the in-memory view.
+  if (!live.some((e) => e.type === "token_budget_reset")) return null;
+  host.events = live;
+  const durableBoundary = live.find((e) => e.type === "token_budget_reset") ?? reset;
+  host.notify(durableBoundary);
+
+  host.contextChangedForNextTurn = true;
+  host.contextAnchor = null;
+  host.lastProviderInputTokens = 0;
+  host.foldedToolResultStubs.clear();
+  emitCompactionDiagnostic(host, {
+    trigger,
+    phase: "budget-reset",
+    implementation: "local-reset",
+    reason,
+    tokensBefore,
+    tokensAfter,
+    cachePreserved: false,
+    fallbackLevel: "hard-trim",
+    rungs: [{
+      rung: "budget-reset",
+      fired: true,
+      reason,
+      tokensBefore,
+      tokensAfter,
+    }],
+  });
+  return host.events.slice();
+}
+
+/** Durable prune is best-effort at its call sites, but a commit failure must
+ * still leave queryable evidence. The diagnostic is emitted before rethrowing
+ * so the caller's catch boundary can remain control-flow-only. */
+export async function sessionMaybePruneToolResults(host: CompactHost): Promise<boolean> {
+  try {
+    return await sessionMaybePruneToolResultsInner(host);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    const tokens = estimateEventTokens(host.events, estimateTokens);
+    emitCompactionDiagnostic(host, {
+      trigger: "auto",
+      phase: "prune",
+      implementation: "local-prune",
+      reason: `prune error: ${detail}`,
+      tokensBefore: tokens,
+      tokensAfter: tokens,
+      cachePreserved: true,
+    });
+    throw err;
+  }
+}
+
 /** The window is authoritative only when the operator or the provider preset
  * states it. The generic fallback exists for output-token sizing, but it must
  * never drive proactive compaction: compressing a 1M-window model at the 200k
@@ -148,7 +344,7 @@ export function contextWindowKnown(
 
 export async function sessionMaybeCompact(
   host: CompactHost,
-  opts: { force?: boolean; focus?: string } = {},
+  opts: { force?: boolean; focus?: string; trigger?: CompactionDiagnosticTrigger } = {},
 ): Promise<void> {
  // Master toggle: when autoCompact is explicitly false, the session
  // never auto-compacts (the user must invoke /compact manually).
@@ -180,7 +376,8 @@ export async function sessionMaybeCompact(
     }
     return;
   }
-  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
+  const modelCaps = capabilitiesForModel(host.config, host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, modelCaps);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
  // Effective trigger point via the shared geometry (single source of truth
  // for every compaction coefficient). The compaction engine's `contextWindow`
@@ -192,6 +389,9 @@ export async function sessionMaybeCompact(
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
+    ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+      : {}),
   }).hardTrigger;
   if (!force) {
     const decision = shouldCompact(host.events, { contextWindow: trigger });
@@ -205,9 +405,15 @@ export async function sessionMaybeCompact(
       thresholdFraction: host.config.compactionThreshold,
       maxTokens: host.config.maxTokens,
       maxOutputTokens: modelWindow.maxOutputTokens,
+    ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+      : {}),
     }).softTrigger,
     forcedRung: host.compactFailStreak,
   });
+  const tokensBefore = estimateEventTokens(host.events, estimateTokens);
+  const diagnosticTrigger = opts.trigger ?? (force ? "manual" as const : "auto" as const);
+
   // Compact instructions: what the summary MUST preserve. Sourced from the
   // project memory's `## Compact Instructions` section, a per-invocation
   // `/compact <focus…>` argument, and (below) a PreCompact hook. The trigger
@@ -254,7 +460,17 @@ export async function sessionMaybeCompact(
     // A thrown compaction counts as a failure toward the breaker. Manual
     // compaction surfaces the error to the caller; auto swallows it (the run
     // continues, possibly oversize, and the breaker may trip).
-    host.recordCompactionFailure(trigger, `error: ${(err as Error).message}`, force);
+    const detail = (err as Error).message;
+    emitCompactionDiagnostic(host, {
+      trigger: diagnosticTrigger,
+      phase: "unknown",
+      implementation: "local-summary",
+      reason: `error: ${detail}`,
+      tokensBefore,
+      tokensAfter: tokensBefore,
+      cachePreserved: true,
+    });
+    host.recordCompactionFailure(trigger, `error: ${detail}`, force);
     if (force) throw err;
     return;
   }
@@ -263,14 +479,25 @@ export async function sessionMaybeCompact(
     // applied, the original history is intact, and the next trigger retries.
     // Counts toward the breaker like any failed compaction so a permanently
     // broken small model trips instead of burning tokens every turn.
+    emitCompactionDiagnostic(host, {
+      trigger: diagnosticTrigger,
+      phase: "summarize",
+      implementation: "local-summary",
+      reason: `summary error: ${result.summaryFailure.detail}`,
+      tokensBefore,
+      tokensAfter: tokensBefore,
+      cachePreserved: true,
+      summaryFailure: result.summaryFailure,
+      ...(result.rungs ? { rungs: result.rungs } : {}),
+    });
     host.recordCompactionFailure(trigger, `summary error: ${result.summaryFailure.detail}`, force);
-    const ev: Event = {
+    const ev: Event = withRecoveryHint({
       type: "error",
       message:
         `Compaction summary failed (${result.summaryFailure.detail}); ` +
         `nothing was applied — the next trigger retries.`,
       recoverable: true,
-    };
+    });
     host.events.push(ev);
     void host.persistEvent(ev).catch(() => undefined);
     host.notify(ev);
@@ -279,6 +506,16 @@ export async function sessionMaybeCompact(
   if (result.events === host.events) {
     // No change: compaction could not shrink anything. Treated as a failure
     // so a genuinely stuck transcript trips the breaker instead of looping.
+    emitCompactionDiagnostic(host, {
+      trigger: diagnosticTrigger,
+      phase: "unknown",
+      implementation: "local-summary",
+      reason: "no-change",
+      tokensBefore,
+      tokensAfter: tokensBefore,
+      cachePreserved: true,
+      ...(result.rungs ? { rungs: result.rungs } : {}),
+    });
     host.recordCompactionFailure(trigger, "no-change", force);
     return;
   }
@@ -299,6 +536,16 @@ export async function sessionMaybeCompact(
   // is decided by stable link id, not object reference, since `compact()`
   // rebuilds kept events ({...e}) — a reference check would duplicate the tail.
   const newEvents = newCompactionEvents(host.persisted, result.events);
+  const activeWork = collectCompactionActiveWork(host);
+  if (activeWork) {
+    for (const list of [result.events, newEvents]) {
+      for (const event of list) {
+        if (event.type === "compaction") {
+          (event as { activeWork?: CompactionActiveWork }).activeWork = activeWork;
+        }
+      }
+    }
+  }
   if (result.droppedRange) {
  // The original transcript stays on disk; some UIs
  // then tells the model where to re-read it. We do both: leave the
@@ -334,6 +581,7 @@ export async function sessionMaybeCompact(
         ...head,
         keepFrom,
         summary: `${head.summary}${restored ? `\n\n${restored}` : ""}${pointer}`,
+        ...(result.summaryFailure ? { summaryFailure: result.summaryFailure } : {}),
       };
       result.events[0] = withBoundary;
       newEvents[0] = withBoundary;
@@ -352,6 +600,33 @@ export async function sessionMaybeCompact(
   // compaction only rewrote the prefix, so they remain valid continuations.
   const concurrentTail = host.events.slice(baseEventCount);
   host.events = concurrentTail.length > 0 ? [...result.events, ...concurrentTail] : result.events;
+  const tokensAfter = estimateEventTokens(host.events, estimateTokens);
+  const summarizeFired = result.rungs?.some((r) => r.rung === "summarize" && r.fired) === true;
+  const hardTrimFired = result.rungs?.some((r) => r.rung === "hard-trim" && r.fired) === true;
+  emitCompactionDiagnostic(host, {
+    trigger: diagnosticTrigger,
+    phase: result.summaryFailure
+      ? "summarize"
+      : hardTrimFired
+        ? "hard-trim"
+        : summarizeFired
+          ? "summarize"
+          : result.foldedCount > 0
+            ? "prune"
+            : "unknown",
+    implementation: "local-summary",
+    reason: result.summaryFailure
+      ? `summary error: ${result.summaryFailure.detail}`
+      : pressureLevel.reason,
+    tokensBefore,
+    tokensAfter,
+    cachePreserved: false,
+    ...(result.summaryFailure?.outcome === "hard-trim-fallback" && result.level
+      ? { fallbackLevel: result.level }
+      : {}),
+    ...(result.summaryFailure ? { summaryFailure: result.summaryFailure } : {}),
+    ...(result.rungs ? { rungs: result.rungs } : {}),
+  });
  // Notify listeners of the new compaction event.
   const compactionEvent = host.events.find((e) => e.type === "compaction");
   if (compactionEvent) host.notify(compactionEvent);
@@ -370,14 +645,14 @@ export async function sessionMaybeCompact(
     // without the model-written handoff a summary would have preserved. This
     // is exactly the silent degradation the operator must see — persisted for
     // audit/replay and notified live.
-    const ev: Event = {
+    const ev: Event = withRecoveryHint({
       type: "error",
       message:
         `Compaction degraded to level "hard-trim" at pressure ` +
         `"${pressureLevel.trigger}" (${result.summaryFailure.detail}); ` +
         `history was cut without a summary handoff.`,
       recoverable: true,
-    };
+    });
     host.events.push(ev);
     void host.persistEvent(ev).catch(() => undefined);
     host.notify(ev);
@@ -459,7 +734,8 @@ export async function clearWorkingContext(
   );
   if (!hasWork) return false;
 
-  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
+  const modelCaps = capabilitiesForModel(host.config, host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, modelCaps);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   const trigger = Math.max(4_000, Math.floor(window * FORCED_SHRINK_RATIO));
   const result = await host.runCompaction(trigger, true).catch(() => null);

@@ -13,6 +13,7 @@ import type {
 } from "@codepilot/agentloop/runtime.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { aborted, mergeRunResults, withPromptSuffix } from "./_shared.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export const AUDIT_RUNTIME_NAME = "audit";
 
@@ -123,13 +124,13 @@ export class AuditRuntime implements AgentRuntime {
       if (missing.length > 0 && !aborted(deps)) {
  // The contract could not be met. Say so rather than passing a
  // malformed report off as a clean audit.
-        const event = {
+        const event = withRecoveryHint({
           type: "error" as const,
           message:
             `audit runtime: report is still missing ${missing.join(", ")} after ` +
             `${this.maxRepairAttempts} repair attempt(s)`,
           recoverable: true,
-        };
+        });
         merged.events = [...merged.events, event];
         await deps.onEvent?.(event);
       }

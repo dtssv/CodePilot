@@ -7,6 +7,9 @@
 
 import type {
   AgentMode,
+  CompactionRungTrace,
+  CompactionSummaryFailure,
+  CompactionTranscriptLevel,
   Event,
   FollowUpItem,
   ImageAttachment,
@@ -90,9 +93,16 @@ export type TranscriptRowSkeleton =
   | { kind: "tool"; tool: ToolSkeleton }
   | { kind: "plan"; steps: PlanStep[] }
   | { kind: "usage"; usage: UsageInfo }
-  | { kind: "compaction"; summary: string; foldKind?: "summary" | "micro-fold" }
+  | {
+      kind: "compaction";
+      summary: string;
+      foldKind?: "summary" | "micro-fold";
+      level?: CompactionTranscriptLevel;
+      rungs?: CompactionRungTrace[];
+      summaryFailure?: CompactionSummaryFailure;
+    }
   | { kind: "branch_summary"; summary: string }
-  | { kind: "error"; message: string; recoverable: boolean }
+  | { kind: "error"; message: string; recoverable: boolean; recoveryHint?: string }
   | { kind: "mode"; mode: string }
   | { kind: "system"; text: string }
   | { kind: "system_notice"; id: string; noticeKind: string; text: string }

@@ -64,6 +64,9 @@ export class PermissionEngine {
  * detecting out-of-root writes that need a sandbox-expand prompt.
  * `osEnforced` is true only when an OS backend actually jails bash. */
   private sandbox?: { policy: ResolvedSandbox; cwd: string; osEnforced: boolean };
+  /** Session working directory. `setSandbox` carries it even when sandboxing
+   * is off; path semantics must not fall back to the daemon process cwd. */
+  private cwd = process.cwd();
  /** `auto`-mode classifier denial tracking. A misfiring classifier must be able
   * to hand control back to the human: once the consecutive or total denial cap
   * is crossed, {@link classifierShouldDefer} returns true and the caller prompts
@@ -104,6 +107,10 @@ export class PermissionEngine {
   /** Search config, so a `web_search` target is the provider this session uses. */
   private webSearchConfig?: WebSearchConfig;
   private readonly approvalCategories: Required<PermissionApprovalCategories>;
+  private readonly configRuleScopes?: Array<{
+    scope: import("@codepilot/contracts/permissions.js").PermissionRuleScope;
+    rules: Partial<RuleBuckets>;
+  }>;
 
   constructor(
     config: Pick<
@@ -116,7 +123,17 @@ export class PermissionEngine {
       | "sandbox"
       | "webSearch"
     > = {},
+    opts?: {
+      /** Which config layer each permission rule came from (composition-root
+       * knowledge — the merged config erases it). Highest-precedence layer
+       * first; pure attribution metadata, never changes any verdict. */
+      ruleScopes?: Array<{
+        scope: import("@codepilot/contracts/permissions.js").PermissionRuleScope;
+        rules: Partial<RuleBuckets>;
+      }>;
+    },
   ) {
+    this.configRuleScopes = opts?.ruleScopes;
     this.mode = config.permissionMode ?? "ask";
     this.networkApproval = resolveNetworkApproval(config);
     this.webSearchConfig = config.webSearch;
@@ -202,6 +219,7 @@ export class PermissionEngine {
     opts?: { osEnforced?: boolean },
   ): void {
     this.bumpPolicyVersion();
+    this.cwd = cwd;
     if (!policy || policy.mode === "off") {
       this.sandbox = undefined;
       return;
@@ -421,7 +439,7 @@ export class PermissionEngine {
     const overrideAllow = this.ignorePersistedAllows ? [] : this.ruleStore.configAllowSnapshot();
     const fallbackAllow =
       this.ignorePersistedAllows && this.alsoDropSessionAllows ? [] : this.ruleStore.sessionAllowSnapshot();
-    const cwd = this.sandbox?.cwd ?? process.cwd();
+    const cwd = this.sandbox?.cwd ?? this.cwd;
     const activeSandbox = this.sandbox && this.sandbox.policy.mode !== "off" ? this.sandbox : undefined;
 
     return {
@@ -434,6 +452,15 @@ export class PermissionEngine {
         ask: allRules.ask,
         allow: overrideAllow,
       },
+      // Scope attribution: session grants first (nearest editable layer —
+       // the interactive "always" the user just gave), then the config
+       // layers in the precedence order the composition root supplied.
+       // Attribution is metadata only; evaluation reads the flat buckets
+       // exactly as before.
+      ruleScopes: [
+        { scope: "session" as const, rules: this.ruleStore.sessionRuleSnapshot() },
+        ...(this.configRuleScopes ?? []),
+      ],
       fallbackAllow,
       workingSetRoots: this.workingSetRoots(),
       extraReadOnlyPrograms: this.extraReadOnlyPrograms,
@@ -462,6 +489,15 @@ export class PermissionEngine {
         : false,
       networkTarget: this.networkTargetFor(tool, input) ?? null,
       networkApproval: this.networkApproval,
+      permissionCheckContext: {
+        cwd,
+        permissionMode: this.mode,
+        ...(activeSandbox ? {
+          sandbox: activeSandbox.policy,
+          sandboxOsEnforced: activeSandbox.osEnforced,
+        } : {}),
+        ...(this.webSearchConfig ? { webSearch: this.webSearchConfig } : {}),
+      },
       ...(this.unreadWriteProbe ? { unreadWriteTarget: this.unreadWriteProbe } : {}),
     };
   }

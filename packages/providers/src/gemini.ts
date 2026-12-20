@@ -3,11 +3,9 @@
 // tool calls are `functionCall` parts, results `functionResponse` on a user turn;
 // `?alt=sse` frames carry `candidates[].content.parts[]` + trailing `usageMetadata`.
 
-import type { ReasoningWire } from "@codepilot/contracts/modelReasoning.js";
-import type { ReasoningEffort } from "@codepilot/contracts/reasoningEffort.js";
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import { isTransientError } from "./failure.js";
-import { budgetForEffort } from "./reasoningWire.js";
+import { resolveGeminiOutputBudget } from "./geminiBudget.js";
 import {
   DEFAULT_FETCH_MAX_RETRIES,
   fetchWithRetry,
@@ -20,7 +18,7 @@ import {
   StreamStallError,
   StreamTruncatedError,
 } from "./sse.js";
-import { streamWithBodyRetry } from "./streamRetry.js";
+import { retryBudgetStreamOpts, streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   ProviderMessage,
@@ -30,6 +28,7 @@ import type {
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
 import { isVertexGeminiBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
+import { headerKeys } from "./providerConfigDescription.js";
 
 export interface GeminiProviderOptions {
   apiKey?: string;
@@ -47,23 +46,7 @@ export interface GeminiProviderOptions {
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
-/**
- * Resolve the effective Gemini thinking budget from an explicit budget or the
- * shared effort knob. Returns 0 when thinking should stay off (no config
- * emitted). Explicit budget wins; a 0/negative explicit budget disables.
- * The effort → budget table is shared with Anthropic (`reasoningWire.ts`).
- */
-export function resolveGeminiThinkingBudget(
-  thinkingBudget: number | undefined,
-  reasoningEffort: ReasoningEffort | undefined,
-  wire?: ReasoningWire,
-): number {
-  if (typeof thinkingBudget === "number") {
-    return thinkingBudget > 0 ? Math.floor(thinkingBudget) : 0;
-  }
-  if (reasoningEffort) return budgetForEffort(reasoningEffort, wire);
-  return 0;
-}
+export { resolveGeminiThinkingBudget } from "./geminiBudget.js";
 
 export class GeminiProvider implements ChatProvider {
   readonly name = "gemini";
@@ -110,6 +93,19 @@ export class GeminiProvider implements ChatProvider {
     this.maxRetries = this.retryOpts.maxRetries;
   }
 
+  describeConfiguration(): Record<string, unknown> {
+    return {
+      provider: "gemini",
+      baseURL: this.baseURL,
+      defaultModel: this.defaultModel,
+      smallModel: this.smallModel,
+      auth: this.vertex ? "vertex-oauth" : "api-key",
+      retry: { ...this.retryOpts },
+      streamIdleTimeoutMs: this.streamIdleTimeoutMs ?? 0,
+      headerKeys: headerKeys(this.extraHeaders),
+    };
+  }
+
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     const body: Record<string, unknown> = {
       contents: toGeminiContents(opts.messages),
@@ -127,14 +123,13 @@ export class GeminiProvider implements ChatProvider {
       }
     }
     const genConfig: Record<string, unknown> = {};
-    if (opts.maxTokens) genConfig.maxOutputTokens = opts.maxTokens;
-    // Gemini 2.5 exposes a thinking budget; resolve it from an explicit budget
-    // or the shared reasoningEffort knob (explicit budget wins). Without this
-    // mapping, a model picked purely via `reasoningEffort` would silently drop
-    // the request's thinking config.
-    const thinkingBudget = resolveGeminiThinkingBudget(opts.thinkingBudget, opts.reasoningEffort);
-    if (thinkingBudget > 0) {
-      genConfig.thinkingConfig = { thinkingBudget };
+    // Gemini's output cap is a shared hard cutoff for thought tokens,
+    // function-call output, and visible response text. Resolve it jointly with
+    // the thinking budget so reasoning cannot consume the entire capped window.
+    const outputBudget = resolveGeminiOutputBudget(opts);
+    if (outputBudget.maxTokens) genConfig.maxOutputTokens = outputBudget.maxTokens;
+    if (outputBudget.thinkingEnabled) {
+      genConfig.thinkingConfig = { thinkingBudget: outputBudget.thinkingBudget };
     }
     if (Object.keys(genConfig).length > 0) body.generationConfig = genConfig;
 
@@ -185,6 +180,7 @@ export class GeminiProvider implements ChatProvider {
         label: "Gemini",
         isTransient: isTransientError,
         signal: opts.signal,
+        ...retryBudgetStreamOpts(opts.retryBudget),
         onRetry: opts.onRetry
           ? (attempt, delayMs, reason, maxAttempts) =>
               opts.onRetry!({ attempt, maxAttempts, delayMs, reason })

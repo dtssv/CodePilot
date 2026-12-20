@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuditLogger, readAuditLog, type AuditRecord } from "@codepilot/telemetry/audit.js";
-import type { Event } from "../src/types.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 let dir: string;
 beforeEach(() => {
@@ -69,6 +69,7 @@ describe("AuditLogger", () => {
       scope: "session",
       reason: "user always (session) grant",
       cause: { kind: "mode" },
+      matrixStep: "mode-network-sandbox-defaults",
       policyVersion: 4,
       inputHash: "sha256:abc123",
     });
@@ -82,10 +83,46 @@ describe("AuditLogger", () => {
       decisionSource: "user",
       decisionScope: "session",
       cause: { kind: "mode" },
+      matrixStep: "mode-network-sandbox-defaults",
       policyVersion: 4,
       inputHash: "sha256:abc123",
     });
     expect(JSON.stringify(rec)).not.toContain("secret-command");
+  });
+
+  it("records compaction diagnostics without transcript content", async () => {
+    const log = new AuditLogger("sess-compaction", { dir });
+    log.onEvent({
+      type: "compaction_diagnostic",
+      trigger: "auto",
+      phase: "summarize",
+      implementation: "local-summary",
+      reason: "summary error: upstream broken",
+      tokensBefore: 1200,
+      tokensAfter: 1200,
+      cachePreserved: true,
+      summaryFailure: {
+        cause: "error",
+        detail: "upstream broken",
+        outcome: "aborted",
+      },
+    } as unknown as Event);
+    await log.flushWrites();
+    const rec = readRecords().find((r) => r.type === "compaction_diagnostic");
+    expect(rec).toMatchObject({
+      trigger: "auto",
+      compactionPhase: "summarize",
+      implementation: "local-summary",
+      reason: "summary error: upstream broken",
+      tokensBefore: 1200,
+      tokensAfter: 1200,
+      cachePreserved: true,
+      summaryFailure: {
+        cause: "error",
+        detail: "upstream broken",
+        outcome: "aborted",
+      },
+    });
   });
 
   it("records invocation provenance and structured tool errors", async () => {

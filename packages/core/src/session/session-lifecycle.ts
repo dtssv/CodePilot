@@ -11,7 +11,7 @@ import { ensureProjectState, projectStatePath } from "@codepilot/paths/projectSt
 import { readGitBranch } from "@codepilot/session-store/eventMeta.js";
 import { makeCheckpointHook, readCheckpoint } from "@codepilot/context/checkpoints.js";
 import { registerSessionBuiltins } from "./session-builtins.js";
-import { sessionPersistEvent as sessionPersistEventImpl } from "@codepilot/session-store/append.js";
+import { ensureSessionFormatHeader, sessionPersistEvent as sessionPersistEventImpl } from "@codepilot/session-store/append.js";
 import { startMcp as startMcpImpl, formatInboundNotification } from "../mcp/sessionBind.js";
 export { sessionReload as sessionReloadImpl, type ReloadHost, type ReloadReport } from "./sessionReload.js";
 import { acquireSessionLock } from "@codepilot/session-store/sessionLock.js";
@@ -92,6 +92,13 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
     host.notify(ev);
   });
   sessionRegisterBuiltins(host);
+  // A fresh fork must persist its parent reference before the first load:
+  // fork-prefix composition is discovered from the format header on disk,
+  // not only from the constructor option. Without the header the child opens
+  // empty and silently drops its inherited transcript.
+  if (!host.readOnly && host.forkedFrom) {
+    await ensureSessionFormatHeader(host);
+  }
   await host.loadFromDisk();
   await restoreInboxState(host);
   sessionEnsureAuditLogger(host);

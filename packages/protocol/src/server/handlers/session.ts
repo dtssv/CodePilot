@@ -30,6 +30,8 @@ export {
   handleSessionGetUsage,
   handleSessionGetCacheWaste,
   handleSessionGetEndpoint,
+  handleSessionGetEnvironment,
+  handleSessionGetPermissionProfile,
   handleSessionGetSandboxStatus,
   handleSessionGoal,
   handleSessionProjectTrust,

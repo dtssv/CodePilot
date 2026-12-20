@@ -22,6 +22,34 @@ function renderText(el: React.ReactElement): string {
 }
 
 describe("PermissionPrompt layout", () => {
+  it.skipIf(!!process.env.CI)("describes a multi-host search grant as the whole listed fallback group", () => {
+    const text = renderText(
+      React.createElement(PermissionPrompt, {
+        toolName: "web_search",
+        input: { query: "current docs" },
+        reason: "network access",
+        networkDomain: {
+          host: "html.duckduckgo.com",
+          hosts: ["html.duckduckgo.com", "www.bing.com", "google.serper.dev"],
+          kind: "search",
+          rule: "web_search(domain:html.duckduckgo.com)",
+        },
+        alwaysProposal: {
+          rules: [
+            "web_search(domain:html.duckduckgo.com)",
+            "web_search(domain:www.bing.com)",
+            "web_search(domain:google.serper.dev)",
+          ],
+          why: "covers every listed host; a future unlisted fallback host still asks",
+        },
+        onDecide: () => {},
+      }),
+    );
+    expect(text).toContain("Allow listed domains");
+    expect(text).toContain("3 listed fallback hosts");
+    expect(text).toContain("unlisted host");
+    expect(text).toContain("web_search(domain:google.serper.dev)");
+  });
   it.skipIf(!!process.env.CI)("renders three primary buttons and the secondary hint line", () => {
     const text = renderText(
       React.createElement(PermissionPrompt, {
@@ -92,5 +120,31 @@ describe("PermissionPrompt layout", () => {
       }),
     );
     expect(without).not.toContain("e explain");
+  });  it.skipIf(!!process.env.CI)("renders the shared permission posture and warnings", () => {
+    const text = renderText(
+      React.createElement(PermissionPrompt, {
+        toolName: "bash",
+        input: { command: "curl https://example.com" },
+        reason: "network access",
+        profile: {
+          permissionMode: "auto-edit",
+          sandboxMode: "workspace-write",
+          backend: "seatbelt",
+          enforcement: "partial",
+          missing: ["network-proxy-os-enforcement"],
+          network: { mode: "proxy", allowCount: 1, enforcement: "best-effort" },
+          filesystem: { strictReadModel: false, writableRootCount: 1, readableRootCount: 0, protectedSubpathCount: 0 },
+          classifierActive: false,
+          ignoringPersistedAllows: false,
+          summary: ["Permission mode: auto-edit.", "Network proxy is best-effort."],
+          warnings: ["Network allowlist is not OS-enforced."],
+        },
+        onDecide: () => {},
+      }),
+    );
+    expect(text).toContain("Permission mode: auto-edit.");
+    expect(text).toContain("Network proxy is best-effort.");
+    expect(text).toContain("Network allowlist is not OS-enforced.");
   });
+
 });

@@ -148,6 +148,41 @@ export async function handleSessionSetPreset(
   };
 }
 
+export function handleSessionGetPermissionProfile(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): { profile: import("@codepilot/core").PermissionProfile } {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  return { profile: session.permissions.getPermissionProfile() };
+}
+
+/**
+ * `session/environment`: the composite session-header answer — model/provider
+ * in effect, display-safe search backend projection, and the resolved
+ * permission/sandbox profile. One server-computed response so thin clients
+ * never assemble (or diverge over) fragments themselves.
+ */
+export function handleSessionGetEnvironment(
+  ctx: ServerContext,
+  params: { sessionId: string },
+): {
+  model: string;
+  providerId?: string;
+  provider?: string;
+  search: { backend: string; mode: "auto" | "explicit"; keyed: boolean; engineId?: string };
+  profile: import("@codepilot/core").PermissionProfile;
+} {
+  assertInitialized(ctx);
+  if (!params?.sessionId) throw new RpcError(ErrorCode.InvalidParams, "sessionId required");
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  // Single composition source: the session introspection domain — in-process
+  // clients read the same answer directly, so local and remote rendering can
+  // never diverge.
+  return session.introspection.getEnvironment();
+}
+
 export function handleSessionGetSandboxStatus(
   ctx: ServerContext,
   params: { sessionId: string },

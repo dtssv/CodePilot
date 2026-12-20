@@ -87,9 +87,11 @@ describe("provider capability enforcement", () => {
     const wrapped = withProviderCapabilities(base, config);
     for await (const _ of wrapped.stream({ model: "small-output", messages: [], maxTokens: 8192 })) void _;
     expect(calls[0]?.maxTokens).toBe(128);
+    expect(calls[0]?.maxOutputTokens).toBe(128);
     calls.length = 0;
     for await (const _ of wrapped.stream({ model: "small-output", messages: [], maxTokens: 64 })) void _;
     expect(calls[0]?.maxTokens).toBe(64);
+    expect(calls[0]?.maxOutputTokens).toBe(128);
   });
 
   it("emits provider_capability_degraded when maxTokens is clamped", async () => {

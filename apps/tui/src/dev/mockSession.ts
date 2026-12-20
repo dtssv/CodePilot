@@ -14,6 +14,7 @@ import type {
   Event,
   PermissionDecision,
   PermissionResolution,
+  PermissionProfile,
   SessionPublic,
   SessionCompactionDomain,
   SessionContextReport,
@@ -148,6 +149,24 @@ class MockSessionImpl implements SessionPublic {
   };
 
   readonly introspection = {
+    getEnvironment: () => ({
+      model: "mock-model",
+      provider: "mock",
+      search: { backend: "duckduckgo", mode: "auto" as const, keyed: false },
+      profile: {
+        permissionMode: "ask" as const,
+        sandboxMode: "off" as const,
+        backend: "none" as const,
+        enforcement: "unavailable" as const,
+        missing: [],
+        network: { mode: "full" as const, allowCount: 0 },
+        filesystem: { strictReadModel: false, writableRootCount: 0, readableRootCount: 0, protectedSubpathCount: 0 },
+        classifierActive: false,
+        ignoringPersistedAllows: false,
+        summary: [],
+        warnings: [],
+      },
+    }),
     getUsage: () => ({}) as never,
     getCacheWaste: () => ({}) as never,
     getBudgetReport: () => ({}) as never,
@@ -167,8 +186,29 @@ class MockSessionImpl implements SessionPublic {
     emitGoalProgress: () => {},
   };
 
+  private permissionProfile(): PermissionProfile {
+    const mode = this.sandboxModeValue;
+    return {
+      permissionMode: this.permissionModeValue,
+      sandboxMode: mode,
+      backend: "none",
+      enforcement: "unavailable",
+      missing: [],
+      network: { mode: "full", allowCount: 0 },
+      filesystem: { strictReadModel: false, writableRootCount: mode === "off" ? 0 : 1, readableRootCount: 0, protectedSubpathCount: 0 },
+      classifierActive: false,
+      ignoringPersistedAllows: false,
+      summary: [
+        `Permission mode: ${this.permissionModeValue}.`,
+        mode === "off" ? "OS sandbox is off." : `Sandbox mode: ${mode}.`,
+      ],
+      warnings: [],
+    };
+  }
+
   readonly permissions: import("@codepilot/core").SessionPermissionsDomain = {
     getPermissionMode: () => this.permissionModeValue,
+    getPermissionProfile: () => this.permissionProfile(),
     setPermissionMode: (mode) => {
       this.permissionModeValue = mode;
       return mode;

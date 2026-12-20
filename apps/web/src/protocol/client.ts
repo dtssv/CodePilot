@@ -3,6 +3,7 @@
 // `@codepilot/core` imports are `import type` (build-time erased) so no Node
 // code reaches the bundle; runtime import is the dep-free `@codepilot/protocol/rpc`.
 
+import { executeBrowserHostCommand } from "../browser/hostClient.js";
 import type {
   AgentMode,
   Event,
@@ -125,6 +126,7 @@ export class CodepilotClient {
     // The opener captures the endpoint, so it has to read a mutable copy: a
     // restarted daemon mints a new token and `rediscover` swaps it in.
     const target = { url: opts.url, token: opts.token };
+    if (typeof target.token === "string") this.endpoint = { url: target.url, token: target.token };
     return this.connectTransport(
       async () => {
         const socket = new WebSocket(buildUrl(target.url, target.token));
@@ -206,6 +208,7 @@ export class CodepilotClient {
           ...(p.preview ? { preview: p.preview } : {}),
           ...(p.networkDomain ? { networkDomain: p.networkDomain } : {}),
           ...(p.alwaysProposal ? { alwaysProposal: p.alwaysProposal } : {}),
+          ...(p.profile ? { profile: p.profile } : {}),
         });
  // The server waits for a separate `permission/respond` call, so the
  // reverse request itself is answered immediately.
@@ -222,6 +225,10 @@ export class CodepilotClient {
         });
         return {};
       },
+    );
+    peer.onRequest<{ attachmentId?: string; command?: Record<string, unknown> }, unknown>(
+      "browserHost/command",
+      (p) => executeBrowserHostCommand(p),
     );
     peer.onRequest<DiagnosticsRequestParams, DiagnosticsRequestResult>(
       "diagnostics/request",
@@ -772,6 +779,10 @@ export class CodepilotClient {
     return clientSession.getSandboxStatus(this.rpcHost(), sessionId);
   }
 
+  async getEnvironment(sessionId: string): Promise<import("@codepilot/protocol").SessionGetEnvironmentResult> {
+    return clientSession.getEnvironment(this.rpcHost(), sessionId);
+  }
+
   async describeSessionHooks(sessionId: string): Promise<{ text: string }> {
     return clientSession.describeSessionHooks(this.rpcHost(), sessionId);
   }
@@ -1305,6 +1316,27 @@ export class CodepilotClient {
     answers: QuestionAnswers,
   ): Promise<void> {
     return clientSession.respondQuestion(this.rpcHost(), requestId, answers);
+  }
+
+ private endpoint: { url: string; token: string } | undefined;
+
+ /** The endpoint of the live connection — the tunnel activation reads the
+  * daemon's network coordinates from it. Undefined for in-process bridge
+  * transports, which have no network position to share. */
+ daemonEndpoint(): { url: string; token: string } | undefined {
+   return this.endpoint;
+ }
+
+ /** Transport seam for the browser-host reverse channel: raw request/notify
+  * over the live peer. Null while disconnected — attachments can only ever be
+  * offered on a live connection, and the daemon drops them when it dies. */
+ browserHostTransport(): { request(method: string, params: unknown): Promise<unknown>; notify(method: string, params: unknown): void } | null {
+    const peer = this.peer;
+    if (!peer) return null;
+    return {
+      request: (method, params) => peer.request(method, params),
+      notify: (method, params) => void peer.notify(method, params),
+    };
   }
 
   private async call<R>(method: string, params?: unknown): Promise<R> {

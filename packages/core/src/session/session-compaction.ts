@@ -17,8 +17,9 @@ import {
   PRECOMPUTE_MAX_FAILURES,
 } from "@codepilot/context/compaction.js";
 import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "@codepilot/context/compactionRestore.js";
-import { estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
+import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@codepilot/context/tokens.js";
 import { contextWindowKnown } from "./compactionBind.js";
+import { emitCompactionDiagnostic } from "./compactionDiagnostics.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import { readCompactInstructions } from "@codepilot/memory/memory.js";
 import { extractSessionMemory, type MemoryConsolidationConfig, maybeConsolidateMemory } from "@codepilot/memory/memoryConsolidation.js";
@@ -27,7 +28,7 @@ import { assertPathAllowedAsync } from "@codepilot/sandbox/sandbox.js";
 import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { resolveDeferredWire } from "@codepilot/toolkernel/wirePolicy.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import type { Event } from "@codepilot/contracts/events.js";
+import type { CompactionDiagnosticTrigger, Event } from "@codepilot/contracts/events.js";
 import type { HookEventName as _HEN } from "@codepilot/contracts/hooks.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import {
@@ -37,6 +38,7 @@ import {
 } from "@codepilot/context/checkpoints.js";
 import { CHECKPOINT_BELOW_COMPACTION_RATIO, DEFAULT_AUTOCOMPACT_MAX_FAILURES } from "./session-helpers.js";
 import { prepareCall, callTitleModel, deriveTitleFromText, isWeakTitleSource, sanitizeTitle } from "./session-utils.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /** Precomputed background-compaction cache: the sealed run result plus the
  * tail-tolerance metadata needed to splice the prefix in front of a live
@@ -102,8 +104,9 @@ interface CompactionEconomyHost {
   compactedDroppedPaths: Set<string>;
   redactPatterns: readonly import("@codepilot/trust/redact.js").RedactionPattern[];
   effectiveContextTokens(fallback: number): number;
-  maybeCompact(opts?: { force?: boolean; focus?: string }): Promise<void>;
+  maybeCompact(opts?: { force?: boolean; focus?: string; trigger?: CompactionDiagnosticTrigger }): Promise<void>;
   notify(e: Event): void;
+  persistEvent?(e: Event): Promise<void>;
   meta: { setTitle(title: string): Promise<void> };
 }
 
@@ -175,7 +178,7 @@ export async function ensureContextUnderWindow(host: CompactionEconomyHost): Pro
   // measured response ever updates the anchor.
   const effective = host.effectiveContextTokens(host.lastProviderInputTokens);
   if (effective >= Math.floor(window * PROVIDER_INPUT_COMPACTION_RATIO)) {
-    await host.maybeCompact({ force: true });
+    await host.maybeCompact({ force: true, trigger: "usage-pressure" });
   }
 }
 
@@ -348,6 +351,7 @@ export async function precomputeCompaction(host: CompactionEconomyHost): Promise
   if (host.precompactInFlight) return;
   if (!contextWindowKnown(host.config, host.model)) return;
   const modelWindow = lookupContextWindow(host.model);
+  const modelCaps = capabilitiesForModel(host.config, host.model);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   if (host.precompact) {
     // A held summary ages as the tail grows past it. Past the tail share it
@@ -364,6 +368,9 @@ export async function precomputeCompaction(host: CompactionEconomyHost): Promise
         thresholdFraction: host.config.compactionThreshold,
         maxTokens: host.config.maxTokens,
         maxOutputTokens: modelWindow.maxOutputTokens,
+        ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+          ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+          : {}),
       }).hardTrigger as number;
       const tailTokens = estimateEventTokens(host.events.slice(held.cutoff), estimateTokens);
       if (tailTokens < Math.floor(triggerGuess * PRECOMPUTED_TAIL_SHARE)) return;
@@ -380,6 +387,9 @@ export async function precomputeCompaction(host: CompactionEconomyHost): Promise
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
+    ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+      : {}),
   });
   const { hardTrigger, softTrigger } = policy;
   const tokens = estimateEventTokens(host.events, estimateTokens);
@@ -447,10 +457,33 @@ export async function precomputeCompaction(host: CompactionEconomyHost): Promise
       };
       host.precomputeFailures = 0;
     } else {
+      emitCompactionDiagnostic(host, {
+        trigger: "precompute",
+        phase: result.summaryFailure ? "summarize" : "unknown",
+        implementation: "local-summary",
+        reason: result.summaryFailure
+          ? `background summary failed; result discarded: ${result.summaryFailure.detail}`
+          : "background pre-compaction became stale before it could be reused",
+        tokensBefore: tokens,
+        tokensAfter: tokens,
+        cachePreserved: true,
+        ...(result.level ? { fallbackLevel: result.level } : {}),
+        ...(result.summaryFailure ? { summaryFailure: result.summaryFailure } : {}),
+        ...(result.rungs ? { rungs: result.rungs } : {}),
+      });
       host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
     }
-  } catch {
+  } catch (err) {
     /* best-effort: a failed pre-compaction just means the next turn blocks */
+    emitCompactionDiagnostic(host, {
+      trigger: "precompute",
+      phase: "unknown",
+      implementation: "local-summary",
+      reason: `background pre-compaction error: ${err instanceof Error ? err.message : String(err)}`,
+      tokensBefore: tokens,
+      tokensAfter: tokens,
+      cachePreserved: true,
+    });
     host.precomputeFailures = (host.precomputeFailures ?? 0) + 1;
   } finally {
     host.precompactInFlight = false;
@@ -613,14 +646,14 @@ export function tripAutoCompactBreaker(
   host.autoCompactDisabled = true;
   // Drop any staged precompute so the breaker also halts background summary.
   host.precompact = null;
-  host.notify({
+  host.notify(withRecoveryHint({
     type: "error",
     message:
       `Auto-compaction disabled: ${reason}. Run /compact manually, trim the ` +
       `conversation, or raise the context budget. (streak ${detail.streak}, ` +
       `tokens ${detail.before}→${detail.after})`,
     recoverable: true,
-  });
+  }));
 }
 
 export async function maybeCheckpoint(host: CompactionEconomyHost): Promise<void> {
@@ -630,12 +663,16 @@ export async function maybeCheckpoint(host: CompactionEconomyHost): Promise<void
   // history. Derive the threshold from `resolveCompactionPolicy` (clamped below
   // `hardTrigger`) so the ordering holds regardless of `outputReserve`.
   const modelWindow = lookupContextWindow(host.model);
+  const modelCaps = capabilitiesForModel(host.config, host.model);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   const { hardTrigger } = resolveCompactionPolicy({
     window,
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
+    ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+      : {}),
   });
   const threshold = Math.max(
     2_000,

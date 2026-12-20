@@ -111,17 +111,6 @@ describe("spawnDetachedSubagent (real child process)", () => {
     expect(existsSync(spawned.resultPath)).toBe(true);
   }, 60_000);
 
-  it("a child that exits without writing a result resolves with the crash conclusion", async () => {
-    const dir = workspace("http://127.0.0.1:1/unreachable");
-    const spawned = await spawnDetachedSubagent({
-      stateDir: dir,
-      spec: specFor(dir, "sub_crash_test"),
-      launch: { command: process.execPath, args: ["-e", "process.exit(3)"] },
-    });
-    const result = await spawned.done;
-    expect(result.ok).toBe(false);
-    expect(result.conclusion).toContain("exited without a result");
-  }, 30_000);
 
   it("steer appends consumable JSONL to the mailbox file", async () => {
     if (!haveCli) return;

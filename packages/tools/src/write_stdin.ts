@@ -63,7 +63,17 @@ export const writeStdinTool: ToolDef<typeof schema> = {
     "unless `raw: true`. Interactive flow: `bash(run_in_background: true)` then this. " +
     "For logs use `bash_output`.",
   inputSchema: schema,
+  outputSchema: z
+    .object({
+      jobId: z.string(),
+      bytesWritten: z.number(),
+    })
+    .strict(),
   permission: "execute",
+  replay: "never",
+  // A stdin write to a live job is a local pipe operation; the bound guards a
+  // stuck registry read or a pty write that never drains.
+  timeoutMs: 15_000,
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
     const job = await getJob(ctx.cwd, input.job_id);
@@ -91,6 +101,7 @@ export const writeStdinTool: ToolDef<typeof schema> = {
     const preview = previewSrc.length > 100 ? previewSrc.slice(0, 100) + "…" : previewSrc;
     return {
       content: `wrote ${bytes} byte(s) to stdin of job ${input.job_id}: ${JSON.stringify(preview)}`,
+      structuredContent: { jobId: input.job_id, bytesWritten: bytes },
     };
   },
 };

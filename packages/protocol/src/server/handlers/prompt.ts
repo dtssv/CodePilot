@@ -13,6 +13,7 @@ import type {
   PromptSendParams,
   PromptSendResult,
 } from "../wireTypes.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export async function handlePromptSend(
   ctx: ServerContext,
@@ -48,7 +49,7 @@ export async function handlePromptSend(
       void ctx.peer
         .notify<EventParams>("event", {
           sessionId: session.id,
-          event: { type: "error", message, recoverable: false },
+          event: withRecoveryHint({ type: "error", message, recoverable: false }),
         })
         .catch(() => {});
     });
@@ -79,7 +80,7 @@ export async function handlePromptResume(
       void ctx.peer
         .notify<EventParams>("event", {
           sessionId: session.id,
-          event: { type: "error", message, recoverable: false },
+          event: withRecoveryHint({ type: "error", message, recoverable: false }),
         })
         .catch(() => {});
     });
@@ -97,7 +98,7 @@ export async function handlePromptResume(
     void ctx.peer
       .notify<EventParams>("event", {
         sessionId: session.id,
-        event: { type: "error", message, recoverable: false },
+        event: withRecoveryHint({ type: "error", message, recoverable: false }),
       })
       .catch(() => {});
   });

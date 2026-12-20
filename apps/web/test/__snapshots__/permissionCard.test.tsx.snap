@@ -1,0 +1,3 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`PermissionCard approval profile presentation > snapshots the shared profile, network scope, and always-grant consequences 1`] = `"Permission required · CodePilot wants to run web_fetch network access Permission mode: auto-edit. Network proxy is best-effort. Network allowlist is not OS-enforced. https://example.com/install.sh Deny with feedback Deny & stop Deny Always allow example.com (project) Allow example.com this session Allow once"`;

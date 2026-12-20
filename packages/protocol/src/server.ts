@@ -493,6 +493,7 @@ const REMOTE_METHOD_CAPS: Record<string, RemoteGrant["caps"][number] | "any"> = 
   "session/models/set": "follow",
   "session/models/setReasoningEffort": "follow",
   "session/models/getEndpoint": "follow",
+  "session/permissions/profile": "follow",
   "session/sandbox/status": "follow",
   "session/history/fork": "follow",
   "session/history/branch": "follow",

@@ -263,6 +263,19 @@ describe("CodepilotClient", () => {
         input: { command: "rm -rf build" },
         reason: "destructive",
         alwaysProposal: { rules: ["bash(rm -rf build)"], exact: true },
+        profile: {
+          permissionMode: "auto-edit",
+          sandboxMode: "workspace-write",
+          backend: "seatbelt",
+          enforcement: "full",
+          missing: [],
+          network: { mode: "proxy", allowCount: 1, enforcement: "enforced" },
+          filesystem: { strictReadModel: false, writableRootCount: 1, readableRootCount: 0, protectedSubpathCount: 0 },
+          classifierActive: false,
+          ignoringPersistedAllows: false,
+          summary: ["Permission mode: auto-edit.", "Sandbox: workspace-write."],
+          warnings: [],
+        },
       },
     });
     await tick();
@@ -270,6 +283,11 @@ describe("CodepilotClient", () => {
       requestId: "s1#r1",
       toolName: "bash",
       alwaysProposal: { rules: ["bash(rm -rf build)"], exact: true },
+      profile: {
+        permissionMode: "auto-edit",
+        network: { mode: "proxy", allowCount: 1, enforcement: "enforced" },
+        summary: ["Permission mode: auto-edit.", "Sandbox: workspace-write."],
+      },
     });
  // The dialog decides later; the reverse request itself is acknowledged now
  // so the server is not left waiting on the transport.

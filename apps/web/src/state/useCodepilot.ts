@@ -12,6 +12,7 @@ import type {
   ReasoningEffort,
 } from "@codepilot/core";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { forkNoticeCopy, resumeNoticeCopy } from "@codepilot/ui-kit";
 import { t } from "../i18n.js";
 import {
   addWorkspace,
@@ -207,7 +208,7 @@ export function useCodepilot(): Codepilot {
       try {
         await openResumedSessionRef.current(id, {
           redirected: false,
-          noticeOnOk: "reconnected — session restored",
+          noticeOnOk: resumeNoticeCopy({ kind: "reconnect" }),
         });
       } catch (err) {
         dispatch({ type: "session-opened", sessionId: "", agentMode: live.current.agentMode });
@@ -561,7 +562,7 @@ export function useCodepilot(): Codepilot {
       const forked = await client.fork(id);
       const res = await client.resumeSession(forked);
       live.current = { ...live.current, sessionId: res.sessionId };
-      applyResumeResult(res, `forked → ${res.sessionId}`);
+      applyResumeResult(res, forkNoticeCopy());
       await refreshSessions();
     } catch (err) {
       dispatch({ type: "notice", text: describeError(err) });

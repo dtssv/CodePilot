@@ -30,7 +30,7 @@ export interface SessionState {
 
 /** Format for `exportSession`: transcript markdown/JSONL, or the derived
  * canonical invocation ledger JSONL (`invocations`). */
-export type SessionExportFormat = "markdown" | "jsonl" | "invocations" | "html";
+export type SessionExportFormat = "markdown" | "jsonl" | "invocations" | "html" | "trace";
 
 export { compressSessionText, decompressSessionBuffer } from "./compression.js";
 
@@ -269,6 +269,12 @@ export async function exportSession(
   if (format === "html") {
     const { renderHtmlTranscript } = await import("./sessionExportHtml.js");
     return renderHtmlTranscript(events, id);
+  }
+  if (format === "trace") {
+    // Offline diagnostic artifact: content-free projection (spans, attempts,
+    // canonical metrics) — see telemetry/traceBundle.ts for the contract.
+    const { buildTraceBundle } = await import("@codepilot/telemetry/traceBundle.js");
+    return JSON.stringify(buildTraceBundle(events), null, 2) + "\n";
   }
   if (format === "invocations") {
     // Derived audit artifact: one canonical invocation ledger entry per line.

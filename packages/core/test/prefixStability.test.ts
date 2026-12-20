@@ -65,6 +65,36 @@ describe("byte-level prefix stability", () => {
     }
   });
 
+  it("composition attributes exact static, stable, and volatile channel text", async () => {
+    const out = await buildSystemPrompt(ctx({
+      sessionNotes: "sandbox note",
+      plan: [{ text: "ship it", status: "pending" }] as never,
+    }));
+    const composition = out.composition;
+    expect(composition).toBeDefined();
+    expect(composition!.static.map((s) => s.text).join("\n\n") + "\n").toBe(out.staticPrefix);
+    expect(composition!.stable.map((s) => s.text).join("\n\n")).toBe(out.stableContext);
+    expect(composition!.volatile.map((s) => s.text).join("\n\n")).toBe(out.volatileSuffix);
+    expect(composition!.stable.map((s) => s.name)).toEqual(
+      expect.arrayContaining(["environment", "git"]),
+    );
+    expect(composition!.volatile.map((s) => s.name)).toEqual(
+      expect.arrayContaining(["runtime", "collaboration-modes", "plan", "session_notes"]),
+    );
+    for (const section of composition!.volatile) {
+      expect(section.reason?.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("volatile-only refresh preserves static/stable attribution while replacing volatile entries", async () => {
+    const full = await buildSystemPrompt(ctx({ permissionMode: "auto-edit" }));
+    const refreshed = await refreshVolatileSystemPrompt(full, ctx({ permissionMode: "yolo" }));
+    expect(refreshed.composition?.static).toEqual(full.composition?.static);
+    expect(refreshed.composition?.stable).toEqual(full.composition?.stable);
+    expect(refreshed.composition?.volatile.map((s) => s.text).join("\n\n")).toBe(refreshed.volatileSuffix);
+    expect(refreshed.composition?.volatile.find((s) => s.name === "runtime")?.text).toContain("permission: yolo");
+  });
+
   it("volatile-only refresh reproduces the same static+stable bytes as a full rebuild", async () => {
     const full = await buildSystemPrompt(ctx({ permissionMode: "auto-edit" }));
     const refreshed = await refreshVolatileSystemPrompt(full, ctx({ permissionMode: "yolo" }));

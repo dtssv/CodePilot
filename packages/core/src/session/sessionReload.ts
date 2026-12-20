@@ -88,6 +88,30 @@ function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
 }
 
+type ReloadAuditRow = Extract<import("@codepilot/contracts/events.js").Event, { type: "extension_audit" }>;
+
+/** Append an extension-audit row to the live transcript the same way every
+ * session event lands: in-memory list, durable JSONL, live notify. Fire-and-
+ * forget persist matches the surrounding reload path — a row that fails to
+ * write must not fail the reload itself. */
+function emitReloadAudit(host: ReloadHost, row: ReloadAuditRow): void {
+  const h = host as ReloadHost & Partial<{
+    events: import("@codepilot/contracts/events.js").Event[];
+    persistEvent(e: import("@codepilot/contracts/events.js").Event): Promise<void>;
+    notify(e: import("@codepilot/contracts/events.js").Event): void;
+  }>;
+  // Audit emission is best-effort by design: a host without the transcript
+  // surface (partial test harnesses) or a failed write must never break the
+  // reload the row is merely describing.
+  try {
+    h.events?.push(row);
+    if (h.persistEvent) void h.persistEvent(row).catch(() => undefined);
+    h.notify?.(row);
+  } catch {
+    /* audit never breaks the operation it describes */
+  }
+}
+
 /** Reconcile the live manager to the freshly loaded server entries. Returns
  * the per-action name lists for the report. Exported for tests. */
 export async function reconcileMcpServers(
@@ -154,7 +178,17 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
       process.stderr.write(`[reload] plugin: ${m}\n`);
     };
     const plugins = await discoverPlugins(host.cwd, {
-      onPluginRejected: (r) => warn(`rejected ${r.plugin}: ${r.reason}`),
+      onPluginRejected: (r) => {
+        warn(`rejected ${r.plugin}: ${r.reason}`);
+        emitReloadAudit(host, {
+          type: "extension_audit",
+          extension: "plugin",
+          kind: "schema_validation",
+          subject: r.plugin,
+          outcome: "rejected",
+          detail: r.reason.slice(0, 300),
+        });
+      },
     });
     const merged = mergePluginConfig(
       fileConfig as Record<string, unknown>,
@@ -182,6 +216,26 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     // instance running (it was consented when loaded); a removed plugin
     // degrades the session to the default loop.
     const loaded = await loadPluginRuntimes(plugins, runtimeRegistry, trust, strictPermissions);
+    for (const [plugin, message] of loaded.errors) {
+      emitReloadAudit(host, {
+        type: "extension_audit",
+        extension: "plugin",
+        kind: "failure_containment",
+        subject: plugin,
+        outcome: "contained",
+        detail: `runtime module failed to load — ${message}`.slice(0, 300),
+      });
+    }
+    for (const name of plugins.keys()) {
+      if (loaded.errors.has(name)) continue;
+      emitReloadAudit(host, {
+        type: "extension_audit",
+        extension: "plugin",
+        kind: "registration",
+        subject: name,
+        outcome: "ok",
+      });
+    }
     if (host.toolRegistry) {
       runtimeNote = rebindPluginRuntime(
         host as Parameters<typeof rebindPluginRuntime>[0],
@@ -258,6 +312,18 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     mcpStarted = result.started;
     mcpStopped = result.stopped;
     mcpRestarted = result.restarted;
+    // Lifecycle transitions are extension-point decisions too: which MCP
+    // servers the session actually runs after the reload is otherwise only
+    // visible as an ephemeral report string.
+    for (const n of result.started) {
+      emitReloadAudit(host, { type: "extension_audit", extension: "mcp", kind: "lifecycle", subject: n, outcome: "ok", detail: "server started" });
+    }
+    for (const n of result.stopped) {
+      emitReloadAudit(host, { type: "extension_audit", extension: "mcp", kind: "lifecycle", subject: n, outcome: "degraded", detail: "server stopped" });
+    }
+    for (const n of result.restarted) {
+      emitReloadAudit(host, { type: "extension_audit", extension: "mcp", kind: "lifecycle", subject: n, outcome: "ok", detail: "server restarted" });
+    }
   }
 
   // Rebind the hook engine against the fresh config: construction wiring

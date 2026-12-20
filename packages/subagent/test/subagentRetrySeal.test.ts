@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { STREAM_INTERRUPTED_CALL } from "@codepilot/agentloop/agent-resume.js";
 import { sealUnansweredToolCalls } from "@codepilot/subagent/runner.js";
-import type { Event } from "../src/types.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 describe("sealUnansweredToolCalls", () => {
   it("stubs only the unanswered tool_use calls", () => {

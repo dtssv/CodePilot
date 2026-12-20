@@ -726,9 +726,23 @@ export function createSubagentRunner(
             error: (err as Error).message ?? String(err),
           }));
           if (!worktreeSnapshot.error) {
-            await removeWorktree(worktreeHandle, {
+            const removed = await removeWorktree(worktreeHandle, {
               keepBranch: worktreeSnapshot.changed,
-            }).catch(() => undefined);
+            })
+              .then(() => true)
+              .catch(() => false);
+            // WorktreeRemove observational hook — the symmetric lifecycle
+            // counterpart of the WorktreeCreate fire at isolation setup.
+            // Post-act only: removal is cleanup, nothing here can gate.
+            if (removed && opts.hooks?.hasHooks("WorktreeRemove")) {
+              await opts.hooks
+                .runWorktreeRemove({
+                  path: worktreeHandle.path,
+                  branch: worktreeHandle.branch,
+                  keepBranch: worktreeSnapshot.changed,
+                })
+                .catch(() => undefined);
+            }
           }
         }
       }

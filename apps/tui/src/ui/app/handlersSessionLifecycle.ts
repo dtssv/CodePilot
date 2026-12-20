@@ -5,6 +5,7 @@
 import type { CommandResult } from "../commands.js";
 import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
 import { invalidateKeybindings } from "../keymap.js";
+import { cloneNoticeCopy, forkNoticeCopy } from "@codepilot/ui-kit";
 
 export async function handleConnect(
   result: Extract<CommandResult, { kind: "connect" }>,
@@ -134,7 +135,7 @@ export async function handleClone(
   void (async () => {
     try {
       const newId = (await host.session.history.fork()).id;
-      host.dispatch({ type: "set-notice", text: "Cloned — switching to the copy." });
+      host.dispatch({ type: "set-notice", text: cloneNoticeCopy() });
       await host.resumeSessionById(newId);
     } catch (err: unknown) {
       host.dispatch({
@@ -200,7 +201,7 @@ export async function handleFork(
             try {
               const idx = Number(value);
               const newId = (await host.session.history.fork(idx)).id;
-              host.dispatch({ type: "set-notice", text: `Forked — switching to the new session.` });
+              host.dispatch({ type: "set-notice", text: forkNoticeCopy() });
               await host.resumeSessionById(newId);
             } catch (err: unknown) {
               host.dispatch({

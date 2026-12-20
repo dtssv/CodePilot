@@ -93,7 +93,7 @@ export type StreamEvent =
   | { type: "text"; text: string }
   | { type: "tool_call"; name: string; input: unknown }
   | { type: "tool_result"; name: string; content: string; isError: boolean }
-  | { type: "error"; message: string; recoverable: boolean }
+  | { type: "error"; message: string; recoverable: boolean; recoveryHint?: string }
   | { type: "status"; status: string }
   | { type: "done" };
 
@@ -268,7 +268,7 @@ export class Agent {
           queue.push({ type: "tool_result", name: e.name, content: e.content, isError: e.isError ?? false });
           break;
         case "error":
-          queue.push({ type: "error", message: e.message, recoverable: e.recoverable ?? false });
+          queue.push({ type: "error", message: e.message, recoverable: e.recoverable ?? false, ...(e.recoveryHint ? { recoveryHint: e.recoveryHint } : {}) });
           break;
         case "status":
           queue.push({ type: "status", status: e.status });

@@ -72,7 +72,7 @@ export function buildPermissionRequest(
   requestId: string,
   tool: ToolPermissionDescriptor,
   input: unknown,
-  details?: { provenance: PolicyProvenance },
+  details?: { provenance: PolicyProvenance; reason?: string },
 ): PermissionRequest {
   const primary = extractPrimaryArg(tool.name, input);
   const writePaths = extractWritePaths(tool.name, input);
@@ -108,6 +108,9 @@ export function buildPermissionRequest(
       scope === "user"
         ? "memory_write (scope=user, cross-repo): durable note will apply in other projects too."
         : "memory_write (scope=project): durable note for this project only.";
+  }
+  if (details?.provenance.kind === "tool-semantic" && details.reason) {
+    reason = details.reason;
   }
   let sandboxEscalation: true | undefined;
   const bash = tool.name === "bash" && primary !== undefined ? parseCommand(primary) : undefined;
@@ -197,18 +200,27 @@ export function buildPermissionRequest(
       `Always allow also saves it to sandbox.writablePaths. ` +
       reason;
   }
-  // "Always" availability, decided here — never in the client. Flows with
-  // their own grant shape (sandbox-expand folders, unsandboxed escalation,
-  // network domains, mode switches) key off their flags as before; for a
-  // plain ask the proposal carries exactly the rules the grant will record,
-  // and its absence means no grant can work (hard floor, invisible payload,
-  // user-authored ask rule).
+  // "Always" availability, decided here — never in the client. Network
+  // domains carry one rule per listed host because policy requires EVERY
+  // possible fallback host to be covered; other special flows (sandbox-expand
+  // folders, unsandboxed escalation, mode switches) key off their flags as
+  // before. For a plain ask the proposal carries exactly the rules the grant
+  // will record, and its absence means no grant can work (hard floor,
+  // invisible payload, user-authored ask rule).
   let alwaysProposal: PermissionRequest["alwaysProposal"];
   const modeSwitch =
     tool.name === "suggest_mode" ||
     (tool.name === "plan" && (input as { action?: unknown } | null)?.action === "done");
   const specialFlow = Boolean(sandboxExpand) || sandboxEscalation === true || Boolean(networkDomain) || modeSwitch;
-  if (!specialFlow && details && alwaysSettleable(details.provenance)) {
+  if (networkDomain) {
+    const rules = [...new Set(networkDomain.hosts.map((host) => domainRuleFor(tool.name, host)))];
+    alwaysProposal = {
+      rules,
+      ...(rules.length > 1
+        ? { why: "covers every listed host; a future unlisted fallback host still asks" }
+        : {}),
+    };
+  } else if (!specialFlow && details && alwaysSettleable(details.provenance)) {
     if (tool.name === "bash" && primary) {
       const coverage = deps.coverageAllowRules?.() ?? [];
       const d = deriveBashAlwaysRules(primary, coverage);
@@ -234,6 +246,11 @@ export function buildPermissionRequest(
     ...(networkDomain ? { networkDomain } : {}),
     ...(tool.pluginMeta?.pluginName ? { pluginName: tool.pluginMeta.pluginName } : {}),
     ...(alwaysProposal ? { alwaysProposal } : {}),
+    // The deciding cause rides the wire: the card answers "why am I being
+    // asked" from data, not from parsing the English reason. undefined when
+    // the construction path predates provenance threading (defensive —
+    // engines always pass it).
+    ...(details?.provenance ? { provenance: details.provenance } : {}),
   };
 
 }

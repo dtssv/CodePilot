@@ -136,6 +136,7 @@ export const notebookEditTool: ToolDef<typeof schema> = {
     cellIndex: z.number().nullable(),
   }),
   permission: "write",
+  replay: "never",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
     const guard = await guardPath(ctx, input.notebook_path, "write");

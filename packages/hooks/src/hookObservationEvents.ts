@@ -238,4 +238,62 @@ export class HookObservationEvents {
       await this.ctx.runner.runHook(h, { event, cwd: this.ctx.cwd, ...payload });
     }
   }
+
+  /**
+   * Fires once after a parallel tool batch drains, before results return to
+   * the model. Matcher: regex against the comma-joined tool names in call
+   * order. Observational only — the tools already ran, so no output shape
+   * can gate anything; the payload summarizes the batch for audit and
+   * monitoring automation.
+   */
+  async runPostToolBatch(payload: {
+    tools: { tool: string; isError: boolean; aborted?: boolean }[];
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    const joined = payload.tools.map((t) => t.tool).join(",");
+    for (const h of this.ctx.matching("PostToolBatch", joined, { tools: joined })) {
+      const r = await this.ctx.runner.runHook(h, {
+        event: "PostToolBatch",
+        tools: joined,
+        tool_count: payload.tools.length,
+        error_count: payload.tools.filter((t) => t.isError).length,
+        aborted_count: payload.tools.filter((t) => t.aborted === true).length,
+        tool_names: payload.tools.map((t) => t.tool),
+        cwd: this.ctx.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(`PostToolBatch hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
+      }
+      if (r.timedOut) warnings.push(`PostToolBatch hook "${hookLabel(h)}" timed out`);
+    }
+    return { warnings };
+  }
+
+  /**
+   * Fires when an isolated subagent worktree is torn down after its run.
+   * Matcher: "*". Observational only — removal already happened.
+   */
+  async runWorktreeRemove(payload: {
+    path: string;
+    branch?: string;
+    keepBranch?: boolean;
+    agentId?: string;
+  }): Promise<SimpleHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.ctx.matching("WorktreeRemove", "*", {})) {
+      const r = await this.ctx.runner.runHook(h, {
+        event: "WorktreeRemove",
+        path: payload.path,
+        branch: payload.branch,
+        keep_branch: payload.keepBranch,
+        agent_id: payload.agentId,
+        cwd: this.ctx.cwd,
+      });
+      if (r.code !== 0 && r.code !== null) {
+        warnings.push(`WorktreeRemove hook "${hookLabel(h)}" exited ${r.code}: ${r.stderr.trim()}`);
+      }
+      if (r.timedOut) warnings.push(`WorktreeRemove hook "${hookLabel(h)}" timed out`);
+    }
+    return { warnings };
+  }
 }

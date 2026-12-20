@@ -6,6 +6,7 @@
 
 import { spawn } from "node:child_process";
 import type { HookEntry } from "./hooks.js";
+import { runInsideAgentHook } from "./hookRecursionGuard.js";
 import { wrapCommand, type ResolvedSandbox } from "@codepilot/sandbox/sandbox.js";
 import { modelShellEnv } from "@codepilot/sandbox/wrap.js";
 
@@ -268,7 +269,9 @@ export async function runAgentHook(
     };
   }
   try {
-    const result = await resolver(objective, payload);
+    // Everything the resolver awaits — the whole hook-spawned sub-agent run —
+    // inherits the recursion-guard context; see hookRecursionGuard.ts.
+    const result = await runInsideAgentHook(() => resolver(objective, payload));
     return { code: 0, stdout: result, stderr: "", timedOut: false };
   } catch (err) {
     return { code: 1, stdout: "", stderr: (err as Error).message, timedOut: false };

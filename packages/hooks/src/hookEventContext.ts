@@ -3,6 +3,7 @@
 
 import type { HooksConfig, HookEntryConfig } from "@codepilot/contracts/hooks.js";
 import { extractJson, matchDiscriminator, type HookRawResult } from "./hooks-handlers.js";
+import { isInsideAgentHook } from "./hookRecursionGuard.js";
 import type { HookRunner } from "./hookRunner.js";
 import {
   DEFAULT_MATCH_FIELD,
@@ -81,7 +82,14 @@ export class HookEventContext {
     discriminator: string,
     payload: Record<string, unknown>,
   ): HookEntry[] {
+    // Inside an agent-hook execution the sub-agent's tool calls flow back
+    // through this funnel. Agent-type entries are filtered out there: they
+    // are the only handler type that can spawn agents, so they are the only
+    // recursion channel — command/http/mcp/prompt hooks cannot spawn agents
+    // and keep firing normally.
+    const suppressAgent = isInsideAgentHook();
     return this.hooks[event].filter((h) => {
+      if (suppressAgent && h.agent) return false;
  // SessionStart / PreCompact / PostCompact / SubagentStop: matcher
  // is matched against the event's discriminator field.
       if (DEFAULT_MATCH_FIELD[event] || h.matchField) {

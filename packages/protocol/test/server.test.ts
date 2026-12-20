@@ -115,6 +115,33 @@ class FakeSession {
       openings: { readable: [], writable: [] },
     };
   }
+  getPermissionProfile() {
+    const status = this.getSandboxStatus();
+    return {
+      permissionMode: "ask" as const,
+      sandboxMode: status.mode,
+      backend: status.backend,
+      enforcement: status.enforcement,
+      missing: [...status.missing],
+      network: {
+        mode: status.network.mode,
+        allowCount: status.network.allowCount,
+        enforcement: status.network.enforcement,
+        defaulted: status.network.defaulted,
+      },
+      filesystem: {
+        strictReadModel: true,
+        writableRootCount: 1,
+        readableRootCount: 0,
+        protectedSubpathCount: 0,
+      },
+      classifierActive: false,
+      ignoringPersistedAllows: false,
+      summary: ["Every unmatched tool call requires approval."],
+      warnings: [],
+    };
+  }
+
   getReasoningEffort(): "low" | "medium" | "high" | undefined {
     return this.config.reasoningEffort as "low" | "medium" | "high" | undefined;
   }
@@ -392,6 +419,12 @@ class FakeSession {
     getHookEngine: () => undefined,
     getMcpManager: () => undefined,
     emitGoalProgress: () => {},
+    getEnvironment: () => ({
+      model: this.getModel(),
+      provider: this.config.provider as string | undefined,
+      search: { backend: "duckduckgo", mode: "auto", keyed: false },
+      profile: this.permissions.getPermissionProfile(),
+    }),
   };
 
   readonly turns = {
@@ -431,6 +464,7 @@ class FakeSession {
   readonly permissions = {
     setPermissionMode: async () => {},
     getPermissionMode: () => "ask" as const,
+    getPermissionProfile: () => this.getPermissionProfile(),
     setPreset: async () => {},
     addSavedPermissionRule: async () => {},
     listSavedPermissionRules: () => [],
@@ -933,6 +967,69 @@ describe("server / protocol handlers", () => {
       missing: ["os-sandbox"],
       network: { mode: "proxy", enforcement: "enforced", allowCount: 0 },
     });
+  });
+
+  it("session/permissions/profile exposes the shared permission explanation", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/tmp",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    const res = await client.request<
+      { sessionId: string },
+      {
+        profile: {
+          permissionMode: string;
+          sandboxMode: string;
+          enforcement: string;
+          network: { mode: string; allowCount: number };
+          summary: string[];
+          warnings: string[];
+        };
+      }
+    >("session/permissions/profile", { sessionId });
+    expect(res.profile).toMatchObject({
+      permissionMode: "ask",
+      sandboxMode: "workspace-write",
+      enforcement: "unavailable",
+      network: { mode: "proxy", allowCount: 0 },
+      warnings: [],
+    });
+    expect(res.profile.summary).toContain("Every unmatched tool call requires approval.");
+  });
+
+  it("session/environment composes provider, search backend and resolved profile in one server-computed answer", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/tmp",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const { sessionId } = await client.request<{}, { sessionId: string }>("session/new", {});
+    const res = await client.request<
+      { sessionId: string },
+      {
+        model: string;
+        provider?: string;
+        search: { backend: string; mode: string; keyed: boolean };
+        profile: { permissionMode: string; sandboxMode: string; summary: string[] };
+      }
+    >("session/environment", { sessionId });
+    expect(res.model).toBe("claude-sonnet-4-5");
+    expect(res.provider).toBe("anthropic");
+    expect(res.search.backend).toBe("duckduckgo");
+    expect(res.search.mode).toBe("auto");
+    expect(typeof res.search.keyed).toBe("boolean");
+    // The resolved profile rides the same composite answer — clients never
+    // assemble fragments (and cannot diverge in phrasing).
+    expect(res.profile.permissionMode).toBe("ask");
+    expect(Array.isArray(res.profile.summary)).toBe(true);
+    // Credential material must never cross the wire in either direction.
+    expect(JSON.stringify(res)).not.toContain("apiKey");
   });
 
   it("config/setSandbox persists even without a live session", async () => {

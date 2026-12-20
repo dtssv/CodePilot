@@ -76,6 +76,8 @@ import type {
   SessionEventsSinceResult,
   SessionForkParams,
   SessionGetEndpointWireResult,
+  SessionGetEnvironmentResult,
+  SessionGetPermissionProfileResult,
   SessionHistoryParams,
   SessionHistoryResult,
   SessionInvocationLedgerParams,
@@ -500,6 +502,10 @@ export class WireClient {
     return this.peer.request("session/delete", params);
   }
 
+  sessionEnvironment(params: {sessionId:string}): Promise<SessionGetEnvironmentResult> {
+    return this.peer.request("session/environment", params);
+  }
+
   sessionEventsSince(params: SessionEventsSinceParams): Promise<SessionEventsSinceResult> {
     return this.peer.request("session/eventsSince", params);
   }
@@ -606,6 +612,10 @@ export class WireClient {
 
   sessionNew(params: SessionNewParams): Promise<{sessionId:string}> {
     return this.peer.request("session/new", params);
+  }
+
+  sessionPermissionsProfile(params: {sessionId:string}): Promise<SessionGetPermissionProfileResult> {
+    return this.peer.request("session/permissions/profile", params);
   }
 
   sessionPermissionsSetMode(params: {sessionId:string;  mode:PermissionMode}): Promise<{mode:PermissionMode}> {

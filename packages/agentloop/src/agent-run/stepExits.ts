@@ -20,6 +20,7 @@ import type { ToolCallSnapshot } from "../toolScheduler.js";
 import { unexecutedInvocationFinished } from "@codepilot/toolkernel/toolInvocation.js";
 import { STREAM_INTERRUPTED_CALL } from "../agent-resume.js";
 import { sealUserAbortedTurn } from "./turnAbortSeal.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 interface StepExitInput {
   deps: AgentDeps;
@@ -72,7 +73,7 @@ export async function evaluateStepExits(input: StepExitInput): Promise<StepExit 
         error,
       });
     }
-    await emit({ type: "error", message: sawError, recoverable: true });
+    await emit(withRecoveryHint({ type: "error", message: sawError, recoverable: true }));
     // The stream failed mid-turn: any tool calls we did receive may have
     // been parsed from truncated input. Do NOT execute them — end the run
     // and let the caller (or the next user message) retry cleanly.

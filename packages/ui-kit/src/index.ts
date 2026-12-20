@@ -1,6 +1,11 @@
 // Shared rendering-agnostic primitives for CodePilot clients.
 
 export * from "./fence.js";
+export * from "./permissionExplanation.js";
+export { environmentHeaderSegments, environmentHeaderLine } from "./environmentHeader.js";
+export { forkNoticeCopy, cloneNoticeCopy, resumeNoticeCopy, noticeKindLabel, compactionTitle, compactionAnnotation } from "./sessionStateCopy.js";
+export { errorRecoveryCopy } from "./errorRecoveryCopy.js";
+export type { EnvironmentHeaderInput } from "./environmentHeader.js";
 export * from "./commandArgs.js";
 export * from "./markdownBlocks.js";
 export * from "./messageContent.js";

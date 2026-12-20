@@ -1,6 +1,7 @@
 import type {
   Event,
   PermissionMode,
+  PermissionProfile,
   ProviderName,
   QuestionSpec,
   ReasoningEffortChoice,
@@ -53,6 +54,12 @@ export interface PendingPermission {
    * records, or absent when no always-grant can settle this ask (hard floor,
    * invisible-payload execution) — the buttons must not render then. */
   alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
+  /** Decision-time permission/sandbox posture shared across clients. */
+  profile?: PermissionProfile;
+  /** Server-computed deciding cause (rule/floor/boundary + rule scope) —
+   * rendered through the shared ui-kit explanation line so every client
+   * phrases the trigger identically. */
+  provenance?: import("@codepilot/core").PolicyProvenance;
 }
 
 /** Context-window usage report (mirrors core Session.contextReport). */

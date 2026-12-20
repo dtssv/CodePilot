@@ -49,6 +49,9 @@ export const HooksConfigSchema = z
     FileChanged: z.array(HookEntrySchema).optional(),
     CwdChanged: z.array(HookEntrySchema).optional(),
     WorktreeCreate: z.array(HookEntrySchema).optional(),
+    PostToolBatch: z.array(HookEntrySchema).optional(),
+    WorktreeRemove: z.array(HookEntrySchema).optional(),
+    ModelSwitch: z.array(HookEntrySchema).optional(),
     Notification: z.array(HookEntrySchema).optional(),
     Stop: z.array(HookEntrySchema).optional(),
     // Per-event fail-open/fail-closed default (see types.ts HooksConfig.failPolicy).
@@ -58,7 +61,7 @@ export const HooksConfigSchema = z
           "SessionStart", "SessionEnd", "Setup", "UserPromptSubmit", "PreToolUse",
           "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
           "PostPermissionDecision", "PreCompact", "PostCompact", "SubagentStart",
-          "SubagentStop", "FileChanged", "CwdChanged", "WorktreeCreate", "Notification", "Stop",
+          "SubagentStop", "FileChanged", "CwdChanged", "WorktreeCreate", "WorktreeRemove", "PostToolBatch", "ModelSwitch", "Notification", "Stop",
         ]),
         z.enum(["open", "closed"]),
       )

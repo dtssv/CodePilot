@@ -8,7 +8,7 @@
 // - computeSendBudgets: pure calculation of the per-request hard budget,
 //   calibrated by the estimator-to-provider ratio once real usage arrives.
 
-import type { Event } from "@codepilot/contracts/events.js";
+import type { CompactionDiagnosticTrigger, Event } from "@codepilot/contracts/events.js";
 import {
   estimateEventTokens,
   midRunCompactPressure,
@@ -17,7 +17,7 @@ import { estimateTokens } from "@codepilot/context/tokens.js";
 
 interface MidTurnCompactionArgs {
   pruneNow?: () => Promise<Event[] | null>;
-  compactNow?: () => Promise<Event[] | null>;
+  compactNow?: (opts?: { trigger?: CompactionDiagnosticTrigger }) => Promise<Event[] | null>;
   autoCompactEnabled: boolean;
   history: readonly Event[];
   produced: readonly Event[];
@@ -62,7 +62,7 @@ export async function runMidTurnCompaction(
     });
     if (pressure) {
       try {
-        const next = await args.compactNow();
+        const next = await args.compactNow({ trigger: "mid-turn" });
         if (next) applied = next;
       } catch {
         /* best-effort; hard trim below still guards the request */

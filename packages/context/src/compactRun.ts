@@ -258,6 +258,9 @@ export async function compact(
     if (e.type === "compaction") {
       (e as { level?: string }).level = level;
       (e as { rungs?: CompactionRungTrace[] }).rungs = rungs;
+      if (summaryFailure) {
+        (e as { summaryFailure?: typeof summaryFailure }).summaryFailure = summaryFailure;
+      }
       break;
     }
   }

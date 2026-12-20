@@ -22,8 +22,8 @@
     "typecheck": "tsc --noEmit",
     "eval:host": "vitest run",
     "eval:matrix": "vitest run test/live-matrix.test.ts",
-    "test": "vitest run --passWithNoTests",
-    "test:coverage": "vitest run --passWithNoTests --coverage"
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@codepilot/core": "workspace:*"

@@ -91,6 +91,27 @@ describe("wire request witness", () => {
     expect(a1).toMatch(/^[0-9a-f]{16}$/);
   });
 
+  it("input-fit diagnostics do not rewrite the provider-input fingerprint", async () => {
+    async function fpWithWindow(contextWindow: number): Promise<string> {
+      const { provider } = captureProvider();
+      let fp: string | undefined;
+      const localDeps = {
+        ...deps,
+        config: { model: "m", maxTokens: 8_192, contextWindow },
+      } as unknown as AgentDeps;
+      await drain(
+        streamOnce(provider, localDeps, userMessage("hi"), [], "x", {
+          onWireRequest: (opts) => {
+            expect(opts.inputFit).toBeDefined();
+            fp = fingerprintProviderCalls([opts], "/tmp/fp-test-cwd")[0];
+          },
+        }),
+      );
+      return fp!;
+    }
+    expect(await fpWithWindow(200_000)).toBe(await fpWithWindow(100_000));
+  });
+
   it("volatile wall-clock content normalizes away — same logical input, different timestamps", async () => {
     function depsWithNow(now: string): AgentDeps {
       return {

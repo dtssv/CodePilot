@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SubagentStore } from "@codepilot/subagent/subagentStore.js";
-import type { Event } from "../src/types.js";
+import type { Event } from "@codepilot/contracts/events.js";
 
 const msg = (id: string, text: string): Event => ({
   type: "message",

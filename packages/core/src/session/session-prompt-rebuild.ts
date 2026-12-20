@@ -8,7 +8,7 @@ import { decideLazyMcp, listAdvertisedToolNames, rememberAdvertisedToolNames } f
 import { extractPlan } from "@codepilot/context/compaction.js";
 import { type AutoMemoryConfig, loadAutoMemoryPromptStub } from "@codepilot/memory/autoMemory.js";
 import { readMemory, readProjectInstructions, summariseMemory } from "@codepilot/memory/memory.js";
-import { loadPathRules, partitionPathRules, renderPathRules } from "@codepilot/memory/pathRules.js";
+import { loadPathRules, partitionPathRules, renderPathRules, renderPullableRulesIndex } from "@codepilot/memory/pathRules.js";
 import {
   buildSandboxUnavailable,
   detectSandboxEnforcement,
@@ -136,6 +136,15 @@ export async function sessionRebuildSystemPrompt(
     pathScopedRules: activePathRulesNote(host),
     model: host.model,
     provider: host.config.provider ?? "anthropic",
+    // Capability-declared model instructions: the ref keys into the config's
+    // template map; an unresolvable ref contributes nothing rather than
+    // failing prompt assembly on the session hot path.
+    modelInstructions: (() => {
+      const ref = capabilitiesForModel(host.config, host.model)?.instructionsRef;
+      if (!ref) return undefined;
+      return (host.config as { instructionsTemplates?: Record<string, string> })
+        .instructionsTemplates?.[ref];
+    })(),
     contextWindow: host.config.contextWindow ??
       lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model)).contextWindow,
     mode: host.mode,
@@ -203,8 +212,12 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
 function activePathRulesNote(host: PersistHost): string {
   const rules = loadPathRules(host.cwd);
   if (rules.length === 0) return "";
-  const { active } = partitionPathRules(rules, host.touchedPaths);
-  return renderPathRules(active);
+  const { active, pullable } = partitionPathRules(rules, host.touchedPaths);
+  // One audit-visible section: resident bodies first, then the on-demand
+  // index — the model sees both the active guidance and what it can pull.
+  return [renderPathRules(active), renderPullableRulesIndex(pullable)]
+    .filter((part) => part.length > 0)
+    .join("\n\n");
 }
 
 type ClockHost = {

@@ -174,6 +174,74 @@ if (existsSync(join(root, "node_modules", ".pnpm"))) {
   }
 }
 
+
+// Public API: cross-package imports must resolve through declared exports
+// subpaths — deep imports into unexported files bypass the owner's surface.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-public-api.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`public-api gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+// Large-file whitelist: files over the line threshold in package src/ trees
+// must be explicitly whitelisted; stale entries fail. Anti-regression signal
+// only — not a line-count ratchet.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-file-sizes.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`large-file gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+// Provider request input ledger: every StreamChatOptions key must be declared
+// wire-visible or host-only, with wire-visible keys split into content/control.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-request-input-ledger.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`request-input ledger gate violated:
+${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+// Architecture-declaration freshness: AGENTS.md package/app claims must match
+// disk — a gate that exists but never runs is not a gate.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-arch-drift.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`arch-drift gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
+// Per-package test ownership: every package with src/ proves its own behavior
+// in its own suite, and core's test-file share is a ratchet that only shrinks.
+{
+  const { execFileSync } = await import("node:child_process");
+  try {
+    execFileSync(process.execPath, [join(root, "scripts", "check-package-tests.mjs")], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    failures.push(`package test-ownership gate violated:\n${String(err.stderr ?? err.stdout ?? err.message)}`);
+  }
+}
+
 if (failures.length > 0) {
   console.error(`engineering gates: ${failures.length} violation(s)\n`);
   for (const f of failures) console.error(f + "\n");

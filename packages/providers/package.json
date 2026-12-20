@@ -21,6 +21,16 @@
       "types": "./dist/anthropic.d.ts",
       "import": "./dist/anthropic.js"
     },
+    "./anthropicBudget.js": {
+      "source": "./src/anthropicBudget.ts",
+      "types": "./dist/anthropicBudget.d.ts",
+      "import": "./dist/anthropicBudget.js"
+    },
+    "./anthropicCache.js": {
+      "source": "./src/anthropicCache.ts",
+      "types": "./dist/anthropicCache.d.ts",
+      "import": "./dist/anthropicCache.js"
+    },
     "./anthropicWire.js": {
       "source": "./src/anthropicWire.ts",
       "types": "./dist/anthropicWire.d.ts",
@@ -100,6 +110,11 @@
       "source": "./src/gemini.ts",
       "types": "./dist/gemini.d.ts",
       "import": "./dist/gemini.js"
+    },
+    "./geminiBudget.js": {
+      "source": "./src/geminiBudget.ts",
+      "types": "./dist/geminiBudget.d.ts",
+      "import": "./dist/geminiBudget.js"
     },
     "./image.js": {
       "source": "./src/image.ts",
@@ -206,6 +221,21 @@
       "source": "./src/requestFingerprint.ts",
       "types": "./dist/requestFingerprint.d.ts",
       "import": "./dist/requestFingerprint.js"
+    },
+    "./requestInspection.js": {
+      "source": "./src/requestInspection.ts",
+      "types": "./dist/requestInspection.d.ts",
+      "import": "./dist/requestInspection.js"
+    },
+    "./providerConfigDescription.js": {
+      "source": "./src/providerConfigDescription.ts",
+      "types": "./dist/providerConfigDescription.d.ts",
+      "import": "./dist/providerConfigDescription.js"
+    },
+    "./outputBudget.js": {
+      "source": "./src/outputBudget.ts",
+      "types": "./dist/outputBudget.d.ts",
+      "import": "./dist/outputBudget.js"
     },
     "./retry.js": {
       "source": "./src/retry.ts",

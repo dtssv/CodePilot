@@ -4,6 +4,7 @@ export {
   parseDuckDuckGoHtml,
   parseBingHtml,
   resolveSearchBackend,
+  describeSearchBackend,
   resolveSearchLocale,
   hitHost,
   hostMatchesDomain,
@@ -13,5 +14,12 @@ export {
   listTemplateEnvVars,
   interpolateEnv,
   SEARCH_TIMEOUT_MS,
+  activeSearchCooldowns,
+  classifyBackendSearchError,
+  classifySearchError,
+  recordSearchFailure,
+  recordSearchSuccess,
+  searchBackendKey,
+  SearchProviderError,
 } from "./web_search/index.js";
-export type { SearchHit, SearchLocale } from "./web_search/index.js";
+export type { SearchErrorKind, SearchHit, SearchLocale } from "./web_search/index.js";

@@ -43,7 +43,12 @@ exports[`tool contract matrix > concurrency posture snapshot — the audit artif
 exports[`tool contract matrix > structured-output tools validate their channel with outputSchema 1`] = `
 [
   "apply_patch",
+  "artifact_create",
+  "artifact_delete",
   "artifact_list",
+  "artifact_update",
+  "bash",
+  "bash_kill",
   "bash_output",
   "code_mode",
   "diagnostics",
@@ -53,8 +58,10 @@ exports[`tool contract matrix > structured-output tools validate their channel w
   "ls",
   "lsp_navigate",
   "notebook_edit",
+  "schedule",
   "session_search",
   "web_search",
   "write_file",
+  "write_stdin",
 ]
 `;

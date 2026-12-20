@@ -1,6 +1,13 @@
 /** Structural reverse decoder from host transcript rows to canonical skeletons. */
 
-import type { Event, PlanStep, UsageInfo } from "@codepilot/contracts";
+import type {
+  CompactionRungTrace,
+  CompactionSummaryFailure,
+  CompactionTranscriptLevel,
+  Event,
+  PlanStep,
+  UsageInfo,
+} from "@codepilot/contracts";
 import type {
   GoalSkeleton,
   MessageSkeleton,
@@ -21,12 +28,16 @@ export interface TranscriptRowShape {
   msg?: MessageSkeleton;
   message?: MessageSkeleton | string;
   recoverable?: boolean;
+  recoveryHint?: string;
   tool?: Omit<ToolSkeleton, "input"> & { input?: unknown; resultText?: string };
   steps?: PlanStep[];
   plan?: PlanStep[];
   usage?: UsageInfo;
   summary?: string;
   foldKind?: "summary" | "micro-fold";
+  level?: CompactionTranscriptLevel;
+  rungs?: CompactionRungTrace[];
+  summaryFailure?: CompactionSummaryFailure;
   mode?: string;
   noticeKind?: string;
   team?: TeamSkeleton;
@@ -116,13 +127,20 @@ export function transcriptSkeletonFromRowShape(
       return row.usage ? { kind: "usage", usage: row.usage } : undefined;
     case "compaction":
       return row.summary !== undefined
-        ? { kind: "compaction", summary: row.summary, foldKind: row.foldKind }
+        ? {
+            kind: "compaction",
+            summary: row.summary,
+            foldKind: row.foldKind,
+            ...(row.level ? { level: row.level } : {}),
+            ...(row.rungs ? { rungs: row.rungs } : {}),
+            ...(row.summaryFailure ? { summaryFailure: row.summaryFailure } : {}),
+          }
         : undefined;
     case "branch_summary":
       return row.summary !== undefined ? { kind: "branch_summary", summary: row.summary } : undefined;
     case "error":
       return typeof row.message === "string" && row.recoverable !== undefined
-        ? { kind: "error", message: row.message, recoverable: row.recoverable }
+        ? { kind: "error", message: row.message, recoverable: row.recoverable, ...(row.recoveryHint ? { recoveryHint: row.recoveryHint } : {}) }
         : undefined;
     case "mode":
       return row.mode !== undefined ? { kind: "mode", mode: row.mode } : undefined;

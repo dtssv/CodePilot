@@ -32,6 +32,34 @@ export const MEMORY_SUMMARY_NAME = "memory_summary.md";
 export const NOTES_DIRNAME = "notes";
 /** Cap on pending explicit-remember note files under `notes/`. Oldest pruned. */
 const MAX_AD_HOC_NOTES = 32;
+/** Hard cap on a single memory entry body at the write entry. Memory is a
+ * digest store — longer content belongs in files/artifacts that memory points
+ * to. The cap is a backstop against extraction bugs and runaway writers, not
+ * a budget users tune: overlong bodies are truncated with a marker so the
+ * stored content is self-describing. */
+export const MAX_MEMORY_ENTRY_LINES = 200;
+export const MAX_MEMORY_ENTRY_BYTES = 8 * 1024;
+
+/** Truncate an entry body to the hard line/byte cap. Returns the body
+ * unchanged when it already fits. The marker states the cap plainly so a
+ * reader of the stored note knows content was dropped at write time. */
+export function capMemoryEntryBody(body: string): string {
+  const lines = body.split("\n");
+  const withinLines = lines.length <= MAX_MEMORY_ENTRY_LINES;
+  const withinBytes = Buffer.byteLength(body, "utf-8") <= MAX_MEMORY_ENTRY_BYTES;
+  if (withinLines && withinBytes) return body;
+  let out = withinLines ? body : lines.slice(0, MAX_MEMORY_ENTRY_LINES).join("\n");
+  while (Buffer.byteLength(out, "utf-8") > MAX_MEMORY_ENTRY_BYTES && out.length > 0) {
+    // Rare path (multi-byte text): shave tail chunks rather than counting
+    // bytes per character.
+    out = out.slice(0, Math.max(0, out.length - 256));
+  }
+  return (
+    out +
+    `\n\n[truncated — memory entry cap: ${MAX_MEMORY_ENTRY_LINES} lines / ` +
+    `${MAX_MEMORY_ENTRY_BYTES / 1024} KB; the full content was not stored]`
+  );
+}
 /** Max bullets copied into memory_summary.md. */
 const MEMORY_SUMMARY_MAX_BULLETS = 20;
 
@@ -377,7 +405,7 @@ export async function writeAutoMemoryNote(
     if (existing.includes(bullet) || existing.includes(`- [${full.category}] ${full.summary}`)) {
       return id;
     }
-    const block = `\n${bullet}\n\n${full.body.trim()}\n`;
+    const block = `\n${bullet}\n\n${capMemoryEntryBody(full.body.trim())}\n`;
     await writeFile(topicPath, (existing + block).replace(/^\n+/, ""), "utf-8");
     await rebuildIndex(dir, cwd);
     return id;
@@ -423,7 +451,7 @@ export async function writeAdHocMemoryNote(
     `summary: ${hook}`,
     `---`,
     "",
-    note.body.trim(),
+    capMemoryEntryBody(note.body.trim()),
     "",
   ].join("\n");
   return withMemoryWriteLock(dir, async () => {

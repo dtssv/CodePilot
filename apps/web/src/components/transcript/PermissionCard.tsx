@@ -1,4 +1,5 @@
 import type { PermissionResolution } from "@codepilot/core";
+import { permissionTriggerLine } from "@codepilot/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n.js";
 import { localizePermissionReason } from "../../permissionReason.js";
@@ -51,6 +52,12 @@ export function PermissionCard({
   // Domain-gated web_fetch / web_search: the three choices are "once",
   // "this domain for the session" and "save this domain to the project".
   const net = req.networkDomain;
+  const netHostCount = net?.hosts.length ?? 0;
+  const netLabel = net
+    ? netHostCount > 1
+      ? t("$COUNT listed hosts").replaceAll("$COUNT", String(netHostCount))
+      : net.host
+    : undefined;
   // The always buttons exist only when a grant can actually settle future
   // asks: server-computed proposal, or a flow whose always has its own working
   // semantics (domain, mode switch, sandbox folder, escalation). Hard floors
@@ -96,6 +103,29 @@ export function PermissionCard({
             {localizePermissionReason(req.reason)}
           </div>
         )}
+        {(() => {
+          if (!req.provenance) return null;
+          const line = permissionTriggerLine(req.provenance);
+          return line ? (
+            <div className="mb-2 text-[12px] text-[var(--color-ink-dim)]">{line}</div>
+          ) : null;
+        })()}
+        {net && netHostCount > 1 ? (
+          <div className="mb-2 text-[12px] text-[var(--color-ink-dim)]">
+            {t("Network fallback group: $HOSTS. Always covers every listed host; a future unlisted host still asks.")
+              .replaceAll("$HOSTS", net.hosts.join(", "))}
+          </div>
+        ) : null}
+        {req.profile ? (
+          <div className="mb-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2 text-[11px] leading-5 text-[var(--color-ink-dim)]">
+            {req.profile.summary.map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+            {req.profile.warnings.map((line) => (
+              <div key={line} className="text-[var(--color-warn)]">{line}</div>
+            ))}
+          </div>
+        ) : null}
         {showTriggers ? (
           <div className="mb-2 font-mono text-[11px] text-[var(--color-ink-dim)]">
             {t("triggered by")}: {triggers!.join("  ·  ")}
@@ -188,14 +218,14 @@ export function PermissionCard({
                 onClick={() => onDecide("always-project", req.requestId)}
                 title={
                   net
-                    ? t("Save $RULE to this project's permissions.allow").replaceAll("$RULE", net.rule)
+                    ? t("Save $RULE to this project's permissions.allow").replaceAll("$RULE", req.alwaysProposal ? grantText! : net.rule)
                     : grantText
                       ? t("Save $RULE to the project config for future sessions").replaceAll("$RULE", grantText)
                       : t("Save this rule to the project config so it applies in future sessions")
                 }
                 className="cp-btn-ghost"
               >
-                {net ? t("Always allow $HOST (project)").replaceAll("$HOST", net.host) : t("Always (project)")}
+                {net ? t("Always allow $HOST (project)").replaceAll("$HOST", netLabel!) : t("Always (project)")}
               </button>
             ) : null}
             {alwaysAvailable ? (
@@ -212,7 +242,7 @@ export function PermissionCard({
                       : net
                         ? t("Allow every request to $HOST for the rest of this session").replaceAll(
                             "$HOST",
-                            net.host,
+                            netLabel!,
                           )
                         : grantText
                           ? t("Don't ask again for $RULE — this session").replaceAll("$RULE", grantText) +
@@ -228,7 +258,7 @@ export function PermissionCard({
                   : modeSwitch
                     ? t("Always switch")
                     : net
-                      ? t("Allow $HOST this session").replaceAll("$HOST", net.host)
+                      ? t("Allow $HOST this session").replaceAll("$HOST", netLabel!)
                       : t("Always allow")}
             </button>
             ) : null}

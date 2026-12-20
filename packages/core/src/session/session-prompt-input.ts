@@ -8,6 +8,7 @@ import { extractDeliveryRootsFromText } from "@codepilot/paths/deliveryRoots.js"
 import { resolveImageMentions } from "@codepilot/workspace/imageMentions.js";
 import { materializeUploads } from "@codepilot/workspace/promptFiles.js";
 import type { PromptHost, PromptOptions } from "./session-prompt-types.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export type DirectInputPreparation =
   | { kind: "ready"; effectivePrompt: string; attachedImages: ImageAttachment[]; savedUploads: SavedUpload[] }
@@ -37,11 +38,11 @@ export async function prepareDirectInput(
   } => ({ action: "allow", warnings: ["UserPromptSubmit hook threw; ignored"] }));
   if (promptHook.action === "block") {
     opts?.markInputConsumed?.();
-    const ev: Event = {
+    const ev: Event = withRecoveryHint({
       type: "error",
       message: `prompt blocked by UserPromptSubmit hook: ${promptHook.reason ?? "(no reason)"}`,
       recoverable: true,
-    };
+    });
     host.events.push(ev);
     await host.persistEvent(ev);
     host.notify(ev);
@@ -101,11 +102,11 @@ export async function prepareDirectInput(
 
   const mentioned = await resolveImageMentions(effectivePrompt, host.cwd);
   if (mentioned.failures.length > 0) {
-    const ev: Event = {
+    const ev: Event = withRecoveryHint({
       type: "error",
       message: `could not attach image: ${mentioned.failures.join("; ")}`,
       recoverable: true,
-    };
+    });
     host.events.push(ev);
     await host.persistEvent(ev);
     host.notify(ev);
@@ -135,13 +136,13 @@ export async function prepareDirectInput(
       } else {
         opts?.markPreparationFailed?.();
       }
-      const ev: Event = {
+      const ev: Event = withRecoveryHint({
         type: "error",
         message:
           `could not save attached file: ${err instanceof Error ? err.message : String(err)}` +
           (retriedBefore ? " (input dropped after repeated preparation failure)" : " (will retry once)"),
         recoverable: true,
-      };
+      });
       host.events.push(ev);
       await host.persistEvent(ev);
       host.notify(ev);

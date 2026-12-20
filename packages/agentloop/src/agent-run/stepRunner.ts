@@ -38,6 +38,7 @@ import { prepareSendView } from "./prepareSendView.js";
 import { evaluatePreSendGate, makeStepOutcomeReporter } from "./preSendGate.js";
 import { emitToolSurfaceIfDrifted, emitTurnBudget } from "./stepEmit.js";
 import { runConsistencyGate } from "../consistency.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /** State carried across steps of one run. Fields are readonly: cross-step
  * changes flow exclusively through {@link patchCarry}, so every mutation is
@@ -53,6 +54,10 @@ export interface StepCarry {
   readonly pendingProviderResume: string | null;
   readonly resumedText: string;
   readonly interruptResumes: number;
+  /** Reasoning-control override active while recovering from output starvation. */
+  readonly disableReasoningForOutputRecovery: boolean;
+  /** Whether this run already used its bounded output-starvation recovery. */
+  readonly outputBudgetRecoveryUsed: boolean;
   readonly toolAvailabilityNoticeSig: string;
   readonly sawToolCalls: boolean;
   readonly reachedTurnBudget: boolean;
@@ -267,10 +272,12 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     liveContext,
     lockToolsThisTurn: preSend.lockToolsThisTurn,
     wrapUpTrailingUser: preSend.wrapUpTrailingUser,
+    disableReasoning: carry.disableReasoningForOutputRecovery,
     systemNoticeIds: preSend.steeringDrain.durableSystemNoticeIds,
     sealLadder,
     interruptResumes: carry.interruptResumes,
     pendingProviderResume: carry.pendingProviderResume,
+    providerOnlyTrailingCount: providerOnlyTrailing,
     lastInputTokens: carry.lastInputTokens,
     totalUsage: ctx.totalUsage,
   });
@@ -279,6 +286,8 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     lastInputTokens: attemptOutcome.lastInputTokens,
     interruptResumes: attemptOutcome.interruptResumes,
     pendingProviderResume: attemptOutcome.pendingProviderResume,
+    disableReasoningForOutputRecovery: carry.disableReasoningForOutputRecovery &&
+      (attemptOutcome.finishReason === "length" || attemptOutcome.finishReason === "max_tokens"),
   });
   const messageId = attemptOutcome.messageId;
   const assistantText = attemptOutcome.assistantText;
@@ -352,6 +361,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
     discardScheduler,
     assistantText,
     resumedText: carry.resumedText,
+    outputBudgetRecoveryUsed: carry.outputBudgetRecoveryUsed,
     history: carry.input.history,
     produced: carry.transcript.produced,
     sawToolCalls: carry.sawToolCalls,
@@ -370,6 +380,12 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
   if (stepOutcome.kind === "continue") {
     if (stepOutcome.resumedTextAppend) carry = patchCarry(carry, { resumedText: carry.resumedText + stepOutcome.resumedTextAppend });
     if (stepOutcome.pendingProviderResume !== undefined) carry = patchCarry(carry, { pendingProviderResume: stepOutcome.pendingProviderResume });
+    if (stepOutcome.disableReasoningForOutputRecovery !== undefined) {
+      carry = patchCarry(carry, { disableReasoningForOutputRecovery: stepOutcome.disableReasoningForOutputRecovery });
+    }
+    if (stepOutcome.outputBudgetRecoveryUsed !== undefined) {
+      carry = patchCarry(carry, { outputBudgetRecoveryUsed: stepOutcome.outputBudgetRecoveryUsed });
+    }
     runAfterStep(carry, "continue", undefined);
     return { kind: "continue", carry };
   }
@@ -401,7 +417,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
   // A non-retryable provider error sealed by retryGate: the started tools'
   // results are now recorded; surface the error and stop.
   if (sealedFatalError) {
-    await emit({ type: "error", message: sealedFatalError, recoverable: true });
+    await emit(withRecoveryHint({ type: "error", message: sealedFatalError, recoverable: true }));
     return { kind: "break", carry };
   }
   return { kind: "continue", carry };

@@ -73,6 +73,7 @@ export const applyPatchTool: ToolDef<typeof schema> = {
     deleted: z.number(),
   }),
   permission: "write",
+  replay: "never",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
     let ops: FileOp[];

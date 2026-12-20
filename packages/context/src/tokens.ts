@@ -168,6 +168,47 @@ function isCodeChar(code: number): boolean {
  */
 export const IMAGE_TOKEN_ESTIMATE = 1_600;
 
+/** Page count of a PDF buffer, counted crudely from page-object markers. The
+ * scan is one-pass latin1 and never throws; compressed object streams hide
+ * page objects, so this is a floor rather than an exact count. */
+export function countPdfPages(buf: Buffer): number {
+  const text = buf.toString("latin1");
+  // Whitespace between /Type and /Page is legal PDF and common in the wild;
+  // the trailing negative check keeps the /Pages page-tree root out.
+  const matches = text.match(/\/Type\s*\/Page(?![s\w])/g);
+  return Math.max(1, matches?.length ?? 0);
+}
+
+/** Memoized page counts keyed by the base64 payload — the same attachment is
+ * re-estimated every turn, and decoding a 20 MB document each time would tax
+ * the hot path. */
+const PDF_PAGE_CACHE_MAX = 256;
+const pdfPageCache = new Map<string, number>();
+
+function pdfPagesForBase64(base64: string): number {
+  const hit = pdfPageCache.get(base64);
+  if (hit !== undefined) return hit;
+  let pages = 1;
+  try {
+    pages = countPdfPages(Buffer.from(base64, "base64"));
+  } catch {
+    pages = 1;
+  }
+  if (pdfPageCache.size >= PDF_PAGE_CACHE_MAX) pdfPageCache.delete(pdfPageCache.keys().next().value!);
+  pdfPageCache.set(base64, pages);
+  return pages;
+}
+
+/** Typed token estimate for one media attachment. Images use the flat
+ * provider-independent estimate; PDF pages each cost image-scale tokens, so a
+ * document scales with its page count instead of masquerading as one image. */
+export function mediaTokenEstimate(mediaType: string | undefined, base64: string): number {
+  if (mediaType === "application/pdf") {
+    return pdfPagesForBase64(base64) * IMAGE_TOKEN_ESTIMATE;
+  }
+  return IMAGE_TOKEN_ESTIMATE;
+}
+
 /** Estimate tokens for an array of provider-shaped messages. */
 export function estimateMessagesTokens(
   messages: ReadonlyArray<{ role: string; content: string | ReadonlyArray<Record<string, unknown>> }>
@@ -219,6 +260,9 @@ interface ModelContextWindow {
 interface ModelWindowCapabilities {
   contextWindow?: number;
   maxOutputTokens?: number;
+  truncationPolicy?: import("@codepilot/contracts/modelCapabilities.js").ModelTruncationPolicy;
+  autoCompactScope?: import("@codepilot/contracts/modelCapabilities.js").ModelAutoCompactScope;
+  instructionsRef?: string;
 }
 
 /** Resolve the configured capabilities for a model against the config's

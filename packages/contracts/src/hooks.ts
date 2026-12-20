@@ -26,6 +26,9 @@ export type HookEventName =
   | "FileChanged"
   | "CwdChanged"
   | "WorktreeCreate"
+  | "WorktreeRemove"
+  | "PostToolBatch"
+  | "ModelSwitch"
   | "Notification"
   | "Stop";
 
@@ -64,7 +67,11 @@ export interface HookEntryConfig {
   mode?: "blocking" | "observer";
  /** Agent handler: spawn a sub-agent with the payload as its objective; its
  * conclusion text is parsed as JSON decisions. Heavier than `prompt` but can
- * read_file to inspect the repo. Mutually exclusive with `command`/`http`. */
+ * read_file to inspect the repo. Mutually exclusive with `command`/`http`.
+ * Recursion guard: inside an agent hook's execution — including the whole
+ * run of the sub-agent it spawns — agent-type entries never match, so hook
+ * chains cannot spawn unbounded nested agents. Other handler types (which
+ * cannot spawn agents) fire normally in that context. */
   agent?: string;
   /** When true, a PreToolUse hook that crashes, times out, is untrusted, or
    * returns non-empty invalid JSON blocks the tool instead of failing open.
@@ -154,6 +161,22 @@ export interface HooksConfig {
    * or branch via matchField.
    */
   WorktreeCreate?: HookEntryConfig[];
+ /** Fires once after a parallel tool batch drains, before results return to
+  * the model. Observational only — the tools already ran, so nothing can
+  * gate; the payload is a batch summary (names, error/abort counts) for
+  * audit and monitoring automation. Matcher: regex against the comma-joined
+  * tool names in call order. */
+  PostToolBatch?: HookEntryConfig[];
+ /** Fires when an isolated subagent worktree is torn down at the end of its
+  * run — the symmetric lifecycle counterpart of WorktreeCreate. Observational
+  * only: removal is cleanup after the work concluded, nothing can gate.
+  * Matcher: "*". */
+  WorktreeRemove?: HookEntryConfig[];
+ /** Fires before a mid-session model switch applies. Decision gate: a block
+  * refuses the switch and the session keeps its current model. Fail-closed
+  * by default — a policy gate that cannot run must never silently allow.
+  * Matcher: regex against the TARGET model name. */
+  ModelSwitch?: HookEntryConfig[];
   Notification?: HookEntryConfig[];
   /**
    * Fires when the agent is about to end a turn. Exit 2 / `decision: block`

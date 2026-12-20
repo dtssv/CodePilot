@@ -259,9 +259,9 @@ export async function resolveToolPermission(args: {
         }
         // The grant records EXACTLY the rules the approval card displayed
         // (req.alwaysProposal — server-computed, what-you-see-is-what-you-get).
-        // Special flows carry no proposal: network
-        // domains grant their host rule, escalations their exact unsandboxed
-        // pattern, mode switches their tool. When neither exists the button
+        // Legacy special-flow fallback: escalations their exact unsandboxed
+        // pattern, mode switches their tool, and older network requests their
+        // primary host rule. When neither exists the button
         // could not have been offered by an up-to-date client — a stale one
         // gets an honest downgrade to allow-once rather than a dead rule.
         const specialRule = req.networkDomain?.rule;
@@ -358,6 +358,7 @@ export async function resolveToolPermission(args: {
     scope: permScope,
     ...(permReason ? { reason: permReason } : {}),
     cause: check.provenance,
+    matrixStep: check.matrixStep,
     policyVersion: auditPolicyVersion,
     toolInput: effectiveInput,
     ...(grantedRules ? { grantedRules } : {}),

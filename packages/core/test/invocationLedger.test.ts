@@ -92,6 +92,7 @@ describe("tool invocation ledger", () => {
         scope: "once",
         reason: "user deny",
         cause: { kind: "mode" },
+        matrixStep: "mode-network-sandbox-defaults",
         policyVersion: 3,
         inputHash: "sha256:abc123",
         ts: 2,
@@ -113,6 +114,7 @@ describe("tool invocation ledger", () => {
       source: "user",
       scope: "once",
       cause: { kind: "mode" },
+      matrixStep: "mode-network-sandbox-defaults",
       policyVersion: 3,
     });
     expect(JSON.stringify(rows[0]?.permission)).not.toContain("secret-command");

@@ -69,6 +69,7 @@ export type PersistHost = {
   /** Fork provenance written into the format header; history is read from the
    * parent at load time rather than copied into this file. */
   forkedFrom?: ForkOrigin;
+  inheritedEventCount?: number;
   gitBranchCache: string | undefined;
   /** Serializes JSONL appends for this session (see sessionPersistEvent). */
   _persistQueue?: Promise<void>;
@@ -144,6 +145,7 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
   if (image !== null) {
     const migrated = image.events;
     const inheritedCount = image.inheritedCount;
+    host.inheritedEventCount = inheritedCount;
     if (image.forkedFrom) host.forkedFrom = image.forkedFrom;
     host.allPersisted = migrated;
     host.treeLeafNodeId = image.leafNodeId;

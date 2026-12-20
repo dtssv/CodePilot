@@ -185,6 +185,75 @@ describe("GeminiProvider streaming", () => {
     expect(gen?.thinkingConfig?.thinkingBudget).toBe(2048);
   });
 
+  it("clamps thinking inside an explicit total output ceiling", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([chunk({ candidates: [{ content: { parts: [{ text: "ok" }] } }] })]);
+    });
+    const p = new GeminiProvider({ apiKey: "k" });
+    await collect(
+      p.stream({
+        model: "gemini-2.5-pro",
+        maxTokens: 32_000,
+        thinkingBudget: 32_000,
+        messages: [{ role: "user", content: [{ type: "text", text: "q" }] }],
+      }),
+    );
+    const gen = body?.generationConfig as {
+      maxOutputTokens?: number;
+      thinkingConfig?: { thinkingBudget?: number };
+    } | undefined;
+    expect(gen?.maxOutputTokens).toBe(32_000);
+    expect(gen?.thinkingConfig?.thinkingBudget).toBe(27_904);
+  });
+
+  it("uses the model hard output cap when the caller did not set a total ceiling", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([chunk({ candidates: [{ content: { parts: [{ text: "ok" }] } }] })]);
+    });
+    const p = new GeminiProvider({ apiKey: "k" });
+    await collect(
+      p.stream({
+        model: "gemini-2.5-pro",
+        maxOutputTokens: 32_000,
+        thinkingBudget: 32_000,
+        messages: [{ role: "user", content: [{ type: "text", text: "q" }] }],
+      }),
+    );
+    const gen = body?.generationConfig as {
+      maxOutputTokens?: number;
+      thinkingConfig?: { thinkingBudget?: number };
+    } | undefined;
+    expect(gen?.maxOutputTokens).toBe(32_000);
+    expect(gen?.thinkingConfig?.thinkingBudget).toBe(27_904);
+  });
+
+  it("uses a per-model catalog budget in the actual request", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([chunk({ candidates: [{ content: { parts: [{ text: "ok" }] } }] })]);
+    });
+    const p = new GeminiProvider({ apiKey: "k" });
+    await collect(
+      p.stream({
+        model: "gemini-2.5-pro",
+        reasoningEffort: "high",
+        reasoningWire: {
+          kind: "budget",
+          field: "generationConfig.thinkingConfig.thinkingBudget",
+          budgets: { high: 24_576 },
+        },
+        messages: [{ role: "user", content: [{ type: "text", text: "q" }] }],
+      }),
+    );
+    const gen = body?.generationConfig as { thinkingConfig?: { thinkingBudget?: number } } | undefined;
+    expect(gen?.thinkingConfig?.thinkingBudget).toBe(24_576);
+  });
+
   it("omits thinkingConfig when neither budget nor effort is set", async () => {
     let body: Record<string, unknown> | undefined;
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {

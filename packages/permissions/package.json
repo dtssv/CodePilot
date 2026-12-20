@@ -67,6 +67,11 @@
       "types": "./dist/permissionRequestBuilder.d.ts",
       "import": "./dist/permissionRequestBuilder.js"
     },
+    "./permissionProfile.js": {
+      "source": "./src/permissionProfile.ts",
+      "types": "./dist/permissionProfile.d.ts",
+      "import": "./dist/permissionProfile.js"
+    },
     "./permissions.js": {
       "source": "./src/permissions.ts",
       "types": "./dist/permissions.d.ts",

@@ -161,10 +161,23 @@ export async function cmdServeWeb(
 
   let handle: Awaited<ReturnType<typeof startWebSocketServer>>;
   try {
+    // The tunnel proxy shares this listener when the browser feature shares
+    // the daemon network position. Config is read once at startup — a tunnel
+    // toggle applies on daemon restart, like every listener-level decision.
+    let browserTunnel = false;
+    try {
+      const { loadConfig } = await import("@codepilot/core");
+      const startupConfig = await loadConfig(process.cwd());
+      browserTunnel =
+        startupConfig.browser?.enabled === true && startupConfig.browser?.tunnel !== false;
+    } catch {
+      browserTunnel = false;
+    }
     handle = await startWebSocketServer({
       lockIdentity,
       port,
       host,
+      ...(browserTunnel ? { browserTunnel } : {}),
       ...(socketPath ? { socketPath } : {}),
       // In daemon mode, when bound beyond loopback (e.g. desktop LAN access
       // via --host 0.0.0.0), still advertise 127.0.0.1 in serve.json so the

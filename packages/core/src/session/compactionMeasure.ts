@@ -59,7 +59,8 @@ export function contextReport(host: CompactHost): {
   topFileReads: { path: string; reads: number; tokens: number }[];
   duplicateReads: { path: string; reads: number }[];
 } {
-  const modelWindow = lookupContextWindow(host.model, undefined, capabilitiesForModel(host.config, host.model));
+  const modelCaps = capabilitiesForModel(host.config, host.model);
+  const modelWindow = lookupContextWindow(host.model, undefined, modelCaps);
   const window = host.config.contextWindow ?? modelWindow.contextWindow;
   // Use the SAME geometry as the real compaction path (`maybeCompact`), which
   // reserves output tokens — so the displayed trigger line matches where
@@ -69,6 +70,9 @@ export function contextReport(host: CompactHost): {
     thresholdFraction: host.config.compactionThreshold,
     maxTokens: host.config.maxTokens,
     maxOutputTokens: modelWindow.maxOutputTokens,
+    ...(modelCaps?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: modelCaps.autoCompactScope.triggerTokens }
+      : {}),
   });
   const trigger = policy.hardTrigger;
   const fraction = host.config.compactionThreshold ?? DEFAULT_COMPACTION_FRACTION;

@@ -2,13 +2,14 @@
 // the shared local daemon (`codepilot serve --daemon`). The window loads the
 // SPA over `file://` and connects via `?ws=&token=`.
 
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, shell } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, session, shell, webContents } from "electron";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { createRequire } from "node:module";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 
 import {
   readLiveServeInfo,
@@ -513,6 +514,248 @@ async function createWindow(folder: string | null): Promise<void> {
     }, delayMs);
   }
 }
+
+// --- Browser-host CDP bridge -------------------------------------------------
+// Narrow by construction: webview guests only, Network.* methods only. The
+// host executor in the renderer owns capture semantics; this layer is pure
+// transport plus the two scoping rules that keep the bridge from becoming a
+// general debugging escape hatch.
+const cdpSessions = new Map<number, { sender: Electron.WebContents; attached: Electron.WebContents }>();
+
+function cdpTarget(id: unknown): Electron.WebContents | null {
+  if (typeof id !== "number") return null;
+  const wc = webContents.fromId(id);
+  // webview guests only — never the main window, never devtools, never the
+  // daemon's own contents. The host browser surface is exactly webview tags.
+  if (!wc || wc.getType() !== "webview") return null;
+  return wc;
+}
+
+ipcMain.handle("codepilot:cdp-attach", async (ev, id: unknown) => {
+  const target = cdpTarget(id);
+  if (!target) return false;
+  const existing = cdpSessions.get(target.id);
+  if (existing) return true;
+  try {
+    if (!target.debugger.isAttached()) target.debugger.attach("1.3");
+  } catch {
+    return false;
+  }
+  cdpSessions.set(target.id, { sender: ev.sender, attached: target });
+  const onMessage = (_e: unknown, method: string, params: unknown): void => {
+    if (!cdpSessions.has(target.id)) return;
+    for (const session of cdpSessions.values()) {
+      if (!session.sender.isDestroyed()) {
+        session.sender.send("codepilot:cdp-event", target.id, method, params ?? {});
+      }
+    }
+  };
+  target.debugger.on("message", onMessage);
+  target.once("destroyed", () => {
+    cdpSessions.delete(target.id);
+    try {
+      target.debugger.removeListener("message", onMessage);
+    } catch {
+      /* target already gone */
+    }
+  });
+  return true;
+});
+
+ipcMain.handle("codepilot:cdp-command", async (_ev, id: unknown, method: unknown, params: unknown) => {
+  const target = cdpTarget(id);
+  if (!target || typeof method !== "string") return null;
+  // Network capture and file upload are the bridge's entire purpose.
+  // Runtime.evaluate et al stay unreachable here — the host already evaluates
+  // through the webview element itself, so nothing is lost by keeping this
+  // list closed. The DOM trio widens nothing the renderer cannot already do
+  // (it reads page structure through executeJavaScript) except the one step
+  // script is forbidden: setting files on an input — the whole point of the
+  // upload channel, gated daemon-side by the hard-ask approval that lists
+  // every path. setFileInputFiles itself is narrow: it targets file inputs
+  // only and cannot read anything.
+  if (!/^(Network\.(enable|disable|getResponseBody)|DOM\.(getDocument|querySelector|setFileInputFiles))$/.test(method)) {
+    return null;
+  }
+  try {
+    return await target.debugger.sendCommand(method, (params ?? {}) as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+});
+
+// --- Browser download capture: the controlled channel for the agent partition ---
+// Electron-native by design: will-download is the session-level hook, no CDP
+// needed. Scoping is the security boundary — only the agent browser's own
+// isolated partition is hooked, so a user's ordinary downloads elsewhere are
+// never redirected, never observed. Semantics mirror the playwright backend:
+// randomized controlled-dir names, a 100MB cap enforced mid-stream, and
+// completed-entry summaries keyed by the initiating webcontents.
+const DOWNLOAD_CAP_BYTES = 100 * 1024 * 1024;
+const agentDownloads: { dir: string | null; sender: Electron.WebContents | null; hooked: boolean } = {
+  dir: null,
+  sender: null,
+  hooked: false,
+};
+
+// Upload byte-transport staging. The daemon machine and this desktop may not
+// share a filesystem: the host probes path existence here, and byte-carrying
+// payloads land in a controlled staging root whose randomized per-file
+// directories preserve the original basename (the upload's server-visible
+// file name). Narrow by design: staging writes can never escape the root
+// because the random middle directory is minted here and the basename is
+// stripped of separators. Staged files must outlive the file input that
+// references them, so the root is swept on quit rather than per-upload.
+const uploadStagingRoot = join(app.getPath("userData"), "upload-staging");
+app.on("quit", () => {
+  try {
+    rmSync(uploadStagingRoot, { recursive: true, force: true });
+  } catch {
+    // best-effort sweep — the os reclaims userData with the app
+  }
+});
+
+ipcMain.handle("codepilot:browser-upload-probe", (_ev, paths: unknown) => {
+  if (!Array.isArray(paths) || paths.length > 10) return [];
+  return paths.map((p) => (typeof p === "string" && isAbsolute(p) ? existsSync(p) : false));
+});
+
+ipcMain.handle("codepilot:browser-upload-stage", (_ev, name: unknown, bytesBase64: unknown) => {
+  if (typeof name !== "string" || typeof bytesBase64 !== "string") return null;
+  if (bytesBase64.length > 28 * 1024 * 1024) return null; // beyond the 20MB transport cap with base64 slack
+  const safe = basename(name).replace(/[^\w.\- ]/g, "_").slice(0, 100) || "upload.bin";
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(bytesBase64, "base64");
+  } catch {
+    return null;
+  }
+  try {
+    const dir = join(uploadStagingRoot, randomUUID().slice(0, 12));
+    mkdirSync(dir, { recursive: true });
+    const dest = join(dir, safe);
+    writeFileSync(dest, bytes);
+    return dest;
+  } catch {
+    return null;
+  }
+});
+
+// Byte serving for remote download pull. Sharply narrow by construction:
+// only files inside the configured controlled download directory can ever
+// be read — the capture's own outputs are the sole servable set, so this
+// bridge can never become a general file-exfiltration path.
+ipcMain.handle("codepilot:browser-read-file-bytes", (_ev, p: unknown) => {
+  if (typeof p !== "string" || !isAbsolute(p)) return null;
+  const root = agentDownloads.dir;
+  if (!root) return null;
+  const resolvedRoot = resolve(root);
+  const resolvedPath = resolve(p);
+  if (!resolvedPath.startsWith(resolvedRoot + "/")) return null;
+  try {
+    const st = statSync(resolvedPath);
+    if (!st.isFile() || st.size > 24 * 1024 * 1024) return null;
+    return readFileSync(resolvedPath).toString("base64");
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle("codepilot:browser-downloads-configure", async (ev, dir: unknown) => {
+  if (typeof dir !== "string" || dir.length === 0 || !isAbsolute(dir)) return false;
+  agentDownloads.dir = dir;
+  agentDownloads.sender = ev.sender;
+  if (agentDownloads.hooked) return true;
+  agentDownloads.hooked = true;
+  const ses = session.fromPartition("codepilot-agent");
+  ses.on("will-download", (_event, item, wc) => {
+    const dirNow = agentDownloads.dir;
+    if (!dirNow) return; // never observed: the hook only exists post-configure
+    const suggested = (item.getFilename() || "download.bin").replace(/[^\w.\- ]/g, "_").slice(0, 100) || "download.bin";
+    const dest = join(dirNow, `${randomUUID().slice(0, 8)}-${basename(suggested)}`);
+    item.setSavePath(dest);
+    let overCap = false;
+    item.on("updated", (_e, updateState) => {
+      if (!overCap && updateState === "progressing" && item.getReceivedBytes() > DOWNLOAD_CAP_BYTES) {
+        overCap = true;
+        item.cancel();
+      }
+    });
+    item.once("done", (_e, doneState) => {
+      const wcId = wc && typeof wc.id === "number" ? wc.id : undefined;
+      const sender = agentDownloads.sender;
+      if (wcId === undefined || !sender || sender.isDestroyed()) return;
+      const finish = (entry: Record<string, unknown>): void => {
+        sender.send("codepilot:browser-download-event", wcId, entry);
+      };
+      if (overCap) {
+        try {
+          unlinkSync(dest);
+        } catch {
+          /* partial file already gone */
+        }
+        finish({ filename: suggested, path: "", sizeBytes: 0, failure: "exceeds the 100MB cap and was deleted", ts: Date.now() });
+        return;
+      }
+      if (doneState !== "completed") {
+        finish({ filename: suggested, path: "", sizeBytes: 0, failure: `download ${doneState}`, ts: Date.now() });
+        return;
+      }
+      try {
+        finish({ filename: suggested, path: dest, sizeBytes: statSync(dest).size, ts: Date.now() });
+      } catch (cause) {
+        finish({ filename: suggested, path: "", sizeBytes: 0, failure: (cause as Error).message, ts: Date.now() });
+      }
+    });
+  });
+  return true;
+});
+
+// --- Browser tunnel: the agent webview's egress follows the daemon ---------
+// When the daemon is remote, the visible browser must share its network
+// position or `localhost` means the wrong machine. The renderer hands the
+// proxy coordinates and the daemon token here; the login answerer below
+// supplies that credential to Chromium's proxy-auth challenge. The partition
+// guard keeps the blast radius scoped: only the agent browser's own isolated
+// session may be re-proxied — never the application's default session, whose
+// daemon connection must keep its direct route.
+let browserTunnelState: { host: string; port: number; token: string } | null = null;
+
+ipcMain.handle("codepilot:browser-tunnel", async (_ev, config: unknown) => {
+  const c = config as { partition?: unknown; proxyHost?: unknown; proxyPort?: unknown; token?: unknown };
+  if (
+    typeof c?.partition !== "string" ||
+    !c.partition.startsWith("codepilot-agent") ||
+    typeof c.proxyHost !== "string" ||
+    c.proxyHost.length === 0 ||
+    typeof c.proxyPort !== "number" ||
+    !Number.isInteger(c.proxyPort) ||
+    typeof c.token !== "string" ||
+    c.token.length === 0
+  ) {
+    return false;
+  }
+  const target = session.fromPartition(c.partition);
+  await target.setProxy({
+    proxyRules: `http://${c.proxyHost}:${c.proxyPort}`,
+    // Chromium implicitly bypasses proxies for loopback — correct for most
+    // proxy deployments and exactly wrong for this one: reaching the daemon
+    // host's localhost services is the tunnel's entire purpose.
+    proxyBypassRules: "<-loopback>",
+  });
+  browserTunnelState = { host: c.proxyHost, port: c.proxyPort, token: c.token };
+  return true;
+});
+
+app.on("login", (loginEvent, _contents, _details, authInfo, callback) => {
+  // Only the tunnel proxy's challenge is answered, and only with the daemon
+  // token already held for the connection. Every other authentication — page
+  // logins, origin servers — falls through to the default cancellation.
+  if (!authInfo.isProxy || !browserTunnelState) return;
+  if (authInfo.host !== browserTunnelState.host || authInfo.port !== browserTunnelState.port) return;
+  loginEvent.preventDefault();
+  callback("codepilot", browserTunnelState.token);
+});
 
 ipcMain.handle("codepilot:pick-folder", async (ev) => {
   const win = BrowserWindow.fromWebContents(ev.sender);

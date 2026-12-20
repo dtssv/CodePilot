@@ -2,19 +2,33 @@ import { z } from "zod";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import { sanitizeUntrustedMcpText } from "@codepilot/mcp/mcpResultSanitize.js";
 import {
-  isRetriableSearchError,
   listAutoSearchBackends,
   resolveSearchLocale,
+  searchProviderMetadata,
   webSearchHosts,
   type ResolvedSearchBackend,
 } from "./backend.js";
+import {
+  activeSearchCooldowns,
+  classifyBackendSearchError,
+  recordSearchFailure,
+  recordSearchSuccess,
+  searchBackendKey,
+  type SearchCooldownEntry,
+} from "./cooldown.js";
 import { filterSearchHitsByDomain, formatSearchResultsForModel } from "./filter.js";
 import { braveSearch } from "./providers/brave.js";
 import { customSearch } from "./providers/custom.js";
 import { duckDuckGoSearch } from "./providers/duckduckgo.js";
 import { googleSearch } from "./providers/google.js";
 import { serperSearch } from "./providers/serper.js";
-import { formatFetchError, SEARCH_TIMEOUT_MS, type SearchHit } from "./types.js";
+import {
+  classifySearchError,
+  formatFetchError,
+  SEARCH_TIMEOUT_MS,
+  type SearchErrorKind,
+  type SearchHit,
+} from "./types.js";
 
 const schema = z.object({
   query: z.string().min(1).describe("Search query"),
@@ -55,7 +69,44 @@ const schema = z.object({
 
 const outputSchema = z.object({
   results: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string() })),
+  search: z
+    .object({
+      provider: z.string(),
+      engineId: z.string().optional(),
+      costModel: z.string(),
+      privacyHosts: z.array(z.string()),
+      needsKey: z.boolean(),
+      signupUrl: z.string().optional(),
+      dataRetentionNote: z.string().optional(),
+      fallback: z.array(z.object({ provider: z.string(), reason: z.string() })).optional(),
+      cooldownSkips: z.array(z.object({ provider: z.string(), kind: z.string() })).optional(),
+      affinity: z.boolean().optional(),
+      hiddenFallback: z.boolean().optional(),
+      errorKind: z.string().optional(),
+    })
+    .optional(),
 });
+
+type SearchDecision = { provider: string; reason: SearchErrorKind };
+type CooldownSkip = { provider: string; kind: SearchErrorKind; until: number };
+type SearchAttempt = {
+  provider: string;
+  latencyMs: number;
+  outcome: "success" | "error";
+  kind?: SearchErrorKind;
+};
+
+/** Process-local session affinity. This is deliberately not a random choice:
+ * it only reuses the provider that already succeeded for this session. */
+const sessionAffinity = new Map<string, string>();
+
+function affinityKey(ctx: { cwd: string; sessionId?: string }): string | undefined {
+  return ctx.sessionId ? `${ctx.cwd}\0${ctx.sessionId}` : undefined;
+}
+
+function fallbackAllowed(kind: SearchErrorKind): boolean {
+  return kind === "auth" || kind === "quota" || kind === "keyless-exhaustion" || kind === "rate-limit" || kind === "server" || kind === "network";
+}
 
 export const webSearchTool: ToolDef<typeof schema> = {
   name: "web_search",
@@ -71,6 +122,10 @@ export const webSearchTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   outputSchema,
   permission: "network",
+  // Each provider attempt carries its own 20s budget; the deterministic
+  // fallback chain multiplies that in the worst case. 120s bounds the chain
+  // with margin while a healthy path answers in one attempt.
+  timeoutMs: 120_000,
   // The query leaves the machine for the configured provider(s): never
   // pre-approved; a grant is keyed on the primary provider host.
   networkTarget(_input, cfg) {
@@ -121,37 +176,148 @@ export const webSearchTool: ToolDef<typeof schema> = {
     }
 
     try {
-      let lastErr: unknown;
+      const explicitProvider = Boolean(ctx.config?.webSearch?.provider);
+      const cooldowns = explicitProvider
+        ? new Map<string, SearchCooldownEntry & { backendKey: string }>()
+        : await activeSearchCooldowns(ctx.cwd, backends);
+      let ordered = [...backends];
+      let affinityHit = false;
+      const affKey = affinityKey(ctx);
+      if (!explicitProvider && affKey) {
+        const wanted = sessionAffinity.get(affKey);
+        const index = wanted ? ordered.findIndex((b) => searchBackendKey(b) === wanted) : -1;
+        if (index > 0 && !cooldowns.has(searchBackendKey(ordered[index]!))) {
+          const [preferred] = ordered.splice(index, 1);
+          ordered.unshift(preferred!);
+          affinityHit = true;
+        } else if (index === 0 && wanted && !cooldowns.has(wanted)) {
+          affinityHit = true;
+        }
+      }
+      const cooldownSkips: CooldownSkip[] = [];
+      const candidates: ResolvedSearchBackend[] = [];
+      for (const backend of ordered) {
+        const row = cooldowns.get(searchBackendKey(backend));
+        if (row) cooldownSkips.push({ provider: backend.provider, kind: row.kind, until: row.until });
+        else candidates.push(backend);
+      }
+
+      let lastErr: unknown = candidates.length === 0
+        ? new Error("all configured search providers are in cooldown")
+        : undefined;
+      let lastBackend: ResolvedSearchBackend | undefined;
       let used: ResolvedSearchBackend | undefined;
       let hits: SearchHit[] = [];
-      for (let i = 0; i < backends.length; i++) {
-        const backend = backends[i]!;
+      const failures: SearchDecision[] = [];
+      const attempts: SearchAttempt[] = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const backend = candidates[i]!;
+        lastBackend = backend;
+        const startedAt = Date.now();
         try {
           hits = await runOne(backend);
+          attempts.push({
+            provider: backend.provider,
+            latencyMs: Date.now() - startedAt,
+            outcome: "success",
+          });
           used = backend;
           lastErr = undefined;
+          await recordSearchSuccess(ctx.cwd, backend);
+          if (!explicitProvider && affKey) sessionAffinity.set(affKey, searchBackendKey(backend));
           break;
         } catch (err) {
           lastErr = err;
-          const more = i < backends.length - 1;
-          if (!more || !isRetriableSearchError(err)) break;
+          const cls = classifyBackendSearchError(backend, err);
+          attempts.push({
+            provider: backend.provider,
+            latencyMs: Date.now() - startedAt,
+            outcome: "error",
+            kind: cls.kind,
+          });
+          failures.push({ provider: backend.provider, reason: cls.kind });
+          await recordSearchFailure(ctx.cwd, backend, err);
+          const more = i < candidates.length - 1;
+          if (!more || explicitProvider || !fallbackAllowed(cls.kind)) break;
         }
       }
+
+      const searchMeta = (backend: ResolvedSearchBackend, extra?: Record<string, unknown>) => ({
+        provider: backend.engineId ?? backend.provider,
+        engineId: backend.engineId,
+        ...searchProviderMetadata(backend),
+        ...(failures.length > 0 ? { fallback: failures } : {}),
+        ...(cooldownSkips.length > 0
+          ? { cooldownSkips: cooldownSkips.map(({ provider, kind }) => ({ provider, kind })) }
+          : {}),
+        ...(affinityHit ? { affinity: true } : {}),
+        hiddenFallback: false,
+        ...extra,
+      });
+      const policyLines = (backend: ResolvedSearchBackend): string[] => {
+        const meta = searchProviderMetadata(backend);
+        const lines = [
+          `Search provider: ${backend.engineId ?? backend.provider} (cost: ${meta.costModel}; query sent to ${meta.privacyHosts.join(", ") || "unresolved host"})`,
+        ];
+        for (const failure of failures) lines.push(`fallback ${failure.provider}: ${failure.reason}`);
+        for (const skip of cooldownSkips) {
+          lines.push(`skipped ${skip.provider}: ${skip.kind} cooldown until ${new Date(skip.until).toISOString()}`);
+        }
+        if (affinityHit) lines.push("session affinity: reusing the last successful provider");
+        return lines;
+      };
+
+      const annotateSpan = (backend: ResolvedSearchBackend, errorKind?: SearchErrorKind): void => {
+        if (!ctx.span) return;
+        const meta = searchProviderMetadata(backend);
+        const attrs = ctx.span.attributes;
+        attrs["web_search.provider"] = backend.engineId ?? backend.provider;
+        attrs["web_search.cost_model"] = meta.costModel;
+        attrs["web_search.privacy_hosts"] = meta.privacyHosts;
+        attrs["web_search.attempt_count"] = attempts.length;
+        attrs["web_search.attempt_latency_ms"] = attempts.map((attempt) => attempt.latencyMs);
+        attrs["web_search.attempt_providers"] = attempts.map((attempt) => attempt.provider);
+        if (failures.length > 0) {
+          attrs["web_search.fallbacks"] = failures.map((failure) => `${failure.provider}:${failure.reason}`);
+        }
+        if (cooldownSkips.length > 0) {
+          attrs["web_search.cooldown_skips"] = cooldownSkips.map((skip) => `${skip.provider}:${skip.kind}`);
+        }
+        if (affinityHit) attrs["web_search.affinity"] = true;
+        if (errorKind) attrs["web_search.error_kind"] = errorKind;
+      };
+
       if (lastErr || !used) {
-        const backend = backends[0]!;
+        const backend = lastBackend ?? candidates[0] ?? backends[0]!;
+        const cls = classifySearchError(lastErr ?? new Error("no backend"));
         const msg = formatFetchError(lastErr ?? new Error("no backend"), SEARCH_TIMEOUT_MS);
-        const hint =
-          backend.provider === "duckduckgo"
+        const kindNote =
+          cls.kind === "auth"
+            ? " (auth: the provider rejected this credential)"
+            : cls.kind === "quota" || cls.kind === "keyless-exhaustion"
+              ? " (quota/cost limit exhausted)"
+              : cls.kind === "rate-limit"
+                ? " (rate-limit)"
+                : "";
+        const hint = explicitProvider
+          ? " Fix the credential/quota, change webSearch.provider, or use web_fetch with a direct URL; explicit provider mode never performs hidden fallback."
+          : backend.provider === "duckduckgo"
             ? " DuckDuckGo is often blocked; set BRAVE_API_KEY / SERPER_API_KEY, configure webSearch.provider=custom, or web_fetch a known URL."
-            : " Try web_fetch with a direct URL, or another webSearch.provider.";
+            : " Try web_fetch with a direct URL, or pin another webSearch.provider.";
+        annotateSpan(backend, cls.kind);
         return {
-          content: `web_search (${backend.provider}) failed: ${msg}.${hint}`,
+          content: `${policyLines(backend).join("\n")}\nweb_search (${backend.provider}) failed: ${msg}${kindNote}.${hint}`,
           isError: true,
+          structuredContent: { results: [], search: searchMeta(backend, { errorKind: cls.kind }) },
         };
       }
       hits = filterSearchHitsByDomain(hits, allowed, blocked).slice(0, max);
       if (hits.length === 0) {
-        return { content: `no results for "${input.query}".`, structuredContent: { results: [] } };
+        annotateSpan(used);
+        return {
+          content: `${policyLines(used).join("\n")}\nno results for "${input.query}".`,
+          structuredContent: { results: [], search: searchMeta(used) },
+        };
       }
       const langRegion = [locale.language, locale.region].filter(Boolean).join("-");
       const locTag = [langRegion, locale.freshness].filter(Boolean).join(", ");
@@ -160,7 +326,11 @@ export const webSearchTool: ToolDef<typeof schema> = {
           used.provider === "duckduckgo" ? undefined : (used.engineId ?? used.provider),
         localeTag: locTag || undefined,
       });
-      return { content: sanitizeUntrustedMcpText(body), structuredContent: { results: hits } };
+      annotateSpan(used);
+      return {
+        content: sanitizeUntrustedMcpText(`${policyLines(used).join("\n")}\n${body}`),
+        structuredContent: { results: hits, search: searchMeta(used) },
+      };
     } finally {
       clearTimeout(timer);
       if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);

@@ -150,7 +150,7 @@ export async function prepareSendView(args: PrepareSendViewInput): Promise<SendV
     if (estAfter > trimBudget) {
       foldAttemptedCompact = true;
       try {
-        const next = await deps.compactNow();
+        const next = await deps.compactNow({ trigger: "usage-pressure" });
         if (next) {
           history = next;
           produced = [];

@@ -96,6 +96,7 @@ export async function executeLeafTool(
   let permReason: string | undefined;
   let permSource: PermissionDecisionAuditSource = "policy";
   let handlerErrorReason: string | undefined;
+  let grantedRules: string[] | undefined;
 
   if (check.decision === "ask") {
     const permMode = deps.permissions.getMode();
@@ -163,15 +164,36 @@ export async function executeLeafTool(
           rawDecision === "always-project"
             ? "user always-project grant"
             : "user always (session) grant";
-        const rule = req.networkDomain?.rule ?? PermissionEngine.suggestRule(tool, effectiveInput);
-        if (req.sandboxEscalation) {
-          deps.permissions.addSessionEscalationRule(rule);
+        // Record exactly the rules the approval card displayed. Network
+        // fallback groups therefore vouch for every listed host, not only the
+        // primary host that happened to anchor the card.
+        const specialRule = req.networkDomain?.rule;
+        const escalated = Boolean(req.sandboxEscalation);
+        const modeSwitch =
+          name === "suggest_mode" ||
+          (name === "plan" && (effectiveInput as { action?: unknown } | null)?.action === "done");
+        const rules = req.alwaysProposal?.rules.length
+          ? [...req.alwaysProposal.rules]
+          : specialRule || escalated || modeSwitch
+            ? [specialRule ?? PermissionEngine.suggestRule(tool, effectiveInput)]
+            : [];
+        if (rules.length === 0) {
+          permReason = "user allow (no grantable rule — always unavailable)";
         } else {
-          deps.permissions.addSessionRule(rule, "allow");
+          grantedRules = [...rules];
+        }
+        if (rules.length === 0) {
+          // allow-once downgrade; no durable grant exists to record.
+        } else if (escalated) {
+          for (const rule of rules) deps.permissions.addSessionEscalationRule(rule);
+        } else {
+          for (const rule of rules) deps.permissions.addSessionRule(rule, "allow");
           if (rawDecision === "always-project") {
             try {
               const { persistRule } = await import("@codepilot/permissions/permissions.js");
-              await persistRule(deps.ctx.cwd, rule, "allow", "repo");
+              for (const rule of rules) {
+                await persistRule(deps.ctx.cwd, rule, "allow", "repo");
+              }
             } catch {
               /* best-effort */
             }
@@ -232,8 +254,10 @@ export async function executeLeafTool(
       scope: permScope,
       ...(permReason ? { reason: permReason } : {}),
       cause: check.provenance,
+      matrixStep: check.matrixStep,
       policyVersion: auditPolicyVersion,
       toolInput: effectiveInput,
+      ...(grantedRules?.length ? { grantedRules } : {}),
     }));
   }
 

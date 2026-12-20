@@ -34,8 +34,25 @@ interface StreamBodyRetryOptions {
   signal?: AbortSignal;
   /** Total attempts including the first (default 5). */
   maxAttempts?: number;
+  /** Unreachable-network retry allowance (default 10); spends its own pool. */
+  unreachableMaxRetries?: number;
+  /** Timeout-classified retry allowance (default 3); spends the general pool. */
+  timeoutMaxRetries?: number;
   /** Body-retry notification with the same shape as fetchWithRetry's. */
   onRetry?: (attempt: number, delayMs: number, reason: string, maxAttempts: number) => void;
+}
+
+/** Map a model-resolved retry budget onto the segmented stream-retry knobs.
+ * Single-sourced so every adapter threads the capability identically. */
+export function retryBudgetStreamOpts(
+  budget: import("@codepilot/contracts/modelCapabilities.js").ModelRetryBudget | undefined,
+): Pick<StreamBodyRetryOptions, "maxAttempts" | "unreachableMaxRetries" | "timeoutMaxRetries"> {
+  if (!budget) return {};
+  return {
+    ...(budget.streamAttempts !== undefined ? { maxAttempts: budget.streamAttempts } : {}),
+    ...(budget.unreachableRetries !== undefined ? { unreachableMaxRetries: budget.unreachableRetries } : {}),
+    ...(budget.timeoutRetries !== undefined ? { timeoutMaxRetries: budget.timeoutRetries } : {}),
+  };
 }
 
 export async function* streamWithBodyRetry(
@@ -44,6 +61,8 @@ export async function* streamWithBodyRetry(
   opts: StreamBodyRetryOptions,
 ): AsyncIterable<StreamEvent> {
   const maxAttempts = opts.maxAttempts ?? DEFAULT_STREAM_BODY_ATTEMPTS;
+  const unreachableMaxRetries = opts.unreachableMaxRetries ?? UNREACHABLE_MAX_RETRIES;
+  const timeoutMaxRetries = opts.timeoutMaxRetries ?? TIMEOUT_MAX_RETRIES;
   let unreachableRetries = 0;
   let timeoutRetries = 0;
   for (let attempt = 1; ; attempt++) {
@@ -89,11 +108,11 @@ export async function* streamWithBodyRetry(
         let delayMs = 0;
         if (pool === "unreachable") {
           unreachableRetries += 1;
-          retry = unreachableRetries <= UNREACHABLE_MAX_RETRIES;
+          retry = unreachableRetries <= unreachableMaxRetries;
           delayMs = Math.min(UNREACHABLE_MAX_DELAY_MS, 2_000 * 2 ** (unreachableRetries - 1) + Math.random() * 500);
         } else if (pool === "timeout") {
           timeoutRetries += 1;
-          retry = timeoutRetries <= TIMEOUT_MAX_RETRIES && attempt < maxAttempts;
+          retry = timeoutRetries <= timeoutMaxRetries && attempt < maxAttempts;
           delayMs = Math.min(4_000, 500 * 2 ** (attempt - 1));
         } else {
           retry = attempt < maxAttempts;

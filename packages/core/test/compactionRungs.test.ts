@@ -125,6 +125,11 @@ describe("compaction rung ladder", () => {
     expect(summarize.fired).toBe(true);
     expect(summarize.reason).toContain("boom");
     expect(summarize.tokensAfter).toBe(summarize.tokensBefore);
+    const boundary = res.events.find((e) => e.type === "compaction");
+    expect((boundary as { summaryFailure?: unknown } | undefined)?.summaryFailure).toMatchObject({
+      cause: "error",
+      outcome: "hard-trim-fallback",
+    });
   });
 
   it("traces an aborted proactive run without mutating events", async () => {

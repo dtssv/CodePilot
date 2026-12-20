@@ -1,0 +1,5 @@
+[
+  "apps/tui/src/remoteSession.ts",
+  "apps/tui/src/ui/app/App.tsx",
+  "apps/web/src/protocol/client.ts"
+]

@@ -22,6 +22,15 @@ export interface ForkOrigin {
 }
 
 export interface SessionOptions {
+  /** Per-config-layer permission rule decomposition for rule-scope
+   * attribution on decision provenance (managed → policy, user, repo →
+   * project; highest precedence first). Computed by the session factory
+   * from the layered config load — embedders that bypass it simply get
+   * provenance without a scope, never a guessed one. */
+  permissionRuleScopes?: Array<{
+    scope: import("./permissions.js").PermissionRuleScope;
+    rules: { allow?: string[]; ask?: string[]; deny?: string[] };
+  }>;
   cwd: string;
   config?: CodepilotConfig;
  /** Resume an existing session. */

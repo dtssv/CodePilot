@@ -192,6 +192,92 @@ describe("AnthropicProvider extended thinking", () => {
     expect(body?.max_tokens as number).toBeGreaterThan(32_000);
   });
 
+  it("clamps thinking inside an explicit total output ceiling", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: {} } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]);
+    });
+
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    await collect(
+      p.stream({
+        model: "claude-opus-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        maxTokens: 32_000,
+        reasoningEffort: "high",
+        reasoningWire: {
+          kind: "budget",
+          field: "thinking.budget_tokens",
+          min: 1024,
+          answerHeadroom: 4096,
+          budgets: { high: 32_000 },
+        },
+      }),
+    );
+
+    expect(body?.max_tokens).toBe(32_000);
+    expect(body?.thinking).toEqual({ type: "enabled", budget_tokens: 27_904 });
+  });
+
+  it("uses the model hard output cap when the caller did not set a total ceiling", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: {} } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]);
+    });
+
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    await collect(
+      p.stream({
+        model: "claude-opus-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        maxOutputTokens: 32_000,
+        reasoningEffort: "high",
+        reasoningWire: {
+          kind: "budget",
+          field: "thinking.budget_tokens",
+          min: 1024,
+          answerHeadroom: 4096,
+          budgets: { high: 32_000 },
+        },
+      }),
+    );
+
+    expect(body?.max_tokens).toBe(32_000);
+    expect(body?.thinking).toEqual({ type: "enabled", budget_tokens: 27_904 });
+  });
+
+  it("disables thinking rather than sending a ceiling with no answer room", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sseResponse([
+        frame("message_start", { type: "message_start", message: { usage: {} } }),
+        frame("message_stop", { type: "message_stop" }),
+      ]);
+    });
+
+    const p = new AnthropicProvider({ apiKey: "test-key" });
+    await collect(
+      p.stream({
+        model: "claude-sonnet-4-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        maxTokens: 4096,
+        thinkingBudget: 24_000,
+      }),
+    );
+
+    expect(body?.max_tokens).toBe(4096);
+    expect(body?.thinking).toBeUndefined();
+  });
+
   it("lifts runtime_context into an uncached system tail (not into the user turn)", async () => {
     let body: Record<string, unknown> | undefined;
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {

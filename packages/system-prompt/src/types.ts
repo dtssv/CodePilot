@@ -21,6 +21,10 @@ export interface SystemPromptContext {
   language?: string;
   /** Session id (for citation in artifacts / logs). */
   sessionId?: string;
+  /** Model-specific instructions resolved from the capability-declared
+   * template reference. Injected as a model-sourced section after the core
+   * policy blocks — a refinement layer, never a replacement of core policy. */
+  modelInstructions?: string;
   /** Host surface: "cli" | "tui" | "vscode" | "idea". */
   hostSurface?: "cli" | "tui" | "vscode" | "idea";
   memory: MemoryContents;
@@ -101,6 +105,22 @@ export interface SystemPromptContext {
   parentStaticPrefix?: string;
 }
 
+/** Exact channel attribution for an assembled prompt layer. `reason` records
+ * the mutable input that forced volatile placement; stable/static entries omit
+ * it because they are required to be byte-stable across turns. */
+export interface SystemPromptCompositionEntry {
+  name: string;
+  text: string;
+  tokens?: number;
+  reason?: string;
+}
+
+export interface SystemPromptComposition {
+  static: SystemPromptCompositionEntry[];
+  stable: SystemPromptCompositionEntry[];
+  volatile: SystemPromptCompositionEntry[];
+}
+
 export interface SystemPromptResult {
   staticPrefix: string;
   /**
@@ -121,4 +141,8 @@ export interface SystemPromptResult {
    * short templates). Used by `/context` and budget warnings.
    */
   sections?: Array<{ name: string; text: string; tokens: number }>;
+  /** Exact channel-level provenance for the three prompt tiers. This is
+   * diagnostics/replay metadata; adapters still receive only the concatenated
+   * tier strings. */
+  composition?: SystemPromptComposition;
 }

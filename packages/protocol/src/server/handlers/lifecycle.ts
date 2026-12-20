@@ -1,3 +1,4 @@
+import { teardownBrowserHosts } from "./browserHost.js";
 import { currentInstalledVersion, PROVIDER_NAMES } from "@codepilot/core";
 import {
   ErrorCode,
@@ -114,6 +115,7 @@ export async function teardown(
   opts: { force?: boolean } = {},
 ): Promise<void> {
   stopWatcher(ctx);
+  teardownBrowserHosts(ctx);
   ctx.terminals.disposeAll();
   for (const id of Array.from(ctx.sessions.keys())) {
     await releaseSession(ctx, id, opts);

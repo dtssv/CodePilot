@@ -350,6 +350,23 @@ jobs:
             echo "no version-shaped output:"; echo "$out"; exit 1; }
           echo "smoke ok: $out"
 
+      # Plugin worker chain inside the compiled artifact: trusted fixture
+      # plugin must be admitted through the embedded worker (registration/ok
+      # audit row in the session JSONL), the same plugin untrusted must be
+      # refused — positive and negative legs in one probe. Keyless by
+      # construction: session construction precedes provider contact.
+      - name: Smoke plugin worker chain
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            darwin)      bin=dist/release/cli/codepilot-darwin-arm64 ;;
+            linux-x64)   bin=dist/release/cli/codepilot-linux-x64 ;;
+            linux-arm64) bin=dist/release/cli/codepilot-linux-arm64 ;;
+            win)         bin=dist/release/cli/codepilot-win-x64.exe ;;
+          esac
+          node scripts/smoke-plugin-worker.mjs "$bin"
+
       # macOS x64 is cross-compiled on the arm64 runner, so it embeds an
       # arm64 better-sqlite3 addon that can never load in an x64 process —
       # the design claim is that the session index degrades fail-soft and

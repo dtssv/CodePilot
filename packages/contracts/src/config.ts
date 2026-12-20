@@ -8,6 +8,7 @@ import type { McpServerConfig } from "./mcp.js";
 import type { ConvergenceConfig, DoomLoopConfig } from "./doomLoop.js";
 import type { GatewayConfig } from "./gateway.js";
 import type { WebFetchConfig, ImageGenConfig, WebSearchConfig } from "./web.js";
+import type { BrowserConfig } from "./browser.js";
 
 export interface CodepilotConfig {
   provider?: ProviderName;
@@ -521,6 +522,9 @@ export interface CodepilotConfig {
   webFetch?: WebFetchConfig;
  /** web_search backend selection (duckduckgo | brave | serper | google). */
   webSearch?: WebSearchConfig;
+ /** Controlled-browser automation. Opt-in (`enabled` defaults false): when
+  * off, no browser tools are registered and no browser process can launch. */
+  browser?: BrowserConfig;
  /** image_gen configuration. The `image_gen` tool is only registered when
  * this is present with a baseURL + apiKey (and not explicitly disabled) —
  * not every model/provider can generate images, so it's opt-in. */

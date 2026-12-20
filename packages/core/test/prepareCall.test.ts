@@ -168,6 +168,40 @@ describe("prepared call consumption at the wire boundary", () => {
     expect(calls[0]?.reasoningWire).toEqual({ kind: "effort", field: "reasoning.effort" });
   });
 
+  it("streamOnce forwards the model hard output cap and can suppress reasoning for one recovery stream", async () => {
+    const calls: StreamChatOptions[] = [];
+    const adapter = stubProvider("adapter-default", calls);
+    const providerCall: PreparedProviderCall = {
+      purpose: "primary",
+      adapter,
+      model: "logical-model",
+      wireModel: "prepared-wire-model",
+      defaults: {
+        maxTokens: 32_000,
+        maxOutputTokens: 32_000,
+        reasoningEffort: "high",
+        thinkingBudget: 24_000,
+      },
+      headers: {},
+    };
+    const deps = {
+      config: { model: "config-model" },
+      providerCall,
+    } as unknown as AgentDeps;
+
+    await drain(streamOnce(adapter, deps, [{ role: "user", content: [{ type: "text", text: "hi" }] }], [], "m"));
+    await drain(streamOnce(adapter, deps, [{ role: "user", content: [{ type: "text", text: "hi" }] }], [], "m", {
+      disableReasoning: true,
+    }));
+
+    expect(calls[0]?.maxOutputTokens).toBe(32_000);
+    expect(calls[0]?.reasoningEffort).toBe("high");
+    expect(calls[0]?.thinkingBudget).toBe(24_000);
+    expect(calls[1]?.maxOutputTokens).toBe(32_000);
+    expect(calls[1]?.reasoningEffort).toBeUndefined();
+    expect(calls[1]?.thinkingBudget).toBe(0);
+  });
+
   it("streamOnce ignores a preparation bound to a different adapter generation", async () => {
     const calls: StreamChatOptions[] = [];
     const adapter = stubProvider("adapter-default", calls);

@@ -132,6 +132,9 @@ export function resolveRunConfig(deps: AgentDeps): ResolvedRunConfig {
     thresholdFraction: deps.config.compactionThreshold,
     maxTokens: deps.config.maxTokens,
     maxOutputTokens,
+    ...(configuredCapabilities?.autoCompactScope?.triggerTokens !== undefined
+      ? { triggerTokens: configuredCapabilities.autoCompactScope.triggerTokens }
+      : {}),
   });
   // Unknown window: no finite estimate-based trigger exists — the generic
   // fallback sizes output headroom but must never compress a window nobody

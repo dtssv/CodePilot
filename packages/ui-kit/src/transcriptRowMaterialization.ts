@@ -1,7 +1,14 @@
 /** Plain host-row materialization for canonical transcript skeletons. Rows that
  * need platform enrichment (messages and tools) stay in the host adapters. */
 
-import type { Event, PlanStep, UsageInfo } from "@codepilot/contracts";
+import type {
+  CompactionRungTrace,
+  CompactionSummaryFailure,
+  CompactionTranscriptLevel,
+  Event,
+  PlanStep,
+  UsageInfo,
+} from "@codepilot/contracts";
 import type { TeamSkeleton, TranscriptRowSkeleton } from "./transcriptProjectionTypes.js";
 
 type AttemptEvent = Extract<Event, { type: "attempt" }>;
@@ -9,8 +16,16 @@ type AttemptEvent = Extract<Event, { type: "attempt" }>;
 export type DomPlainTranscriptRow =
   | { kind: "plan"; at: number; steps: PlanStep[] }
   | { kind: "usage"; at: number; usage: UsageInfo }
-  | { kind: "compaction"; at: number; summary: string; foldKind?: "summary" | "micro-fold" }
-  | { kind: "error"; at: number; message: string; recoverable: boolean }
+  | {
+      kind: "compaction";
+      at: number;
+      summary: string;
+      foldKind?: "summary" | "micro-fold";
+      level?: CompactionTranscriptLevel;
+      rungs?: CompactionRungTrace[];
+      summaryFailure?: CompactionSummaryFailure;
+    }
+  | { kind: "error"; at: number; message: string; recoverable: boolean; recoveryHint?: string }
   | { kind: "mode"; at: number; mode: string }
   | { kind: "system_notice"; at: number; id: string; noticeKind: string; text: string }
   | {
@@ -34,8 +49,16 @@ export function materializeDomPlainTranscriptRow(
   switch (skeleton.kind) {
     case "plan": return { kind: "plan", at, steps: skeleton.steps };
     case "usage": return { kind: "usage", at, usage: skeleton.usage };
-    case "compaction": return { kind: "compaction", at, summary: skeleton.summary, foldKind: skeleton.foldKind };
-    case "error": return { kind: "error", at, message: skeleton.message, recoverable: skeleton.recoverable };
+    case "compaction": return {
+      kind: "compaction",
+      at,
+      summary: skeleton.summary,
+      foldKind: skeleton.foldKind,
+      ...(skeleton.level ? { level: skeleton.level } : {}),
+      ...(skeleton.rungs ? { rungs: skeleton.rungs } : {}),
+      ...(skeleton.summaryFailure ? { summaryFailure: skeleton.summaryFailure } : {}),
+    };
+    case "error": return { kind: "error", at, message: skeleton.message, recoverable: skeleton.recoverable, ...(skeleton.recoveryHint ? { recoveryHint: skeleton.recoveryHint } : {}) };
     case "mode": return { kind: "mode", at, mode: skeleton.mode };
     case "system_notice": return { kind: "system_notice", at, id: skeleton.id, noticeKind: skeleton.noticeKind, text: skeleton.text };
     case "team": return {
@@ -52,9 +75,17 @@ export function materializeDomPlainTranscriptRow(
 export type TerminalPlainTranscriptRow =
   | { kind: "plan"; plan: PlanStep[]; at: number }
   | { kind: "usage"; usage: UsageInfo; at: number }
-  | { kind: "compaction"; summary: string; foldKind?: "summary" | "micro-fold"; at: number }
+  | {
+      kind: "compaction";
+      summary: string;
+      foldKind?: "summary" | "micro-fold";
+      level?: CompactionTranscriptLevel;
+      rungs?: CompactionRungTrace[];
+      summaryFailure?: CompactionSummaryFailure;
+      at: number;
+    }
   | { kind: "branch_summary"; summary: string; at: number }
-  | { kind: "error"; message: string; recoverable: boolean; at: number }
+  | { kind: "error"; message: string; recoverable: boolean; at: number; recoveryHint?: string }
   | { kind: "system"; text: string; at: number }
   | { kind: "system_notice"; id: string; noticeKind: string; text: string; at: number }
   | {
@@ -76,9 +107,17 @@ export function materializeTerminalPlainTranscriptRow(
   switch (skeleton.kind) {
     case "plan": return { kind: "plan", plan: skeleton.steps, at };
     case "usage": return { kind: "usage", usage: skeleton.usage, at };
-    case "compaction": return { kind: "compaction", summary: skeleton.summary, foldKind: skeleton.foldKind, at };
+    case "compaction": return {
+      kind: "compaction",
+      summary: skeleton.summary,
+      foldKind: skeleton.foldKind,
+      ...(skeleton.level ? { level: skeleton.level } : {}),
+      ...(skeleton.rungs ? { rungs: skeleton.rungs } : {}),
+      ...(skeleton.summaryFailure ? { summaryFailure: skeleton.summaryFailure } : {}),
+      at,
+    };
     case "branch_summary": return { kind: "branch_summary", summary: skeleton.summary, at };
-    case "error": return { kind: "error", message: skeleton.message, recoverable: skeleton.recoverable, at };
+    case "error": return { kind: "error", message: skeleton.message, recoverable: skeleton.recoverable, at, ...(skeleton.recoveryHint ? { recoveryHint: skeleton.recoveryHint } : {}) };
     case "system": return { kind: "system", text: skeleton.text, at };
     case "system_notice": return { kind: "system_notice", id: skeleton.id, noticeKind: skeleton.noticeKind, text: skeleton.text, at };
     case "team": return {

@@ -58,6 +58,7 @@ export type LifecycleHost = PersistHost & {
   pendingCheckpoint: Promise<void> | null;
   eventSink: BoundedSinkQueue | undefined;
   lspManager: LspManager | null;
+  browserManager: import("@codepilot/browser/manager.js").BrowserSessionManager | null;
   netProxy: import("@codepilot/workspace/netProxy.js").RunningNetProxy | null;
   mitmCa: import("@codepilot/workspace/mitmCa.js").MitmCa | null;
   persistentShell: PersistentShell | null;

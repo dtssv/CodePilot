@@ -10,8 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { runDetachedSubagent } from "../src/session/detachedRunner.js";
-import { DetachedSubagentResultSchema } from "@codepilot/subagent/detachedSpec.js";
+import { runDetachedSubagent, applyDetachedPermissionSnapshot } from "../src/session/detachedRunner.js";
+import { PermissionEngine } from "@codepilot/permissions/permissions.js";
+import { DetachedSubagentResultSchema, DetachedSubagentSpecSchema } from "@codepilot/subagent/detachedSpec.js";
 
 function sse(payload: object): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
@@ -493,4 +494,32 @@ describe("runDetachedSubagent end-to-end", () => {
     // the process boundary.
     expect(bodies.join("\n")).toContain("Respond with a single JSON object only");
   }, 30_000);
+});
+
+describe("applyDetachedPermissionSnapshot", () => {
+  it("permission snapshot round-trips effect buckets into a child engine", () => {
+    const parsed = DetachedSubagentSpecSchema.parse({
+      version: 1,
+      cwd: "/repo",
+      objective: "survey the auth module",
+      permissions: {
+        mode: "auto",
+        rules: ["bash(npm test)"],
+        ruleBuckets: {
+          allow: ["bash(git status)"],
+          ask: ["bash(npm publish *)"],
+          deny: ["bash(rm -rf *)"],
+        },
+      },
+      sandbox: { mode: "workspace-write" },
+      sessionId: "sub_1",
+      parentSessionId: "parent_1",
+      ownerId: "sub_1",
+    });
+    const engine = new PermissionEngine({ permissionMode: "auto" });
+    applyDetachedPermissionSnapshot(engine, parsed.permissions);
+    expect(engine.rules().allow).toEqual(["bash(npm test)", "bash(git status)"]);
+    expect(engine.rules().ask).toEqual(["bash(npm publish *)"]);
+    expect(engine.rules().deny).toEqual(["bash(rm -rf *)"]);
+  });
 });

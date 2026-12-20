@@ -60,6 +60,11 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
     host.lspManager = null;
     void mgr.stopAll().catch(() => undefined);
   }
+  if (host.browserManager) {
+    const browserManager = host.browserManager;
+    host.browserManager = null;
+    void browserManager.close().catch(() => undefined);
+  }
   if (host.netProxy) {
     const proxy = host.netProxy;
     host.netProxy = null;

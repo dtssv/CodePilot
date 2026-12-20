@@ -10,6 +10,7 @@ export * from "./hooks.js";
 export * from "./modes.js";
 export * from "./permissions.js";
 export * from "./provider.js";
+export * from "./registration.js";
 export * from "./reasoningEffort.js";
 export * from "./session.js";
 export * from "./statusLine.js";

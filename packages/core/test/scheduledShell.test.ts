@@ -11,6 +11,7 @@ import {
 } from "@codepilot/workspace/scheduledTasks.js";
 import { runScheduledShellCommand } from "@codepilot/workspace/scheduledShell.js";
 import { evaluatePermissionPolicyDetailed } from "@codepilot/permissions/policyDecision.js";
+import { scheduleTool as realScheduleTool } from "@codepilot/tools/schedule.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -171,7 +172,7 @@ describe.skipIf(process.platform === "win32")("scheduled shell execution trust",
 });
 
 describe("scheduled shell creation permission", () => {
-  const scheduleTool = { name: "schedule", permission: "write" as const };
+  const scheduleTool = realScheduleTool;
   const input = {
     action: "create",
     title: "nightly",

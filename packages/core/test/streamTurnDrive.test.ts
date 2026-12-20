@@ -21,11 +21,21 @@ function fakeProvider(events: unknown[]) {
 function harness(events: unknown[]) {
   const emitted: Array<Record<string, unknown>> = [];
   const aux: Array<Record<string, unknown>> = [];
+  const artifactBodies = new Map<string, string>();
   const params = {
     deps: {
       provider: fakeProvider(events),
       cwd: "/tmp",
       config: {},
+      artifacts: {
+        write: async (content: string | Uint8Array) => {
+          const ref = `art_test_${artifactBodies.size}`;
+          artifactBodies.set(ref, String(content));
+          return ref;
+        },
+        read: async (ref: string) => artifactBodies.get(ref) ?? "",
+        size: async (ref: string) => artifactBodies.has(ref) ? artifactBodies.get(ref)!.length : null,
+      },
     } as never,
     emit: async (e: never) => { emitted.push(e as never); },
     emitAux: async (e: never) => { aux.push(e as never); },
@@ -33,6 +43,7 @@ function harness(events: unknown[]) {
     providerTools: [] as never,
     liveContext: "",
     lockToolsThisTurn: false,
+    providerOnlyTrailingCount: 0,
     toolScheduler: null,
     state: {
       assistantText: [],

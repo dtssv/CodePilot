@@ -27,9 +27,11 @@ import type { Event } from "@codepilot/contracts/events.js";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
 import { applyHighRiskModelGate } from "./session-config.js";
 import { registerPluginTool as registerPluginToolImpl } from "@codepilot/plugins/sessionBind.js";
+import { createRegistrationSet } from "@codepilot/contracts/registration.js";
 import { prepareCall } from "./session-utils.js";
 import { undeclaredFailClosedHooks } from "@codepilot/hooks/failClosedAudit.js";
 import { redactSecrets, type RedactionPattern } from "@codepilot/trust/redact.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export interface UndoEntry {
   baselineId: string;
@@ -56,6 +58,7 @@ export interface AssemblyHost {
   _sandboxUnavailable: boolean;
   fileObservations: import("@codepilot/workspace/fsObservation.js").FileObservationStore;
   compactedDroppedPaths: Set<string>;
+  permissionRuleScopes?: import("@codepilot/contracts/session.js").SessionOptions["permissionRuleScopes"];
   unlockPendingPermissions(): void;
   persistEvent(ev: Event): Promise<void>;
   notify(ev: Event): void;
@@ -68,6 +71,8 @@ export interface AssemblyHost {
   undoStack: UndoEntry[];
   redoStack: UndoEntry[];
   pluginRuntimeOwners?: Record<string, string>;
+  /** Live era's registration set — replaced per resolution, revoked on unwire. */
+  pluginToolRegistrations?: import("@codepilot/contracts/registration.js").RegistrationSet;
   setPluginContextTransform(transform: never): void;
   registerPluginEventSink(sink: never): void;
 }
@@ -76,23 +81,47 @@ export interface AssemblyHost {
  * captured when the factory is resolved, not re-read when the tool registration
  * later executes: a plugin may stash its toolkit and register from asynchronous
  * runtime code, and identity must still mean the factory that received that
- * toolkit — never whichever runtime happens to be active then. */
-function pluginToolRegistrar(host: AssemblyHost, pluginName: string | undefined): (def: PluginToolDef) => void {
+ * toolkit — never whichever runtime happens to be active then.
+ *
+ * Era scoping: the registrar admits every registration's handle into the
+ * resolution's RegistrationSet, so teardown disposes exactly what this era
+ * wired — including late asynchronous registrations. Once the set is revoked
+ * (the era ended), the same stashed toolkit refuses with a warning: a tool
+ * owned by no live runtime must never enter the registry. */
+function pluginToolRegistrar(
+  host: AssemblyHost,
+  pluginName: string | undefined,
+  registrations: import("@codepilot/contracts/registration.js").RegistrationSet,
+): (def: PluginToolDef) => void {
   return (def) => {
-    registerPluginToolImpl(
+    if (registrations.revoked) {
+      const name = typeof def?.name === "string" ? def.name : "?";
+      process.stderr.write(
+        `[session] plugin tool "${name}" ignored — its runtime era was torn down (stale toolkit)\n`,
+      );
+      return;
+    }
+    const handle = registerPluginToolImpl(
       host as AssemblyHost & import("@codepilot/plugins/sessionBind.js").PluginHost,
       def,
       pluginName ? { pluginName } : {},
     );
+    // A refused registration (invalid/duplicate) yields no handle — nothing
+    // to track. registerPluginToolImpl already warned in that case.
+    if (handle) registrations.add(handle);
   };
 }
 
 function runtimeResolveSurface(host: AssemblyHost, runtimeName: string | undefined) {
   const owner = host.pluginRuntimeOwners?.[runtimeName ?? "default"];
+  // One set per resolution: the era boundary. Rebind/revoke of the previous
+  // era never touches admissions made under this one.
+  const registrations = createRegistrationSet();
+  host.pluginToolRegistrations = registrations;
   return {
     cwd: host.cwd,
     agentFactory: host.agentFactory,
-    registerTool: pluginToolRegistrar(host, owner),
+    registerTool: pluginToolRegistrar(host, owner, registrations),
     setContextTransform: (transform: PluginContextTransform) => host.setPluginContextTransform(transform as never),
     registerEventSink: (sink: PluginEventSink) => host.registerPluginEventSink(sink as never),
     redactToolOutput: (text: string) => redactSecrets(text, host.redactPatterns),
@@ -261,6 +290,15 @@ export function wireSessionPermissions(host: AssemblyHost): void {
     // provider host a web_search call contacts.
     sandbox: host.config.sandbox,
     webSearch: host.config.webSearch,
+  }, {
+    ruleScopes: host.permissionRuleScopes?.map((l) => ({
+      scope: l.scope,
+      rules: {
+        allow: [...(l.rules.allow ?? [])],
+        ask: [...(l.rules.ask ?? [])],
+        deny: [...(l.rules.deny ?? [])],
+      },
+    })),
   });
   host.permissionEngine.setAutoAcceptModeSuggestions(host.autoAcceptModeSuggestions);
   host.sandboxResolution = resolveSandbox(host.config.sandbox, host.cwd);
@@ -323,7 +361,7 @@ export function wireSessionHooks(host: AssemblyHost): void {
   // Wire hook trust (hash-based review for command hooks, ).
   host.hooks.setTrustFile(projectStatePath(host.cwd, "hook_trust.json"));
   host.hooks.onWarning = (message) => {
-    const ev: Event = { type: "error", message, recoverable: true };
+    const ev: Event = withRecoveryHint({ type: "error", message, recoverable: true });
     host.events.push(ev);
     void host.persistEvent(ev);
     host.notify(ev);

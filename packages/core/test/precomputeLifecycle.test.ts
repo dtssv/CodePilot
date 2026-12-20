@@ -125,6 +125,28 @@ describe("precompute lifecycle guards", () => {
     expect(summariserCalls).toBe(2);
     expect(internal.precomputeFailures).toBe(2);
 
+    const diagnostics = internal.events.filter(
+      (e) => (e as { type?: string }).type === "compaction_diagnostic",
+    ) as Array<{
+      trigger?: string;
+      phase?: string;
+      implementation?: string;
+      cachePreserved?: boolean;
+      tokensBefore?: number;
+      tokensAfter?: number;
+      summaryFailure?: { outcome?: string };
+    }>;
+    expect(diagnostics).toHaveLength(2);
+    expect(diagnostics[0]).toMatchObject({
+      trigger: "precompute",
+      phase: "summarize",
+      implementation: "local-summary",
+      cachePreserved: true,
+      summaryFailure: { outcome: "hard-trim-fallback" },
+    });
+    expect(diagnostics[0]?.tokensBefore).toBeGreaterThan(0);
+    expect(diagnostics[0]?.tokensAfter).toBe(diagnostics[0]?.tokensBefore);
+
     // Third pass: the cap blocks before the small model is even consulted.
     await internal.precomputeCompaction();
     expect(summariserCalls).toBe(2);

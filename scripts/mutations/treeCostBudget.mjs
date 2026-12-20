@@ -46,7 +46,7 @@ export default [
     file: "packages/subagent/src/taskDetached.ts",
     find: "const usd = usage.costUSD ?? estimateCostUSD(args.input.model, usage) ?? 0;",
     replace: "const usd = usage.costUSD ?? 0;",
-    test: "packages/core/test/taskDetached.test.ts",
+    test: "packages/subagent/test/taskDetached.test.ts",
     expectFail: 'expected "spy" to be called once',
   },
   {
@@ -54,7 +54,7 @@ export default [
     file: "packages/subagent/src/taskDetached.ts",
     find: "if (usd > 0) dc.treeCostLedger?.track(usd);",
     replace: "if (false) dc.treeCostLedger?.track(usd);",
-    test: "packages/core/test/taskDetached.test.ts",
+    test: "packages/subagent/test/taskDetached.test.ts",
     expectFail: 'expected "spy" to be called with',
   },
   {
@@ -62,7 +62,7 @@ export default [
     file: "packages/subagent/src/taskDetached.ts",
     find: "if (args.dc.treeCostLedger?.exceeded) {",
     replace: "if (false) {",
-    test: "packages/core/test/taskDetached.test.ts",
+    test: "packages/subagent/test/taskDetached.test.ts",
     expectFail: "to contain 'exhausted'",
   },
   {

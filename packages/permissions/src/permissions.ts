@@ -22,6 +22,8 @@ export {
   evaluatePermissionPolicy,
   permissionDenialContent,
   evaluatePermissionPolicyDetailed,
+  PREFLIGHT_POLICY_MATRIX_STEPS,
+  type PreflightPolicyMatrixStep,
   type PolicyDecisionDetailed,
   type PolicyDecisionInput,
   type PolicyDecisionResult,

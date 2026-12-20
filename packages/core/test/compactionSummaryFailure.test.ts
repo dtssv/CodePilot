@@ -81,13 +81,35 @@ describe("compaction summary-failure attribution", () => {
     );
     expect(surfaced).toBeTruthy();
     // History untouched: no compaction event, event count grew only by the
-    // surfaced error itself.
+    // surfaced error plus its structured diagnostic.
     expect(internal.events.some((e) => e.type === "compaction")).toBe(false);
-    expect(internal.events.length).toBe(before + 1);
+    expect(internal.events.length).toBe(before + 2);
     // The failure feeds the breaker like any failed compaction.
     expect(internal.compactFailStreak).toBe(1);
     // The evidence is durable, not just a live notice.
     expect(internal.events.some((e) => e.type === "error" && e.message.includes("nothing was applied"))).toBe(true);
+    // The durable frame is structured enough to query without parsing the
+    // user-facing error sentence.
+    const diagnostic = internal.events.find(
+      (e) => (e as { type: string }).type === "compaction_diagnostic",
+    ) as unknown as {
+      trigger?: string;
+      phase?: string;
+      implementation?: string;
+      reason?: string;
+      tokensBefore?: number;
+      tokensAfter?: number;
+      summaryFailure?: { outcome?: string; detail?: string };
+    } | undefined;
+    expect(diagnostic).toMatchObject({
+      trigger: "auto",
+      phase: "summarize",
+      implementation: "local-summary",
+      summaryFailure: { outcome: "aborted" },
+    });
+    expect(diagnostic?.reason).toContain("summary error");
+    expect(diagnostic?.tokensBefore).toBeGreaterThan(0);
+    expect(diagnostic?.tokensAfter).toBe(diagnostic?.tokensBefore);
   });
 
   it("forced compaction falls back to hard trim and surfaces the degradation", async () => {

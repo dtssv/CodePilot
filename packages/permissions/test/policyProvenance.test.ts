@@ -140,6 +140,147 @@ describe("policy decision provenance", () => {
   });
 });
 
+describe("preflight matrix diagnostics", () => {
+  const executeBash = { name: "bash", permission: "execute" as const };
+
+  it.each([
+    {
+      label: "deny rules decide before the sensitive floor",
+      input: req({
+        tool: executeBash,
+        input: { command: "rm -rf /etc/x" },
+        rules: { deny: ["bash(rm *)"] },
+      }),
+      decision: "deny",
+      kind: "deny-rule",
+      step: "deny-rules",
+    },
+    {
+      label: "the sensitive floor decides before workspace boundary denial",
+      input: req({
+        tool: writeTool,
+        input: { path: "/etc/passwd", content: "x" },
+        workspaceBoundary: "deny-write",
+      }),
+      decision: "ask",
+      kind: "sensitive-floor",
+      step: "sensitive-write-floor",
+    },
+    {
+      label: "workspace boundary decides before explicit ask rules",
+      input: req({
+        tool: writeTool,
+        input: { path: "/outside/x.txt", content: "x" },
+        workspaceBoundary: "deny-write",
+        rules: { ask: ["write_file"] },
+      }),
+      decision: "deny",
+      kind: "workspace-boundary",
+      step: "workspace-boundary",
+    },
+    {
+      label: "explicit ask rules decide before sandbox escalation",
+      input: req({
+        tool: executeBash,
+        input: { command: "npm test", escalate_sandbox: true },
+        rules: { ask: ["bash(npm test)"] },
+      }),
+      decision: "ask",
+      kind: "ask-rule",
+      step: "ask-rules",
+    },
+    {
+      label: "sandbox escalation decides before ordinary allow rules",
+      input: req({
+        tool: executeBash,
+        input: { command: "npm test", escalate_sandbox: true },
+        rules: { allow: ["bash(npm test)"] },
+      }),
+      decision: "ask",
+      kind: "escalation",
+      step: "sandbox-escalation",
+    },
+    {
+      label: "ordinary allow rules decide before tool policy and mode defaults",
+      input: req({
+        tool: { name: "memory_write", permission: "write" as const },
+        input: { scope: "user", key: "k", value: "v" },
+        mode: "auto-edit",
+        rules: { allow: ["memory_write"] },
+      }),
+      decision: "allow",
+      kind: "allow-rule",
+      step: "allow-rules",
+    },
+    {
+      label: "read-before-write decides before tool policy and mode defaults",
+      input: req({
+        tool: writeTool,
+        input: { path: "a.txt", content: "x" },
+        mode: "auto-edit",
+        unreadWriteTarget: () => "evicted" as const,
+      }),
+      decision: "ask",
+      kind: "read-before-write",
+      step: "read-before-write",
+    },
+    {
+      label: "tool policy decides before mode defaults",
+      input: req({
+        tool: { name: "memory_write", permission: "write" as const },
+        input: { scope: "user", key: "k", value: "v" },
+        mode: "auto-edit",
+        memoryAgentWrite: "free",
+      }),
+      decision: "ask",
+      kind: "tool-policy",
+      step: "collaboration-memory-policy",
+    },
+    {
+      label: "mode defaults decide when no earlier stage covers the call",
+      input: req({
+        tool: writeTool,
+        input: { path: "a.txt", content: "x" },
+        mode: "auto-edit",
+      }),
+      decision: "allow",
+      kind: "mode",
+      step: "mode-network-sandbox-defaults",
+    },
+  ] as const)("pins ordered overlap: $label", ({ input, decision, kind, step }) => {
+    const r = evaluatePermissionPolicyDetailed(input);
+    expect(r.decision).toBe(decision);
+    expect(r.provenance.kind).toBe(kind);
+    expect(r.matrixStep).toBe(step);
+  });
+
+  it("keeps the base matrix step visible when a session fallback grant settles the ask", () => {
+    const r = evaluatePermissionPolicyDetailed(req({
+      tool: writeTool,
+      input: { path: "a.txt", content: "x" },
+      fallbackAllow: ["write_file"],
+    }));
+    expect(r.decision).toBe("allow");
+    expect(r.provenance.kind).toBe("fallback-allow");
+    expect(r.matrixStep).toBe("mode-network-sandbox-defaults");
+  });
+
+  it("keeps the base matrix step visible when tool semantics tighten a mode allow", () => {
+    const r = evaluatePermissionPolicyDetailed(req({
+      tool: {
+        name: "semantic_write",
+        permission: "write" as const,
+        checkPermissions: () => ({ decision: "ask" as const, reason: "generated artifact needs review" }),
+      },
+      input: { path: "a.txt", content: "x" },
+      mode: "yolo",
+    }));
+    expect(r.decision).toBe("ask");
+    expect(r.provenance.kind).toBe("tool-semantic");
+    expect(r.matrixStep).toBe("mode-network-sandbox-defaults");
+  });
+});
+
 describe("legacy compat shim", () => {
   it("ask collapses to the bare sentinel", () => {
     const r = evaluatePermissionPolicy(req({

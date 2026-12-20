@@ -5,6 +5,12 @@
  * active only when the session has touched a matching file, so project
  * guidance scales with the workspace instead of crowding every prompt.
  *
+ * Pull-on-demand tier: a rule with no paths but a frontmatter `description`
+ * is never injected resident — the prompt carries only a compact index entry
+ * (description + exact file path) and the model reads the rule file through
+ * the ordinary read channel when a task matches the description. Guidance
+ * the project itself declares situational stops taxing every prompt.
+ *
  * Dependency-free: the path-glob matcher here implements the gitignore-ish
  * subset the frontmatter documents (`**` across segments, `*` within one
  * segment, `?` a single character) — the single-star matcher in permissions
@@ -19,10 +25,15 @@ import { frontmatterLines, parseFlowList, stripQuotes } from "@codepilot/contrac
 export interface PathRule {
   /** File name the rule was loaded from (audit/debugging surface). */
   file: string;
-  /** Raw glob patterns from frontmatter; empty means always-on. */
+  /** Raw glob patterns from frontmatter; empty means always-on unless a
+   * description tiers the rule as pull-on-demand. */
   paths: string[];
   /** Markdown body after the frontmatter fence. */
   body: string;
+  /** Frontmatter `description` — present on a pathless rule, it tiers the
+   * rule as pull-on-demand: the body stays out of the resident prompt and
+   * the model reads the rule file when a task matches this description. */
+  description?: string;
 }
 
 /** Segment-aware glob matching for relative paths. `*` and `?` never cross
@@ -72,19 +83,29 @@ function parseRule(file: string, text: string): PathRule {
   const fmLines = frontmatterLines(text);
   if (!fmLines) return { file, paths: [], body: text.trim() };
   let paths: string[] = [];
+  let description: string | undefined;
   for (const line of fmLines) {
-    const m = /^paths\s*:\s*(.+)$/.exec(line.trim());
-    if (!m) continue;
-    const list = parseFlowList(m[1]!.trim());
-    if (list) {
-      paths = list;
-    } else {
-      const single = stripQuotes(m[1]!.trim());
-      if (single) paths = [single];
+    const pm = /^paths\s*:\s*(.+)$/.exec(line.trim());
+    if (pm) {
+      const list = parseFlowList(pm[1]!.trim());
+      if (list) {
+        paths = list;
+      } else {
+        const single = stripQuotes(pm[1]!.trim());
+        if (single) paths = [single];
+      }
+      continue;
+    }
+    const dm = /^description\s*:\s*(.+)$/.exec(line.trim());
+    if (dm) {
+      const value = stripQuotes(dm[1]!.trim());
+      if (value) description = value;
     }
   }
   const body = text.split(/\r?\n/).slice(fmLines.length + 2).join("\n").trim();
-  return { file, paths, body };
+  return description === undefined
+    ? { file, paths, body }
+    : { file, paths, body, description };
 }
 
 /** Load every rule under `.codepilot/rules/`, sorted by file name so the
@@ -121,12 +142,16 @@ export function loadPathRules(cwd: string): PathRule[] {
 export function partitionPathRules(
   rules: readonly PathRule[],
   touchedPaths: ReadonlySet<string>,
-): { active: PathRule[]; dormant: PathRule[] } {
+): { active: PathRule[]; dormant: PathRule[]; pullable: PathRule[] } {
   const active: PathRule[] = [];
   const dormant: PathRule[] = [];
+  const pullable: PathRule[] = [];
   for (const rule of rules) {
     if (rule.paths.length === 0) {
-      active.push(rule);
+      // Pull tier: a pathless rule with a description is never injected
+      // resident — the prompt carries only its index entry. A pathless rule
+      // without one stays always-on (no behavior change for existing files).
+      (rule.description === undefined ? active : pullable).push(rule);
       continue;
     }
     let hit = false;
@@ -138,7 +163,7 @@ export function partitionPathRules(
     }
     (hit ? active : dormant).push(rule);
   }
-  return { active, dormant };
+  return { active, dormant, pullable };
 }
 
 /** Path-bearing argument keys across the tool catalog (`path` dominates,
@@ -164,4 +189,20 @@ export function renderPathRules(rules: readonly PathRule[]): string {
   return rules
     .map((rule) => `## ${rule.file.replace(/\.md$/, "")}\n${rule.body}`)
     .join("\n\n");
+}
+
+/** Render the pull-on-demand index: one compact line per rule carrying the
+ * exact file path, so the model pulls the body through the ordinary read
+ * channel — no dedicated retrieval surface. The phrasing is an instruction
+ * (this block is prompt text), not documentation. */
+export function renderPullableRulesIndex(rules: readonly PathRule[]): string {
+  if (rules.length === 0) return "";
+  const lines = rules.map(
+    (rule) =>
+      `- ${rule.file.replace(/\.md$/, "")} (.codepilot/rules/${rule.file}): ${rule.description ?? ""}`,
+  );
+  return [
+    "On-demand project rules — when the task matches a rule's description, read that rule file first and follow it:",
+    ...lines,
+  ].join("\n");
 }

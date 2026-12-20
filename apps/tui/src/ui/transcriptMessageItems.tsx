@@ -6,7 +6,7 @@
 import React from "react";
 import { Box, useStdout } from "ink";
 import { Text } from "./safeText.js";
-import { hasVisibleAssistantContent } from "@codepilot/ui-kit";
+import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, hasVisibleAssistantContent } from "@codepilot/ui-kit";
 import { type PlanStep } from "@codepilot/core";
 import { Markdown } from "./Markdown.js";
 import { type MessageRow, type Row, type ToolRow } from "./state.js";
@@ -282,17 +282,33 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
             {row.recoverable ? `${glyph.warn} Something went wrong` : `${glyph.fail} The run stopped`}
           </Text>
           <Text>{row.message}</Text>
-          <Text color={color.faint}>/retry sends the last prompt again.</Text>
+          {(() => {
+            const hint = row.recoveryHint ?? errorRecoveryCopy(row.message);
+            return hint ? <Text color={color.faint}>{hint}</Text> : null;
+          })()}
         </Box>
       );
-    case "compaction":
+    case "compaction": {
+      const finalRung = row.rungs?.at(-1);
+      const tokenTrend = finalRung && finalRung.tokensAfter < finalRung.tokensBefore
+        ? ` ${glyph.dot} ${finalRung.tokensBefore}→${finalRung.tokensAfter} tokens`
+        : "";
+      const level = row.level && row.level !== "verbatim" ? ` ${glyph.dot} level ${row.level}` : "";
+      const budgetReset = row.rungs?.some((rung) => rung.rung === "budget-reset") === true;
+      const fallback = budgetReset
+        ? ` ${glyph.dot} ${compactionAnnotation({ kind: "budget-reset", form: "long" })}`
+        : row.summaryFailure?.outcome === "hard-trim-fallback"
+          ? ` ${glyph.dot} ${compactionAnnotation({ kind: "hard-trim-fallback", form: "long" })}`
+          : "";
+      const title = compactionTitle({ ...(row.foldKind ? { foldKind: row.foldKind } : {}), budgetReset });
       return (
         <Box marginTop={1}>
-          <Text color={color.faint}>
-            {glyph.compact} Context compacted {glyph.dot} {oneLine(row.summary, 100)}
+          <Text color={budgetReset || row.summaryFailure ? color.warn : color.faint}>
+            {glyph.compact} {title}{level}{fallback}{tokenTrend} {glyph.dot} {oneLine(row.summary, 100)}
           </Text>
         </Box>
       );
+    }
     case "branch_summary":
       return (
         <Box marginTop={1}>
@@ -345,9 +361,7 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
       const cap = expanded ? 24 : 4;
       const preview = lines.slice(0, cap);
       const hidden = Math.max(0, lines.length - preview.length);
-      const label = row.noticeKind === "background_subagent_completion"
-        ? "Background sub-agent"
-        : "System notice";
+      const label = noticeKindLabel(row.noticeKind);
       return (
         <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.accent} paddingX={1}>
           <Text color={color.accent} bold>{glyph.dot} {label}</Text>

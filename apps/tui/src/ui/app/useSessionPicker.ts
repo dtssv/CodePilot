@@ -6,6 +6,7 @@
 // historical laxness, so closure semantics are unchanged by construction.
 
 import React from "react";
+import { resumeNoticeCopy } from "@codepilot/ui-kit";
 import {
   buildBranchRows,
   summarizeBranchEvent,
@@ -176,7 +177,7 @@ export function useSessionPicker(ctx: SessionPickerCtx): {
         });
         dispatch({
           type: "set-notice",
-          text: `Resumed ${id.slice(0, 8)} · ${shortPath(next.getCwd())}`,
+          text: resumeNoticeCopy({ kind: "picked", cwd: next.getCwd() }),
         });
         void prev.lifecycle.dispose().catch(() => undefined);
       } catch (err: unknown) {

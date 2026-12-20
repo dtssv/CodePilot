@@ -150,8 +150,27 @@ export const scheduleTool: ToolDef<typeof schema> = {
   // Write tier: a created task causes future agent runs — a real side effect
   // the permission engine should gate once. Never replayed on resume.
   permission: "write",
+  checkPermissions(input) {
+    const v = input as { action?: unknown; shell_command?: unknown } | null;
+    if (v?.action === "create" && typeof v.shell_command === "string" && v.shell_command.trim().length > 0) {
+      return {
+        decision: "ask",
+        reason: "scheduled shell automation requires explicit approval",
+        severity: "hard",
+        policyDetail: "scheduled-shell-command",
+      };
+    }
+    return undefined;
+  },
   interrupt: { behavior: "block" },
   replay: "never",
+  outputSchema: z
+    .object({
+      id: z.string(),
+      action: z.enum(["create", "pause", "resume", "remove", "list"]),
+      title: z.string().optional(),
+    })
+    .strict(),
   async execute(input, ctx) {
     if (input.action === "list") {
       const tasks = await listScheduledTasks();
@@ -171,10 +190,16 @@ export const scheduleTool: ToolDef<typeof schema> = {
       if (!task) return { content: `no scheduled task with id ${input.id}`, isError: true };
       if (input.action === "remove") {
         await removeScheduledTask(input.id);
-        return { content: `Removed ${input.id} (${task.title}).` };
+        return {
+          content: `Removed ${input.id} (${task.title}).`,
+          structuredContent: { id: input.id, action: "remove" as const, title: task.title },
+        };
       }
       await updateScheduledTask(input.id, { paused: input.action === "pause" });
-      return { content: `${input.action === "pause" ? "Paused" : "Resumed"} ${input.id} (${task.title}).` };
+      return {
+        content: `${input.action === "pause" ? "Paused" : "Resumed"} ${input.id} (${task.title}).`,
+        structuredContent: { id: input.id, action: input.action, title: task.title },
+      };
     }
 
     // create
@@ -258,6 +283,7 @@ export const scheduleTool: ToolDef<typeof schema> = {
               ? `every ${created.everyMinutes} minutes`
               : "when idle";
     return {
+      structuredContent: { id: created.id, action: "create" as const, title: created.title },
       content:
         `Scheduled ${created.id} — ${created.title} (${when}).\n` +
         `Delivery: ${typeof created.delivery === "object" ? "this session" : "new session"}. ` +

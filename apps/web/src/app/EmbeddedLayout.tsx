@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSessionEnvironment } from "./useSessionEnvironment.js";
 import {
   Composer,
   SessionList,
@@ -57,6 +58,7 @@ export function EmbeddedLayout({
 }): React.ReactElement {
   const { state } = cp;
   const [showHistory, setShowHistory] = useState(false);
+  const envLine = useSessionEnvironment(cp.client, state.sessionId, state.status);
   const [showSettings, setShowSettings] = useState(false);
   const [showFind, setShowFind] = useState(false);
   /** Bumped on every ⌘F so a repeat press refocuses the field. */
@@ -199,6 +201,11 @@ export function EmbeddedLayout({
             <PlusIcon className="h-4 w-4" />
           </button>
         </div>
+        {envLine && state.sessionId && (
+          <span className="cp-chip hidden max-w-64 truncate md:inline-flex" title={envLine}>
+            {envLine}
+          </span>
+        )}
       </header>
 
       {showHistory && (

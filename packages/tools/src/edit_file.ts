@@ -144,6 +144,7 @@ export const editFileTool: ToolDef<typeof schema> = {
     linesRemoved: z.number(),
   }),
   permission: "write",
+  replay: "never",
   interrupt: { behavior: "block" },
   prepareArguments: prepareEditFileArguments,
   async execute(input, ctx) {

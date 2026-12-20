@@ -1,7 +1,7 @@
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import { htmlToText } from "../../web_fetch.js";
 import { serperTbs } from "../backend.js";
-import type { SearchHit, SearchLocale } from "../types.js";
+import { httpSearchError, type SearchHit, type SearchLocale } from "../types.js";
 
 export async function serperSearch(
   query: string,
@@ -24,7 +24,7 @@ export async function serperSearch(
     headers: { "content-type": "application/json", "x-api-key": backend.apiKey },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw httpSearchError(res);
   const json = (await res.json()) as {
     organic?: Array<{ title?: string; link?: string; snippet?: string }>;
   };

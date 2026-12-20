@@ -4,6 +4,7 @@
 import { resolveConfiguredModelCapabilities, type CapabilityConfigShape } from "./activeProvider.js";
 import type { ModelCapabilities } from "@codepilot/contracts/modelCapabilities.js";
 import type { ChatProvider, ProviderMessage, ProviderMessageContent } from "@codepilot/contracts/chatProvider.js";
+import { describeWrappedProviderConfiguration } from "./providerConfigDescription.js";
 
 // Narrow structural shape single-sourced from the resolution module — the
 // wrapper reads only what capability resolution needs, and callers' full
@@ -48,9 +49,15 @@ export function withProviderCapabilities(
       const wireOpts = capabilities
         ? {
             ...opts,
+            ...(capabilities.maxOutputTokens !== undefined
+              ? { maxOutputTokens: capabilities.maxOutputTokens }
+              : {}),
             ...(capabilities.maxOutputTokens !== undefined &&
             (opts.maxTokens === undefined || opts.maxTokens > capabilities.maxOutputTokens)
               ? { maxTokens: capabilities.maxOutputTokens }
+              : {}),
+            ...(capabilities.retryBudget !== undefined && opts.retryBudget === undefined
+              ? { retryBudget: capabilities.retryBudget }
               : {}),
           }
         : opts;
@@ -75,6 +82,7 @@ export function withProviderCapabilities(
       yield* provider.stream(wireOpts);
     },
   };
+  out.describeConfiguration = describeWrappedProviderConfiguration(provider, "capabilities");
   if (provider.fim) {
     out.fim = (opts) => provider.fim!(opts);
   }

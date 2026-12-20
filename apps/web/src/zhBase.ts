@@ -441,6 +441,14 @@ export const ZH_BASE: Record<string, string> = {
   "Full output saved as artifact": "完整输出已保存为 artifact",
   "Plan updated": "计划已更新",
   "Context compacted": "上下文已压缩",
+  level: "级别",
+  "hard-trim fallback": "硬截断降级",
+  "Context budget reset": "上下文预算已重置",
+  "fresh window": "新上下文窗口",
+  "A zero-cost budget boundary was installed, so older context is outside this fresh window.":
+    "已安装零成本预算边界，因此较早上下文不在新的上下文窗口中。",
+  "The summary step failed, so older context was cut without a model-written handoff.":
+    "摘要步骤失败，因此较早上下文在没有模型交接摘要的情况下被截断。",
   "Archived large results": "已归档大结果（可取回）",
   "Mode switched to": "已切换到",
   Recommended: "推荐",
@@ -501,6 +509,9 @@ export const ZH_BASE: Record<string, string> = {
     "记住此无沙箱命令模式（仅本会话）；其他命令仍会询问",
   "Save this folder to sandbox.writablePaths for future sessions":
     "将此目录写入 sandbox.writablePaths，之后会话也生效",
+  "$COUNT listed hosts": "$COUNT 个列出的主机",
+  "Network fallback group: $HOSTS. Always covers every listed host; a future unlisted host still asks.":
+    "网络 fallback 主机组：$HOSTS。“始终允许”覆盖每个列出的主机；未来未列出的主机仍会询问。",
   "Allow $HOST this session": "本会话允许 $HOST",
   "Always allow $HOST (project)": "始终允许 $HOST（写入项目配置）",
   "Allow every request to $HOST for the rest of this session": "本会话内访问 $HOST 不再询问",

@@ -8,6 +8,11 @@ export {
   formatFileLedger,
   mergeFileLedgers,
 } from "./fileLedger.js";
+export {
+  ACTIVE_WORK_ITEM_CAP,
+  ACTIVE_WORK_TEXT_CHARS,
+  formatCompactionActiveWork,
+} from "./activeWork.js";
 export type { CompactionResult, CutoffOptions, FoldOptions } from "./fold.js";
 export { COMPACTION_RUNGS, type CompactionRungKind, type CompactionRungTrace } from "./rungs.js";
 export {

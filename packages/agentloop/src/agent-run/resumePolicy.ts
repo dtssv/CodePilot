@@ -52,7 +52,13 @@ export class ResumeLadder {
     waitingForUser: boolean;
     pseudoToolCall: boolean;
     steerPending: boolean;
+    /** Length-capped replies already consumed the bounded continuation ladder. */
+    truncationExhausted?: boolean;
   }): TextOnlyDecision {
+    // A length-capped empty reply is not an ordinary empty stop: once the
+    // truncation ladder is exhausted, falling into the empty-stop ladder would
+    // re-enter the same failure mode under a different budget name.
+    if (args.truncationExhausted) return { kind: "final" };
     // Empty successful stop: clean finish but no visible text — either a
     // missing closing summary after tools or a zero-content completion.
     if (

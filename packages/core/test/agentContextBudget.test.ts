@@ -114,7 +114,7 @@ describe("runAgent context window enforcement", () => {
     });
     const { deps, dir } = makeDeps(provider, { compactNow });
     await runAgent({ history, userText: "continue" }, deps);
-    expect(compactNow).toHaveBeenCalled();
+    expect(compactNow).toHaveBeenCalledWith({ trigger: "mid-turn" });
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -244,6 +244,7 @@ describe("runAgent context window enforcement", () => {
     const { deps, dir } = makeDeps(provider, { compactNow });
     const r = await runAgent({ history: [], userText: "go" }, deps);
     expect(compactNow).toHaveBeenCalledTimes(1); // only one forced compaction
+    expect(compactNow).toHaveBeenCalledWith({ trigger: "overflow" });
     // Bounded: compact+shrink attempts, not unbounded.
     expect(provider.calls.length).toBeLessThanOrEqual(4);
     expect(r.events.some((e) => e.type === "error")).toBe(true);

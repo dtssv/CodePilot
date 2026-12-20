@@ -6,14 +6,14 @@ import { sessionMaybeCompact as sessionMaybeCompactImpl, sessionMaybePruneToolRe
 import { effectiveContextTokens as effectiveContextTokensImpl, } from "./compactionMeasure.js";
 import { formatClockNow } from "@codepilot/environment/env.js";
 import { type PermissionClassifier } from "@codepilot/permissions/permissionClassifier.js";
-import { getSessionRuleSnapshot as getSessionRuleSnapshotImpl, unlockPendingPermissionsImpl, } from "@codepilot/permissions/sessionBind.js";
+import { getPermissionProfile as getPermissionProfileImpl, getSessionRuleSnapshot as getSessionRuleSnapshotImpl, unlockPendingPermissionsImpl, } from "@codepilot/permissions/sessionBind.js";
 import { registerPluginEventSink as registerPluginEventSinkImpl, setPluginContextTransform as setPluginContextTransformImpl, } from "@codepilot/plugins/sessionBind.js";
 import { PersistentShell } from "@codepilot/sandbox/persistentShell.js";
 import { ensureSessionFormatHeader, sessionPersistEvent as sessionPersistEventImpl, } from "@codepilot/session-store/append.js";
 import { type BackgroundSubagentMeta, } from "../tools/index.js";
 import type { createSubagentRunner } from "../subagent/subagent.js";
 import { emitUntrustedNotice, } from "@codepilot/trust/sessionBind.js";
-import type { Event, SystemNoticeEvent } from "@codepilot/contracts/events.js";
+import type { CompactionDiagnosticTrigger, Event, SystemNoticeEvent } from "@codepilot/contracts/events.js";
 import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
 import { constructSessionTooling as constructSessionToolingImpl, getPermissionClassifier as getPermissionClassifierImpl,
   getEscalationClassifier as getEscalationClassifierImpl, rebuildUndoStacks as rebuildUndoStacksImpl, wireSessionHooks as wireSessionHooksImpl, wireSessionPermissions as wireSessionPermissionsImpl, } from "./session-assembly.js";
@@ -173,7 +173,10 @@ export class Session extends SessionStateOwner implements SessionPublic {
   onPermissionRequestWithBatch(
     req: PermissionRequest,
   ): Promise<PermissionResolution> {
-    return onPermissionRequestWithBatchImpl(this, req);
+    return onPermissionRequestWithBatchImpl(this, {
+      ...req,
+      profile: getPermissionProfileImpl(this),
+    });
   }
 
   /**
@@ -194,6 +197,12 @@ export class Session extends SessionStateOwner implements SessionPublic {
    */
   getPermissionClassifier(): PermissionClassifier {
     return getPermissionClassifierImpl(this);
+  }
+
+  /** Uniform snapshot accessor mirroring the remote-session face: in-process
+   * the composite is always available, so this never returns null here. */
+  getEnvironmentSnapshot(): ReturnType<SessionIntrospectionDomain["getEnvironment"]> {
+    return this.introspection.getEnvironment();
   }
 
   getEscalationClassifier(): PermissionClassifier {
@@ -321,7 +330,7 @@ export class Session extends SessionStateOwner implements SessionPublic {
     return sessionMaybePruneToolResultsImpl(this);
   }
 
-  async maybeCompact(opts: { force?: boolean; focus?: string } = {}): Promise<void> {
+  async maybeCompact(opts: { force?: boolean; focus?: string; trigger?: CompactionDiagnosticTrigger } = {}): Promise<void> {
     return sessionMaybeCompactImpl(this, opts);
   }
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Event, PermissionDecisionAuditScope, PermissionDecisionAuditSource } from "@codepilot/contracts/events.js";
-import type { PolicyProvenance } from "@codepilot/contracts/permissions.js";
+import type { PolicyProvenance, PreflightPolicyMatrixStep } from "@codepilot/contracts/permissions.js";
 
 function stableStringify(value: unknown): string {
   if (value === undefined) return "undefined";
@@ -28,6 +28,7 @@ export function buildPermissionDecisionEvent(input: {
   scope: PermissionDecisionAuditScope;
   reason?: string;
   cause?: PolicyProvenance;
+  matrixStep?: PreflightPolicyMatrixStep;
   policyVersion: number;
   toolInput: unknown;
   grantedRules?: string[];
@@ -44,6 +45,7 @@ export function buildPermissionDecisionEvent(input: {
     scope: input.scope,
     ...(input.reason ? { reason: input.reason } : {}),
     ...(input.cause ? { cause: input.cause } : {}),
+    ...(input.matrixStep ? { matrixStep: input.matrixStep } : {}),
     policyVersion: input.policyVersion,
     inputHash: permissionInputHash(input.toolInput),
     ...(input.grantedRules?.length ? { grantedRules: [...input.grantedRules] } : {}),

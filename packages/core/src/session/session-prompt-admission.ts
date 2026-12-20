@@ -23,6 +23,7 @@ import {
 import { validateUploads, materializeUploads } from "@codepilot/workspace/promptFiles.js";
 import type { FollowUpItem } from "@codepilot/contracts/events.js";
 import type { PromptHost, PromptOptions, PromptAdmission, InputPreparation } from "./session-prompt-types.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 async function prepareInputForAdmission(
   host: PromptHost,
@@ -37,11 +38,11 @@ async function prepareInputForAdmission(
     warnings: string[];
   } => ({ action: "allow", warnings: ["UserPromptSubmit hook threw; ignored"] }));
   if (promptHook.action === "block") {
-    const ev: Event = {
+    const ev: Event = withRecoveryHint({
       type: "error",
       message: `prompt blocked by UserPromptSubmit hook: ${promptHook.reason ?? "(no reason)"}`,
       recoverable: true,
-    };
+    });
     host.events.push(ev);
     await host.persistEvent(ev).catch(() => undefined);
     host.notify(ev);
@@ -59,11 +60,11 @@ async function prepareInputForAdmission(
     }
     const mentioned = await resolveImageMentions(effectivePrompt, host.cwd);
     if (mentioned.failures.length > 0) {
-      const ev: Event = {
+      const ev: Event = withRecoveryHint({
         type: "error",
         message: `could not attach image: ${mentioned.failures.join("; ")}`,
         recoverable: true,
-      };
+      });
       host.events.push(ev);
       await host.persistEvent(ev).catch(() => undefined);
       host.notify(ev);

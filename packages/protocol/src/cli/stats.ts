@@ -85,14 +85,17 @@ function renderText(agg: Aggregate): string {
   let toolErrors = 0;
   const byTool = new Map<string, { calls: number; errors: number; latencyMs: number; latencyCount: number }>();
   for (const [key, value] of Object.entries(agg.counters)) {
-    const m = /^codepilot\.tool\.calls\{tool="([^"]+)",outcome="(ok|error)"\}$/.exec(key);
+    // Series keys sort attribute pairs alphabetically (meter.seriesKey) —
+    // outcome precedes tool. A regex written in projection-argument order
+    // never matches and the per-tool breakdown silently under-reports.
+    const m = /^codepilot\.tool\.calls\{outcome="(ok|error)",tool="([^"]+)"\}$/.exec(key);
     if (!m) continue;
     toolCalls += value;
-    if (m[2] === "error") toolErrors += value;
-    const row = byTool.get(m[1]!) ?? { calls: 0, errors: 0, latencyMs: 0, latencyCount: 0 };
+    if (m[1] === "error") toolErrors += value;
+    const row = byTool.get(m[2]!) ?? { calls: 0, errors: 0, latencyMs: 0, latencyCount: 0 };
     row.calls += value;
-    if (m[2] === "error") row.errors += value;
-    byTool.set(m[1]!, row);
+    if (m[1] === "error") row.errors += value;
+    byTool.set(m[2]!, row);
   }
   for (const [key, h] of Object.entries(agg.histograms)) {
     const m = /^codepilot\.tool\.latency_ms\{tool="([^"]+)"\}$/.exec(key);

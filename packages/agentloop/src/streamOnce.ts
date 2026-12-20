@@ -11,10 +11,21 @@ import type {
 } from "@codepilot/contracts/chatProvider.js";
 import { boundProviderCall, boundWireModel } from "./providerCall.js";
 import { lookupModelReasoning, wireForEntry } from "@codepilot/providers/modelReasoning.js";
+import { capabilitiesForModel, lookupContextWindow } from "@codepilot/context/tokens.js";
+import { fitOutputBudgetToInput } from "./inputFit.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 
 // Provider streaming
 // ---------------------------------------------------------------------------
+
+export interface WireRequestProvenance {
+  /** Messages supplied by the caller before generated harness suffixes. */
+  baseMessageCount: number;
+  /** Exact generated suffix messages appended to the caller's messages. */
+  suffixMessages: ProviderMessage[];
+  hasRuntimeContext: boolean;
+  hasTrailingUser: boolean;
+}
 
 /** Stream one provider turn. The session-stable context rides the cached system
  * block; the volatile per-turn context (now / plan / stall / budget) is appended
@@ -44,9 +55,15 @@ export async function* streamOnce(
   * Not persisted to the event log.
   */
     trailingUser?: string;
+ /** Recovery-only override: omit effort controls and force token-budgeted
+  * thinking off for this one stream. Used after the model spent the whole
+  * output ceiling before producing any visible answer or tool call. */
+    disableReasoning?: boolean;
  /** Witness callback for the exact wire request object, invoked once per
-  * stream initiation before consumption begins. */
-    onWireRequest?: (opts: StreamChatOptions) => void;
+  * stream initiation before consumption begins. A returned promise is awaited
+  * before the provider stream is opened so durable request-input evidence can
+  * be ordered ahead of every event caused by that request. */
+    onWireRequest?: (opts: StreamChatOptions, provenance: WireRequestProvenance) => void | Promise<void>;
   } = {},
 ): AsyncIterable<StreamEvent> {
   const sys = deps.systemPrompt;
@@ -89,23 +106,20 @@ export async function* streamOnce(
   // OpenAI keeps demoted runtime as its own trailing user (no merge into the
   // prior turn). Anthropic peels `<runtime_context>` into an uncached system
   // tail so it never rewrites the preceding tool_results user message.
-  let effectiveMessages = messages;
+  const suffixMessages: ProviderMessage[] = [];
   const dynamicSuffix = perTurn;
   if (dynamicSuffix && dynamicSuffix.trim().length > 0) {
     const note = `<runtime_context>\n${dynamicSuffix}\n</runtime_context>`;
-    const contextMsg: ProviderMessage = { role: "system", content: [{ type: "text", text: note }] };
-    effectiveMessages = messages.length > 0 ? [...messages, contextMsg] : [contextMsg];
+    suffixMessages.push({ role: "system", content: [{ type: "text", text: note }] });
   }
   // Wrap-up / tool-lock directive rides a trailing user turn — never folded
   // into runtime_context — so locking tools does not rewrite the cached
   // conversation prefix.
   const trailing = extra.trailingUser?.trim();
   if (trailing) {
-    effectiveMessages = [
-      ...effectiveMessages,
-      { role: "user", content: [{ type: "text", text: trailing }] },
-    ];
+    suffixMessages.push({ role: "user", content: [{ type: "text", text: trailing }] });
   }
+  const effectiveMessages = suffixMessages.length > 0 ? [...messages, ...suffixMessages] : messages;
   void messageId;
   // Either a user Stop (`deps.signal`) or a mid-stream steer (`deps.steerSignal`)
   // cuts the provider SSE. The caller distinguishes them after the stream ends:
@@ -123,7 +137,7 @@ export async function* streamOnce(
   const reasoningWire = preparedCall
     ? preparedCall.defaults.reasoningWire
     : wireForEntry(lookupModelReasoning(model));
-  const wireRequest = {
+  const wireRequest: StreamChatOptions = {
     model,
     messages: effectiveMessages,
     tools,
@@ -131,8 +145,15 @@ export async function* streamOnce(
     systemPromptBlocks: systemBlocks,
     signal: streamSignal,
     maxTokens: preparedCall?.defaults.maxTokens ?? deps.config.maxTokens,
-    reasoningEffort: preparedCall?.defaults.reasoningEffort ?? deps.config.reasoningEffort,
-    thinkingBudget: preparedCall?.defaults.thinkingBudget ?? deps.config.thinkingBudget,
+    ...(preparedCall?.defaults.maxOutputTokens !== undefined
+      ? { maxOutputTokens: preparedCall.defaults.maxOutputTokens }
+      : {}),
+    reasoningEffort: extra.disableReasoning
+      ? undefined
+      : (preparedCall?.defaults.reasoningEffort ?? deps.config.reasoningEffort),
+    thinkingBudget: extra.disableReasoning
+      ? 0
+      : (preparedCall?.defaults.thinkingBudget ?? deps.config.thinkingBudget),
     reasoningWire,
     promptCacheKey: deps.promptCacheKey,
     contextManagement: deps.contextManagement,
@@ -142,9 +163,26 @@ export async function* streamOnce(
     onRateLimit: extra.onRateLimit,
     toolChoice: extra.toolChoice,
   };
+  // Final physical fit: input shrinking normally preserves the configured
+  // output ceiling, but fixed overhead or tokenizer mismatch can still leave
+  // less room than that ceiling. Only reduce a known ceiling; never invent one
+  // for providers whose output default is unknown.
+  const configuredCapabilities = preparedCall ? undefined : capabilitiesForModel(deps.config, model);
+  const modelWindow = lookupContextWindow(model, undefined, configuredCapabilities);
+  const contextWindow = deps.config.contextWindow ?? preparedCall?.contextWindow ?? modelWindow.contextWindow;
+  const inputFit = fitOutputBudgetToInput(wireRequest, contextWindow);
+  if (inputFit) {
+    wireRequest.inputFit = inputFit;
+    if (inputFit.maxTokensFittedToInput) wireRequest.maxTokens = inputFit.effectiveMaxTokens;
+  }
   // The exact object crossing the wire — fingerprinting must capture this,
   // not any upstream precursor (plugin context transforms already applied).
-  extra.onWireRequest?.(wireRequest);
+  await extra.onWireRequest?.(wireRequest, {
+    baseMessageCount: messages.length,
+    suffixMessages,
+    hasRuntimeContext: suffixMessages.some((m) => m.role === "system"),
+    hasTrailingUser: suffixMessages.some((m) => m.role === "user"),
+  });
   yield* provider.stream(wireRequest);
 }
 

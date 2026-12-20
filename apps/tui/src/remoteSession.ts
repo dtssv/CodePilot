@@ -43,7 +43,8 @@ import {
 import { buildRemoteDomainFaces } from "./remoteSessionFaces.js";
 import { WebSocketTransport } from "@codepilot/protocol/ws";
 import { WireClient } from "@codepilot/protocol/wire-client";
-import type { SandboxStatusWire } from "@codepilot/protocol";
+import type { SandboxStatusWire, SessionGetEnvironmentResult } from "@codepilot/protocol";
+import type { PermissionProfile } from "@codepilot/core";
 
 export interface RemoteSessionOptions {
   url: string;
@@ -243,6 +244,8 @@ export class RemoteSession implements SessionPublic {
  * by read-only UI like the model picker and status bar. */
   private configSnapshot: Record<string, unknown> = {};
   private sandboxStatus: SandboxStatusWire | null = null;
+  private permissionProfile: PermissionProfile | null = null;
+  private environment: SessionGetEnvironmentResult | null = null;
   private opts!: RemoteSessionOptions;
  /** In-flight reconnect, so overlapping failures await one attempt. */
   private reconnecting: Promise<void> | null = null;
@@ -327,6 +330,17 @@ export class RemoteSession implements SessionPublic {
       self.sandboxStatus = res.sandbox;
     } catch {
       self.sandboxStatus = null;
+    }
+    try {
+      const res = await self.wireRetry.sessionPermissionsProfile({ sessionId: self.id });
+      self.permissionProfile = res.profile;
+    } catch {
+      self.permissionProfile = null;
+    }
+    try {
+      self.environment = await self.wireRetry.sessionEnvironment({ sessionId: self.id });
+    } catch {
+      self.environment = null;
     }
     self.opts.onConnectionChange?.("connected");
  // First-connect capability notice — after the events mirror is final so the
@@ -916,6 +930,17 @@ export class RemoteSession implements SessionPublic {
     return this.sandboxStatus;
   }
 
+  /** Last permission profile fetched from the server, or null when unavailable. */
+  getPermissionProfileSnapshot(): PermissionProfile | null {
+    return this.permissionProfile;
+  }
+
+  /** Last server-computed environment composite, or null before the first
+   * fetch settles (older servers never resolve it — callers render nothing). */
+  getEnvironmentSnapshot(): SessionGetEnvironmentResult | null {
+    return this.environment;
+  }
+
   /** Apply a permission preset on the server and cache its returned sandbox
    * posture so follow-up notices describe the live enforcement. */
   async setPreset(name: PermissionPresetName): Promise<{
@@ -925,6 +950,16 @@ export class RemoteSession implements SessionPublic {
   }> {
     const res = await this.wireRetry.sessionPermissionsSetPreset({ sessionId: this.id, preset: name });
     this.sandboxStatus = res.sandbox;
+    try {
+      this.permissionProfile = (await this.wireRetry.sessionPermissionsProfile({ sessionId: this.id })).profile;
+    } catch {
+      this.permissionProfile = null;
+    }
+    try {
+      this.environment = await this.wireRetry.sessionEnvironment({ sessionId: this.id });
+    } catch {
+      this.environment = null;
+    }
     return res;
   }
 

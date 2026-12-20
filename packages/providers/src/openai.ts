@@ -8,7 +8,7 @@ import { isTransientError } from "./failure.js";
 import { applyEffortWire, applyToggleWire } from "./reasoningWire.js";
 import { fetchWithRetry, parseRateLimitHeaders } from "./retry.js";
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
-import { streamWithBodyRetry } from "./streamRetry.js";
+import { retryBudgetStreamOpts, streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   FimCompletionOptions,
@@ -24,6 +24,7 @@ import { buildChatBody } from "./openaiChatApi.js";
 import { buildResponsesBody, streamResponses } from "./openaiResponsesApi.js";
 import { mapOpenAIUsage } from "./openaiUsage.js";
 import type { OpenAIUsagePayload } from "./openaiUsage.js";
+import { headerKeys } from "./providerConfigDescription.js";
 
 export { buildOpenAIMessages } from "./openaiChatApi.js";
 export { mapOpenAIUsage } from "./openaiUsage.js";
@@ -119,6 +120,23 @@ export class OpenAIProvider implements ChatProvider {
       abortOnDelayMs: opts.abortOnDelayMs ?? 30_000,
     };
     this.maxRetries = this.retryOpts.maxRetries;
+  }
+
+  describeConfiguration(): Record<string, unknown> {
+    return {
+      provider: "openai",
+      apiStyle: this.apiStyle,
+      baseURL: this.baseURL,
+      defaultModel: this.defaultModel,
+      smallModel: this.smallModel,
+      ...(this.apiStyle === "azure" ? { azureApiVersion: this.azureApiVersion } : {}),
+      auth: this.auth,
+      credentialResolution: this.resolveApiKey ? "per-request" : "construction",
+      appendV1: this.appendV1,
+      retry: { ...this.retryOpts },
+      streamIdleTimeoutMs: this.streamIdleTimeoutMs ?? 0,
+      headerKeys: headerKeys(this.extraHeaders),
+    };
   }
 
   /** Request URL for the active dialect. Azure routes by deployment name
@@ -217,6 +235,7 @@ export class OpenAIProvider implements ChatProvider {
       label: "OpenAI",
       isTransient: isTransientError,
       signal: opts.signal,
+      ...retryBudgetStreamOpts(opts.retryBudget),
       onRetry: opts.onRetry
         ? (attempt: number, delayMs: number, reason: string, maxAttempts: number) =>
             opts.onRetry!({ attempt, maxAttempts, delayMs, reason })

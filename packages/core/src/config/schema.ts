@@ -19,6 +19,7 @@ import {
   WebFetchConfigSchema,
   WebSearchConfigSchema,
 } from "@codepilot/tools/configSchema.js";
+import { BrowserConfigSchema } from "@codepilot/browser/configSchema.js";
 
 export {
   DEFAULT_MODEL_CONTEXT_WINDOW,
@@ -220,6 +221,10 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     toolResultPruneMinChars: z.number().int().min(200).max(100_000).optional(),
     toolResultPruneTriggerChars: z.number().int().min(0).max(2_000_000).optional(),
     compactionThreshold: z.number().positive().min(0.1).max(1).optional(),
+    // Named model-instructions templates. A model capability's
+    // `instructionsRef` keys into this map; the resolved text lands in the
+    // static system-prompt tier as a model-sourced refinement section.
+    instructionsTemplates: z.record(z.string(), z.string()).optional(),
     autoCompact: z.boolean().optional(),
     // Emergency recovery after a provider rejects a request for context overflow.
     // Independent of autoCompact: disabling automatic compaction does not disable
@@ -623,6 +628,7 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     statusLine: StatusLineConfigSchema,
     webFetch: WebFetchConfigSchema.optional(),
     webSearch: WebSearchConfigSchema.optional(),
+    browser: BrowserConfigSchema.optional(),
     imageGen: ImageGenConfigSchema.optional(),
     videoGen: VideoGenConfigSchema.optional(),
  // Agent runtime: name of a registered AgentRuntime driving the prompt loop,

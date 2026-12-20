@@ -17,7 +17,7 @@ import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { ToolResultReplay } from "./toolResultReplay.js";
 import type { ImageAttachment, ToolErrorInfo } from "@codepilot/contracts/blocks.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
-import type { Event } from "@codepilot/contracts/events.js";
+import type { CompactionDiagnosticTrigger, Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
@@ -47,6 +47,8 @@ export interface RedactionPattern {
 export interface ArtifactStore {
   write(content: string | Uint8Array, hint?: string): Promise<string>;
   read(ref: string): Promise<string>;
+  /** Byte size when the backing store exposes existence without a payload read. */
+  size?(ref: string): Promise<number | null>;
 }
 
 
@@ -92,6 +94,11 @@ export interface AgentDeps {
     full: string;
     stableContext?: string;
     volatileSuffix?: string;
+    composition?: {
+      static: Array<{ name: string; text: string; tokens?: number; reason?: string }>;
+      stable: Array<{ name: string; text: string; tokens?: number; reason?: string }>;
+      volatile: Array<{ name: string; text: string; tokens?: number; reason?: string }>;
+    };
   };
  /** Optional: signal cancellation from the Session. */
   signal?: AbortSignal;
@@ -114,7 +121,13 @@ export interface AgentDeps {
    * transcript approaches the model window. Compact the session's authoritative
    * event list and return the new live transcript (or `null` if unchanged).
    */
-  compactNow?: () => Promise<Event[] | null>;
+  compactNow?: (opts?: { trigger?: CompactionDiagnosticTrigger }) => Promise<Event[] | null>;
+  /**
+   * Final overflow fallback: append a zero-cost budget boundary without a
+   * model request or rewriting prior history, then return the post-boundary
+   * live transcript. Optional; hosts without durable transcript control omit it.
+   */
+  resetTokenBudget?: (opts?: { trigger?: CompactionDiagnosticTrigger }) => Promise<Event[] | null>;
   /**
    * Mid-run durable prune of old tool_result bodies. Returns the updated live
    * transcript when stubs were persisted, otherwise null.
@@ -305,6 +318,12 @@ export interface AgentDeps {
    * volatile per-turn context without persisting to the transcript or busting
    * the cached system prefix. Omitted → no recall block.
    */
+  /** Projection used to derive `history` from the append-only session log.
+   * Standard sessions use compaction/rewind/micro-fold `live` projection. A
+   * full-history fork before its own compaction intentionally sends the raw
+   * inherited log instead; request manifests must snapshot that view because
+   * offline reconstruction cannot infer fork-header semantics from events. */
+  transcriptProjection?: "live" | "full-history-fork-raw";
   relevantMemories?: string;
 }
 

@@ -59,6 +59,12 @@ export const TRUNCATION_RESUME =
   "stopped — don't repeat what you already wrote. If you were about to call a tool with a large " +
   "argument, split the work into smaller calls.";
 
+export const OUTPUT_STARVED_TRUNCATION_RESUME =
+  "[system] Your previous response consumed the entire output-token budget before producing any " +
+  "visible answer or tool call. Extended reasoning has been disabled for this recovery response. " +
+  "Act or answer directly now: if tool use is needed, make the smallest complete tool call; " +
+  "otherwise give the user a concise status or answer. Do not restart with more private analysis.";
+
 export const INTERRUPT_RESUME =
   "[system] The connection dropped mid-response, so your previous reply was cut off partway. The " +
   "text you had already produced is preserved above. Continue exactly where it stopped — do NOT " +

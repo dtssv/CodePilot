@@ -14,6 +14,8 @@ function baseCarry(): StepCarry {
     pendingProviderResume: null,
     resumedText: "",
     interruptResumes: 0,
+    disableReasoningForOutputRecovery: false,
+    outputBudgetRecoveryUsed: false,
     toolAvailabilityNoticeSig: "",
     sawToolCalls: false,
     reachedTurnBudget: false,

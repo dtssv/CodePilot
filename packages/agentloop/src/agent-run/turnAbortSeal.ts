@@ -13,7 +13,10 @@ import {
   ToolScheduler,
   type ToolCallSnapshot,
 } from "../toolScheduler.js";
-import { enforceToolResultBudget } from "../agent-toolBudget.js";
+import { capabilitiesForModel } from "@codepilot/context/tokens.js";
+import { enforceMediaBudget } from "../agent-mediaBudget.js";
+import { enforceToolResultBudget, resolveToolResultBudgetPolicy } from "../agent-toolBudget.js";
+import { boundWireModel } from "../providerCall.js";
 import {
   sealUserInterruptedResult,
   USER_INTERRUPTED_CALL,
@@ -86,12 +89,24 @@ export async function sealUserAbortedTurn(args: {
     artifactRef: r.artifactRef,
     name: tc.name,
   }));
-  const budgeted = await enforceToolResultBudget(items, (text, hint) =>
-    deps.artifacts.write(text, hint),
+  const budgeted = await enforceToolResultBudget(
+    items,
+    (text, hint) => deps.artifacts.write(text, hint),
+    resolveToolResultBudgetPolicy(
+      capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider)),
+    ),
   ).catch(() => items);
+  const mediaBounded = enforceMediaBudget(
+    sealed.map(({ tc, r }, i) => ({
+      content: (budgeted[i] ?? items[i]!).content,
+      name: tc.name,
+      images: r.images,
+    })),
+  );
   for (let i = 0; i < sealed.length; i++) {
     const { tc, r } = sealed[i]!;
     const b = budgeted[i] ?? items[i]!;
+    const m = mediaBounded[i]!;
     if (atStop[i]?.ran !== true) {
       await emit(unexecutedInvocationFinished(
         tc,
@@ -103,11 +118,11 @@ export async function sealUserAbortedTurn(args: {
       type: "tool_result",
       toolCallId: tc.id,
       name: tc.name,
-      content: b.content,
+      content: m.content,
       isError: r.isError,
       ...(r.error ? { error: r.error } : {}),
       artifactRef: b.artifactRef,
-      images: r.images,
+      images: m.images,
     });
   }
 }

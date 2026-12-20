@@ -7,6 +7,7 @@ import type { ContentBlock } from "@codepilot/contracts/blocks.js";
 import type { QuestionRequest, QuestionAnswers } from "@codepilot/contracts/permissions.js";
 import type { ResolvedSandbox } from "@codepilot/contracts/sandbox.js";
 import { invalidateProviderToolDef } from "./schemaCacheMemo.js";
+import { createRegistrationHandle } from "@codepilot/contracts/registration.js";
 
 export type { PermissionLevel } from "@codepilot/contracts/permissions.js";
 import type { PermissionLevel } from "@codepilot/contracts/permissions.js";
@@ -388,6 +389,18 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
     input: z.infer<S>,
     cfg?: { webSearch?: import("@codepilot/contracts/config.js").WebSearchConfig },
   ): import("@codepilot/permissions/networkDomains.js").NetworkTarget | undefined;
+  /**
+   * Input-aware semantic permission refinement. Runs before schema validation
+   * on prepared input, so `unknown` is deliberate: narrow with `inputSchema`
+   * inside the implementation when needed. The result can only tighten the
+   * generic permission matrix (`ask`/`deny`); there is no semantic `allow`
+   * that could bypass rules, safety floors, sandbox, or network policy. Must
+   * be pure, cheap, synchronous, and total over malformed input.
+   */
+  checkPermissions?(
+    input: unknown,
+    ctx: import("@codepilot/contracts/toolDescriptor.js").ToolPermissionCheckContext,
+  ): import("@codepilot/contracts/toolDescriptor.js").ToolPermissionRefinement | undefined;
 }
 
 /**
@@ -442,8 +455,21 @@ function normalizeExclusiveBounds(node: unknown): void {
 export class ToolRegistry {
   private tools = new Map<string, ToolDef>();
 
-  register<S extends z.ZodTypeAny>(tool: ToolDef<S>): void {
-    this.tools.set(tool.name, tool as unknown as ToolDef);
+ /** Register a tool and return the unified teardown handle. Disposing the
+   * handle removes the tool only while the registry still holds THIS exact
+   * registration — a same-name re-registration belongs to a newer handle, so
+   * a stale dispose never kills the replacement (ordering matrix pinned in
+   * toolkernel/test/registrationOrdering.test.ts). Callers that never tear
+   * down (built-ins) may ignore the return. */
+  register<S extends z.ZodTypeAny>(tool: ToolDef<S>): import("@codepilot/contracts/registration.js").RegistrationHandle {
+    const stored = tool as unknown as ToolDef;
+    this.tools.set(tool.name, stored);
+    return createRegistrationHandle(() => {
+      if (this.tools.get(stored.name) === stored) {
+        this.tools.delete(stored.name);
+        invalidateProviderToolDef(stored.name);
+      }
+    });
   }
 
  /** Remove a tool by name. Returns true if it was present. Used when an MCP

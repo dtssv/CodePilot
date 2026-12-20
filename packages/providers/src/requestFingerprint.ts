@@ -88,6 +88,10 @@ export function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>)
+      // Undefined object fields are absent wire state, not JSON null. Provider
+      // adapters often construct options objects with explicit undefined keys;
+      // reconstruction snapshots legitimately omit those keys instead.
+      .filter(([, v]) => v !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`);
     return `{${entries.join(",")}}`;
@@ -95,15 +99,11 @@ export function stableStringify(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-/** One fingerprint per provider call: sha256 of the canonical normalized
- * request, truncated. Ordering inside messages/tools arrays is significant
- * (it is part of what the provider sees); object key order is not. */
-export function fingerprintProviderCalls(calls: readonly StreamChatOptions[], cwd = ""): string[] {
-  const ids = new Map<string, string>();
+function fingerprintPaths(cwd: string): Array<[string, string]> {
   // Longest-first: the per-project state root and the random-per-run agent
   // home both embed the machine home; the system prompt renders global paths
   // (scratch, project_state_dir) that the transcript itself never carries.
-  const paths: Array<[string, string]> = cwd
+  return cwd
     ? [
         [projectStateRoot(cwd), "<project-state>"],
         [join(homedir(), ".codepilot"), "<cp-home>"],
@@ -111,18 +111,59 @@ export function fingerprintProviderCalls(calls: readonly StreamChatOptions[], cw
         [homedir(), "<home>"],
       ]
     : [];
+}
+
+function canonicalFingerprintText(value: unknown, ids: Map<string, string>, cwd: string): string {
+  const normalized = normalizeValue(value, ids, fingerprintPaths(cwd));
+  // Wall-clock embedded in runtime_context strings (`now: <iso>`) is real
+  // request content but volatile noise for drift detection — normalize to a
+  // placeholder just like ids/timestamps in structural fields.
+  return stableStringify(normalized).replace(
+    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g,
+    "<iso-ts>",
+  );
+}
+
+function digestCanonical(canonical: string): string {
+  return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+}
+
+/** Canonical exact-value fingerprint without id/path/time normalization.
+ * Used only to decide whether two same-run views differ; drift fingerprints
+ * use the normalized variant below. */
+export function fingerprintExactRequestValue(value: unknown): string {
+  return digestCanonical(stableStringify(value));
+}
+
+/** Fingerprint one request component with the same volatile-field
+ * normalization as a full provider-call fingerprint. Used for durable
+ * per-channel manifests (messages/system/tools/controls). */
+export function fingerprintRequestValue(value: unknown, cwd = ""): string {
+  return digestCanonical(canonicalFingerprintText(value, new Map(), cwd));
+}
+
+/** One fingerprint per provider call: sha256 of the canonical normalized
+ * request, truncated. Ordering inside messages/tools arrays is significant
+ * (it is part of what the provider sees); object key order is not. */
+export function fingerprintProviderCalls(calls: readonly StreamChatOptions[], cwd = ""): string[] {
+  const ids = new Map<string, string>();
   return calls.map((call, idx) => {
-    const normalized = normalizeValue(call as unknown, ids, paths);
-    // Wall-clock embedded in runtime_context strings (`now: <iso>`) is real
-    // request content but volatile noise for drift detection — normalize to a
-    // placeholder just like ids/timestamps in structural fields.
-    const canonical = stableStringify(normalized).replace(
-      /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})/g,
-      "<iso-ts>",
-    );
+    // Host-only transport/bookkeeping fields are not model input. inputFit is
+    // derivation metadata whose wire-affecting result is already represented
+    // by maxTokens; callbacks/abort state would otherwise serialize as null or
+    // empty objects and make identical provider inputs differ by attachment.
+    const {
+      inputFit: _inputFit,
+      signal: _signal,
+      onRetry: _onRetry,
+      onRateLimit: _onRateLimit,
+      auxiliary: _auxiliary,
+      ...wireCall
+    } = call;
+    const canonical = canonicalFingerprintText(wireCall as unknown, ids, cwd);
     if (process.env.FP_DEBUG === "1") {
       writeFileSync(`/tmp/fpdebug-call${idx}.json`, canonical, "utf8");
     }
-    return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+    return digestCanonical(canonical);
   });
 }

@@ -2,20 +2,18 @@
 // No SDK dependency — uses fetch directly.
 
 import { makeUnparsedInput } from "@codepilot/contracts/unparsedInput.js";
-import type { ReasoningWire } from "@codepilot/contracts/modelReasoning.js";
-import type { ReasoningEffort } from "@codepilot/contracts/reasoningEffort.js";
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import { parseAwsEventStream } from "./awsEventStream.js";
 import { createAwsSigV4Fetch } from "./awsSigV4.js";
 import { isTransientError } from "./failure.js";
-import { budgetForEffort, headroomFor } from "./reasoningWire.js";
+import { resolveAnthropicOutputBudget } from "./anthropicBudget.js";
 import {
   DEFAULT_FETCH_MAX_RETRIES,
   fetchWithRetry,
   parseRateLimitHeaders,
 } from "./retry.js";
 import { DEFAULT_STREAM_IDLE_TIMEOUT_MS, parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
-import { streamWithBodyRetry } from "./streamRetry.js";
+import { retryBudgetStreamOpts, streamWithBodyRetry } from "./streamRetry.js";
 import type {
   ChatProvider,
   CountTokensOptions,
@@ -27,6 +25,8 @@ import type {
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
 import { toAnthropicTool, peelRuntimeContextMessages, toAnthropicMessage, markConversationCache, mergeConsecutiveRoles } from "./anthropicWire.js";
+import { ANTHROPIC_CACHE_BREAKPOINT_CAP, planAnthropicCacheBreakpoints } from "./anthropicCache.js";
+import { headerKeys } from "./providerConfigDescription.js";
 import { isVertexAnthropicBaseURL, resolveVertexAccessToken } from "./vertexAuth.js";
 
 export interface AnthropicProviderOptions {
@@ -73,29 +73,7 @@ const BETA_EXTENDED_CACHE_TTL = "extended-cache-ttl-2025-04-11";
 // response). Required for extended thinking to interleave with tool use.
 const BETA_INTERLEAVED_THINKING = "interleaved-thinking-2025-05-14";
 
-/**
- * Resolve the effective thinking budget from explicit budget / effort.
- * Returns 0 when thinking should stay off. The effort → budget table and the
- * per-model wire (catalog) live in `reasoningWire.ts` so Anthropic and Gemini
- * share one mapping.
- */
-export function resolveThinkingBudget(
-  thinkingBudget: number | undefined,
-  reasoningEffort: ReasoningEffort | undefined,
-  wire?: ReasoningWire,
-): number {
-  if (typeof thinkingBudget === "number") {
-    return thinkingBudget > 0 ? Math.floor(thinkingBudget) : 0;
-  }
-  if (reasoningEffort) return budgetForEffort(reasoningEffort, wire);
-  return 0;
-}
-
-// Anthropic requires max_tokens > thinking.budget_tokens, with the budget
-// itself being at least 1024. We keep a margin so the model still has room
-// to produce a visible answer / tool calls after thinking.
-const MIN_THINKING_BUDGET = 1024;
-const ANSWER_HEADROOM = 4096;
+export { resolveThinkingBudget } from "./anthropicBudget.js";
 
 export class AnthropicProvider implements ChatProvider {
   readonly name = "anthropic";
@@ -166,19 +144,34 @@ export class AnthropicProvider implements ChatProvider {
     this.maxRetries = this.retryOpts.maxRetries;
   }
 
+  describeConfiguration(): Record<string, unknown> {
+    return {
+      provider: "anthropic",
+      baseURL: this.baseURL,
+      defaultModel: this.defaultModel,
+      smallModel: this.smallModel,
+      auth: this.vertex ? "vertex-oauth" : this.bedrock ? "bedrock" : "api-key",
+      ...(this.bedrock ? { bedrockRegion: this.bedrock.region } : {}),
+      cache: {
+        enabled: this.enableCaching,
+        controlOnTools: this.cacheControlOnTools,
+        ttl: this.extendedTtl ? "1h" : "5m",
+      },
+      retry: { ...this.retryOpts },
+      streamIdleTimeoutMs: this.streamIdleTimeoutMs ?? 0,
+      headerKeys: headerKeys(this.extraHeaders),
+    };
+  }
+
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
-    const budget = resolveThinkingBudget(
-      opts.thinkingBudget,
-      opts.reasoningEffort,
-      opts.reasoningWire,
-    );
-    const thinkingOn = budget >= MIN_THINKING_BUDGET;
-    // Thinking requires max_tokens strictly greater than the budget; grow it
-    // if the caller's limit (or our 4096 default) would leave no answer room.
-    const baseMaxTokens = opts.maxTokens ?? 4096;
-    const maxTokens = thinkingOn
-      ? Math.max(baseMaxTokens, budget + headroomFor(opts.reasoningWire, ANSWER_HEADROOM))
-      : baseMaxTokens;
+    // `max_tokens` is one shared ceiling for thinking, visible answer text,
+    // and tool arguments. Never raise a caller-provided ceiling to make room
+    // for hidden thinking; clamp or disable thinking instead so the response
+    // always reserves an actionable output channel.
+    const outputBudget = resolveAnthropicOutputBudget(opts);
+    const budget = outputBudget.thinkingBudget;
+    const thinkingOn = outputBudget.thinkingEnabled;
+    const maxTokens = outputBudget.maxTokens;
 
     // Budgeted prompt-cache breakpoint placement: Anthropic allows up to 4
     // `cache_control` breakpoints. Prefer multi-block system (static policy +
@@ -190,50 +183,32 @@ export class AnthropicProvider implements ChatProvider {
     // *uncached* trailing system block — promoting it to `user` and merging
     // into the preceding tool_results user turn would rewrite that turn on
     // every subsequent request and bust the prefix (final-summary cache drop).
-    const BREAKPOINT_CAP = 4;
-    const systemParts = (opts.systemPromptBlocks?.filter((p) => p.trim().length > 0)
-      ?? (opts.systemPrompt ? [opts.systemPrompt] : []));
+    const cachePlan = planAnthropicCacheBreakpoints(opts, {
+      enableCaching: this.enableCaching,
+      cacheControlOnTools: this.cacheControlOnTools,
+      cacheTtl: this.extendedTtl ? "1h" : "5m",
+    });
+    const systemParts = cachePlan.systemParts;
     const { history: historyMessages, runtimeNotes } = peelRuntimeContextMessages(opts.messages);
-    const systemCached = systemParts.length > 0 && this.enableCaching;
-    const toolCached =
-      !!opts.tools && opts.tools.length > 0 && this.enableCaching && this.cacheControlOnTools;
-    // Reserve one breakpoint for the conversation tail: caching only system +
-    // tools leaves every message uncached on each turn. Only use the remaining
-    // slots for system, keeping the full-system boundary and the earliest
-    // stable prefix.
-    const historyReserve = historyMessages.length > 0 ? 1 : 0;
-    const systemBudget = Math.max(
-      0,
-      BREAKPOINT_CAP - (toolCached ? 1 : 0) - historyReserve,
-    );
-    const systemBreakpoints = systemCached
-      ? Math.min(systemParts.length, systemBudget)
-      : 0;
-    const systemMarks = new Set<number>();
-    if (systemBreakpoints > 0) {
-      systemMarks.add(systemParts.length - 1);
-      for (let i = 0; i < systemParts.length && systemMarks.size < systemBreakpoints; i++) {
-        systemMarks.add(i);
-      }
-    }
-    const fixedBreakpoints = systemBreakpoints + (toolCached ? 1 : 0);
-    const historyBudget = Math.max(0, BREAKPOINT_CAP - fixedBreakpoints);
+    const toolCached = cachePlan.toolCached;
+    const systemBreakpoints = cachePlan.systemBreakpointCount;
+    const systemMarks = cachePlan.systemMarks;
 
     const anthropicMessages = mergeConsecutiveRoles(historyMessages.map(toAnthropicMessage));
     const historyBreakpoints = markConversationCache(
       anthropicMessages,
       this.enableCaching,
       this.cacheControl,
-      historyBudget,
+      cachePlan.historyBudget,
     );
-    const cacheBreakpoints = fixedBreakpoints + historyBreakpoints;
+    const cacheBreakpoints = cachePlan.fixedBreakpointCount + historyBreakpoints;
     // Defense in depth: the budgets above make an overflow impossible by
     // construction, but Anthropic hard-rejects a 5th breakpoint with a 400 —
     // a regression in the arithmetic would otherwise surface as an opaque
     // provider error mid-turn. Fail loud at assembly time instead.
-    if (cacheBreakpoints > BREAKPOINT_CAP) {
+    if (cacheBreakpoints > ANTHROPIC_CACHE_BREAKPOINT_CAP) {
       throw new Error(
-        `cache breakpoint arithmetic regression: ${cacheBreakpoints} breakpoints exceed the Anthropic cap of ${BREAKPOINT_CAP} ` +
+        `cache breakpoint arithmetic regression: ${cacheBreakpoints} breakpoints exceed the Anthropic cap of ${ANTHROPIC_CACHE_BREAKPOINT_CAP} ` +
           `(system ${systemBreakpoints}, tools ${toolCached ? 1 : 0}, history ${historyBreakpoints})`,
       );
     }
@@ -364,6 +339,7 @@ export class AnthropicProvider implements ChatProvider {
         label: "Anthropic",
         isTransient: isTransientError,
         signal: opts.signal,
+        ...retryBudgetStreamOpts(opts.retryBudget),
         onRetry: opts.onRetry
           ? (attempt, delayMs, reason, maxAttempts) =>
               opts.onRetry!({ attempt, maxAttempts, delayMs, reason })

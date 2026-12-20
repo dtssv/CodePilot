@@ -65,7 +65,28 @@ declare global {
       /** Live daemon endpoint, re-read when an automatic redial fails because
        * the daemon restarted with a fresh token. */
       getDaemonEndpoint?(): Promise<{ url: string; token?: string } | null>;
+      /** Point the agent browser's isolated partition at the daemon's tunnel
+       * proxy. The partition must carry the reserved prefix — the main process
+       * refuses to re-proxy the application's own session. */
+      configureBrowserTunnel?(config: {
+        partition: string;
+        proxyHost: string;
+        proxyPort: number;
+        token: string;
+      }): Promise<boolean>;
       onMenu?(handler: (cmd: "settings" | "check-updates") => void): () => void;
+      /** Narrow CDP bridge for browser-host network capture — webview guests,
+       * Network.* methods only. Absent outside the desktop app. */
+      cdpAttach?(webcontentsId: number): Promise<boolean>;
+      cdpCommand?(webcontentsId: number, method: string, params?: Record<string, unknown>): Promise<unknown>;
+      onCdpEvent?(handler: (webcontentsId: number, method: string, params: unknown) => void): () => void;
+      /** Download capture for the agent browser's partition — the main
+       * process hooks will-download and returns completed-entry summaries. */
+      browserUploadProbeFiles?(paths: string[]): Promise<boolean[]>;
+      browserUploadStageFile?(name: string, bytesBase64: string): Promise<string | null>;
+      browserReadFileBytes?(path: string): Promise<string | null>;
+      browserDownloadsConfigure?(dir: string): Promise<boolean>;
+      onBrowserDownloadEvent?(handler: (webcontentsId: number, entry: unknown) => void): () => void;
     };
  /** Registered by the desktop in-app browser panel to open http(s) links. */
     __codepilotOpenBrowser?: (url: string) => void;

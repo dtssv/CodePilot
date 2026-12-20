@@ -16,7 +16,7 @@ import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event, InterruptedRunInfo } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { SessionOptions, SessionSummary } from "@codepilot/contracts/session.js";
-import { loadConfig, type TelemetryConfig } from "../config/config.js";
+import { loadConfigWithSources, type TelemetryConfig } from "../config/config.js";
 import { tryLoadRealTokenizer } from "@codepilot/context/tokens.js";
 import type { Session } from "./session.js";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
@@ -157,7 +157,33 @@ async function resolveSessionModel(
 
 export async function createSession(opts: SessionOptions): Promise<Session> {
   await mkdir(SESSIONS_DIR, { recursive: true });
-  const config = { ...(await loadConfig(opts.cwd)), ...(opts.config ?? {}) };
+  // Layered load: the merged config drives behaviour, but the per-layer
+  // decomposition is kept for permission rule-scope attribution — once the
+  // merge flattens user/repo/managed permission arrays, which layer a rule
+  // came from is unrecoverable, and the approval card's "scope of impact"
+  // answer depends on it.
+  // NOTE: caller config stays OUT of the loader and merges after validation,
+  // exactly as before — passing it as the loader's `explicit` layer would
+  // newly subject embedder configs to file-schema validation, a semantic
+  // change this threading must not smuggle in.
+  const layered = await loadConfigWithSources(opts.cwd);
+  const config = { ...layered.config, ...(opts.config ?? {}) };
+  // Attribution extraction: file-backed layers only. Plugin-contributed or
+  // caller-inline rules carry no layer identity and stay honestly
+  // unattributed (provenance without a scope) rather than guessed.
+  const SCOPE_BY_LAYER = { managed: "policy", user: "user", repo: "project" } as const;
+  const permissionRuleScopes = layered.sources
+    .filter((l) => l.name in SCOPE_BY_LAYER)
+    .reverse() // sources are lowest-priority first; attribution scans highest first
+    .map((l) => ({
+      scope: SCOPE_BY_LAYER[l.name as keyof typeof SCOPE_BY_LAYER],
+      rules: {
+        allow: [...(((l.value as { permissions?: { allow?: string[] } }).permissions?.allow) ?? [])],
+        ask: [...(((l.value as { permissions?: { ask?: string[] } }).permissions?.ask) ?? [])],
+        deny: [...(((l.value as { permissions?: { deny?: string[] } }).permissions?.deny) ?? [])],
+      },
+    }))
+    .filter((l) => l.rules.allow.length + l.rules.ask.length + l.rules.deny.length > 0);
   // Env OTEL vars win over config.telemetry; no endpoint anywhere = no-op.
   initTelemetry((config as { telemetry?: TelemetryConfig }).telemetry);
   const id = opts.sessionId ?? generateSessionId();
@@ -181,6 +207,10 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   let pluginAgentDirs: string[] | undefined = opts.pluginAgentDirs;
   let pluginConfig = config;
   let pluginRuntimeOwners: Record<string, string> | undefined;
+  // Extension-point audit rows collected through the plugin pipeline and
+  // flushed into the session log once it exists — construction-time admission
+  // decisions are session genesis and belong at the head of its transcript.
+  const extensionAuditRows: Extract<import("@codepilot/contracts/events.js").Event, { type: "extension_audit" }>[] = [];
   if (opts.pluginRuntimes !== false) {
     const log = createLogger("plugins");
     try {
@@ -199,6 +229,16 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         registry: runtimeRegistry,
         trust,
         strictPermissions,
+        onPluginRejected: (r) => {
+          extensionAuditRows.push({
+            type: "extension_audit",
+            extension: "plugin",
+            kind: "schema_validation",
+            subject: r.plugin,
+            outcome: "rejected",
+            detail: r.reason.slice(0, 300),
+          });
+        },
       });
       runtime = runtime ?? init.defaultRuntime;
       pluginRuntimeOwners = Object.fromEntries(
@@ -206,6 +246,27 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
       );
       for (const [plugin, message] of init.errors) {
         log.warn(`plugin ${plugin}: runtime module failed to load — ${message}`);
+        extensionAuditRows.push({
+          type: "extension_audit",
+          extension: "plugin",
+          kind: "failure_containment",
+          subject: plugin,
+          outcome: "contained",
+          detail: `runtime module failed to load — ${message}`.slice(0, 300),
+        });
+      }
+      // Admission evidence: every discovered plugin that survived loading is
+      // part of this session's capability surface — the positive half of the
+      // audit question, without which absences are ambiguous.
+      for (const [name] of init.plugins) {
+        if (init.errors.has(name)) continue;
+        extensionAuditRows.push({
+          type: "extension_audit",
+          extension: "plugin",
+          kind: "registration",
+          subject: name,
+          outcome: "ok",
+        });
       }
       // Wire a plugin's remaining contributions (hooks + MCP via config merge,
       // skills + agents via discovery dirs). Each step is fault-isolated — a
@@ -224,6 +285,14 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         pluginConfig = { ...merged, runtime };
       } catch (err) {
         log.warn(`plugin config merge failed — ${(err as Error).message}`);
+        extensionAuditRows.push({
+          type: "extension_audit",
+          extension: "plugin",
+          kind: "failure_containment",
+          subject: "config-merge",
+          outcome: "contained",
+          detail: `config merge failed — ${(err as Error).message}`.slice(0, 300),
+        });
       }
       try {
         const paths = pluginResourcePaths(init.plugins, (m) => log.warn(m), trust);
@@ -270,8 +339,24 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
  // Empty string forces Session to keep config.model; avoid inventing a
   // vendor id the user never configured.
     model: resolvedModel || config.model || "",
+    permissionRuleScopes,
   });
   await session.lifecycle.init();
+  // Genesis audit rows join the transcript the same way every session event
+  // does: in-memory list, durable JSONL, live notify — persistEvent alone
+  // only writes the log (see append.ts: the in-memory transcript is the
+  // caller's responsibility).
+  {
+    const host = session as unknown as {
+      events: import("@codepilot/contracts/events.js").Event[];
+      notify(e: import("@codepilot/contracts/events.js").Event): void;
+    };
+    for (const row of extensionAuditRows) {
+      host.events.push(row);
+      await session.persistEvent(row);
+      host.notify(row);
+    }
+  }
   return session;
 }
 

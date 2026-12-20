@@ -24,6 +24,7 @@ over JSON-RPC.
 | `apps/web` | Web UI (embedded in CLI binary; also staged into Desktop) |
 | `apps/desktop` | Electron desktop app |
 | `apps/vscode`, `apps/idea` | IDE extensions |
+| `packages/browser` | Controlled-browser primitives: backend contract, tab/ref/generation state, snapshot rendering, browser_* tool shells |
 | `packages/agentloop` | Agent-loop implementation: run machinery, streaming, tool execution orchestration |
 | `packages/agentkernel` | Agent-loop kernel primitives: runtime contract, doom loop, tool-result replay |
 | `packages/context` | Compaction pipeline and context-window budget accounting |
@@ -85,6 +86,12 @@ plainly says.
    absent), no `resolve.conditions: ["source"]` — cross-package imports then
    hit stale `dist/` and trust resolution denies project plugins, producing
    cascading failures that are artifacts of the invocation, not the code.
+   **Tests must never write to real user state** (`~/.codepilot/config.json`,
+   the real sessions dir, home-root files), even when probing the sandbox
+   against them: a write that succeeds destroys the very data under test, and
+   a misconfigured invocation turns the suite into a data-loss incident.
+   Probe read-only (existence checks, byte counts) or write canaries only to
+   probe-unique filenames, and clean up in `finally`.
 4. **Keep the tree clean.** Put clones, dumps, and scratch under a personal
    scratch directory — never under this repo root. Do not leave third-party
    checkouts in the project.

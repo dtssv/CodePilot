@@ -1,9 +1,10 @@
+import { formatCompactionActiveWork } from "./activeWork.js";
 // Context window estimation and compaction trigger geometry.
 
 import type { ChatProvider, ProviderMessage, ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
 import type { UsageInfo } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
-import { estimateTokens as defaultTokenEstimator, IMAGE_TOKEN_ESTIMATE } from "./tokens.js";
+import { estimateTokens as defaultTokenEstimator, mediaTokenEstimate } from "./tokens.js";
 import { truncateToolCallInput } from "./toolInput.js";
 
 export interface CacheFriendlySummaryPrefix {
@@ -153,12 +154,21 @@ export function compactionGeometry(input: {
   maxTokens?: number;
   /** Model's max output tokens, used when `maxTokens` is unset. */
   maxOutputTokens?: number;
+  /** Per-model absolute trigger in tokens (capability `autoCompactScope`).
+   * Replaces the fraction-derived trigger when declared; still clamped to
+   * the usable window so a declaration can never push compaction past what
+   * fits. */
+  triggerTokens?: number;
 }): CompactionGeometry {
   const window = input.window;
   const fraction = input.thresholdFraction ?? DEFAULT_COMPACTION_FRACTION;
   const outputReserve = Math.max(1_024, input.maxTokens ?? input.maxOutputTokens ?? 8_192);
   const hardUsable = Math.max(MIN_TRIGGER_TOKENS, window - outputReserve);
-  const hardTrigger = Math.min(hardUsable, Math.floor(window * fraction));
+  const fractionTrigger = Math.floor(window * fraction);
+  const hardTrigger = Math.min(
+    hardUsable,
+    input.triggerTokens !== undefined ? Math.floor(input.triggerTokens) : fractionTrigger,
+  );
   // The soft trigger never drops below half the hard trigger: a lead that
   // large would summarize nearly the same span the previous cycle condensed.
   const lead = Math.min(PRECOMPUTE_LEAD_TOKENS, Math.floor(window * PRECOMPUTE_LEAD_WINDOW_SHARE));
@@ -236,7 +246,10 @@ export function estimateEventTokens(
   for (const e of events) {
     total += estimate(serializeEventForEstimate(e));
     if ((e.type === "message" || e.type === "tool_result") && e.images) {
-      total += e.images.length * IMAGE_TOKEN_ESTIMATE;
+      for (const img of e.images) {
+        if (img.displayOnly) continue;
+        total += mediaTokenEstimate(img.mediaType, img.base64 ?? "");
+      }
     }
   }
   return total;
@@ -291,7 +304,12 @@ function serializeEventForEstimate(e: Event): string {
     case "usage":
       return JSON.stringify(e.usage);
     case "compaction":
-      return e.summary;
+      return `${e.summary}\n${formatCompactionActiveWork(e.activeWork)}`;
+    case "token_budget_reset":
+      return e.message;
+    case "compaction_diagnostic":
+      // Control telemetry — never sent to the provider, so zero context cost.
+      return "";
     case "branch_summary":
       return e.summary;
     case "branch":
@@ -345,6 +363,7 @@ function serializeEventForEstimate(e: Event): string {
     case "tool_invocation":
     case "hook_execution":
     case "hook_rewrite":
+    case "extension_audit":
     case "net_proxy":
     case "file_ledger":
     case "doom_loop":
@@ -354,7 +373,8 @@ function serializeEventForEstimate(e: Event): string {
       // Control events — not sent to the provider, so zero context cost.
       return "";
     case "request":
- // Pure timing metadata — never sent to the provider, so zero cost.
+    case "request_input":
+ // Pure timing/input-audit metadata — never sent to the provider, so zero cost.
       return "";
     case "team_message":
  // Team chatter is persisted for auditing but never sent to the

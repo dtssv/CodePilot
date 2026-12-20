@@ -17,6 +17,7 @@ import type {
   QuestionRequestParams,
   UsageParams,
 } from "./wireTypes.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /** A reverse request shown on every client following the session; the first
  * answer wins and the others are told to dismiss it. */
@@ -294,7 +295,7 @@ export function createGoalDriver(peer: Pick<Peer, "notify">): GoalLoopDriver {
       void peer
         .notify<EventParams>("event", {
           sessionId,
-          event: { type: "error", message, recoverable: false },
+          event: withRecoveryHint({ type: "error", message, recoverable: false }),
         })
         .catch(() => {});
     },

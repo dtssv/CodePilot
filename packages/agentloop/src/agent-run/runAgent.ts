@@ -17,6 +17,7 @@ import { SealLadder } from "./sealLadder.js";
 import { ResumeLadder } from "./resumePolicy.js";
 import { patchCarry, runStep, type StepCarry } from "./stepRunner.js";
 import { RunTranscriptState } from "./transcriptState.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 export async function runAgent(
   rawInput: AgentRunInput,
@@ -102,6 +103,8 @@ export async function runAgent(
     pendingProviderResume: input.systemContinue?.trim() ? input.systemContinue : null,
     resumedText: "",
     interruptResumes: 0,
+    disableReasoningForOutputRecovery: false,
+    outputBudgetRecoveryUsed: false,
     toolAvailabilityNoticeSig: "",
     sawToolCalls: false,
     reachedTurnBudget: false,
@@ -293,7 +296,7 @@ export async function runAgent(
         ? String(maxTurns)
         : String(configuredMax)
       : String(convergenceCap);
-    await emit({
+    await emit(withRecoveryHint({
       type: "error",
       message: stoppedByMaxTurns
         ? `Reached maxTurns (${cap}): the model was still calling tools, so the run ` +
@@ -303,14 +306,14 @@ export async function runAgent(
           `instead of answering, so the run stopped. Send another message to continue, ` +
           `or raise/disable convergenceCap in config for genuinely long tasks.`,
       recoverable: true,
-    });
+    }));
   }
   // Budget exhaustion surfaces a recoverable error with the exact numbers:
   // the session is out of its contracted spend, and silence here reads as a
   // completed answer. Sub-agents report through their own budget channel —
   // the parent's tree cap already prices them.
   if (budgetExceeded && deps.isSubagent !== true) {
-    await emit({
+    await emit(withRecoveryHint({
       type: "error",
       message: budgetExceeded === "cost"
         ? `Session cost budget exhausted: cumulative spend reached the configured ` +
@@ -320,7 +323,7 @@ export async function runAgent(
           `maxTokens. Send another message to continue (the meter keeps running), ` +
           `or raise the budget in config.`,
       recoverable: true,
-    });
+    }));
   }
   // Intentional cancel (Stop): go idle quietly — do not emit an error row
   // ("Something went wrong" / AbortError). Follow-ups inject via steer;

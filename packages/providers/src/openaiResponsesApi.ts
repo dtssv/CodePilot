@@ -1,6 +1,7 @@
 // Responses API dialect: ProviderMessage[] → OpenAI /v1/responses input items
 // and request-body translation, including reasoning-effort wiring.
 
+import { clampExplicitMaxTokensToHardCap } from "./outputBudget.js";
 import { makeUnparsedInput } from "@codepilot/contracts/unparsedInput.js";
 import { applyEffortWire } from "./reasoningWire.js";
 import { parseSse, StreamReadError, StreamStallError, StreamTruncatedError } from "./sse.js";
@@ -25,7 +26,8 @@ export function buildResponsesBody(opts: StreamChatOptions): Record<string, unkn
     input: buildResponsesInput(opts.messages, opts.nativePrefix),
   };
   if (opts.systemPrompt) body.instructions = opts.systemPrompt;
-  if (opts.maxTokens) body.max_output_tokens = opts.maxTokens;
+  const maxTokens = clampExplicitMaxTokensToHardCap(opts.maxTokens, opts.maxOutputTokens);
+  if (maxTokens !== undefined) body.max_output_tokens = maxTokens;
   if (opts.promptCacheKey) body.prompt_cache_key = opts.promptCacheKey;
   if (opts.tools && opts.tools.length > 0) {
     body.tools = opts.tools.map(toResponsesTool);

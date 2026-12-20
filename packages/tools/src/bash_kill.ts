@@ -18,7 +18,18 @@ export const bashKillTool: ToolDef<typeof schema> = {
   description:
     "SIGTERM a background `bash` job by `job_id`. Kill unused background jobs before finishing.",
   inputSchema: schema,
+  outputSchema: z
+    .object({
+      jobId: z.string(),
+      killed: z.boolean(),
+      alreadyTerminal: z.boolean().optional(),
+    })
+    .strict(),
   permission: "execute",
+  replay: "never",
+  // A SIGTERM control round-trip is local and fast; the bound only guards a
+  // stuck job-registry read.
+  timeoutMs: 15_000,
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
     const job = await getJob(ctx.cwd, input.job_id);
@@ -28,7 +39,12 @@ export const bashKillTool: ToolDef<typeof schema> = {
     const ownerErr = assertJobOwner(job, ctx.sessionId);
     if (ownerErr) return { content: ownerErr, isError: true };
     const ok = await killJob(ctx.cwd, input.job_id);
-    if (ok) return { content: `sent SIGTERM to ${input.job_id}` };
+    if (ok) {
+      return {
+        content: `sent SIGTERM to ${input.job_id}`,
+        structuredContent: { jobId: input.job_id, killed: true },
+      };
+    }
     // Stopping an already-finished job is an idempotent no-op rather than an
     // error; include the exit code and log tail so the caller does not need an
     // extra bash_output turn to inspect what happened.
@@ -42,6 +58,7 @@ export const bashKillTool: ToolDef<typeof schema> = {
     );
     const header = `job ${input.job_id} is already ${job.meta.status}${exitInfo} — nothing to kill`;
     return {
+      structuredContent: { jobId: input.job_id, killed: false, alreadyTerminal: true },
       content: tail.trim() ? `${header}\n\n${tail}` : header,
     };
   },

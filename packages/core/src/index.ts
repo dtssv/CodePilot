@@ -4,7 +4,7 @@ export type {
   InterruptedRunInfo, TeamMessageEvent, AgentMode, PermissionMode, PermissionPresetName, 
   SandboxConfig, WebSearchConfig, WebSearchProvider, CustomSearchTemplate, ImageGenConfig, 
   QuestionSpec, QuestionRequest, QuestionAnswers, PermissionRequest, PermissionDecision, 
-  PermissionResolution, CodepilotConfig, SessionSummary, ImageAttachment, PromptFile, 
+  PermissionResolution, PermissionProfile, PolicyProvenance, PermissionRuleScope, CodepilotConfig, SessionSummary, ImageAttachment, PromptFile,
   SavedUpload, FollowUpItem, GoalRunResult, ProviderName
 } from "./types.js";
 // Runtime value: the single source of truth for supported provider names.
@@ -28,7 +28,8 @@ export type {
 
 // ---- Tools ----
 export {
-  killAllJobs
+  killAllJobs,
+  describeSearchBackend
 } from "./tools/index.js";
 export type {
   Diagnostic, DiagnosticsProvider
@@ -60,6 +61,7 @@ export type {
 // ---- Compaction ----
 
 // ---- MCP ----
+export { registerBrowserHost, unregisterBrowserHost, dispatchBrowserHostEvent, browserHostChannel, resetBrowserHostRegistry } from "./browserHostRegistry.js";
 export { setMcpServerEnabledInConfig, setMcpServerExposureInConfig, setMcpToolExposureInConfig, disabledServerNames } from "@codepilot/mcp/mcpToggle.js";
 
 // ---- Agent ----
@@ -345,6 +347,35 @@ export {
   deriveReplayScript, applyReplayOverrides, firstUserPrompt, type ReplayScript, 
   type ReplaySidecar
 } from "@codepilot/agentloop/replayScript.js";
+export {
+  buildProviderRequestExport,
+  fingerprintProviderRequestComponents,
+  inspectProviderRequests,
+  snapshotProviderRequestWire,
+  type ComponentFingerprintStatus,
+  type ProviderRequestComponentComparison,
+  type ProviderRequestComponentFingerprints,
+  type ProviderRequestExport,
+  type ProviderRequestInspection,
+  type ProviderRequestInputManifestLike,
+  type ProviderRequestWireSnapshot,
+} from "@codepilot/providers/requestInspection.js";
+export {
+  reconstructProviderRequestsOffline,
+  reconstructedCalls,
+  manifestsForRequestInspection,
+  type OfflineRequestReconstruction,
+  type OfflineRequestReconstructionResult,
+  type RequestChannel,
+  type RequestChannelDiagnostic,
+  type RequestChannelReconstructionStatus,
+} from "./requestReconstruction.js";
+export {
+  reconstructAnthropicCacheBreakpoints,
+  anthropicCachePlacementConfigFromProviderConfig,
+  type AnthropicCacheBreakpointReconstruction,
+  type AnthropicCachePlacementConfig,
+} from "@codepilot/providers/anthropicCache.js";
 
 // ---- Headless (non-interactive / print-mode) output contract ----
 export {

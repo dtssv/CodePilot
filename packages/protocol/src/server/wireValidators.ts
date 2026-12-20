@@ -7,16 +7,16 @@
 
 /** Event type tags mirrored from core's Event union (types/events.ts). */
 export const KNOWN_EVENT_TAGS: ReadonlySet<string> = new Set([
-  "activity", "attempt", "bash_output", "branch", "branch_summary", "budget_exceeded", "compaction",
+  "activity", "attempt", "bash_output", "branch", "branch_summary", "budget_exceeded", "compaction", "compaction_diagnostic",
   "content_replacement", "context_edit", "degeneration", "doom_loop",
-  "edit_delta", "error", "file_ledger", "followup", "goal_progress",
+  "edit_delta", "error", "extension_audit", "file_ledger", "followup", "goal_progress",
   "goal_request", "goal_status", "hook_execution", "hook_rewrite",
   "interrupted_run", "label", "message", "message_delta", "mode",
   "mode_request", "model", "net_proxy", "permission_decision", "pin", "plan", "policy_verdict",
-  "provider_capability_degraded", "provider_failover", "request", "retry", "rewind", "status",
+  "provider_capability_degraded", "provider_failover", "request", "request_input", "retry", "rewind", "status",
   "stop_continue", "subagent", "system_notice", "team_message", "tool_call",
   "tool_invocation", "tool_result", "tool_started", "tool_surface",
-  "turn_budget", "undo_boundary", "usage", "user_bash", "user_bash_output",
+  "token_budget_reset", "turn_budget", "undo_boundary", "usage", "user_bash", "user_bash_output",
 ]);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

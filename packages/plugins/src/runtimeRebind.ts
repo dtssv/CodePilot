@@ -14,6 +14,9 @@ interface RuntimeRebindHost {
   runtimeName: string | undefined;
   runtime: AgentRuntime | undefined;
   pluginRuntimeOwners?: Record<string, string>;
+  /** Live era's registration set — revoked here so a stashed toolkit firing
+   * after teardown is refused instead of leaking orphan tools. */
+  pluginToolRegistrations?: import("@codepilot/contracts/registration.js").RegistrationSet;
   toolRegistry: ToolRegistry;
   pluginContextTransform:
     | ((view: ProviderMessage[]) => ProviderMessage[])
@@ -48,6 +51,18 @@ export function unwirePluginSurface(host: RuntimeRebindHost): void {
       void Promise.resolve(outgoing.dispose()).catch(() => {});
     } catch {
       /* sync throw inside dispose() — same isolation */
+    }
+  }
+  // Era-scoped teardown first: revoke the resolution's registration set,
+  // which disposes exactly the handles this era admitted — including any
+  // late asynchronous registrations — and refuses anything the stashed
+  // toolkit fires afterwards. The scan below stays as defense-in-depth for
+  // registrations that bypassed the era toolkit entirely.
+  if (host.pluginToolRegistrations && !host.pluginToolRegistrations.revoked) {
+    try {
+      void Promise.resolve(host.pluginToolRegistrations.revokeAndDispose()).catch(() => {});
+    } catch {
+      /* revocation must never abort the unwire */
     }
   }
   for (const name of host.toolRegistry.names()) {

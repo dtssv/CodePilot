@@ -185,4 +185,41 @@ export class HookGateEvents {
     }
     return { action: "allow", warnings };
   }
+
+  /** Decision gate for mid-session model switches. Fires before the switch
+   * applies; a block refuses it. Matcher: regex against the TARGET model
+   * name so policies can scope to model families. Failure direction:
+   * fail-closed — refusing a switch is capability loss (the safe side),
+   * and a policy gate that cannot run must never silently allow. */
+  async runModelSwitch(payload: { from: string; to: string; provider?: string }): Promise<PreHookResult> {
+    const warnings: string[] = [];
+    for (const h of this.ctx.matching("ModelSwitch", payload.to, { model: payload.to })) {
+      const r = await this.ctx.runner.runHook(h, {
+        event: "ModelSwitch",
+        from_model: payload.from,
+        to_model: payload.to,
+        model: payload.to,
+        provider: payload.provider,
+        cwd: this.ctx.cwd,
+      });
+      const decision = interpretDecision(r);
+      if (decision.action === "block") {
+        return {
+          action: "block",
+          reason: decision.reason ?? `blocked by ModelSwitch hook (${hookLabel(h)})`,
+          warnings,
+        };
+      }
+      const failure = HookEventContext.classifyFailure(r);
+      if (failure !== null && this.ctx.failClosedFor(h, "ModelSwitch")) {
+        const reason = `ModelSwitch hook "${hookLabel(h)}" ${failure} (failClosed)`;
+        warnings.push(reason);
+        return { action: "block", reason, warnings };
+      }
+      if (r.timedOut && !this.ctx.failClosedFor(h, "ModelSwitch")) {
+        warnings.push(`ModelSwitch hook "${hookLabel(h)}" timed out`);
+      }
+    }
+    return { action: "allow", warnings };
+  }
 }

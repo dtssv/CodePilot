@@ -1,5 +1,5 @@
 import { ddgKl, htmlDf } from "../backend.js";
-import { formatFetchError, BROWSER_UA, SEARCH_TIMEOUT_MS, type SearchHit, type SearchLocale } from "../types.js";
+import { formatFetchError, httpSearchError, BROWSER_UA, SEARCH_TIMEOUT_MS, type SearchHit, type SearchLocale } from "../types.js";
 import { parseBingHtml, parseDuckDuckGoHtml } from "../html.js";
 
 /**
@@ -24,7 +24,7 @@ export async function duckDuckGoSearch(
       signal,
       headers: { "user-agent": BROWSER_UA, accept: "text/html" },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} (possibly rate-limited)`);
+    if (!res.ok) throw new Error(`${httpSearchError(res).message} (possibly rate-limited)`);
     const hits = parseDuckDuckGoHtml(await res.text());
     if (hits.length > 0) return hits.slice(0, max);
     errors.push("DuckDuckGo returned no parseable results");
@@ -40,7 +40,7 @@ export async function duckDuckGoSearch(
       signal,
       headers: { "user-agent": BROWSER_UA, accept: "text/html" },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw httpSearchError(res);
     const hits = parseBingHtml(await res.text());
     if (hits.length > 0) return hits.slice(0, max);
     errors.push("Bing returned no parseable results");

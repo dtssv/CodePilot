@@ -142,4 +142,28 @@ describe("evaluateSandboxEscalation", () => {
     });
     expect(v.approved).toBe(false);
   });
+  it("dont-ask mode never prompts even for a hard-floor command", async () => {
+    let prompted = false;
+    const v = await evaluateSandboxEscalation({
+      ...base, command: "rm -rf ~",
+      deps: {
+        permissions: fakeEngine("dont-ask"),
+        requestHuman: async () => { prompted = true; return "allow" as const; },
+      },
+    });
+    expect(v.approved).toBe(false);
+    expect(prompted).toBe(false);
+  });
+
+  it("classifier failure is uncertain adjudication, not an approval", async () => {
+    const v = await evaluateSandboxEscalation({
+      ...base, command: "npm install",
+      deps: {
+        permissions: fakeEngine("auto"),
+        escalationClassifier: { classify: () => { throw new Error("classifier offline"); } },
+      },
+    });
+    expect(v.approved).toBe(false);
+  });
+
 });

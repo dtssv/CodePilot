@@ -18,6 +18,7 @@ import { runStopHookContinueLoop } from "./session-prompt-stoploop.js";
 import { finalizeTurnExecution } from "./session-prompt-finalize.js";
 import type { PromptAdmission, PromptHost, PromptOptions } from "./session-prompt-types.js";
 import { prepareDirectInput, type DirectInputPreparation } from "./session-prompt-input.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 
 /**
  * Admit user input into the correct lane, or start a turn when idle. The
@@ -136,11 +137,11 @@ async function sessionPromptInner(host: PromptHost,
     // error, so consume the claim instead of letting a poisoned item block
     // the follow-up FIFO forever.
     opts?.markInputConsumed?.();
-    const ev: Event = {
+    const ev: Event = withRecoveryHint({
       type: "error",
       message: `invalid attachment: ${invalidUpload}`,
       recoverable: true,
-    };
+    });
     host.events.push(ev);
     await host.persistEvent(ev).catch(() => undefined);
     host.notify(ev);

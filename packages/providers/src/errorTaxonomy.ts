@@ -2,6 +2,7 @@
 
 import { classifyProviderFailure } from "./failure.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
+import { describeWrappedProviderConfiguration } from "./providerConfigDescription.js";
 
 const wrapped = new WeakMap<ChatProvider, ChatProvider>();
 
@@ -29,6 +30,7 @@ export function withProviderErrorTaxonomy(provider: ChatProvider): ChatProvider 
       }
     },
   };
+  out.describeConfiguration = describeWrappedProviderConfiguration(provider, "error-taxonomy");
   if (provider.fim) {
     out.fim = (opts) => provider.fim!(opts);
   }

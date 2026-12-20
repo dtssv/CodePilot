@@ -19,10 +19,13 @@ import {
   PLAN_ONLY_TURN,
   sealTruncatedResult,
 } from "../agent-resume.js";
-import { enforceToolResultBudget } from "../agent-toolBudget.js";
+import { enforceMediaBudget } from "../agent-mediaBudget.js";
+import { enforceToolResultBudget, resolveToolResultBudgetPolicy } from "../agent-toolBudget.js";
 import { resolveToolPermission, type ToolPermissionOutcome } from "../agent-toolPermission.js";
 import { runOneTool, type ToolExecResult } from "../agent-tools.js";
 import { redactForTranscript } from "../redaction.js";
+import { capabilitiesForModel } from "@codepilot/context/tokens.js";
+import { boundWireModel } from "../providerCall.js";
 import {
   cancelledExclusiveStub,
   parallelSafeFromTools,
@@ -30,6 +33,13 @@ import {
 } from "../toolScheduler.js";
 import { type ExecLedger, withExecLedger } from "./execLedger.js";
 import { stubResultFor } from "./loop-algebra.js";
+
+/** Model-aware per-turn tool-result budget for this run's wire model. */
+function toolResultBudgetForRun(deps: AgentDeps) {
+  return resolveToolResultBudgetPolicy(
+    capabilitiesForModel(deps.config, boundWireModel(deps, deps.provider)),
+  );
+}
 
 /** Mutable progress/stall state carried across turns by the agent loop. */
 export interface TurnProgressState {
@@ -225,6 +235,22 @@ export async function executeTurnTools(
   const toolResults = truncated
     ? drained.map((res, i) => sealTruncatedResult(res, atSeal[i]))
     : drained;
+  // PostToolBatch observational hook: fires once per drained batch with the
+  // aggregate summary. The tools already ran so nothing here can gate — the
+  // point exists for audit/monitoring automation that needs the whole-batch
+  // picture rather than per-tool fragments. Best-effort like every
+  // observational fire site: a hook failure must never disrupt the drain.
+  if (deps.hooks?.hasHooks("PostToolBatch") && toolCalls.length > 0) {
+    await deps.hooks
+      .runPostToolBatch({
+        tools: toolCalls.map((tc, i) => ({
+          tool: tc.name,
+          isError: toolResults[i]?.isError === true,
+          aborted: toolResults[i]?.aborted === true,
+        })),
+      })
+      .catch(() => undefined);
+  }
   const planOnlyTurn = toolCalls.every((tc) => {
     if (tc.name !== "plan") return false;
     const action = (tc.input as { action?: string } | undefined)?.action;
@@ -284,7 +310,9 @@ export async function executeTurnTools(
     prepared.push({ tc, r, content: safeContent, artifactRef });
   }
 
-  // Cap the sum of inline tool_results for this turn.
+  // Cap the sum of inline tool_results for this turn, in the unit and with
+  // the omission strategy the active model declares (conservative token
+  // default when it declares none).
   const budgeted = await enforceToolResultBudget(
     prepared.map((p) => ({
       content: p.content,
@@ -292,12 +320,26 @@ export async function executeTurnTools(
       name: p.tc.name,
     })),
     (text, hint) => deps.artifacts.write(text, hint),
+    toolResultBudgetForRun(deps),
+  );
+
+  // Media attachments get their own per-turn ceiling: the text budget cannot
+  // see base64 blocks, and an unbounded fan of reads would otherwise enter
+  // the context uncapped. Dropped media is flagged in the result text so the
+  // model is never told it received media it did not.
+  const mediaBounded = enforceMediaBudget(
+    prepared.map((p, i) => ({
+      content: budgeted[i]!.content,
+      name: p.tc.name,
+      images: p.r.images,
+    })),
   );
 
   // Emit in call order.
   for (let i = 0; i < prepared.length; i++) {
     const p = prepared[i]!;
     const b = budgeted[i]!;
+    const m = mediaBounded[i]!;
     // Slots completed by the scheduler itself (truncation, malformed JSON,
     // steer skip, user stop) never entered runOneTool, so runOneTool cannot
     // write their canonical terminal row. Write it here without copying input.
@@ -312,13 +354,13 @@ export async function executeTurnTools(
       type: "tool_result",
       toolCallId: p.tc.id,
       name: p.tc.name,
-      content: b.content,
+      content: m.content,
       isError: p.r.isError,
       ...(p.r.error ? { error: p.r.error } : {}),
       ...(p.r.structuredContent !== undefined ? { structuredContent: p.r.structuredContent } : {}),
       invocation: invocationForTool(deps.tools.get(p.tc.name)),
       artifactRef: b.artifactRef,
-      images: p.r.images,
+      images: m.images,
     });
   }
 

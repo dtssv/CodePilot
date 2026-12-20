@@ -43,7 +43,9 @@ export async function cmdExport(
       ? "invocations"
       : formatRaw === "html" || formatRaw === "htm"
         ? "html"
-        : "markdown";
+        : formatRaw === "trace" || formatRaw === "tracebundle" || formatRaw === "trace-bundle"
+          ? "trace"
+          : "markdown";
   let id = positional[0];
   if (!id) {
     const sessions = await listSessions();

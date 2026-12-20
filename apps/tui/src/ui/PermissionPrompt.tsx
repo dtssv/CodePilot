@@ -12,7 +12,8 @@
  * binding still fires, so muscle memory is unaffected. ←→/↑↓+↵ mouse-free.
  */
 
-import type { PermissionResolution } from "@codepilot/core";
+import type { PermissionProfile, PermissionResolution } from "@codepilot/core";
+import { permissionTriggerLine } from "@codepilot/ui-kit";
 import { Box, useInput } from "ink";
 import React from "react";
 import { isEscape } from "./keys.js";
@@ -24,6 +25,10 @@ export interface PermissionPromptProps {
   toolName: string;
   input: unknown;
   reason: string;
+  /** Server-computed deciding cause (rule/floor/boundary + rule scope) —
+   * rendered through the shared ui-kit explanation line so every client
+   * phrases it identically. Absent on legacy construction paths. */
+  provenance?: import("@codepilot/core").PolicyProvenance;
   /** Live-disk before/after preview (preferred over raw search/replace). */
   preview?: string;
   /** Domain-gated network call: relabels options 2/3 as "this domain". */
@@ -34,6 +39,8 @@ export interface PermissionPromptProps {
    * than offered as a no-op. When present, the hint names exactly the rules
    * the grant records. */
   alwaysProposal?: { rules: string[]; exact?: boolean; triggers?: string[]; why?: string };
+  /** Decision-time permission/sandbox posture shared with other clients. */
+  profile?: PermissionProfile;
   /** Sandbox-folder expansion / jail-drop escalation flows: their "always"
    * has its own meaning (persist folder / session escalation rule) and stays
    * available regardless of alwaysProposal. */
@@ -77,19 +84,25 @@ function optionsFor(
 ): { label: string; keyHint: string; action: OptionAction; hint: string }[] {
   const mode = isModeSwitch(toolName, input);
   if (net && !mode) {
+    const multi = net.hosts.length > 1;
+    const hostLabel = multi ? `${net.hosts.length} listed fallback hosts` : net.host;
     return [
       { label: "Allow once", keyHint: "1/y", action: "allow", hint: "Approve this request only." },
       {
-        label: "Allow domain",
+        label: multi ? "Allow listed domains" : "Allow domain",
         keyHint: "2/a",
         action: "always",
-        hint: `Allow ${toolName} to reach ${net.host} for the rest of this session.`,
+        hint: multi
+          ? `Allow ${toolName} to reach all ${hostLabel} for the rest of this session; a future unlisted host still asks.`
+          : `Allow ${toolName} to reach ${net.host} for the rest of this session.`,
       },
       {
-        label: "Domain (project)",
+        label: multi ? "Domains (project)" : "Domain (project)",
         keyHint: "3/p",
         action: "always-project",
-        hint: `Also save ${net.rule} to this project's config for future sessions.`,
+        hint: multi
+          ? `Save one rule per listed host to this project's config; a future unlisted host still asks.`
+          : `Also save ${net.rule} to this project's config for future sessions.`,
       },
       { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this request." },
       { label: "Deny w/ feedback", keyHint: "5/f", action: "deny-feedback", hint: "Reject and tell the model what to do instead." },
@@ -253,6 +266,21 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
       </Box>
       {reason ? <Text color={color.faint}>{reason}</Text> : null}
       {(() => {
+        if (!props.provenance) return null;
+        const line = permissionTriggerLine(props.provenance);
+        return line ? <Text color={color.faint}>{line}</Text> : null;
+      })()}
+      {props.profile ? (
+        <Box flexDirection="column">
+          {props.profile.summary.map((line) => (
+            <Text key={line} color={color.faint}>{line}</Text>
+          ))}
+          {props.profile.warnings.map((line) => (
+            <Text key={line} color={color.warn}>{line}</Text>
+          ))}
+        </Box>
+      ) : null}
+      {(() => {
         // "Which command triggered this" — only worth a line of its own when
         // the trigger is not literally the whole displayed command (compound
         // commands: one segment forced the ask, the rest were along for the ride).
@@ -269,6 +297,11 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
         );
       })()}
 
+      {networkDomain && networkDomain.hosts.length > 1 ? (
+        <Text color={color.faint}>
+          network fallback group: {networkDomain.hosts.length} listed fallback hosts ({networkDomain.hosts.join(", ")}); always covers every listed host, and a future unlisted host still asks.
+        </Text>
+      ) : null}
       {props.alwaysProposal && props.alwaysProposal.rules.length > 0 ? (
         <Text color={color.faint}>
           always grants: {props.alwaysProposal.rules.map((r) => oneLine(ruleDisplay(r), 60)).join("  ·  ")}

@@ -14,10 +14,10 @@ import {
   type SectionTokenReport,
 } from "./assemble.js";
 import { materializeBlocks } from "./blocks.js";
-import { buildHarnessSuffix, buildVolatileHarness, renderPlanBlock } from "./harness.js";
+import { buildHarnessSuffix, buildVolatileSections, renderPlanBlock } from "./harness.js";
 import { blocksForContext } from "./profiles.js";
 import { buildSubagentSystemPrompt } from "./subagentPrompt.js";
-import type { OutputStyle, SystemPromptContext, SystemPromptResult } from "./types.js";
+import type { OutputStyle, SystemPromptComposition, SystemPromptContext, SystemPromptResult } from "./types.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 
 /**
@@ -49,12 +49,17 @@ export async function buildSystemPrompt(
 
   const assembled = buildStaticPrefixDetailed(ctx);
   warnStaticPrefixBudget(assembled.sections, assembled.totalTokens, ctx.contextWindow);
-  const { stable, volatile } = await buildHarnessSuffix(ctx, {
+  const harness = await buildHarnessSuffix(ctx, {
     mode: "parent",
     modeGuidance: modeGuidance(ctx.mode ?? "agent", ctx.toolNames),
     outputStyleGuidance: outputStyleGuidance(ctx.outputStyle ?? "concise") + languageDirective(ctx.language),
   });
-  return assembleResult(assembled.text, stable, volatile, assembled.sections);
+  const composition: SystemPromptComposition = {
+    static: assembled.sections.map((s) => ({ name: s.name, text: s.text, tokens: s.tokens })),
+    stable: harness.stableSections,
+    volatile: harness.volatileSections,
+  };
+  return assembleResult(assembled.text, harness.stable, harness.volatile, assembled.sections, composition);
 }
 
 /**
@@ -64,15 +69,27 @@ export async function buildSystemPrompt(
  * must not re-snapshot git/memory into the cached system block).
  */
 export async function refreshVolatileSystemPrompt(
-  previous: Pick<SystemPromptResult, "staticPrefix" | "stableContext">,
+  previous: Pick<SystemPromptResult, "staticPrefix" | "stableContext" | "composition">,
   ctx: SystemPromptContext,
 ): Promise<SystemPromptResult> {
-  const volatile = await buildVolatileHarness(ctx, {
+  const volatileSections = await buildVolatileSections(ctx, {
     mode: ctx.subagent ? "subagent" : "parent",
     modeGuidance: modeGuidance(ctx.mode ?? "agent", ctx.toolNames),
     outputStyleGuidance: outputStyleGuidance(ctx.outputStyle ?? "concise") + languageDirective(ctx.language),
   });
-  return assembleResult(previous.staticPrefix, previous.stableContext, volatile);
+  const volatile = volatileSections.map((s) => s.text).join("\n\n");
+  const composition: SystemPromptComposition | undefined = previous.composition
+    ? {
+        static: previous.composition.static,
+        stable: previous.composition.stable,
+        volatile: volatileSections.map((s, index) => ({
+          name: /^<([a-z_]+)>/.exec(s.text)?.[1] ?? (s.text.startsWith("## Collaboration Modes") ? "collaboration-modes" : `volatile-${index}`),
+          text: s.text,
+          reason: s.reason,
+        })),
+      }
+    : undefined;
+  return assembleResult(previous.staticPrefix, previous.stableContext, volatile, undefined, composition);
 }
 
 function assembleResult(
@@ -80,6 +97,7 @@ function assembleResult(
   stable: string,
   volatile: string,
   sections?: SectionTokenReport[],
+  composition?: SystemPromptComposition,
 ): SystemPromptResult {
   const full =
     staticPrefix +
@@ -94,12 +112,25 @@ function assembleResult(
     dynamicSuffix: stable,
     full,
     sections: sections?.map((s) => ({ name: s.name, text: s.text, tokens: s.tokens })),
+    ...(composition ? { composition } : {}),
   };
 }
 
 function buildStaticPrefixDetailed(ctx: SystemPromptContext) {
   const have = new Set(ctx.toolNames);
   const parts = materializeBlocks(blocksForContext(ctx), ctx);
+  const modelInstructions = ctx.modelInstructions?.trim();
+  if (modelInstructions) {
+    parts.push({
+      name: "model-instructions",
+      // After every core block: the refinement layer reads last in the cached
+      // static tier, so model-specific guidance always has the final word
+      // without rewriting the policy it refines.
+      order: 10_000,
+      source: "model",
+      text: modelInstructions,
+    });
+  }
   return assembleSectionsDetailed(parts, have);
 }
 

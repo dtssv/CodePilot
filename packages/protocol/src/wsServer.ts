@@ -6,6 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createTunnelProxy } from "./tunnelProxy.js";
 import { resolve } from "node:path";
 import { type CodepilotConfig, killAllJobs, loadConfig, type RemoteGrant } from "@codepilot/core";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -68,6 +69,11 @@ export interface WebSocketServerOptions extends ServerOptions {
   * GETs aren't token-gated (the token gates the WS handshake).
   */
   staticRoot?: string;
+  /** Embed the browser tunnel forward proxy on this listener. The proxy shares
+   * the server token as its credential — it forwards to arbitrary destinations
+   * by design (that is the feature), so it only exists when the browser
+   * feature is configured to share the daemon network position. */
+  browserTunnel?: boolean;
 }
 
 export interface WebSocketServerHandle {
@@ -123,7 +129,13 @@ export async function startWebSocketServer(
     },
   });
 
+  const tunnelProxy =
+    opts.browserTunnel && token ? createTunnelProxy({ token }) : undefined;
+
   const http = createServer((req, res) => {
+    // Absolute-URI requests are forward-proxy traffic from a tunneled browser,
+    // never the daemon's own API — the proxy decides them before anything else.
+    if (tunnelProxy?.handleProxyRequest(req, res)) return;
     const url = new URL(req.url ?? "/", "http://localhost");
     if (
       (req.method === "GET" || req.method === "HEAD") &&
@@ -167,6 +179,12 @@ export async function startWebSocketServer(
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
 
   const connections = new Set<{ socket: WebSocket; handle: ServerHandle; alive: boolean }>();
+
+  if (tunnelProxy) {
+    http.on("connect", (req, socket, head) => {
+      tunnelProxy.handleConnect(req, socket as never, head);
+    });
+  }
 
   http.on("upgrade", (req, socket, head) => {
     const port = boundPort(http);

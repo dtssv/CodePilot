@@ -58,6 +58,18 @@ export class FallbackProvider implements ChatProvider {
     this.onQuota = onQuota;
   }
 
+  describeConfiguration(): Record<string, unknown> {
+    return {
+      provider: "fallback",
+      onQuota: this.onQuota,
+      chain: this.chain.map((provider) => provider.describeConfiguration?.() ?? {
+        provider: provider.name,
+        defaultModel: provider.defaultModel,
+        smallModel: provider.smallModel,
+      }),
+    };
+  }
+
   async *stream(opts: StreamChatOptions): AsyncIterable<StreamEvent> {
     let lastError = "no providers configured";
     let lastRetryAfterMs: number | undefined;

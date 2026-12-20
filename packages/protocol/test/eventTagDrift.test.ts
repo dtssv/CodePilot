@@ -9,7 +9,7 @@ import { KNOWN_EVENT_TAGS } from "../src/server/wireValidators.js";
 
 function coreEventTags(): Set<string> {
   const tags = new Set<string>();
-  for (const file of ["events.ts", "usage.ts"]) {
+  for (const file of ["events.ts", "eventParts.ts", "usage.ts"]) {
     const src = readFileSync(join(__dirname, "../../contracts/src", file), "utf8");
     for (const m of src.matchAll(/type: "([a-z_]+)"/g)) tags.add(m[1]!);
   }

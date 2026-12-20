@@ -1,3 +1,34 @@
+import type { PermissionMode } from "./modes.js";
+import type { SandboxBackend, SandboxMissingCapability, SandboxMode } from "./sandbox.js";
+
+/** Cross-client explanation view of the effective local execution posture.
+ * Derived from the live permission mode and already-resolved sandbox policy;
+ * it is descriptive only and is never consulted to authorize a tool call. */
+export interface PermissionProfile {
+  permissionMode: PermissionMode;
+  sandboxMode: SandboxMode;
+  backend: SandboxBackend;
+  enforcement: "full" | "partial" | "unavailable";
+  missing: SandboxMissingCapability[];
+  network: {
+    mode: "off" | "full" | "proxy";
+    allowCount: number;
+    enforcement?: "enforced" | "best-effort" | "unavailable";
+    defaulted?: boolean;
+  };
+  filesystem: {
+    strictReadModel: boolean;
+    writableRootCount: number;
+    readableRootCount: number;
+    protectedSubpathCount: number;
+  };
+  classifierActive: boolean;
+  ignoringPersistedAllows: boolean;
+  /** Short user-facing statements shared by CLI/TUI/Web/Desktop. */
+  summary: string[];
+  warnings: string[];
+}
+
 /**
  * Sandbox policy for shell commands and file tools.
  * `off` (legacy), `workspace-write` (read host, write cwd plus configured
@@ -155,11 +186,34 @@ export interface PermissionRules {
   network?: "ask" | "full";
 }
 
+/** Stable identifiers for the ordered generic preflight matrix stages. The
+ * executable implementation lives in the permissions package; this vocabulary
+ * is shared so durable audit rows and thin clients use the same stage names. */
+export const PREFLIGHT_POLICY_MATRIX_STEPS = [
+  "deny-rules",
+  "sensitive-write-floor",
+  "workspace-boundary",
+  "ask-rules",
+  "sandbox-escalation",
+  "allow-rules",
+  "read-before-write",
+  "collaboration-memory-policy",
+  "mode-network-sandbox-defaults",
+] as const;
+
+export type PreflightPolicyMatrixStep = (typeof PREFLIGHT_POLICY_MATRIX_STEPS)[number];
+
 /** Machine-readable cause of a policy decision: which input determined the
  * outcome. `kind` is the deciding factor class; `detail` carries the matched
  * rule pattern, floor id, policy id, or mode; `subject` the path/host the
  * decision hinged on. Unlike the human-readable `reason`, this is stable
  * API — downstream audit, severity derivation, and UI grouping key off it. */
+/** Which layer a permission rule lives in — the approval card's "scope of
+ * impact" answer. `policy` is the managed layer (not user-writable from a
+ * prompt); `user` applies across every project; `project` is the repo
+ * config; `session` is an in-memory grant dying with the session. */
+export type PermissionRuleScope = "policy" | "user" | "project" | "session";
+
 export interface PolicyProvenance {
   kind:
     | "deny-rule"
@@ -173,12 +227,18 @@ export interface PolicyProvenance {
     | "escalation"
     | "mode"
     | "tool-policy"
+    | "tool-semantic"
     | "network"
     | "sandbox-confined"
     | "read-only"
     | "default";
   detail?: string;
   subject?: string;
+  /** Present only on rule-caused provenance (deny-rule / ask-rule /
+   * allow-rule) when the evaluation was given layer attribution data: which
+   * config layer the matched rule lives in. Absent means "no attribution
+   * data" — it never guesses. */
+  ruleScope?: PermissionRuleScope;
 }
 
 export interface PermissionRequest {
@@ -243,6 +303,18 @@ export interface PermissionRequest {
     triggers?: string[];
     why?: string;
   };
+  /** Decision-time explanation of the active execution posture. Snapshotted
+   * with the request so every client renders the same permission/sandbox
+   * context even if the mode changes while the prompt is pending. Descriptive
+   * only — approval still uses the normal policy path. */
+  profile?: PermissionProfile;
+  /** Machine-readable "why this ask triggered": the deciding rule/floor/
+   * boundary/mode, with the matched rule text in `detail` and — when the
+   * engine was given layer attribution — which config layer the rule lives
+   * in (`ruleScope`: policy / user / project / session). Server-computed so
+   * every client renders the same explanation; clients must not re-derive
+   * it from the English `reason`. Absent only on legacy construction paths. */
+  provenance?: PolicyProvenance;
 }
 
 /**
@@ -309,6 +381,10 @@ export interface PolicyDecisionDetailed {
   decision: PermissionDecision | "ask";
   reason: string;
   provenance: PolicyProvenance;
+  /** Generic matrix stage reached before session-fallback settlement and
+   * restrictive tool-semantic composition. This diagnoses where the base
+   * policy evaluation stopped; `provenance` remains the final deciding cause. */
+  matrixStep?: PreflightPolicyMatrixStep;
   dangerousCommand?: boolean;
   /** Auto-mode adjudication severity, present on `"ask"` outcomes. */
   severity?: "hard" | "soft";

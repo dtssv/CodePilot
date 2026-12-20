@@ -17,7 +17,7 @@ import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps, AgentRunResult } from "@codepilot/agentkernel/types.js";
 import type { ToolScheduler } from "../toolScheduler.js";
-import { TRUNCATION_RESUME, STEERED_BEFORE_START_CALL, looksLikePseudoToolCall } from "../agent-resume.js";
+import { OUTPUT_STARVED_TRUNCATION_RESUME, TRUNCATION_RESUME, STEERED_BEFORE_START_CALL, looksLikePseudoToolCall } from "../agent-resume.js";
 import { hasUnfinishedPlan, isWaitingForUser } from "../agent-plan.js";
 import type { ResumeLadder } from "./resumePolicy.js";
 import { offerCacheWarm } from "./cacheWarmController.js";
@@ -29,6 +29,10 @@ type StepOutcome =
       resumedTextAppend?: string;
       /** Provider-only nudge injected on the next iteration. */
       pendingProviderResume?: string;
+      /** Disable reasoning controls for the next provider stream only. */
+      disableReasoningForOutputRecovery?: boolean;
+      /** Mark the run's one output-starvation control recovery as spent. */
+      outputBudgetRecoveryUsed?: boolean;
       /** The tool scheduler was discarded; caller must null its reference. */
       schedulerConsumed?: boolean;
     }
@@ -48,6 +52,7 @@ interface StepContinuationInput {
   discardScheduler: (waitForInFlight?: boolean) => Promise<void>;
   assistantText: string[];
   resumedText: string;
+  outputBudgetRecoveryUsed: boolean;
   history: readonly Event[];
   produced: readonly Event[];
   sawToolCalls: boolean;
@@ -97,6 +102,21 @@ export async function decideStepOutcome(input: StepContinuationInput): Promise<S
 
   const truncated = !input.sawError && (input.finishReason === "length" || input.finishReason === "max_tokens");
   resumeLadder.noteTruncated(truncated);
+  const visibleOutput = assistantText.join("").trim();
+  if (
+    truncated &&
+    toolCalls.length === 0 &&
+    visibleOutput.length === 0 &&
+    !input.outputBudgetRecoveryUsed &&
+    resumeLadder.mayResumeTruncation()
+  ) {
+    return {
+      kind: "continue",
+      pendingProviderResume: OUTPUT_STARVED_TRUNCATION_RESUME,
+      disableReasoningForOutputRecovery: true,
+      outputBudgetRecoveryUsed: true,
+    };
+  }
   if (truncated && toolCalls.length === 0 && resumeLadder.mayResumeTruncation()) {
     return {
       kind: "continue",
@@ -119,6 +139,7 @@ export async function decideStepOutcome(input: StepContinuationInput): Promise<S
       waitingForUser: isWaitingForUser(trimmed),
       pseudoToolCall: looksLikePseudoToolCall(trimmed),
       steerPending: deps.peekSteering?.() === true,
+      truncationExhausted: truncated && toolCalls.length === 0 && !resumeLadder.mayResumeTruncation(),
     });
     if (textOnly.kind === "resume") {
       return { kind: "continue", pendingProviderResume: textOnly.nudge };

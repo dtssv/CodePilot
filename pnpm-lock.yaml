@@ -313,6 +313,24 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76
 
+  packages/browser:
+    dependencies:
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@codepilot/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@codepilot/toolkernel':
+        specifier: workspace:*
+        version: link:../toolkernel
+      playwright-core:
+        specifier: 1.66.0
+        version: 1.66.0
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
+
   packages/context:
     dependencies:
       '@codepilot/contracts':
@@ -341,6 +359,9 @@ importers:
       '@codepilot/agentloop':
         specifier: workspace:*
         version: link:../agentloop
+      '@codepilot/browser':
+        specifier: workspace:*
+        version: link:../browser
       '@codepilot/context':
         specifier: workspace:*
         version: link:../context
@@ -4204,6 +4225,11 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
+
+  playwright-core@1.66.0:
+    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   plist@3.1.1:
     resolution: {integrity: sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA==}
@@ -8641,6 +8667,8 @@ snapshots:
   picomatch@2.3.2: {}
 
   picomatch@4.0.7: {}
+
+  playwright-core@1.66.0: {}
 
   plist@3.1.1:
     dependencies:

@@ -62,6 +62,7 @@ interface StreamAttemptParams {
   liveContext: string;
   lockToolsThisTurn: boolean;
   wrapUpTrailingUser?: string;
+  disableReasoning?: boolean;
   /** Durable system notices included in liveContext; carried into each request
    * timing row so only a successful provider request acknowledges delivery. */
   systemNoticeIds?: readonly string[];
@@ -69,6 +70,7 @@ interface StreamAttemptParams {
   execLedger?: import("./execLedger.js").ExecLedger;
   interruptResumes: number;
   pendingProviderResume: string | null;
+  providerOnlyTrailingCount: number;
   lastInputTokens: number;
   totalUsage: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
@@ -138,6 +140,7 @@ export async function runStreamAttempts(
   let interruptedForResume = false;
   let steeredMidStream = false;
   let overflowCompacted = false;
+  let tokenBudgetReset = false;
   let overflowAttempt = 0;
   let payloadAttempt = 0;
   let reasoningStripped = false;
@@ -175,6 +178,8 @@ export async function runStreamAttempts(
         liveContext,
         lockToolsThisTurn,
         wrapUpTrailingUser,
+        disableReasoning: params.disableReasoning,
+        providerOnlyTrailingCount: params.providerOnlyTrailingCount,
         systemNoticeIds,
         toolScheduler,
         state: {
@@ -260,7 +265,7 @@ export async function runStreamAttempts(
       // Size/validity recovery ladder: reasoning-strip, payload byte-size
       // shrink, then overflow shrink/compaction — decision and execution
       // live in sizeRecovery.ts; loop-carried counters ride the state bag.
-      const sizeState: SizeRecoveryState = { reasoningStripped, payloadAttempt, overflowAttempt, overflowCompacted };
+      const sizeState: SizeRecoveryState = { reasoningStripped, payloadAttempt, overflowAttempt, overflowCompacted, tokenBudgetReset };
       const regeneratedSize = await executeSizeRecovery({
         failureKind,
         sawError,
@@ -273,12 +278,14 @@ export async function runStreamAttempts(
         turnRetries,
         emergencyCompactionEnabled: deps.config.emergencyCompactOnOverflow !== false,
         compactNow: deps.compactNow,
+        resetTokenBudget: deps.resetTokenBudget,
         transcript,
       });
       reasoningStripped = sizeState.reasoningStripped;
       payloadAttempt = sizeState.payloadAttempt;
       overflowAttempt = sizeState.overflowAttempt;
       overflowCompacted = sizeState.overflowCompacted;
+      tokenBudgetReset = sizeState.tokenBudgetReset;
       if (regeneratedSize) {
         providerMessages = regeneratedSize;
         continue;

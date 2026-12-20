@@ -57,3 +57,59 @@ class ChatPanelTest {
         assertEquals("note:5" to null, ChatPanel.parsePathLine("note:5"))
     }
 }
+
+class ChatPanelPermissionDetailTest {
+
+    @Test
+    fun `permission detail carries the server-computed profile lines verbatim`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "bash",
+            reason = "needs approval",
+            input = "{}",
+            profileSummary = listOf("rule: Bash(npm test) allow, project scope"),
+            profileWarnings = listOf("writes outside the workspace are possible"),
+        )
+        assertTrue(out.contains("rule: Bash(npm test) allow, project scope"), out)
+        assertTrue(out.contains("writes outside the workspace are possible"), out)
+    }
+
+    @Test
+    fun `permission detail omits the profile section when absent`() {
+        val out = ChatPanel.buildPermissionDetail(
+            toolName = "bash",
+            reason = "needs approval",
+            input = "{}",
+            profileSummary = emptyList(),
+            profileWarnings = emptyList(),
+        )
+        assertTrue(out.contains("bash"), out)
+    }
+}
+
+class ChatPanelErrorHintTest {
+
+    @Test
+    fun `error html carries the server-computed recovery hint verbatim`() {
+        val out = ChatPanel.buildErrorHtml(
+            "openai error 401: invalid api key",
+            "Authentication failed — check your API key or log in again (/connect), then retry.",
+        )
+        assertTrue(out.contains("openai error 401: invalid api key"), out)
+        assertTrue(out.contains("/connect"), out)
+    }
+
+    @Test
+    fun `error html omits the hint line when the event carries none`() {
+        val withHint = ChatPanel.buildErrorHtml("boom", "next step here")
+        val without = ChatPanel.buildErrorHtml("boom", null)
+        assertTrue(withHint.length > without.length, "hint line adds content")
+        assertFalse(without.contains("next step here"), without)
+    }
+
+    @Test
+    fun `error html escapes markup in both message and hint`() {
+        val out = ChatPanel.buildErrorHtml("<b>bad</b>", "<i>hint</i>")
+        assertFalse(out.contains("<b>bad</b>"), out)
+        assertFalse(out.contains("<i>hint</i>"), out)
+    }
+}

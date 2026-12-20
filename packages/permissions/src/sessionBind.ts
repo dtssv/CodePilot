@@ -2,13 +2,16 @@
 // live in `@codepilot/sandbox/sessionBind.js`; {@link setPreset} composes both.
 
 import type { PermissionMode, PermissionPresetName } from "@codepilot/contracts/modes.js";
+import type { PermissionProfile } from "@codepilot/contracts/permissions.js";
 import { PERMISSION_PRESETS } from "@codepilot/contracts/modes.js";
 import {
   type SandboxHost,
   type SandboxStatus,
   setSandboxMode,
+  getSandboxStatus,
 } from "@codepilot/sandbox/sessionBind.js";
 import type { PermissionEngine } from "./permissionEngine.js";
+import { resolvePermissionProfile } from "./permissionProfile.js";
 
 /** Host view for permission wiring: same shape as SandboxHost but with the
  * full engine exposed — the sandbox-side consumer interface is intentionally
@@ -60,6 +63,23 @@ export function setPreset(
   setPermissionMode(host, spec.permissionMode);
   const sandbox = setSandboxMode(host, spec.sandbox);
   return { preset: name, permissionMode: spec.permissionMode, sandbox };
+}
+
+/** Unified cross-client explanation view of the live execution posture.
+ * Derived from the same permission engine and sandbox status used for
+ * enforcement; this is descriptive only and never grants authority. */
+export function getPermissionProfile(host: PermissionHost): PermissionProfile {
+  const permissionMode = host.permissionEngine.getMode();
+  const status = getSandboxStatus(host);
+  return resolvePermissionProfile({
+    permissionMode,
+    sandbox: host.sandboxResolution,
+    backend: status.backend,
+    enforcement: status.enforcement,
+    missing: status.missing,
+    ignoringPersistedAllows: host.permissionEngine.isIgnoringPersistedAllows(),
+    classifierActive: permissionMode === "auto",
+  });
 }
 
 /** Active permission rules (session + config), for UI display. */

@@ -37,47 +37,104 @@ export function resolveSearchBackend(
       cfg.apiKey ?? (cfg.provider === "duckduckgo" ? undefined : env[ENV_KEY[cfg.provider]]);
     return { provider: cfg.provider, apiKey, cx: cfg.cx ?? env.GOOGLE_CSE_ID, endpoint: cfg.endpoint };
   }
-  // Auto: pick the first backend that has a key available, else DuckDuckGo.
-  if (cfg?.apiKey) return { provider: "brave", apiKey: cfg.apiKey, endpoint: cfg.endpoint };
-  if (env.BRAVE_API_KEY) return { provider: "brave", apiKey: env.BRAVE_API_KEY };
-  if (env.SERPER_API_KEY) return { provider: "serper", apiKey: env.SERPER_API_KEY };
-  if (env.GOOGLE_API_KEY && env.GOOGLE_CSE_ID)
-    return { provider: "google", apiKey: env.GOOGLE_API_KEY, cx: env.GOOGLE_CSE_ID };
-  return { provider: "duckduckgo" };
+  // Auto: report the first provider in the configured deterministic chain.
+  return listAutoSearchBackends(cfg, env)[0] ?? { provider: "duckduckgo" };
 }
 
 export type ResolvedSearchBackend = ReturnType<typeof resolveSearchBackend>;
 
+/** Display-safe projection of the resolved backend for session headers:
+ * which backend answers, whether resolution was explicit or the auto
+ * fallback chain (whose head is a starting point, not a guarantee), whether
+ * credentials resolved, and the catalog engine id for custom backends.
+ * Credential material itself is never projected — `keyed` is a boolean. */
+export function describeSearchBackend(
+  cfg: WebSearchConfig | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  backend: WebSearchProvider;
+  mode: "auto" | "explicit";
+  keyed: boolean;
+  engineId?: string;
+} {
+  const resolved = resolveSearchBackend(cfg, env);
+  const out: {
+    backend: WebSearchProvider;
+    mode: "auto" | "explicit";
+    keyed: boolean;
+    engineId?: string;
+  } = {
+    backend: resolved.provider,
+    mode: cfg?.provider ? "explicit" : "auto",
+    keyed: resolved.apiKey !== undefined && resolved.apiKey.length > 0,
+  };
+  if (resolved.engineId) out.engineId = resolved.engineId;
+  return out;
+}
+
+function keyedSearchBackends(
+  cfg: WebSearchConfig | undefined,
+  env: NodeJS.ProcessEnv,
+): ResolvedSearchBackend[] {
+  const out: ResolvedSearchBackend[] = [];
+  // A bare config key is legacy shorthand for Brave only when no custom
+  // template owns it. When `custom` is present the same field fills `${ENV}`
+  // placeholders in that template and must never be copied to a third-party
+  // provider the user did not name.
+  const configKeyIsBrave = Boolean(cfg?.apiKey && !cfg.custom?.url);
+  if (configKeyIsBrave || env.BRAVE_API_KEY) {
+    out.push({
+      provider: "brave",
+      apiKey: (configKeyIsBrave ? cfg?.apiKey : undefined) ?? env.BRAVE_API_KEY,
+      endpoint: cfg?.endpoint,
+    });
+  }
+  if (env.SERPER_API_KEY) out.push({ provider: "serper", apiKey: env.SERPER_API_KEY });
+  if (env.GOOGLE_API_KEY && env.GOOGLE_CSE_ID) {
+    out.push({ provider: "google", apiKey: env.GOOGLE_API_KEY, cx: env.GOOGLE_CSE_ID });
+  }
+  return out;
+}
+
+function configuredCustomSearchBackend(cfg: WebSearchConfig | undefined): ResolvedSearchBackend | undefined {
+  if (!cfg?.custom?.url) return undefined;
+  return {
+    provider: "custom",
+    apiKey: cfg.apiKey,
+    endpoint: cfg.endpoint,
+    engineId: cfg.engineId,
+    env: cfg.env,
+    custom: cfg.custom,
+  };
+}
+
 /**
  * Auto-mode fallback chain (explicit `webSearch.provider` skips this).
- * Order: brave → serper → google → duckduckgo.
+ * `free-first` is the default: duckduckgo → custom (when configured) →
+ * brave → serper → google. `keyed-first` preserves the legacy keyed order
+ * before the configured custom endpoint and keyless fallback.
  */
 export function listAutoSearchBackends(
   cfg: WebSearchConfig | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedSearchBackend[] {
   if (cfg?.provider) return [resolveSearchBackend(cfg, env)];
+  const keyed = keyedSearchBackends(cfg, env);
+  const keyless: ResolvedSearchBackend = { provider: "duckduckgo" };
+  const custom = configuredCustomSearchBackend(cfg);
+  const customLayer = custom ? [custom] : [];
+  const ordered = cfg?.strategy === "keyed-first"
+    ? [...keyed, ...customLayer, keyless]
+    : [keyless, ...customLayer, ...keyed];
   const out: ResolvedSearchBackend[] = [];
   const seen = new Set<string>();
-  const push = (b: ResolvedSearchBackend): void => {
-    const key = `${b.provider}:${b.apiKey ?? ""}:${b.cx ?? ""}`;
-    if (seen.has(key)) return;
+  for (const backend of ordered) {
+    const key = `${backend.provider}:${backend.apiKey ?? ""}:${backend.cx ?? ""}:${backend.endpoint ?? ""}`;
+    if (seen.has(key)) continue;
     seen.add(key);
-    out.push(b);
-  };
-  if (cfg?.apiKey || env.BRAVE_API_KEY) {
-    push({
-      provider: "brave",
-      apiKey: cfg?.apiKey ?? env.BRAVE_API_KEY,
-      endpoint: cfg?.endpoint,
-    });
+    out.push(backend);
   }
-  if (env.SERPER_API_KEY) push({ provider: "serper", apiKey: env.SERPER_API_KEY });
-  if (env.GOOGLE_API_KEY && env.GOOGLE_CSE_ID) {
-    push({ provider: "google", apiKey: env.GOOGLE_API_KEY, cx: env.GOOGLE_CSE_ID });
-  }
-  push({ provider: "duckduckgo" });
-  return out.length > 0 ? out : [{ provider: "duckduckgo" }];
+  return out.length > 0 ? out : [keyless];
 }
 
 /** True when an error looks like auth / rate-limit / server fault worth trying next backend. */
@@ -144,6 +201,53 @@ export function webSearchHosts(
     for (const h of searchBackendHosts(b, env)) if (!out.includes(h)) out.push(h);
   }
   return out;
+}
+
+export interface SearchProviderMetadata {
+  costModel: "keyless" | "free-tier" | "byo-key" | "paid" | "custom" | "unknown";
+  privacyHosts: string[];
+  needsKey: boolean;
+  signupUrl?: string;
+  dataRetentionNote?: string;
+}
+
+/** Static, conservative cost/privacy metadata. Unknowns stay unknown rather
+ * than inventing provider terms; endpoint overrides inherit the selected
+ * provider implementation but expose the override host as the privacy host. */
+export function searchProviderMetadata(
+  backend: ResolvedSearchBackend,
+  env: NodeJS.ProcessEnv = process.env,
+): SearchProviderMetadata {
+  const privacyHosts = searchBackendHosts(backend, env);
+  switch (backend.provider) {
+    case "duckduckgo":
+      return {
+        costModel: "keyless",
+        privacyHosts,
+        needsKey: false,
+        dataRetentionNote: "keyless HTML search; query is sent to the listed host(s)",
+      };
+    case "brave":
+      return {
+        costModel: "free-tier",
+        privacyHosts,
+        needsKey: true,
+        signupUrl: "https://brave.com/search/api",
+      };
+    case "serper":
+      return { costModel: "free-tier", privacyHosts, needsKey: true, signupUrl: "https://serper.dev" };
+    case "google":
+      return {
+        costModel: "free-tier",
+        privacyHosts,
+        needsKey: true,
+        signupUrl: "https://programmablesearchengine.google.com/",
+      };
+    case "custom":
+      return { costModel: "custom", privacyHosts, needsKey: Boolean(backend.apiKey) };
+    default:
+      return { costModel: "unknown", privacyHosts, needsKey: false };
+  }
 }
 
 /**

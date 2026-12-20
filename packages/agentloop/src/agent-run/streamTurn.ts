@@ -17,12 +17,14 @@ import { fingerprintProviderCalls } from "@codepilot/providers/requestFingerprin
 import { isAbortError } from "../agent-barrier.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 import type { ToolScheduler } from "../toolScheduler.js";
+import { persistRequestInputManifest } from "./requestInputManifest.js";
 import {
   applyUsageSnapshot,
   buildRequestEvent,
   emptyRequestUsage,
   type RequestUsage,
 } from "./streamAccounting.js";
+import { withRecoveryHint } from "@codepilot/contracts/errorRecovery.js";
 export type SealedReasoning = { text: string; signature?: string; id?: string };
 
 interface StreamTurnState {
@@ -43,6 +45,8 @@ interface StreamTurnParams {
   liveContext: string;
   lockToolsThisTurn: boolean;
   wrapUpTrailingUser?: string;
+  disableReasoning?: boolean;
+  providerOnlyTrailingCount: number;
   systemNoticeIds?: readonly string[];
   toolScheduler: ToolScheduler | null;
   state: StreamTurnState;
@@ -153,11 +157,11 @@ async function resolveSendMessages(
     providerMessages,
     deps.contextTransform,
     (reason) =>
-      void emitAux({
+      void emitAux(withRecoveryHint({
         type: "error",
         message: `context transform ignored — ${reason}`,
         recoverable: true,
-      }),
+      })),
   );
 }
 
@@ -229,6 +233,7 @@ export async function streamProviderTurn(
     liveContext,
     lockToolsThisTurn,
     wrapUpTrailingUser,
+    providerOnlyTrailingCount,
     systemNoticeIds,
     toolScheduler,
     state,
@@ -274,12 +279,23 @@ export async function streamProviderTurn(
       liveContext,
       onRetry,
       onRateLimit: deps.onRateLimit,
-      onWireRequest: (opts) => {
+      onWireRequest: async (opts, provenance) => {
         wireFingerprint = fingerprintProviderCalls([opts], deps.cwd)[0];
+        if (!wireFingerprint) return;
+        await persistRequestInputManifest({
+          deps,
+          emit,
+          wireRequest: opts,
+          provenance,
+          preTransformMessages: providerMessages,
+          providerOnlyTrailingCount,
+          inputFingerprint: wireFingerprint,
+        });
       },
       toolChoice: lockToolsThisTurn ? "none" : undefined,
       steerSignal,
       trailingUser: wrapUpTrailingUser,
+      disableReasoning: params.disableReasoning,
     })) {
       if (deps.signal?.aborted) break;
       if (steerSignal?.aborted) { steeredMidStream = true; break; }

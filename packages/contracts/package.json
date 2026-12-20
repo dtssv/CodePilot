@@ -16,6 +16,11 @@
       "types": "./dist/blocks.d.ts",
       "import": "./dist/blocks.js"
     },
+    "./browser.js": {
+      "source": "./src/browser.ts",
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
     "./canonicalJson.js": {
       "source": "./src/canonicalJson.ts",
       "types": "./dist/canonicalJson.d.ts",
@@ -40,6 +45,11 @@
       "source": "./src/doomLoop.ts",
       "types": "./dist/doomLoop.d.ts",
       "import": "./dist/doomLoop.js"
+    },
+    "./errorRecovery.js": {
+      "source": "./src/errorRecovery.ts",
+      "types": "./dist/errorRecovery.d.ts",
+      "import": "./dist/errorRecovery.js"
     },
     "./events.js": {
       "source": "./src/events.ts",
@@ -111,6 +121,11 @@
       "source": "./src/reasoningEffort.ts",
       "types": "./dist/reasoningEffort.d.ts",
       "import": "./dist/reasoningEffort.js"
+    },
+    "./registration.js": {
+      "source": "./src/registration.ts",
+      "types": "./dist/registration.d.ts",
+      "import": "./dist/registration.js"
     },
     "./sandbox.js": {
       "source": "./src/sandbox.ts",

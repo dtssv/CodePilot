@@ -74,6 +74,7 @@ export function buildRemoteDomainFaces(self: {
   waitBackgroundSubagent(sessionId: string): Promise<NonNullable<Awaited<ReturnType<import("@codepilot/core").SessionSubagentsDomain["waitBackgroundSubagent"]>>> | null>;
   setPreset: (name: Parameters<import("@codepilot/core").SessionPermissionsDomain["setPreset"]>[0]) => Promise<{ preset: Parameters<import("@codepilot/core").SessionPermissionsDomain["setPreset"]>[0]; permissionMode: import("@codepilot/core").PermissionMode; sandbox: unknown }>;
   getSandboxStatus(): import("@codepilot/protocol").SandboxStatusWire | null;
+  getPermissionProfileSnapshot(): import("@codepilot/core").PermissionProfile | null;
 }, wire: import("@codepilot/protocol/wire-client").WireClient, wireRetry: import("@codepilot/protocol/wire-client").WireClient): {
   meta: import("@codepilot/core").SessionMetaDomain;
   history: import("@codepilot/core").SessionHistoryDomain;
@@ -176,6 +177,9 @@ export function buildRemoteDomainFaces(self: {
     getToolNames: () => [] as string[],
     filterToolRegistry: () => {},
     getStatusLineConfig: () => self.getStatusLineConfig(),
+    // Remote consumers read the cached snapshot instead — the composite is
+    // server-computed and must not be fabricated client-side.
+    getEnvironment: unsupportedFace("introspection", "getEnvironment"),
     getRateLimitSnapshot: () => undefined,
     getTornTailRepairs: () => 0,
     getHostSurface: () => "tui" as const,
@@ -208,6 +212,11 @@ export function buildRemoteDomainFaces(self: {
 
     permissions: {
     getPermissionMode: unsupportedFace("permissions", "getPermissionMode"),
+    getPermissionProfile: () => {
+      const profile = self.getPermissionProfileSnapshot();
+      if (!profile) throw new Error("permission profile is not available yet on a remote session (permissions face)");
+      return profile;
+    },
     setPermissionMode: (m: never) => {
       void wire.sessionPermissionsSetMode({ sessionId: self.id, mode: m });
       return m;
