@@ -788,14 +788,18 @@ export class RemoteSession implements SessionPublic {
     });
   }
 
+  async runBrowserDirect(line: string): Promise<unknown> {
+    return await this.wireRetry.sessionBrowserDirect({ sessionId: this.id, line });
+  }
+
   async prompt(
     text: string,
     images?: unknown,
     files?: unknown,
-    opts?: { delivery?: "auto" | "queue" | "steer" },
+    opts?: { delivery?: "auto" | "queue" | "steer"; displayAs?: string },
   ): Promise<"started" | "queued" | "steered" | "rejected"> {
     const res = await this.wireRetry.promptSend(
-      { sessionId: this.id, text, images, files, delivery: opts?.delivery ?? "auto" } as never,
+      { sessionId: this.id, text, images, files, delivery: opts?.delivery ?? "auto", ...(opts?.displayAs ? { displayAs: opts.displayAs } : {}) } as never,
     );
     return res?.delivery ?? "started";
   }

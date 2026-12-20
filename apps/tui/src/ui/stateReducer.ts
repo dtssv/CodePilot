@@ -141,6 +141,22 @@ function applyWireEvent(state: TuiState, ev: Event): TuiState {
     };
   }
 
+  if (ev.type === "browser_direct") {
+    return {
+      ...state,
+      rows: [
+        ...state.rows,
+        {
+          kind: "browser-direct" as const,
+          command: ev.command,
+          output: ev.output,
+          ok: ev.ok,
+          at: Date.now(),
+        },
+      ],
+    };
+  }
+
   if (ev.type === "user_bash") {
     const finalRow = {
       kind: "user-bash" as const,

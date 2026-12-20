@@ -95,7 +95,7 @@ export function projectMessage<R, P>(
   context: SkeletonRowContext<P, R>,
 ): { rows: R[]; message?: MessageSkeleton; inlineTools: ToolSkeleton[] } {
   let next = prepareRows(rows, adapter, context.replay);
-  const text = contentText(event.content);
+  const text = event.displayAs ?? contentText(event.content);
   const reasoning = contentReasoning(event.content);
   const base: MessageSkeleton = {
     id: event.id,

@@ -495,6 +495,10 @@ export class WireClient {
     return this.peer.request("session/branch-nodes", params);
   }
 
+  sessionBrowserDirect(params: {sessionId:string;  line:string}): Promise<{ok:true}> {
+    return this.peer.request("session/browser-direct", params);
+  }
+
   sessionCompactionClear(params: {sessionId:string;  reason?:string}): Promise<{cleared:boolean}> {
     return this.peer.request("session/compaction/clear", params);
   }

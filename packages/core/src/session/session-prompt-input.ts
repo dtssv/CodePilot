@@ -74,6 +74,7 @@ export async function prepareDirectInput(
       content: [{ type: "text", text }],
       ts: Date.now(),
       ...(images && images.length > 0 ? { images } : {}),
+      ...(opts?.displayAs ? { displayAs: opts.displayAs } : {}),
     });
   }
 

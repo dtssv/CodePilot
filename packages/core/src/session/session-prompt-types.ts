@@ -165,6 +165,9 @@ export type PromptOptions = {
   /** Internal engine wake: provider-only continue input, never admitted as a
    * user message. Used for durable background-completion notices. */
   systemContinue?: string;
+  /** User-typed form when the admitted text is an expansion of it — persisted
+   * on the user event so transcripts render the command, not the expansion. */
+  displayAs?: string;
   onAccepted?: (result: PromptAdmission) => void;
 };
 

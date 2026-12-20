@@ -36,6 +36,7 @@ export async function handlePromptSend(
     let accepted = false;
     void session.turns.prompt(params.text, params.images, params.files, {
       delivery,
+      ...(params.displayAs !== undefined ? { displayAs: params.displayAs } : {}),
       onAccepted: (result: PromptSendResult["delivery"]) => {
         accepted = true;
         resolve({ delivery: result });

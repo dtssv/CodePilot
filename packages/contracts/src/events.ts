@@ -71,6 +71,10 @@ type EventBody =
   * message for the model/transcript, but UIs should render it as an inline
   * inject chip — not a new right-aligned chat bubble / Q&A break. */
       steer?: boolean;
+ /** What the user actually typed when it differs from the model-facing text
+  * (slash-command expansions, e.g. `/browser <task>` pinning browser control).
+  * The model always sees `content`; UIs render this instead when present. */
+      displayAs?: string;
  /** Durable-inbox follow-up id whose consumption produced this user event.
   * Lets crash recovery distinguish "claimed but never entered the transcript"
   * (requeue) from "safely consumed" (drop the inbox claim). */
@@ -710,6 +714,19 @@ type EventBody =
       cancelled: boolean;
       truncated: boolean;
       excludeFromContext?: boolean;
+    }
+ /** A browser action the user invoked directly (`/browser …`) — explicit user
+  * control of the session browser with no model judgment in the loop. Passive
+  * context like `user_bash`: never starts a turn; the output joins the model
+  * view so later prompts can reason over what the user captured. */
+  | {
+      type: "browser_direct";
+      id?: string;
+      /** The verb line as typed after `/browser` — e.g. `click e5`. */
+      command: string;
+      /** Rendered result text — the snapshot, the tab list, or the failure. */
+      output: string;
+      ok: boolean;
     }
  /** Session endpoint changed via setModel / setProvider. */
   | { type: "model"; model: string; providerId?: string }

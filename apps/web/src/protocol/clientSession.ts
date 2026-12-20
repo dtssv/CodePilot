@@ -295,6 +295,7 @@ export async function send(
   images?: ImageAttachment[],
   files?: PromptFile[],
   delivery?: "auto" | "queue" | "steer",
+  displayAs?: string,
 ): Promise<{ delivery: "started" | "queued" | "steered" | "rejected" }> {
   const params: {
     sessionId: string;
@@ -302,6 +303,7 @@ export async function send(
     images?: ImageAttachment[];
     files?: PromptFile[];
     delivery?: "auto" | "queue" | "steer";
+    displayAs?: string;
   } = {
     sessionId,
     text,
@@ -309,6 +311,7 @@ export async function send(
   if (images?.length) params.images = images;
   if (files?.length) params.files = files;
   if (delivery) params.delivery = delivery;
+  if (displayAs !== undefined) params.displayAs = displayAs;
   return host.wire.promptSend( params);
 }
 

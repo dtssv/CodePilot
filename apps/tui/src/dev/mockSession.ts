@@ -274,6 +274,7 @@ class MockSessionImpl implements SessionPublic {
     steer: () => "rejected" as const,
     isBusy: () => this.busy,
     runUserBash: unsupportedFace("session", "runUserBash"),
+    runBrowserDirect: unsupportedFace("session", "runBrowserDirect"),
     queueSystemCompletionWake: () => {},
   };
 

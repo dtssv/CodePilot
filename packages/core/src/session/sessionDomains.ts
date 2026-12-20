@@ -174,6 +174,7 @@ export interface SessionTurnsDomain {
   steer(text: string, opts?: { interrupt?: boolean }): "steered" | "rejected" | void;
   isBusy(): boolean;
   runUserBash(command: string, opts?: { excludeFromContext?: boolean }): Promise<unknown>;
+  runBrowserDirect(line: string): Promise<unknown>;
   queueSystemCompletionWake(): void;
 }
 

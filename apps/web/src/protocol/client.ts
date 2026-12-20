@@ -352,6 +352,12 @@ export class CodepilotClient {
     return clientSession.sessionHistory(this.rpcHost(), sessionId, before, limit);
   }
 
+  /** User-invoked direct browser control (`/browser …`) — the user typed the
+   * action, so no model judgment and no permission prompt is involved. */
+  async sessionBrowserDirect(sessionId: string, line: string): Promise<{ ok: true }> {
+    return this.rpcHost().wire.sessionBrowserDirect({ sessionId, line });
+  }
+
   async configSetBrowser(patch: {
     enabled?: boolean;
     backend?: "auto" | "playwright" | "desktop";
@@ -1081,8 +1087,9 @@ export class CodepilotClient {
     images?: ImageAttachment[],
     files?: PromptFile[],
     delivery?: "auto" | "queue" | "steer",
+    displayAs?: string,
   ): Promise<{ delivery: "started" | "queued" | "steered" | "rejected" }> {
-    return clientSession.send(this.rpcHost(), sessionId, text, images, files, delivery);
+    return clientSession.send(this.rpcHost(), sessionId, text, images, files, delivery, displayAs);
   }
 
   async removeFollowUp(sessionId: string, id: string): Promise<void> {

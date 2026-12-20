@@ -165,6 +165,13 @@ export type Row =
       truncated: boolean;
       excluded: boolean;
       at: number;
+    }
+  | {
+      kind: "browser-direct";
+      command: string;
+      output: string;
+      ok: boolean;
+      at: number;
     };
 
 export type TuiAction =

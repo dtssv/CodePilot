@@ -228,6 +228,7 @@ async function sessionPromptInner(host: PromptHost,
         ...(inboxItemId ? { inboxItemId } : {}),
         ...(attachedImages.length > 0 ? { images: attachedImages } : {}),
         ...(savedUploads.length > 0 ? { files: savedUploads } : {}),
+        ...(opts?.displayAs ? { displayAs: opts.displayAs } : {}),
       };
       try {
         await host.persistEvent(userEvent);

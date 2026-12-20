@@ -110,6 +110,7 @@ import { expandWritablePathWithPersist } from "./session-helpers.js";
 import { sessionSetTitleImpl } from "@codepilot/context/sessionTitle.js";
 import { queueSystemCompletionWake as queueSystemCompletionWakeImpl } from "./systemNotices.js";
 import { sessionRunUserBash } from "./userBash.js";
+import { sessionRunBrowserDirect } from "./browserDirect.js";
 import type { Session } from "./session.js";
 import type {
   SessionCompactionDomain,
@@ -306,6 +307,7 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
       steer: (t, o) => steerMessage(host, t, undefined, undefined, o),
       isBusy: () => host.cancelController !== null,
       runUserBash: (c, o) => sessionRunUserBash(host, c, o),
+      runBrowserDirect: (line) => sessionRunBrowserDirect(host, line),
       queueSystemCompletionWake: () => queueSystemCompletionWakeImpl(host),
     },
     permissions: {

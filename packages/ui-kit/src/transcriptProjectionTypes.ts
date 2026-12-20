@@ -106,6 +106,7 @@ export type TranscriptRowSkeleton =
   | { kind: "mode"; mode: string }
   | { kind: "system"; text: string }
   | { kind: "system_notice"; id: string; noticeKind: string; text: string }
+  | { kind: "browser_direct"; id?: string; command: string; output: string; ok: boolean }
   | { kind: "team"; team: TeamSkeleton }
   | { kind: "retry"; retry: RetrySkeleton }
   | { kind: "attempt"; attempt: Extract<Event, { type: "attempt" }> }

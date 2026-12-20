@@ -322,9 +322,40 @@ export function MiscRow({
       return <Divider icon={<SparkIcon className="h-3 w-3" />}>{t("Mode switched to")} {row.mode}</Divider>;
     case "system_notice":
       return <SystemNotice noticeKind={row.noticeKind} text={row.text} />;
+    case "browser_direct":
+      return <BrowserDirectNote command={row.command} output={row.output} ok={row.ok} />;
+
     case "team":
       return <TeamNote team={row.team} />;
   }
+}
+
+function BrowserDirectNote({ command, output, ok }: { command: string; output: string; ok: boolean }): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const lines = output.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
+  const cap = 8;
+  const shown = open ? lines : lines.slice(0, cap);
+  const hidden = Math.max(0, lines.length - shown.length);
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
+        <Divider icon={<CheckIcon className="h-3 w-3" />}>
+          <span className="truncate">
+            <span className="font-medium text-[var(--color-ink-dim)]">Browser</span>
+            <span className="mx-1.5">·</span>
+            {command}
+            {!ok ? <span className="ml-1.5 text-[var(--color-warn)]">(failed)</span> : null}
+          </span>
+        </Divider>
+      </button>
+      {shown.length > 0 ? (
+        <pre className="mx-2 mt-1 whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[var(--color-ink-faint)]">
+          {shown.join("\n")}
+          {hidden > 0 ? `\n… ${hidden} more lines` : ""}
+        </pre>
+      ) : null}
+    </div>
+  );
 }
 
 export function Divider({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }): React.ReactElement {

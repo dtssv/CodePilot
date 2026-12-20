@@ -43,6 +43,21 @@ export function handleSessionUserBash(
   return { ok: true };
 }
 
+/** Start a user-invoked browser action (`/browser …`) on the live session.
+ * Same acknowledgement shape as user bash: the finished `browser_direct`
+ * event reaches the client through the session event stream. */
+export function handleSessionBrowserDirect(
+  ctx: ServerContext,
+  params: { sessionId: string; line: string },
+): { ok: true } {
+  const session = liveSessionOrThrow(ctx, params.sessionId);
+  if (typeof session.turns.runBrowserDirect !== "function") {
+    throw new RpcError(ErrorCode.InvalidRequest, "browser direct control not supported");
+  }
+  void session.turns.runBrowserDirect(params.line).catch(() => undefined);
+  return { ok: true };
+}
+
 /** Project-trust state for the session's project: what the store says now.
  * `undecided` is the client's cue to ask before treating untrusted as final. */
 export function handleSessionProjectTrust(

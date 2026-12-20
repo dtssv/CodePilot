@@ -9,7 +9,7 @@ import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
 import { handlePickTheme, handleSetTheme, handleSetVim } from "./handlersAppearance.js";
 import { handleUndo, handleRedo, handleRewind, handleBranch, handleLabel, handleShowDiff } from "./handlersHistory.js";
 import { handleShowMcp, handleShowHooks, handleShowAgents, handleShowSkills, handleShowInvocations, handleShowTasks, handleShowContext, handleShowCost, handleShowUsage, handleShowArtifacts, handleShowTree, handleShowPlugins, handleShowPlan } from "./handlersIntrospection.js";
-import { handleNoop, handleSystem, handleHelp, handleUnknownCommand, handleSubmitPrompt, handleUserBash, handleCustomCommand, handleDefault } from "./handlersMeta.js";
+import { handleNoop, handleSystem, handleHelp, handleUnknownCommand, handleSubmitPrompt, handleUserBash, handleBrowserDirect, handleCustomCommand, handleDefault } from "./handlersMeta.js";
 import { handleListModels, handleSetModel, handlePickThink, handleSetThink, handleSetThinkDefault, handlePickProvider, handleSetProvider } from "./handlersModelProvider.js";
 import { handlePickMode, handleSetMode, handlePickPreset, handleSetPreset, handlePickAgent, handleSetAgentMode } from "./handlersModes.js";
 import { handleConnect, handleSetup, handlePickSession, handleListSessions, handleResume, handleClear, handleExit, handleReload, handleClone, handleFork, handleRename, handleLogin, handleLogout, handleTrust } from "./handlersSessionLifecycle.js";
@@ -52,6 +52,7 @@ export const SLASH_HANDLERS: Partial<Record<CommandResult["kind"], SlashHandler>
   "unknown-command": handleUnknownCommand,
   "submit-prompt": handleSubmitPrompt,
   "user-bash": handleUserBash,
+  "browser-direct": handleBrowserDirect,
   "custom-command": handleCustomCommand,
   "list-models": handleListModels,
   "set-model": handleSetModel,

@@ -64,6 +64,7 @@ export function buildRemoteDomainFaces(self: {
   prompt: import("@codepilot/core").SessionTurnsDomain["prompt"];
   steer(text: string): void;
   runUserBash(command: string, opts?: { excludeFromContext?: boolean }): Promise<unknown>;
+  runBrowserDirect(line: string): Promise<unknown>;
   getUsage(): import("@codepilot/core").SessionUsageSummary;
   getCacheWaste: import("@codepilot/core").SessionIntrospectionDomain["getCacheWaste"];
   getBudgetReport: import("@codepilot/core").SessionIntrospectionDomain["getBudgetReport"];
@@ -207,6 +208,7 @@ export function buildRemoteDomainFaces(self: {
     steer: (text: string) => self.steer(text),
     isBusy: () => self.isBusy(),
     runUserBash: (command: string, opts?: { excludeFromContext?: boolean }) => self.runUserBash(command, opts),
+    runBrowserDirect: (line: string) => self.runBrowserDirect(line),
     queueSystemCompletionWake: () => {},
   },
 

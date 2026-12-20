@@ -94,6 +94,10 @@ export function summarizeBranchEvent(
       category = "user";
       text = `! ${ev.command}`;
       break;
+    case "browser_direct":
+      category = "user";
+      text = `/browser ${ev.command}`;
+      break;
     case "tool_call":
       category = "tool";
       text = `→ ${ev.name}`;

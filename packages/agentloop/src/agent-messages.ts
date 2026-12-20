@@ -11,7 +11,7 @@ import type {
   StreamEvent,
 } from "@codepilot/contracts/chatProvider.js";
 import { ToolRegistry, type ToolDef } from "@codepilot/toolkernel/types.js";
-import { userBashWireText } from "@codepilot/context/geometry.js";
+import { browserDirectWireText, userBashWireText } from "@codepilot/context/geometry.js";
 import { projectContextEdits } from "@codepilot/context/contextTransform.js";
 import type {
   AgentDeps,
@@ -334,6 +334,13 @@ export function compactTranscriptToProviderMessages(
       if (!e.excludeFromContext) {
         push("user", [{ type: "text", text: userBashWireText(e) }]);
       }
+      continue;
+    }
+    if (e.type === "browser_direct") {
+      // Same passive-context shape as user_bash: user-driven, never paired
+      // with an assistant turn, always eligible for the model view — the
+      // user captured exactly this for later reasoning.
+      push("user", [{ type: "text", text: browserDirectWireText(e) }]);
       continue;
     }
     if (e.type === "message") {

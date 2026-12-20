@@ -21,7 +21,7 @@ import type { DiffFileSection } from "../diffParse.js";
 
 export type SlashCommandDone = { kind: "done" };
 
-export type SlashCommandPrompt = { kind: "prompt"; text: string };
+export type SlashCommandPrompt = { kind: "prompt"; text: string; displayAs?: string };
 
 export type SlashCommandOutcome = SlashCommandDone | SlashCommandPrompt;
 

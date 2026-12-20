@@ -3,7 +3,7 @@
  * `/mode`, `/agent`, `/resume`, `/sessions`, `/goal`) open a picker when invoked
  * without args; an explicit argument is a shortcut.
  */
-import { parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
+import { parseExportArgs, parseRewindArgs, browserTaskPrompt, BROWSER_TASK_USAGE, isBrowserDirectLine } from "@codepilot/ui-kit";
 import type {
   AgentMode,
   PermissionMode,
@@ -24,8 +24,9 @@ import { listThemeNames } from "./themes.js";
 export type CommandResult =
   | { kind: "noop" }
   | { kind: "system"; text: string }
-  | { kind: "submit-prompt"; text: string }
+  | { kind: "submit-prompt"; text: string; displayAs?: string }
   | { kind: "user-bash"; command: string; excludeFromContext: boolean }
+  | { kind: "browser-direct"; line: string }
   | { kind: "set-model"; model: string; providerId?: string }
   | { kind: "pick-think" }
   | { kind: "set-think"; choice: ReasoningEffortChoice | undefined }
@@ -230,6 +231,16 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       return { kind: "system", text: "Usage: !command (output shared with the agent) · !!command (local only)" };
     }
     return { kind: "user-bash", command, excludeFromContext: bangs === 2 };
+  }
+  // `/browser …` — direct verbs are user-driven control; anything else is a
+  // natural-language browser task expanded into a pinned prompt turn.
+  if (trimmed === "/browser" || trimmed.startsWith("/browser ")) {
+    const task = trimmed.slice("/browser".length).trim();
+    if (task.length === 0) {
+      return { kind: "system", text: BROWSER_TASK_USAGE };
+    }
+    if (isBrowserDirectLine(task)) return { kind: "browser-direct", line: task };
+    return { kind: "submit-prompt", text: browserTaskPrompt(task), displayAs: `/browser ${task}` };
   }
   if (!trimmed.startsWith("/")) {
     return { kind: "submit-prompt", text: trimmed };

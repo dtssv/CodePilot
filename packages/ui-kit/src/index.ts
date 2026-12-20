@@ -7,6 +7,7 @@ export { forkNoticeCopy, cloneNoticeCopy, resumeNoticeCopy, noticeKindLabel, com
 export { errorRecoveryCopy } from "./errorRecoveryCopy.js";
 export type { EnvironmentHeaderInput } from "./environmentHeader.js";
 export * from "./commandArgs.js";
+export * from "./browserTaskPrompt.js";
 export * from "./markdownBlocks.js";
 export * from "./messageContent.js";
 export { hasVisibleAssistantContent, splitThinking, stripGoalStatus, stripThinking } from "@codepilot/contracts/thinking.js";

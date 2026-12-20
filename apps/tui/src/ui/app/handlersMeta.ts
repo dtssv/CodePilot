@@ -40,7 +40,7 @@ export async function handleSubmitPrompt(
   result: Extract<CommandResult, { kind: "submit-prompt" }>,
   host: SlashCommandHost,
 ): Promise<SlashCommandOutcome> {
-  return { kind: "prompt", text: result.text };
+  return { kind: "prompt", text: result.text, ...(result.displayAs ? { displayAs: result.displayAs } : {}) };
 }
 
 export async function handleUserBash(
@@ -64,6 +64,33 @@ export async function handleUserBash(
       host.dispatch({
         type: "set-notice",
         text: `! command failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  })();
+  return { kind: "done" };
+}
+
+export async function handleBrowserDirect(
+  result: Extract<CommandResult, { kind: "browser-direct" }>,
+  host: SlashCommandHost,
+): Promise<SlashCommandOutcome> {
+  host.dispatch({ type: "set-notice", text: `Browser: ${result.line}` });
+  void (async () => {
+    try {
+      const session = host.session as unknown as {
+        turns?: {
+          runBrowserDirect?: (line: string) => Promise<unknown>;
+        };
+      };
+      if (typeof session.turns?.runBrowserDirect !== "function") {
+        host.dispatch({ type: "set-notice", text: "browser control unavailable for this session" });
+        return;
+      }
+      await session.turns!.runBrowserDirect!(result.line);
+    } catch (err: unknown) {
+      host.dispatch({
+        type: "set-notice",
+        text: `/browser failed: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
   })();

@@ -144,7 +144,7 @@ export function useComposer(cp: Codepilot, draft: string, setDraft: (v: string) 
         if (outcome.handled) {
           if (outcome.notice) cp.notify(outcome.notice);
           if (outcome.forward && outcome.forward.trim()) {
-            await cp.send(outcome.forward, images, files, delivery);
+            await cp.send(outcome.forward, images, files, delivery, outcome.forwardDisplay);
           }
           return;
         }

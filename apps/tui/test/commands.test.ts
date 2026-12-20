@@ -108,3 +108,29 @@ describe("shared command argument grammar", () => {
     });
   });
 });
+
+describe("/browser task command", () => {
+  it("expands a natural-language task into a pinned browser-control prompt", () => {
+    const r = runCommand("/browser 打开京东帮我选一台5000元以内的电脑", ctx);
+    expect(r.kind).toBe("submit-prompt");
+    const text = (r as { kind: "submit-prompt"; text: string }).text;
+    expect(text).toContain("driving the controlled browser yourself");
+    expect(text).toContain("Task: 打开京东帮我选一台5000元以内的电脑");
+  });
+
+  it("shows usage when no task is given", () => {
+    const r = runCommand("/browser", ctx);
+    expect(r.kind).toBe("system");
+  });
+
+  it("routes a direct verb to user-driven browser control", () => {
+    expect(runCommand("/browser open example.com", ctx)).toEqual({ kind: "browser-direct", line: "open example.com" });
+    expect(runCommand("/browser snapshot", ctx)).toEqual({ kind: "browser-direct", line: "snapshot" });
+  });
+
+  it("keeps the typed command as the display form of an expanded task", () => {
+    const r = runCommand("/browser check the checkout page", ctx);
+    expect(r.kind).toBe("submit-prompt");
+    expect((r as { displayAs?: string }).displayAs).toBe("/browser check the checkout page");
+  });
+});

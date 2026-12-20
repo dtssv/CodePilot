@@ -270,6 +270,20 @@ export function userBashWireText(e: {
   return text;
 }
 
+/** Text form a browser_direct entry takes on the wire — same passive-note
+ * shape as user_bash: the user drove the browser themselves, the output is
+ * what later turns reason over. */
+export function browserDirectWireText(e: {
+  command: string;
+  output: string;
+  ok: boolean;
+}): string {
+  let text = `Browser \`/browser ${e.command}\`\n`;
+  text += e.output ? `\`\`\`\n${e.output}\n\`\`\`` : "(no output)";
+  if (!e.ok) text += "\n\n(action failed)";
+  return text;
+}
+
 function serializeEventForEstimate(e: Event): string {
   switch (e.type) {
     case "message":
@@ -336,6 +350,8 @@ function serializeEventForEstimate(e: Event): string {
       // Excluded entries are transcript-only: they never reach the provider,
       // so they must not press on the context budget either.
       return e.excludeFromContext ? "" : userBashWireText(e);
+    case "browser_direct":
+      return browserDirectWireText(e);
     case "model":
       return `model:${e.model}${e.providerId ? `@${e.providerId}` : ""}`;
     case "attempt":

@@ -328,6 +328,27 @@ export function projectTranscriptEvent<R, P>(
       );
     }
 
+    case "browser_direct": {
+      const duplicate = rows.some((row) => {
+        const skeleton = adapter.toSkeleton(row);
+        return (
+          skeleton?.kind === "browser_direct" &&
+          event.id !== undefined &&
+          (skeleton as { id?: string }).id === event.id
+        );
+      });
+      if (duplicate) return result(rows, at);
+      return result(
+        appendSkeleton(
+          rows,
+          { kind: "browser_direct", id: event.id, command: event.command, output: event.output, ok: event.ok },
+          adapter,
+          context,
+        ),
+        at,
+      );
+    }
+
     case "system_notice": {
       if (adapter.policy.ignoredSystemNoticeKinds?.includes(event.kind)) return result(rows, at);
       const duplicate = rows.some((row) => {

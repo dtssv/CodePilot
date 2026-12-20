@@ -215,6 +215,7 @@ export const PromptSendParamsSchema = z.object({
     )
     .optional(),
   delivery: PromptDeliverySchema.optional(),
+  displayAs: z.string().optional(),
 });
 
 export type PromptSendParams = z.infer<typeof PromptSendParamsSchema>;

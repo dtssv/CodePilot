@@ -317,6 +317,26 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
           </Text>
         </Box>
       );
+    case "browser-direct": {
+      const outLines = row.output.replace(/\n+$/, "").split("\n");
+      const cap = 12;
+      const shown = outLines.slice(0, cap);
+      const hidden = Math.max(0, outLines.length - shown.length);
+      return (
+        <Box marginTop={1} flexDirection="column" borderStyle="round" borderColor={color.faint} paddingX={1}>
+          <Text bold color={color.accent}>
+            {glyph.dot} /browser {row.command}
+          </Text>
+          {row.output.trim().length === 0 ? (
+            <Text color={color.faint}>(no output)</Text>
+          ) : (
+            shown.map((line, i) => <Text key={i}>{line}</Text>)
+          )}
+          {hidden > 0 ? <Text color={color.faint}>… {hidden} more lines</Text> : null}
+          {!row.ok ? <Text color={color.warn}>(action failed)</Text> : null}
+        </Box>
+      );
+    }
     case "user-bash": {
       const outLines = row.output.replace(/\n+$/, "").split("\n");
       const cap = 12;

@@ -4,7 +4,7 @@
 // commands flow to the server as a prompt.
 
 import type { AgentMode, PermissionMode, PermissionPresetName } from "@codepilot/core";
-import { parseExportArgs, parseRewindArgs } from "@codepilot/ui-kit";
+import { parseExportArgs, parseRewindArgs, browserTaskPrompt, BROWSER_TASK_USAGE, isBrowserDirectLine } from "@codepilot/ui-kit";
 import {
   applyThemeName,
   THEME_NAMES,
@@ -35,6 +35,9 @@ export interface SlashOutcome {
   /** Residual text to send to the model after a local action (e.g. the prompt
    * after `/plan <prompt>`). Empty when nothing should be sent. */
   forward?: string;
+  /** What the user typed, when `forward` is an expansion of it — the transcript
+   * shows this while the model receives `forward`. */
+  forwardDisplay?: string;
   /** Optional user-facing notice (e.g. "Switched to plan mode"). */
   notice?: string;
 }
@@ -127,6 +130,31 @@ export async function interpretSlash(
     if (args) return { handled: true, forward: args, notice: `→ ${mode} mode` };
     ui.setNotice?.(`Switched to ${mode} mode`);
     return { handled: true, notice: `Switched to ${mode} mode` };
+  }
+
+  // --- /browser …: direct verbs are user-driven control; anything else is a
+  //     natural-language browser task expanded into a pinned prompt turn.
+  if (name === "browser") {
+    if (!args) {
+      ui.setNotice?.(BROWSER_TASK_USAGE);
+      return { handled: true, notice: BROWSER_TASK_USAGE };
+    }
+    if (isBrowserDirectLine(args)) {
+      if (!sessionId) {
+        ui.setNotice?.("No active session for browser control.");
+        return { handled: true, notice: "No active session for browser control." };
+      }
+      try {
+        await cp.client.sessionBrowserDirect(sessionId, args);
+        ui.setNotice?.(`Browser: ${args}`);
+        return { handled: true, notice: `Browser: ${args}` };
+      } catch (err) {
+        const notice = `/browser failed: ${err instanceof Error ? err.message : String(err)}`;
+        ui.setNotice?.(notice);
+        return { handled: true, notice };
+      }
+    }
+    return { handled: true, forward: browserTaskPrompt(args), forwardDisplay: `/browser ${args}` };
   }
 
   // --- /model [provider/model]: with an arg, set it; else open the picker.

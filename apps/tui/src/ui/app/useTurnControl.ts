@@ -157,9 +157,11 @@ export function useTurnControl(ctx: TurnControlCtx): {
         runGoal,
         resumeSessionById,
       });
+      let displayAs: string | undefined;
       if (slash !== null) {
         if (slash.kind === "done") return;
         text = slash.text;
+        displayAs = slash.displayAs;
       }
  // Real prompt dispatch.
       // Clear any lingering status notice (e.g. the setup/connect summary) so
@@ -174,7 +176,7 @@ export function useTurnControl(ctx: TurnControlCtx): {
           // Image tokens are scanned in the pre-expansion input: pasted
           // payload is opaque text, never an attachment reference.
           const staged = imagesForTokens(text, stagedImagesRef.current);
-          const admission = await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery });
+          const admission = await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery, ...(displayAs ? { displayAs } : {}) });
           // Attachment pools drop only once input is accepted: a rejected
           // admission restores the text, tokens and stores intact.
           if (admission !== "rejected") {
@@ -203,7 +205,7 @@ export function useTurnControl(ctx: TurnControlCtx): {
         if (stagedImagesRef.current.size) {
           stagedImagesRef.current.clear();
         }
-        await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery });
+        await session.turns.prompt(expandedText, staged.length ? staged : undefined, undefined, { delivery, ...(displayAs ? { displayAs } : {}) });
       } catch (err: unknown) {
         dispatch({
           type: "set-notice",

@@ -44,6 +44,7 @@ export {
   handleSessionSetProjectTrust,
   handleSessionSetReasoningEffort,
   handleSessionUndo,
+  handleSessionBrowserDirect,
   handleSessionUserBash,
 } from "./sessionControl.js";
 export {

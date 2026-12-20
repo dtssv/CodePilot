@@ -514,6 +514,7 @@ export const METHOD_PARAM_SCHEMAS = {
   "session/set-label": z.object({ sessionId: SessionIdSchema, nodeId: z.string(), label: z.string().optional() }).strict(),
   "session/set-project-trust": z.object({ sessionId: SessionIdSchema, trusted: z.boolean() }).strict(),
   "session/user-bash": z.object({ sessionId: SessionIdSchema, command: z.string(), excludeFromContext: z.boolean().optional() }).strict(),
+  "session/browser-direct": z.object({ sessionId: SessionIdSchema, line: z.string() }).strict(),
   "skills/get": z.object({ name: z.string() }).strict(),
   "skills/get-file": z.object({ name: z.string(), relativePath: z.string() }).strict(),
   "skills/install": z.object({ connectorId: z.string() }).strict(),

@@ -98,6 +98,7 @@ export interface Codepilot {
     images?: ImageAttachment[],
     files?: PromptFile[],
     delivery?: "auto" | "queue" | "steer",
+    displayAs?: string,
   ): Promise<void>;
   removeFollowUp(id: string): Promise<void>;
   /** In-place edit of a queued follow-up (stays in the queue). */
@@ -599,11 +600,12 @@ export function useCodepilot(): Codepilot {
       images?: ImageAttachment[],
       files?: PromptFile[],
       delivery?: "auto" | "queue" | "steer",
+      displayAs?: string,
     ) => {
       dispatch({ type: "sending" });
       let res: { delivery?: "started" | "queued" | "steered" | "rejected" } | undefined;
       try {
-        res = await client.send(sessionId, text, images, files, delivery);
+        res = await client.send(sessionId, text, images, files, delivery, displayAs);
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
         // Only force idle when we were not mid-run; a failed inject must not
@@ -633,6 +635,7 @@ export function useCodepilot(): Codepilot {
       images?: ImageAttachment[],
       files?: PromptFile[],
       delivery?: "auto" | "queue" | "steer",
+      displayAs?: string,
     ) => {
       if (live.current.readOnly) {
         dispatch({
@@ -643,7 +646,7 @@ export function useCodepilot(): Codepilot {
       }
       const id = live.current.sessionId ?? (await newSession());
       if (!id) throw new Error("could not open a session");
-      await sendTo(id, text, images, files, delivery);
+      await sendTo(id, text, images, files, delivery, displayAs);
       void refreshSessions();
     },
     [newSession, sendTo, refreshSessions],

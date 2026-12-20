@@ -63,6 +63,12 @@ export class BrowserSessionManager {
     return state;
   }
 
+  /** Enumerate live tabs — the direct-control surface lists what the user
+   * can switch to; the model flow tracks ids itself and never needs this. */
+  listTabs(): Array<{ tabId: string; url: string }> {
+    return [...this.tabs.entries()].map(([tabId, entry]) => ({ tabId, url: entry.url }));
+  }
+
   async closeTab(tabId: string): Promise<void> {
     this.tab(tabId);
     this.tabs.delete(tabId);

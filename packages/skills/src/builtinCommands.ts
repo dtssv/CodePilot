@@ -50,6 +50,7 @@ export const BUILTIN_COMMANDS: readonly BuiltinCommand[] = [
   { name: "share", description: "Share the session as a secret gist (needs the gh CLI, logged in)", scope: "shared", kind: "local" },
   { name: "init", description: "Scaffold AGENTS.md for this project", argumentHint: "[--force]", scope: "shared", kind: "local" },
   { name: "gc-artifacts", description: "Reclaim unreferenced spilled artifacts for this project", scope: "shared", kind: "local" },
+  { name: "browser", description: "Control the browser — direct verbs, or a natural-language task for the agent", argumentHint: "<task|verb>", scope: "shared", kind: "local" },
   { name: "theme", description: "Pick a colour palette", argumentHint: "[default|nord|solarized|high-contrast]", scope: "shared", kind: "local" },
   // Terminal-only — not advertised via RPC to web/IDE.
   { name: "diff", description: "Review uncommitted changes (whole tree, --staged, or --turn)", argumentHint: "[path] [--staged] [--turn]", scope: "tui-only", kind: "local" },

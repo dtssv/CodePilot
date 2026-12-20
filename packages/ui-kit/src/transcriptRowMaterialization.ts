@@ -28,6 +28,7 @@ export type DomPlainTranscriptRow =
   | { kind: "error"; at: number; message: string; recoverable: boolean; recoveryHint?: string }
   | { kind: "mode"; at: number; mode: string }
   | { kind: "system_notice"; at: number; id: string; noticeKind: string; text: string }
+  | { kind: "browser_direct"; at: number; command: string; output: string; ok: boolean }
   | {
       kind: "team";
       at: number;
@@ -61,6 +62,7 @@ export function materializeDomPlainTranscriptRow(
     case "error": return { kind: "error", at, message: skeleton.message, recoverable: skeleton.recoverable, ...(skeleton.recoveryHint ? { recoveryHint: skeleton.recoveryHint } : {}) };
     case "mode": return { kind: "mode", at, mode: skeleton.mode };
     case "system_notice": return { kind: "system_notice", at, id: skeleton.id, noticeKind: skeleton.noticeKind, text: skeleton.text };
+    case "browser_direct": return { kind: "browser_direct", at, command: skeleton.command, output: skeleton.output, ok: skeleton.ok };
     case "team": return {
       kind: "team",
       at,
