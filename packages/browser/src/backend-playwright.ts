@@ -1,0 +1,425 @@
+import { existsSync } from "node:fs";
+import { homedir, platform } from "node:os";
+import { join } from "node:path";
+import { BrowserError } from "./errors.js";
+import { extractInPage, focusInPage, locateInPage, writeInPage } from "./pagePrimitives.js";
+import type {
+  BrowserActionResult,
+  BrowserBackend,
+  BrowserCapabilities,
+  BrowserImage,
+  BrowserSnapshot,
+  BrowserTabState,
+  SnapshotNode,
+} from "./types.js";
+
+export interface BrowserExecutableOptions {
+  executablePath?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Browser binary resolution order: explicit configuration, environment,
+ * well-known system browser paths, then the user's existing Playwright cache.
+ * Never downloads a browser implicitly — a missing binary is a configuration
+ * error with actionable guidance, not a multi-hundred-megabyte surprise. */
+export function resolveBrowserExecutable(options: BrowserExecutableOptions): string | undefined {
+  const explicit = options.executablePath ?? options.env?.CODEPILOT_BROWSER_EXECUTABLE;
+  if (explicit && existsSync(explicit)) return explicit;
+  const os = platform();
+  const candidates: string[] = [];
+  if (os === "darwin") {
+    candidates.push(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    );
+  } else if (os === "linux") {
+    candidates.push(
+      "/usr/bin/google-chrome",
+      "/usr/bin/google-chrome-stable",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      "/usr/bin/microsoft-edge",
+    );
+  } else if (os === "win32") {
+    const programFiles = process.env["ProgramFiles"] ?? "C:\\Program Files";
+    const programFilesX86 = process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+    for (const root of [programFiles, programFilesX86]) {
+      candidates.push(
+        join(root, "Google\\Chrome\\Application\\chrome.exe"),
+        join(root, "Microsoft\\Edge\\Application\\msedge.exe"),
+      );
+    }
+  }
+  const cacheRoot = os === "darwin"
+    ? join(homedir(), "Library", "Caches", "ms-playwright")
+    : os === "win32"
+      ? join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "ms-playwright")
+      : join(homedir(), ".cache", "ms-playwright");
+  candidates.push(join(cacheRoot, "chromium", "chrome-linux", "chrome"));
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+interface TabRuntime {
+  page: import("playwright-core").Page;
+  generation: number;
+  url: string;
+  title: string;
+  console: import("./types.js").BrowserConsoleEntry[];
+  network: import("./types.js").BrowserNetworkEntry[];
+  downloads: import("./types.js").BrowserDownloadEntry[];
+}
+
+export interface PlaywrightBackendOptions {
+  executablePath: string;
+  headless?: boolean;
+  actionTimeoutMs?: number;
+  navigationTimeoutMs?: number;
+  /** Where captured downloads land. Defaults to a fresh session-scoped temp
+   * directory — never the user's own Downloads folder. */
+  downloadDir?: string;
+}
+
+export async function createPlaywrightBackend(options: PlaywrightBackendOptions): Promise<BrowserBackend> {
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({
+    executablePath: options.executablePath,
+    headless: options.headless ?? true,
+  });
+  const { stat, unlink, mkdir } = await import("node:fs/promises");
+  const { mkdtempSync } = await import("node:fs");
+  const { resolve, basename } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const context = await browser.newContext({ acceptDownloads: true });
+  /** Controlled download directory: session-scoped, never the user's own
+   * ~/Downloads — browser-written bytes stay inside the channel the agent
+   * can account for. */
+  const downloadDir = options.downloadDir ?? mkdtempSync(join(tmpdir(), "codepilot-dl-"));
+  await mkdir(downloadDir, { recursive: true });
+  const actionTimeout = options.actionTimeoutMs ?? 10_000;
+  const navigationTimeout = options.navigationTimeoutMs ?? 15_000;
+  context.setDefaultTimeout(actionTimeout);
+  context.setDefaultNavigationTimeout(navigationTimeout);
+
+  const CONSOLE_RING_CAP = 500;
+  const NETWORK_RING_CAP = 500;
+
+  /** Keys survive for debugging; every value is replaced uniformly — partial
+   * redaction heuristics always end up leaking the one key nobody listed. */
+  function redactQueryValues(raw: string): string {
+    try {
+      const url = new URL(raw);
+      if (!url.search) return raw;
+      const redacted = [...url.searchParams.keys()].map((k) => `${k}=•`).join("&");
+      return `${url.origin}${url.pathname}?${redacted}`;
+    } catch {
+      return raw;
+    }
+  }
+
+  const tabs = new Map<string, TabRuntime>();
+  let counter = 0;
+  let closed = false;
+  let tracing = false;
+
+  function requireTab(tabId: string): TabRuntime {
+    const tab = tabs.get(tabId);
+    if (!tab) throw new BrowserError("no_such_tab", `unknown browser tab ${tabId}`);
+    return tab;
+  }
+
+  function trackGeneration(tab: TabRuntime): void {
+    tab.page.on("framenavigated", (frame) => {
+      if (frame === tab.page.mainFrame()) {
+        tab.generation += 1;
+        tab.url = frame.url();
+        tab.console.length = 0;
+        tab.network.length = 0;
+        tab.downloads.length = 0;
+      }
+    });
+    tab.page.on("crash", () => {
+      tab.generation += 1;
+    });
+    tab.page.on("close", () => {
+      tab.generation += 1;
+    });
+  }
+
+  function stateOf(tabId: string, tab: TabRuntime): BrowserTabState {
+    return { tabId, url: tab.url, title: tab.title, generation: tab.generation };
+  }
+
+  function resultOf(tabId: string, tab: TabRuntime): BrowserActionResult {
+    return { tabId, generation: tab.generation, url: tab.url };
+  }
+
+  async function locate(tab: TabRuntime, backendKey: string): Promise<{ x: number; y: number }> {
+    const box = await tab.page.evaluate(locateInPage, backendKey);
+    if (!box.found) {
+      throw new BrowserError(
+        "document_changed",
+        "the element no longer exists in the current document; take a fresh snapshot",
+      );
+    }
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  }
+
+  return {
+    kind: "playwright",
+
+    capabilities(): BrowserCapabilities {
+      return { network: true, console: true, upload: true, download: true, multiFrame: false, trace: true };
+    },
+
+    async openTab(input: { url?: string; active?: boolean }): Promise<BrowserTabState> {
+      if (closed) throw new BrowserError("unsupported", "backend is closed");
+      counter += 1;
+      const tabId = `tab_${crypto.randomUUID()}`;
+      const page = await context.newPage();
+      const tab: TabRuntime = { page, generation: 1, url: "about:blank", title: "", console: [], network: [], downloads: [] };
+      // Console capture must attach before the initial navigation — the first
+      // page's script output is exactly what a debugging agent asks about.
+      tab.page.on("console", (message) => {
+        if (tab.console.length >= CONSOLE_RING_CAP) tab.console.shift();
+        tab.console.push({ kind: "console", level: message.type(), text: message.text(), ts: Date.now() });
+      });
+      tab.page.on("pageerror", (error) => {
+        if (tab.console.length >= CONSOLE_RING_CAP) tab.console.shift();
+        tab.console.push({ kind: "pageerror", level: "error", text: error.message, ts: Date.now() });
+      });
+      tab.page.on("download", (download) => {
+        void (async () => {
+          const suggested = download.suggestedFilename().replace(/[^\w.\- ]/g, "_").slice(0, 100) || "download.bin";
+          const dest = join(downloadDir, `${crypto.randomUUID().slice(0, 8)}-${basename(suggested)}`);
+          const push = (entry: import("./types.js").BrowserDownloadEntry) => {
+            if (tab.downloads.length >= 50) tab.downloads.shift();
+            tab.downloads.push(entry);
+          };
+          try {
+            await download.saveAs(dest);
+            const st = await stat(dest);
+            if (st.size > 100 * 1024 * 1024) {
+              await unlink(dest).catch(() => {});
+              push({ filename: suggested, path: "", sizeBytes: 0, failure: "exceeds the 100MB cap and was deleted", ts: Date.now() });
+            } else {
+              push({ filename: suggested, path: dest, sizeBytes: st.size, ts: Date.now() });
+            }
+          } catch (cause) {
+            push({ filename: suggested, path: "", sizeBytes: 0, failure: (cause as Error).message, ts: Date.now() });
+          }
+        })().catch(() => {});
+      });
+      tab.page.on("requestfinished", (request) => {
+        void (async () => {
+          const response = await request.response();
+          const timing = request.timing();
+          if (tab.network.length >= NETWORK_RING_CAP) tab.network.shift();
+          tab.network.push({
+            method: request.method(),
+            url: redactQueryValues(request.url()),
+            resourceType: request.resourceType(),
+            status: response?.status(),
+            durationMs: timing ? Math.max(0, Math.round(timing.responseEnd)) : undefined,
+            ts: Date.now(),
+          });
+        })().catch(() => {});
+      });
+      tab.page.on("requestfailed", (request) => {
+        if (tab.network.length >= NETWORK_RING_CAP) tab.network.shift();
+        tab.network.push({
+          method: request.method(),
+          url: redactQueryValues(request.url()),
+          resourceType: request.resourceType(),
+          failure: request.failure()?.errorText ?? "failed",
+          ts: Date.now(),
+        });
+      });
+      if (input.url) {
+        try {
+          await page.goto(input.url, { timeout: navigationTimeout });
+        } catch (cause) {
+          await page.close().catch(() => {});
+          throw new BrowserError("navigation_failed", `navigation to ${input.url} failed: ${(cause as Error).message}`);
+        }
+        tab.url = page.url();
+      }
+      // Generation counts document replacements the caller could observe; the
+      // initial load is the document the first generation refers to, so
+      // tracking starts only once the tab is handed out.
+      trackGeneration(tab);
+      tabs.set(tabId, tab);
+      try {
+        tab.title = await page.title();
+      } catch {
+        tab.title = "";
+      }
+      return stateOf(tabId, tab);
+    },
+
+    async closeTab(tabId: string): Promise<void> {
+      const tab = requireTab(tabId);
+      tabs.delete(tabId);
+      await tab.page.close().catch(() => {});
+    },
+
+    async navigate(tabId: string, url: string): Promise<BrowserTabState> {
+      const tab = requireTab(tabId);
+      try {
+        await tab.page.goto(url, { timeout: navigationTimeout });
+      } catch (cause) {
+        throw new BrowserError("navigation_failed", `navigation to ${url} failed: ${(cause as Error).message}`);
+      }
+      tab.url = tab.page.url();
+      try {
+        tab.title = await tab.page.title();
+      } catch {
+        tab.title = "";
+      }
+      return stateOf(tabId, tab);
+    },
+
+    async snapshot(tabId: string, opts: { maxNodes: number }): Promise<BrowserSnapshot> {
+      const tab = requireTab(tabId);
+      let raw: Awaited<ReturnType<typeof extractInPage>>;
+      try {
+        raw = await tab.page.evaluate(extractInPage, opts.maxNodes);
+      } catch (cause) {
+        throw new BrowserError("document_changed", `snapshot extraction failed: ${(cause as Error).message}`);
+      }
+      const nodes: SnapshotNode[] = raw.map((node) => ({ ...node }));
+      return { tabId, generation: tab.generation, nodes };
+    },
+
+    async screenshot(tabId: string): Promise<BrowserImage> {
+      const tab = requireTab(tabId);
+      const buffer = await tab.page.screenshot({ type: "png" });
+      const viewport = tab.page.viewportSize() ?? { width: 0, height: 0 };
+      return { bytes: new Uint8Array(buffer), width: viewport.width, height: viewport.height };
+    },
+
+    async click(tabId: string, backendKey: string): Promise<BrowserActionResult> {
+      const tab = requireTab(tabId);
+      const point = await locate(tab, backendKey);
+      await tab.page.mouse.click(point.x, point.y);
+      return resultOf(tabId, tab);
+    },
+
+    async fill(tabId: string, backendKey: string, text: string): Promise<BrowserActionResult> {
+      const tab = requireTab(tabId);
+      const focused = await tab.page.evaluate(focusInPage, backendKey);
+      if (!focused) {
+        throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
+      }
+      const editable = await tab.page.evaluate(writeInPage, { backendKey, text });
+      if (!editable) {
+        throw new BrowserError("document_changed", "the element no longer accepts input; take a fresh snapshot");
+      }
+      return resultOf(tabId, tab);
+    },
+
+    async press(tabId: string, key: string): Promise<BrowserActionResult> {
+      const tab = requireTab(tabId);
+      await tab.page.keyboard.press(key);
+      return resultOf(tabId, tab);
+    },
+
+    async scroll(tabId: string, deltaX: number, deltaY: number): Promise<BrowserActionResult> {
+      const tab = requireTab(tabId);
+      await tab.page.mouse.wheel(deltaX, deltaY);
+      return resultOf(tabId, tab);
+    },
+
+    async evaluate(tabId: string, source: string): Promise<unknown> {
+      const tab = requireTab(tabId);
+      return tab.page.evaluate(source);
+    },
+
+    async consoleEntries(tabId: string) {
+      const tab = requireTab(tabId);
+      return [...tab.console];
+    },
+    async networkEntries(tabId: string) {
+      const tab = requireTab(tabId);
+      return [...tab.network];
+    },
+
+    async upload(tabId: string, backendKey: string, paths: string[]): Promise<BrowserActionResult> {
+      const tab = requireTab(tabId);
+      const validated: string[] = [];
+      for (const raw of paths.slice(0, 10)) {
+        const abs = resolve(raw);
+        const st = await stat(abs).catch(() => null);
+        if (!st?.isFile()) throw new Error(`not a readable file: ${raw}`);
+        if (st.size > 100 * 1024 * 1024) throw new Error(`exceeds the 100MB upload cap: ${raw}`);
+        validated.push(abs);
+      }
+      if (validated.length === 0) throw new Error("upload requires at least one file path");
+      const marked = await tab.page.evaluate((key) => {
+        const w = window as unknown as { __cpRefs?: Record<string, Element> };
+        const el = w.__cpRefs?.[key];
+        if (!el || !el.isConnected) return "missing";
+        if (!(el instanceof HTMLInputElement) || el.type !== "file") return "not-file";
+        el.setAttribute("data-cp-upload-target", "");
+        return "ok";
+      }, backendKey);
+      if (marked === "missing") {
+        throw new BrowserError("document_changed", "the element no longer exists in the current document; take a fresh snapshot");
+      }
+      if (marked !== "ok") {
+        throw new Error("the referenced element is not a file input");
+      }
+      try {
+        await tab.page.locator("[data-cp-upload-target]").setInputFiles(validated);
+      } finally {
+        await tab.page
+          .evaluate(() => {
+            document.querySelector("[data-cp-upload-target]")?.removeAttribute("data-cp-upload-target");
+          })
+          .catch(() => {});
+      }
+      return resultOf(tabId, tab);
+    },
+
+    async traceStart(): Promise<void> {
+      if (tracing) throw new Error("a trace recording is already active; stop it before starting another");
+      // Snapshots + screenshots are the forensic payload; sources bloat the
+      // archive with page text the snapshot plane already covers.
+      await context.tracing.start({ screenshots: true, snapshots: true });
+      tracing = true;
+    },
+
+    async traceStop(): Promise<Uint8Array> {
+      if (!tracing) throw new Error("no trace recording is active — call traceStart first");
+      const { readFile, rm } = await import("node:fs/promises");
+      const dir = mkdtempSync(join(tmpdir(), "cp-trace-"));
+      const dest = join(dir, "trace.zip");
+      try {
+        await context.tracing.stop({ path: dest });
+      } finally {
+        // A failed stop leaves the recorder in an unknown state — either way
+        // the next start must be allowed to try rather than wedging forever.
+        tracing = false;
+      }
+      try {
+        return new Uint8Array(await readFile(dest));
+      } finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    },
+
+    async downloadEntries(tabId: string) {
+      const tab = requireTab(tabId);
+      return [...tab.downloads];
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      tabs.clear();
+      await browser.close().catch(() => {});
+    },
+  };
+}

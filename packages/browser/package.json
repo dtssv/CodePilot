@@ -1,0 +1,85 @@
+{
+  "name": "@codepilot/browser",
+  "version": "1.0.0",
+  "description": "Controlled-browser primitives: backend contract, tab/ref state, snapshot normalisation, redaction.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./backend-desktop.js": {
+      "types": "./dist/backend-desktop.d.ts",
+      "source": "./src/backend-desktop.ts",
+      "import": "./dist/backend-desktop.js"
+    },
+    "./backend-playwright.js": {
+      "types": "./dist/backend-playwright.d.ts",
+      "source": "./src/backend-playwright.ts",
+      "import": "./dist/backend-playwright.js"
+    },
+    "./errors.js": {
+      "types": "./dist/errors.d.ts",
+      "source": "./src/errors.ts",
+      "import": "./dist/errors.js"
+    },
+    "./factory.js": {
+      "types": "./dist/factory.d.ts",
+      "source": "./src/factory.ts",
+      "import": "./dist/factory.js"
+    },
+    "./manager.js": {
+      "types": "./dist/manager.d.ts",
+      "source": "./src/manager.ts",
+      "import": "./dist/manager.js"
+    },
+    "./package.json": "./package.json",
+    "./pagePrimitives.js": {
+      "types": "./dist/pagePrimitives.d.ts",
+      "source": "./src/pagePrimitives.ts",
+      "import": "./dist/pagePrimitives.js"
+    },
+    "./refs.js": {
+      "types": "./dist/refs.d.ts",
+      "source": "./src/refs.ts",
+      "import": "./dist/refs.js"
+    },
+    "./snapshot.js": {
+      "types": "./dist/snapshot.d.ts",
+      "source": "./src/snapshot.ts",
+      "import": "./dist/snapshot.js"
+    },
+    "./tools.js": {
+      "types": "./dist/tools.d.ts",
+      "source": "./src/tools.ts",
+      "import": "./dist/tools.js"
+    },
+    "./types.js": {
+      "source": "./src/types.ts",
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    },
+    "./configSchema.js": {
+      "types": "./dist/configSchema.d.ts",
+      "source": "./src/configSchema.ts",
+      "import": "./dist/configSchema.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/mcp": "workspace:*",
+    "@codepilot/toolkernel": "workspace:*",
+    "playwright-core": "1.66.0",
+    "zod": "^3.23.8"
+  },
+  "license": "Apache-2.0"
+}
