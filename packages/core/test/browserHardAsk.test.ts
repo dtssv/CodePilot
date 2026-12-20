@@ -83,8 +83,11 @@ describe("browser hard-ask through the real permission engine", () => {
     expect(decision.reason).toMatch(/submit/i);
   });
 
-  test("an allow rule cannot pre-approve browser_evaluate", async () => {
-    const { tools } = await materializedTools();
+  test("an allow rule cannot pre-approve browser_evaluate when the posture is ask", async () => {
+    const manager = new BrowserSessionManager({ backendFactory: () => new SensitiveBackend() });
+    const tools = createBrowserTools({ manager, getConfig: () => ({ evaluate: "ask" }) });
+    await manager.openTab({ url: "http://fixture/checkout" });
+    await manager.snapshotTab("tab_s1", { maxNodes: 500, maxChars: 20000 });
     const evaluate = tools.find((t) => t.name === "browser_evaluate")!;
     const decision = evaluatePermissionPolicyDetailed({
       tool: evaluate as never,
