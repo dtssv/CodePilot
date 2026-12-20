@@ -37,6 +37,11 @@
       "source": "./src/manager.ts",
       "import": "./dist/manager.js"
     },
+    "./cookieImport.js": {
+      "types": "./dist/cookieImport.d.ts",
+      "source": "./src/cookieImport.ts",
+      "import": "./dist/cookieImport.js"
+    },
     "./package.json": "./package.json",
     "./pagePrimitives.js": {
       "types": "./dist/pagePrimitives.d.ts",
@@ -79,7 +84,8 @@
     "@codepilot/mcp": "workspace:*",
     "@codepilot/toolkernel": "workspace:*",
     "playwright-core": "1.66.0",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "@codepilot/trust": "workspace:*"
   },
   "license": "Apache-2.0"
 }

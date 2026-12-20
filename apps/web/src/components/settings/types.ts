@@ -22,6 +22,7 @@ export type SettingsExtraSection =
   | "subagents"
   | "gateway"
   | "permissions"
+  | "browser"
   | "general";
 
 export type ConnectorStatus = {

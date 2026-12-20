@@ -53,6 +53,16 @@ export async function handleConfigGet(
   selectableModels: ReturnType<typeof listSelectableModels>;
   templates: Awaited<ReturnType<typeof listProviderTemplates>>;
   imageGen: { baseURL?: string; model?: string; enabled: boolean; hasApiKey: boolean };
+  browser: {
+    enabled: boolean;
+    backend: "auto" | "playwright" | "desktop";
+    headless: boolean;
+    profile: "isolated" | "persistent";
+    allowLocal: boolean;
+    tunnel: boolean;
+    openLinksIn: "system" | "browser";
+    extensions: string[];
+  };
   webSearch: {
     provider?: string;
     hasApiKey: boolean;
@@ -116,6 +126,16 @@ export async function handleConfigGet(
       enabled: config.imageGen?.enabled !== false,
       hasApiKey: !!config.imageGen?.apiKey,
     },
+    browser: {
+      enabled: config.browser?.enabled === true,
+      backend: config.browser?.backend ?? "auto",
+      headless: config.browser?.headless !== false,
+      profile: config.browser?.profile ?? "isolated",
+      allowLocal: config.browser?.allowLocal === true,
+      tunnel: config.browser?.tunnel !== false,
+      openLinksIn: config.browser?.openLinksIn ?? "browser",
+      extensions: config.browser?.extensions ?? [],
+    },
     webSearch: {
       provider: config.webSearch?.provider,
       hasApiKey: !!config.webSearch?.apiKey,
@@ -129,6 +149,48 @@ export async function handleConfigGet(
     },
     // Default mirrors core's resolveSandbox default (workspace-write).
     sandbox: probeSandboxStatusWire(config.sandbox?.mode ?? "workspace-write", config.sandbox, cwd),
+  };
+}
+
+/** Browser automation settings. Same merge-and-write shape as the sandbox
+ * setter: patch keys merge onto the stored browser object, absent keys keep
+ * stored values. Takes effect for sessions started after the write — live
+ * sessions already resolved their browser manager at creation. */
+export async function handleConfigSetBrowser(
+  ctx: ServerContext,
+  params: {
+    enabled?: boolean;
+    backend?: "auto" | "playwright" | "desktop";
+    headless?: boolean;
+    profile?: "isolated" | "persistent";
+    allowLocal?: boolean;
+    tunnel?: boolean;
+    openLinksIn?: "system" | "browser";
+    extensions?: string[];
+  },
+): Promise<{ browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }> {
+  assertInitialized(ctx);
+  const { raw } = await readUserConfigFile();
+  const prev =
+    raw.browser && typeof raw.browser === "object"
+      ? { ...(raw.browser as Record<string, unknown>) }
+      : {};
+  for (const key of ["enabled", "backend", "headless", "profile", "allowLocal", "tunnel", "openLinksIn", "extensions"] as const) {
+    if (params?.[key] !== undefined) prev[key] = params[key];
+  }
+  raw.browser = prev;
+  await writeUserConfigFile(raw);
+  return {
+    browser: {
+      enabled: prev.enabled === true,
+      backend: (prev.backend as string) ?? "auto",
+      headless: prev.headless !== false,
+      profile: (prev.profile as string) ?? "isolated",
+      allowLocal: prev.allowLocal === true,
+      tunnel: prev.tunnel !== false,
+      openLinksIn: (prev.openLinksIn as string) ?? "browser",
+      extensions: Array.isArray(prev.extensions) ? (prev.extensions as string[]) : [],
+    },
   };
 }
 

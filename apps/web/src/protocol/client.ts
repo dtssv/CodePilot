@@ -352,6 +352,27 @@ export class CodepilotClient {
     return clientSession.sessionHistory(this.rpcHost(), sessionId, before, limit);
   }
 
+  async configSetBrowser(patch: {
+    enabled?: boolean;
+    backend?: "auto" | "playwright" | "desktop";
+    headless?: boolean;
+    profile?: "isolated" | "persistent";
+    allowLocal?: boolean;
+    tunnel?: boolean;
+    openLinksIn?: "system" | "browser";
+    extensions?: string[];
+  }): Promise<{ browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }> {
+    return clientConfig.setBrowser(this.rpcHost(), patch);
+  }
+
+  async browserListImportSources(): Promise<{ sources: Array<{ id: string; name: string }> }> {
+    return clientConfig.listBrowserImportSources(this.rpcHost());
+  }
+
+  async browserImportLoginState(sourceId: string): Promise<{ imported: number; source: string }> {
+    return clientConfig.importBrowserLoginState(this.rpcHost(), sourceId);
+  }
+
   async listWorkspace(path = ".", cwd?: string): Promise<{ path: string; entries: Array<{ name: string; path: string; kind: "file" | "directory"; size?: number }> }> {
     return clientWorkspace.listWorkspace(this.rpcHost(), path, cwd);
   }

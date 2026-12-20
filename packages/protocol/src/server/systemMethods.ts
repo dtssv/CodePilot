@@ -7,7 +7,8 @@ import { redactProviderPreset, type CustomSearchTemplate, type ProviderName, typ
 import { registerMethod } from "./typedRegister.js";
 import { ErrorCode, Peer, RpcError } from "../rpc.js";
 import { type ServerContext } from "./context.js";
-import { handleConfigDeleteProvider, handleConfigGet, handleConfigListRemoteModels, handleConfigSetActive, handleConfigSetImageGen, handleConfigSetOnboarded, handleConfigSetSandbox, handleConfigSetWebSearch, handleConfigUpsertProvider } from "./handlers/config.js";
+import { handleConfigDeleteProvider, handleConfigGet, handleConfigListRemoteModels, handleConfigSetActive, handleConfigSetImageGen, handleConfigSetOnboarded, handleConfigSetSandbox, handleConfigSetBrowser, handleConfigSetWebSearch, handleConfigUpsertProvider } from "./handlers/config.js";
+import { handleBrowserListImportSources, handleBrowserImportLoginState } from "./handlers/browserImport.js";
 import { handleCopilotAuthCancel, handleCopilotAuthStart, handleCopilotAuthStatus, handleDeviceAuthCancel, handleDeviceAuthStart, handleDeviceAuthStatus, handleProviderLogout } from "./handlers/copilotAuth.js";
 import { handleGatewayGet, handleGatewaySet, handleGatewayStats, handleGatewayTokenCreate, handleGatewayTokenReveal, handleGatewayTokenRevoke, type GatewayGetResult } from "./handlers/gateway.js";
 import { type ConfigDeleteProviderParams, type ConfigGetWireResult, type ConfigSetActiveParams, type ConfigUpsertProviderParams, type CopilotAuthCancelWireResult, type CopilotAuthStartParams, type CopilotAuthStartWireResult, type CopilotAuthStatusWireResult, type SystemUpdateApplyResult, type SystemUpdateCheckResult } from "./wireTypes.js";
@@ -139,6 +140,32 @@ export function registerSystemMethods(peer: Peer, ctx: ServerContext): void {
     { mode?: "off" | "workspace-write" | "read-only"; sessionId?: string },
     { sandbox: SandboxStatusWire; }
   >(peer,"config/setSandbox", (p) => handleConfigSetSandbox(ctx, p));
+
+  registerMethod<
+    {
+      enabled?: boolean;
+      backend?: "auto" | "playwright" | "desktop";
+      headless?: boolean;
+      profile?: "isolated" | "persistent";
+      allowLocal?: boolean;
+      tunnel?: boolean;
+      openLinksIn?: "system" | "browser";
+      extensions?: string[];
+    },
+    { browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }
+  >(peer, "config/setBrowser", (p) => handleConfigSetBrowser(ctx, p));
+
+  registerMethod<Record<string, never> | undefined, { sources: Array<{ id: string; name: string }> }>(
+    peer,
+    "browser/listImportSources",
+    () => handleBrowserListImportSources(ctx),
+  );
+
+  registerMethod<{ sourceId: string }, { imported: number; source: string }>(
+    peer,
+    "browser/importLoginState",
+    (p) => handleBrowserImportLoginState(ctx, p),
+  );
 
   registerMethod<
     {

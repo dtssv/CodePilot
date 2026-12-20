@@ -153,19 +153,64 @@ export function WebLayout({
     });
   }, [surface.desktop]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  // Desktop-only: push the configured unpacked extensions into the agent
+  // browser partition once per app run. The bridge exists only under the
+  // desktop preload — web sessions have no extension-capable partition.
+  useEffect(() => {
+    const bridge = (window as { codepilotDesktop?: { loadBrowserExtensions?: (paths: string[]) => Promise<number> } })
+      .codepilotDesktop;
+    if (!bridge?.loadBrowserExtensions) return;
+    let live = true;
+    void cp.client.getConfig().then((snap) => {
+      if (!live) return;
+      const list = snap.browser?.extensions ?? [];
+      if (list.length > 0) void bridge.loadBrowserExtensions!(list);
+    }).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [cp]);
+
   // Desktop in-app browser: links call window.__codepilotOpenBrowser.
   useEffect(() => {
     if (!surface.desktop) return;
-    window.__codepilotOpenBrowser = (u: string) => {
-      setBrowserUrl(u);
-      setShowTrajectory(false);
-      setShowWorkspace(false);
-      setShowGit(false);
+    // openLinksIn gates whether transcript links intercept into the in-app
+    // panel; without the hook installed, anchors fall through to target=_blank
+    // and the OS browser. `system` therefore means "never install the hook".
+    // The check runs on mount and on window focus — a settings change takes
+    // effect without a reload but never mid-click.
+    let installed = false;
+    const install = async (): Promise<void> => {
+      if (installed) return;
+      try {
+        const snap = await cp.client.getConfig();
+        if ((snap.browser?.openLinksIn ?? "browser") === "system") {
+          delete window.__codepilotOpenBrowser;
+          return;
+        }
+      } catch {
+        // Config unreadable — default to the in-app panel, the historically
+        // shipped behavior.
+      }
+      installed = true;
+      window.__codepilotOpenBrowser = (u: string) => {
+        setBrowserUrl(u);
+        setShowTrajectory(false);
+        setShowWorkspace(false);
+        setShowGit(false);
+      };
     };
+    void install();
+    const onFocus = (): void => {
+      installed = false;
+      void install();
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
+      window.removeEventListener("focus", onFocus);
       delete window.__codepilotOpenBrowser;
     };
-  }, [surface.desktop]);
+  }, [surface.desktop, cp.client]);
   // Native menu commands: "settings" opens the panel; "check-updates" runs
   // the update check directly (via a ref so we see the latest handler).
   const checkUpdateRef = useRef<() => void>(() => {});

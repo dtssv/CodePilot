@@ -35,4 +35,15 @@ export interface BrowserConfig {
   tunnel?: boolean;
   /** Byte cap for browser-produced file artifacts (default 5 MiB). */
   maxFileBytes?: number;
+  /** Unpacked browser-extension directories loaded into the controlled
+   * browser at launch (playwright backend: Chromium `--load-extension`;
+   * desktop backend: Electron `session.loadExtension`, MV3 subset). Paths
+   * must be absolute. Extensions run with their declared permissions inside
+   * the controlled browser only — loading one is a conscious trust decision. */
+  extensions?: string[];
+  /** Where links clicked in the transcript open. `browser` (default) routes
+   * them into the in-app browser panel on desktop surfaces — visible,
+   * controllable, and agent-reachable; `system` hands them to the OS default
+   * browser. Only meaningful where an in-app browser panel exists. */
+  openLinksIn?: "system" | "browser";
 }

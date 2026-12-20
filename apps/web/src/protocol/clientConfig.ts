@@ -31,6 +31,40 @@ export async function setImageGen(
  * client following the same daemon inherits it. An empty apiKey keeps the
  * stored one; `custom` carries a full HTTP template.
  */
+/** Browser automation settings — see the server handler; takes effect for
+ * sessions started after the write. */
+export async function setBrowser(
+  host: ClientRpcHost,
+  patch: {
+    enabled?: boolean;
+    backend?: "auto" | "playwright" | "desktop";
+    headless?: boolean;
+    profile?: "isolated" | "persistent";
+    allowLocal?: boolean;
+    tunnel?: boolean;
+    openLinksIn?: "system" | "browser";
+    extensions?: string[];
+  },
+): Promise<{ browser: { enabled: boolean; backend: string; headless: boolean; profile: string; allowLocal: boolean; tunnel: boolean; openLinksIn: string; extensions: string[] } }> {
+  return host.wire.configSetBrowser( patch);
+}
+
+/** Detected browser profiles sign-in state can be imported from. */
+export async function listBrowserImportSources(
+  host: ClientRpcHost,
+): Promise<{ sources: Array<{ id: string; name: string }> }> {
+  return host.wire.browserListImportSources({});
+}
+
+/** Import cookies from one source into the encrypted jar; future browser
+ * sessions are seeded from it. */
+export async function importBrowserLoginState(
+  host: ClientRpcHost,
+  sourceId: string,
+): Promise<{ imported: number; source: string }> {
+  return host.wire.browserImportLoginState({ sourceId });
+}
+
 export async function setWebSearch(
   host: ClientRpcHost,
   patch: {

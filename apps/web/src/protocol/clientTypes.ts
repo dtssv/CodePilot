@@ -255,6 +255,16 @@ export interface ConfigSnapshot {
     engines: SearchEngineInfo[];
   };
   sandbox?: SandboxStatusInfo;
+  browser: {
+    enabled: boolean;
+    backend: "auto" | "playwright" | "desktop";
+    headless: boolean;
+    profile: "isolated" | "persistent";
+    allowLocal: boolean;
+    tunnel: boolean;
+    openLinksIn: "system" | "browser";
+    extensions: string[];
+  };
 }
 
 export interface SessionOptions {

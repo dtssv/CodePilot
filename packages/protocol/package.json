@@ -100,7 +100,8 @@
     "qrcode": "^1.5.4",
     "ws": "^8.21.3",
     "zod": "^3.23.8",
-    "zod-to-json-schema": "^3.25.2"
+    "zod-to-json-schema": "^3.25.2",
+    "@codepilot/browser": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

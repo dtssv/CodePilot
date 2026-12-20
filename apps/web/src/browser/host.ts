@@ -380,6 +380,40 @@ export function createBrowserHost(deps: BrowserHostDeps): BrowserHost {
           }
           return { pngBase64: btoa(binary) };
         }
+        case "setCookies": {
+          // Network.setCookie is per-target in CDP, but every target shares
+          // the partition's one cookie store — writing through each live tab
+          // is belt-and-suspenders for hosts whose tabs span partitions, and
+          // idempotent for the common single-partition case.
+          if (!deps.cdpBridge) {
+            throw new Error("cookie installation is unsupported on this host — the CDP bridge is unavailable");
+          }
+          const cookies = Array.isArray(command.cookies) ? command.cookies as Array<Record<string, unknown>> : [];
+          let accepted = 0;
+          const ids = [...registry.values()]
+            .map((view) => view.getWebContentsId?.())
+            .filter((id): id is number => typeof id === "number");
+          if (ids.length === 0) return { accepted: 0 };
+          for (const cookie of cookies) {
+            const params: Record<string, unknown> = {
+              name: cookie.name,
+              value: cookie.value,
+              domain: cookie.domain,
+              path: cookie.path || "/",
+              secure: cookie.secure === true,
+              httpOnly: cookie.httpOnly === true,
+            };
+            if (typeof cookie.expires === "number" && cookie.expires > 0) params.expires = cookie.expires;
+            try {
+              await deps.cdpBridge.command(ids[0], "Network.enable", {});
+              await deps.cdpBridge.command(ids[0], "Network.setCookie", params);
+              accepted += 1;
+            } catch {
+              // Rejected by the store — counted implicitly by omission.
+            }
+          }
+          return { accepted };
+        }
         case "closeBackend": {
           for (const view of registry.values()) view.remove();
           registry.clear();

@@ -81,19 +81,42 @@ export interface PlaywrightBackendOptions {
   /** Where captured downloads land. Defaults to a fresh session-scoped temp
    * directory — never the user's own Downloads folder. */
   downloadDir?: string;
+  /** Unpacked extension directories. Chromium loads extensions only in a
+   * persistent context, so configuring any switches the launch shape — and
+   * extensions require a headed browser (Chromium ignores them headless). */
+  extensions?: string[];
 }
 
 export async function createPlaywrightBackend(options: PlaywrightBackendOptions): Promise<BrowserBackend> {
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({
-    executablePath: options.executablePath,
-    headless: options.headless ?? true,
-  });
   const { stat, unlink, mkdir } = await import("node:fs/promises");
   const { mkdtempSync } = await import("node:fs");
   const { resolve, basename } = await import("node:path");
   const { tmpdir } = await import("node:os");
-  const context = await browser.newContext({ acceptDownloads: true });
+  const extensions = options.extensions ?? [];
+  let browser: import("playwright-core").Browser | undefined;
+  let context: import("playwright-core").BrowserContext;
+  if (extensions.length > 0) {
+    // Persistent context is the only launch shape Chromium accepts extension
+    // loading flags for, and extensions are ignored in headless mode entirely
+    // — force headed here rather than silently shipping a featureless run.
+    const profileDir = mkdtempSync(join(tmpdir(), "codepilot-ext-profile-"));
+    context = await chromium.launchPersistentContext(profileDir, {
+      executablePath: options.executablePath,
+      headless: false,
+      acceptDownloads: true,
+      args: [
+        `--disable-extensions-except=${extensions.join(",")}`,
+        `--load-extension=${extensions.join(",")}`,
+      ],
+    });
+  } else {
+    browser = await chromium.launch({
+      executablePath: options.executablePath,
+      headless: options.headless ?? true,
+    });
+    context = await browser.newContext({ acceptDownloads: true });
+  }
   /** Controlled download directory: session-scoped, never the user's own
    * ~/Downloads — browser-written bytes stay inside the channel the agent
    * can account for. */
@@ -384,6 +407,31 @@ export async function createPlaywrightBackend(options: PlaywrightBackendOptions)
       return resultOf(tabId, tab);
     },
 
+    async addCookies(cookies: import("./types.js").BrowserCookieInput[]): Promise<number> {
+      // Per-cookie isolation: one malformed entry must not sink the batch —
+      // playwright's own addCookies is all-or-nothing, so drive it one at a
+      // time and count what the store actually accepted.
+      let accepted = 0;
+      for (const cookie of cookies) {
+        if (!cookie.name || !cookie.domain) continue;
+        try {
+          await context.addCookies([{
+            name: cookie.name,
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path || "/",
+            expires: cookie.expires > 0 ? cookie.expires : -1,
+            secure: cookie.secure,
+            httpOnly: cookie.httpOnly,
+          }]);
+          accepted += 1;
+        } catch {
+          // Rejected by the store — counted implicitly by omission.
+        }
+      }
+      return accepted;
+    },
+
     async traceStart(): Promise<void> {
       if (tracing) throw new Error("a trace recording is already active; stop it before starting another");
       // Snapshots + screenshots are the forensic payload; sources bloat the
@@ -419,7 +467,7 @@ export async function createPlaywrightBackend(options: PlaywrightBackendOptions)
       if (closed) return;
       closed = true;
       tabs.clear();
-      await browser.close().catch(() => {});
+      await (browser ? browser.close() : context.close()).catch(() => {});
     },
   };
 }

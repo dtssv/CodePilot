@@ -100,6 +100,18 @@ export interface BrowserDownloadEntry {
   ts: number;
 }
 
+/** A plaintext cookie destined for the controlled browser's cookie store.
+ * expires is unix seconds; 0 means a session cookie. */
+export interface BrowserCookieInput {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  expires: number;
+  secure: boolean;
+  httpOnly: boolean;
+}
+
 export interface BrowserBackend {
   kind: "playwright" | "desktop";
   capabilities(): BrowserCapabilities;
@@ -122,6 +134,10 @@ export interface BrowserBackend {
   /** Downloads the page triggered, captured into the controlled directory.
    * Per-tab ring like console/network; clears on navigation. */
   downloadEntries(tabId: string): Promise<BrowserDownloadEntry[]>;
+  /** Install cookies into the context-wide cookie store — login-state
+   * import lands here, not on any tab. Returns the count the store accepted;
+   * cookies it rejects (malformed, empty name) are skipped, never fatal. */
+  addCookies(cookies: BrowserCookieInput[]): Promise<number>;
   /** Begin recording a trace. Capture is context-wide by engine
    * construction — every tab shares the one recording — so the lifecycle
    * belongs to the backend, not a tab. */

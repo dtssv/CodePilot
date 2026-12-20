@@ -7,6 +7,7 @@ import type { Layout, ThemeName, ThemePreference } from "../../surface.js";
 import { CustomMcpPanel } from "../CustomMcpModal.js";
 import { PluginsPanel } from "../PluginsPanel.js";
 import { PermissionsSection } from "./PermissionsSection.js";
+import { BrowserSection } from "./BrowserSection.js";
 import { ConnectorsSection } from "./ConnectorsSection.js";
 import { GatewaySection } from "./GatewaySection.js";
 import { GeneralSection, type PanelPosition } from "./GeneralSection.js";
@@ -69,6 +70,7 @@ export function SettingsExtras({
       {section === "plugins" && <PluginsPanel cp={cp} />}
 
       {section === "permissions" && <PermissionsSection cp={cp} />}
+      {section === "browser" && <BrowserSection cp={cp} />}
 
       {section === "gateway" && <GatewaySection cp={cp} />}
 

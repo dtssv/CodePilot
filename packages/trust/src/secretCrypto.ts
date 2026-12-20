@@ -9,7 +9,7 @@
  * is ciphertext. UI RPCs continue to redact keys (hasApiKey / apiKeyHint).
  */
 
-import { generateKeyPairSync, privateDecrypt, publicEncrypt, constants } from "node:crypto";
+import { generateKeyPairSync, privateDecrypt, publicEncrypt, randomBytes, createCipheriv, createDecipheriv, constants } from "node:crypto";
 import { mkdir, readFile, writeFile, chmod, access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -94,6 +94,52 @@ export async function decryptSecret(value: string): Promise<string> {
     Buffer.from(b64, "base64"),
   );
   return buf.toString("utf-8");
+}
+
+export const SECRET_LARGE_PREFIX = "cpenc:v2:";
+
+/** Hybrid encryption for payloads too large for bare RSA (a cookie jar is
+ * tens of kilobytes; RSA-OAEP-2048 caps near 190 bytes). A random AES-256-GCM
+ * key encrypts the payload; only that key is RSA-wrapped with the same
+ * machine-local keypair. Wire form carries every fragment base64-encoded. */
+export async function encryptSecretLarge(plaintext: string): Promise<string> {
+  const { publicKey } = await ensureKeypair();
+  const aesKey = randomBytes(32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", aesKey, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf-8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const wrappedKey = publicEncrypt(
+    { key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+    aesKey,
+  );
+  return (
+    SECRET_LARGE_PREFIX +
+    [wrappedKey.toString("base64"), iv.toString("base64"), tag.toString("base64"), ciphertext.toString("base64")].join(":")
+  );
+}
+
+export function isEncryptedSecretLarge(value: string): boolean {
+  return typeof value === "string" && value.startsWith(SECRET_LARGE_PREFIX);
+}
+
+/** Decrypt a v2 hybrid payload. Unknown version prefixes pass through
+ * unchanged rather than throwing — callers decide what absence means. */
+export async function decryptSecretLarge(value: string): Promise<string> {
+  if (!isEncryptedSecretLarge(value)) return value;
+  const { privateKey } = await ensureKeypair();
+  const parts = value.slice(SECRET_LARGE_PREFIX.length).split(":");
+  if (parts.length !== 4) throw new Error("malformed cpenc:v2 payload");
+  const aesKey = privateDecrypt(
+    { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+    Buffer.from(parts[0], "base64"),
+  );
+  const iv = Buffer.from(parts[1], "base64");
+  const tag = Buffer.from(parts[2], "base64");
+  const ciphertext = Buffer.from(parts[3], "base64");
+  const decipher = createDecipheriv("aes-256-gcm", aesKey, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf-8");
 }
 
 /** Keys whose string values are treated as secrets in config JSON. */

@@ -567,6 +567,11 @@ export function createDesktopBackend(options: DesktopBackendOptions): BrowserBac
       });
     },
 
+    async addCookies(cookies: import("./types.js").BrowserCookieInput[]): Promise<number> {
+      const outcome = (await channel.send({ kind: "setCookies", cookies })) as { accepted?: number } | null;
+      return typeof outcome?.accepted === "number" ? outcome.accepted : 0;
+    },
+
     async traceStart(): Promise<void> {
       if (trace) throw new Error("a trace recording is already active; stop it before starting another");
       const spoolDir = mkdtempSync(join(tmpdir(), "cp-dtrace-"));

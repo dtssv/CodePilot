@@ -2,6 +2,7 @@ import { BrowserError } from "./errors.js";
 import { type RefNode, RefTable } from "./refs.js";
 import { renderSnapshotText } from "./snapshot.js";
 import type { BrowserActionResult, BrowserBackend, BrowserImage, BrowserSnapshot, BrowserTabState } from "./types.js";
+import { readCookieJar } from "./cookieImport.js";
 
 export interface BrowserSessionManagerOptions {
   /** Lazy factory: the backend (and its browser process) is only acquired when
@@ -32,8 +33,17 @@ export class BrowserSessionManager {
     if (this.closed) throw new BrowserError("unsupported", "browser session is closed");
     if (this.backend) return this.backend;
     if (!this.backendPromise) {
-      this.backendPromise = Promise.resolve(this.options.backendFactory()).then((backend) => {
+      this.backendPromise = Promise.resolve(this.options.backendFactory()).then(async (backend) => {
         this.backend = backend;
+        // Seed imported login state exactly once per backend — the jar exists
+        // only because the user ran an explicit import, which is the consent.
+        // Failure degrades silently: seeding must never block browser use.
+        try {
+          const jar = await readCookieJar();
+          if (jar.length > 0) await backend.addCookies(jar);
+        } catch {
+          /* seeding is best-effort */
+        }
         return backend;
       });
     }
@@ -66,6 +76,13 @@ export class BrowserSessionManager {
     entry.generation = state.generation;
     entry.url = state.url;
     return state;
+  }
+
+  /** Install plaintext cookies into the browser context — the login-state
+   * import path. The store is context-wide, so no tab id belongs here. */
+  async addCookies(cookies: import("./types.js").BrowserCookieInput[]): Promise<number> {
+    const backend = await this.acquireBackend();
+    return backend.addCookies(cookies);
   }
 
   /** Record the refs of a snapshot. Called by the snapshot machinery with the

@@ -46,6 +46,7 @@ export function createDefaultBackendFactory(
     return createPlaywrightBackend({
       executablePath,
       headless: config.headless ?? true,
+      extensions: config.extensions,
     });
   };
 }

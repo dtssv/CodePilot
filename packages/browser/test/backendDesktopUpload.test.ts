@@ -76,9 +76,6 @@ describe("desktop backend upload", () => {
   test("unmarks even when the upload command fails", async () => {
     const channel = new FakeChannel();
     channel.evaluateScript.set("__cpRefs", "ok");
-    channel.responses.set("upload", Promise.reject(new Error("host boom")));
-    // send() must actually throw for rejection scripting — adapt: use a throwing responder.
-    channel.responses.delete("upload");
     const realSend = channel.send.bind(channel);
     channel.send = async (command: Record<string, unknown>) => {
       if (command.kind === "upload") throw new Error("host boom");

@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld("codepilotDesktop", {
   /** Download capture for the agent browser's partition. The main process
    * owns the will-download hook; the renderer supplies the controlled
    * directory and receives completed-entry summaries back. */
+  /** Load unpacked extensions into the agent browser's partition. Paths are
+   * validated absolute and deduped main-side; loading is a deliberate user
+   * configuration, never something a page or session can trigger. */
+  loadBrowserExtensions: (paths: string[]): Promise<number> =>
+    ipcRenderer.invoke("codepilot:browser-load-extensions", paths),
   browserDownloadsConfigure: (dir: string): Promise<boolean> =>
     ipcRenderer.invoke("codepilot:browser-downloads-configure", dir),
   /** Upload byte transport: probe whether upload paths exist on this

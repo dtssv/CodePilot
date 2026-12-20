@@ -661,6 +661,27 @@ ipcMain.handle("codepilot:browser-read-file-bytes", (_ev, p: unknown) => {
   }
 });
 
+const loadedAgentExtensions = new Set<string>();
+ipcMain.handle("codepilot:browser-load-extensions", async (_ev, paths: unknown) => {
+  if (!Array.isArray(paths)) return 0;
+  const ses = session.fromPartition("codepilot-agent");
+  let loaded = 0;
+  for (const entry of paths) {
+    // Absolute directories only, each loaded once per app run — a repeated
+    // loadExtension of the same path throws inside Chromium.
+    if (typeof entry !== "string" || !isAbsolute(entry) || loadedAgentExtensions.has(entry)) continue;
+    try {
+      await ses.loadExtension(entry, { allowFileAccess: true });
+      loadedAgentExtensions.add(entry);
+      loaded += 1;
+    } catch {
+      // A directory that is not a valid extension is skipped — the setting is
+      // freeform text and one bad row must not block the rest.
+    }
+  }
+  return loaded;
+});
+
 ipcMain.handle("codepilot:browser-downloads-configure", async (ev, dir: unknown) => {
   if (typeof dir !== "string" || dir.length === 0 || !isAbsolute(dir)) return false;
   agentDownloads.dir = dir;

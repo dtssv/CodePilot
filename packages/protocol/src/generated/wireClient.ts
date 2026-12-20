@@ -139,6 +139,14 @@ export interface WireRequestPeer {
 export class WireClient {
   constructor(private readonly peer: WireRequestPeer) {}
 
+  browserImportLoginState(params: {sourceId:string}): Promise<{imported:number;  source:string}> {
+    return this.peer.request("browser/importLoginState", params);
+  }
+
+  browserListImportSources(params: Record<string, never>|undefined): Promise<{sources:Array<{id:string;  name:string}>}> {
+    return this.peer.request("browser/listImportSources", params);
+  }
+
   browserHostAttach(params: BrowserHostAttachParams): Promise<Record<string, never>> {
     return this.peer.request("browserHost/attach", params);
   }
@@ -169,6 +177,10 @@ export class WireClient {
 
   configSetActive(params: ConfigSetActiveParams): Promise<{model:string;  providerId:string}> {
     return this.peer.request("config/setActive", params);
+  }
+
+  configSetBrowser(params: {enabled?:boolean;  backend?:"auto"|"playwright"|"desktop";  headless?:boolean;  profile?:"isolated"|"persistent";  allowLocal?:boolean;  tunnel?:boolean;  openLinksIn?:"system"|"browser";  extensions?:string[];}): Promise<{browser:{enabled:boolean;  backend:string;  headless:boolean;  profile:string;  allowLocal:boolean;  tunnel:boolean;  openLinksIn:string;  extensions:string[]}}> {
+    return this.peer.request("config/setBrowser", params);
   }
 
   configSetImageGen(params: {baseURL?:string;  apiKey?:string;  model?:string;  enabled?:boolean}): Promise<{imageGen:{baseURL?:string;  model?:string;  enabled:boolean;  hasApiKey:boolean}}> {

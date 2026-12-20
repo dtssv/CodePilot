@@ -20,6 +20,8 @@ export const BrowserConfigSchema = z
     // the daemon fully, so default-on costs no additional capability; set
     // false to harden the surface away.
     tunnel: z.boolean().optional(),
+    openLinksIn: z.enum(["system", "browser"]).optional(),
+    extensions: z.array(z.string().min(1)).optional(),
     maxFileBytes: z.number().int().positive().optional(),
   })
   .strict();

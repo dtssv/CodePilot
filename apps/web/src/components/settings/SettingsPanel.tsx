@@ -171,6 +171,7 @@ export function SettingsPanel({
               ["models", t("Models")],
               ["gateway", t("Gateway")],
               ["plugins", t("Plugins")],
+              ["browser", t("Browser")],
             ] as const
           ).map(([id, label]) => (
             <button
