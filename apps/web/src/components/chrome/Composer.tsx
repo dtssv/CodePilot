@@ -97,6 +97,7 @@ export function Composer({
   menuProvider,
 }: ComposerProps): React.ReactElement {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const [trigger, setTrigger] = useState<import("../MentionMenu.js").Trigger | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   /** Which queued follow-up is being edited inline (null = none). */
@@ -358,6 +359,7 @@ export function Composer({
         e.preventDefault();
         addFiles(files);
       }}
+      ref={boxRef}
       className={`relative overflow-hidden rounded-2xl border bg-[var(--color-surface-raised)] shadow-sm transition-all focus-within:border-[var(--color-accent)]/70 focus-within:shadow-[0_0_0_2px_var(--color-accent-dim)] ${
         dragging ? "border-[var(--color-accent)]" : "border-[var(--color-edge)]"
       } ${disabled ? "opacity-60" : ""}`}
@@ -424,6 +426,7 @@ export function Composer({
         <MentionMenu
           trigger={trigger}
           provider={menuProvider}
+          anchorRef={boxRef}
           onClose={() => setTrigger(null)}
           onPick={({ insert, keepOpen }) => {
             if (!trigger) return;
@@ -472,6 +475,19 @@ export function Composer({
           onChange(e.target.value);
           if (menuProvider) {
             setTrigger(detectTrigger(e.target.value, e.target.selectionStart ?? e.target.value.length));
+          }
+        }}
+        onCompositionEnd={(e) => {
+          // IME commits deliver the final text through an event sequence that
+          // varies across platforms — the last input event can carry the
+          // pre-commit composition string, or the caret can lag behind the
+          // committed text. Re-detecting here, after composition settles, is
+          // what keeps the menu open for IME users instead of flashing closed.
+          if (menuProvider) {
+            const el = e.currentTarget;
+            requestAnimationFrame(() => {
+              setTrigger(detectTrigger(el.value, el.selectionStart ?? el.value.length));
+            });
           }
         }}
         onClick={(e) => {

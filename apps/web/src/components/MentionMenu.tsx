@@ -4,7 +4,8 @@
 // workspaceComplete): the server computes ranked candidates, the client just
 // renders and inserts a plain token the agent resolves at prompt time.
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type CompletionKind = "file" | "dir" | "mcp" | "git" | "skill";
 
@@ -68,14 +69,14 @@ const AT_KINDS: CompletionKind[] = ["file", "dir", "mcp", "git", "skill"];
 export function detectTrigger(text: string, caret: number): Trigger | null {
   if (caret < 0 || caret > text.length) return null;
   // Slash: only at the very start of the input.
-  if (text.startsWith("/") && caret > 0) {
+  if ((text.startsWith("/") || text.startsWith("\uFF0F")) && caret > 0) {
     const q = text.slice(1, caret);
     if (!/\s/.test(q)) return { kind: "slash", query: q, atKind: null, start: 0, end: caret };
   }
   // At-mention: scan back from caret to the `@`.
   for (let i = caret - 1; i >= 0; i--) {
     const ch = text[i]!;
-    if (ch === "@") {
+    if (ch === "@" || ch === "\uFF20") {
       const before = i === 0 ? "" : text[i - 1]!;
       if (i === 0 || /\s/.test(before)) {
         const raw = text.slice(i + 1, caret);
@@ -120,6 +121,9 @@ export interface MentionMenuProps {
   onPick(replacement: { insert: string; keepOpen?: boolean }): void;
   /** Called when the menu wants to close (Esc / no trigger). */
   onClose(): void;
+  /** Composer box the popup anchors above. Rendered in a body portal so no
+   * ancestor overflow/stacking context can clip or cover it. */
+  anchorRef: React.RefObject<HTMLElement | null>;
 }
 
 /**
@@ -128,11 +132,33 @@ export interface MentionMenuProps {
  * chosen token back via onPick. Keyboard: ↑/↓ move, Enter/Tab pick, Esc close
  * — handled here via a ref the parent calls (see useMentionKeys).
  */
-export function MentionMenu({ trigger, provider, onPick, onClose }: MentionMenuProps): React.ReactElement | null {
+export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: MentionMenuProps): React.ReactElement | null {
   const [rows, setRows] = useState<Row[]>([]);
   const [active, setActive] = useState(0);
   const reqId = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const el = anchorRef.current;
+      const r = el ? el.getBoundingClientRect() : null;
+      // Bail out on unchanged geometry: a fresh DOMRect each measurement
+      // would otherwise re-render in a loop.
+      setAnchorRect((prev) => {
+        if (!r) return prev === null ? prev : null;
+        if (prev && r.left === prev.left && r.top === prev.top && r.width === prev.width && r.height === prev.height) return prev;
+        return r;
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  });
 
   useEffect(() => {
     if (!trigger) {
@@ -251,12 +277,17 @@ export function MentionMenu({ trigger, provider, onPick, onClose }: MentionMenuP
       return false;
     };
 
-  if (!trigger || rows.length === 0) return null;
+  if (!trigger || rows.length === 0 || !anchorRect) return null;
 
-  return (
+  const menu = (
     <div
       ref={listRef}
-      className="absolute bottom-full left-2 right-2 z-20 mb-1 max-h-64 overflow-auto rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface)] py-1 shadow-lg"
+      className="fixed z-[200] max-h-64 overflow-auto rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface)] py-1 shadow-lg"
+      style={{
+        left: anchorRect.left + 8,
+        width: Math.max(120, anchorRect.width - 16),
+        bottom: window.innerHeight - anchorRect.top + 4,
+      }}
       role="listbox"
     >
       {rows.map((r, i) =>
@@ -298,6 +329,8 @@ export function MentionMenu({ trigger, provider, onPick, onClose }: MentionMenuP
       )}
     </div>
   );
+
+  return createPortal(menu, document.body);
 }
 
 /** Returns a keydown handler the textarea calls first; returns true if the

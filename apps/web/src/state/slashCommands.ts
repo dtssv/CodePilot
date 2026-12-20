@@ -41,8 +41,12 @@ export interface SlashOutcome {
 
 /** Parse `"/plan add tests"` → `{ name: "plan", args: "add tests" }`. */
 export function parseSlash(text: string): { name: string; args: string } | null {
-  if (!text.startsWith("/")) return null;
-  const m = /^\/([a-zA-Z][\w-]*)\s*([\s\S]*)$/.exec(text);
+  // Fullwidth slash (U+FF0F) is what CJK input methods emit in Chinese
+  // punctuation mode — treat it as the same trigger so a local command never
+  // silently leaks to the model as a prompt.
+  const normalized = text.startsWith("\uFF0F") ? `/${text.slice(1)}` : text;
+  if (!normalized.startsWith("/")) return null;
+  const m = /^\/([a-zA-Z][\w-]*)\s*([\s\S]*)$/.exec(normalized);
   if (!m) return null;
   return { name: m[1]!.toLowerCase(), args: (m[2] ?? "").trim() };
 }
