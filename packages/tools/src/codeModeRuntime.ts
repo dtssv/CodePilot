@@ -472,8 +472,13 @@ export async function runInSubprocess(
   const hasFetch = api.fetch ? "1" : "0";
   const execBase = path.basename(nodeBin).toLowerCase();
   // Compiled binaries point process.execPath at the app itself, so dispatch via the hidden runner subcommand.
+  // Electron-as-node (the desktop-hosted daemon) is NOT such a binary: the hidden
+  // subcommand exists only in the compiled CLI's argument dispatch, while this
+  // process executes JavaScript directly once ELECTRON_RUN_AS_NODE rides along
+  // in the inherited environment — so it takes the plain-runtime path.
+  const electronAsNode = typeof (process.versions as { electron?: string }).electron === "string";
   const isJsRuntime =
-    execBase === "node" || execBase === "node.exe" || execBase === "bun" || execBase === "bun.exe";
+    execBase === "node" || execBase === "node.exe" || execBase === "bun" || execBase === "bun.exe" || electronAsNode;
   const inner = isJsRuntime
     ? `${shellQuoteArg(nodeBin)} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`
     : `${shellQuoteArg(nodeBin)} ${CODE_MODE_RUNNER_SUBCOMMAND} ${shellQuoteArg(runnerPath)} ${shellQuoteArg(codePath)} ${hasTools} ${shellQuoteArg(storeSnapshotPath)} ${hasAgent} ${hasLlm} ${hasAgents} ${hasFetch}`;
@@ -503,7 +508,9 @@ export async function runInSubprocess(
   await new Promise<void>((resolve) => {
     const child = spawn(hostRunner.command, hostRunner.args, {
       cwd: ctx.cwd,
-      env: modelShellEnv(process.env, ctx.config?.shellEnv),
+      env: electronAsNode
+        ? { ...modelShellEnv(process.env, ctx.config?.shellEnv), ELECTRON_RUN_AS_NODE: "1" }
+        : modelShellEnv(process.env, ctx.config?.shellEnv),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       // Windows `detached` drops wsl.exe's pipes. Process-group kill is Unix-only.
