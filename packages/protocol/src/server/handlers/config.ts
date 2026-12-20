@@ -1,3 +1,6 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type {
   CustomSearchTemplate,
   ImageGenConfig,
@@ -67,7 +70,11 @@ export async function handleConfigGet(
   try {
     const loaded = await loadConfigWithSources(cwd);
     config = loaded.config;
-  } catch {
+    logConfigGetDiagnostics("ok", cwd, config);
+  } catch (loadErr) {
+    // The fallback must not swallow the reason silently — an empty config
+    // response with no diagnosable cause is how load failures hid for days.
+    logConfigGetDiagnostics("error", cwd, undefined, loadErr);
     config = (await loadConfigSafe(cwd)) as ResolvedCodepilotConfig ?? {};
   }
   const providers: Record<string, ReturnType<typeof redactProviderPreset>> = {};
@@ -469,4 +476,31 @@ export async function handleConfigSetActive(
     return { model: session.models.getModel(), providerId: params.providerId };
   }
   return { model, providerId: params.providerId };
+}
+
+/** Load diagnostics land in a file because a packaged Electron main process
+ * has no recoverable stdout — console output never reaches anywhere the
+ * operator can read. Append-only, best-effort, never throws. */
+function logConfigGetDiagnostics(
+  outcome: "ok" | "error",
+  cwd: string | undefined,
+  config?: ResolvedCodepilotConfig,
+  error?: unknown,
+): void {
+  try {
+    const home = join(process.env.CODEPILOT_HOME?.trim() || homedir(), ".codepilot");
+    const logsDir = join(home, "logs");
+    mkdirSync(logsDir, { recursive: true });
+    const line = JSON.stringify({
+      at: new Date().toISOString(),
+      outcome,
+      cwd: cwd ?? null,
+      home: homedir(),
+      providers: config ? Object.keys(config.providers ?? {}) : undefined,
+      error: error ? String(error).slice(0, 500) : undefined,
+    });
+    appendFileSync(join(logsDir, "config-get.log"), line + "\n");
+  } catch {
+    /* diagnostics must never break the RPC */
+  }
 }

@@ -6,7 +6,7 @@ import type { CodepilotConfig, McpServerConfig } from "@codepilot/contracts/conf
 import type { ProviderName } from "@codepilot/contracts/provider.js";
 import { hasTrustRequiringResources, openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
 import { annotateHookProvenance, enforceManagedHooks, enforceManagedPermissions, type HookProvenanceValue, mergeOne } from "./internal.js";
-import { applyConfigPatch, resolveProfile, validateConfig } from "./merge.js";
+import { applyConfigPatch, resolveProfile, validateConfigTolerant } from "./merge.js";
 import { getManagedConfigPath, getRepoConfigPath, getUserConfigPath, MANAGED_LOCK_KEYS } from "@codepilot/paths/configPaths.js";
 import { refreshProviderCredentials } from "@codepilot/providers/providerPorts.js";
 import type { GatewayConfig, LoggingConfig, ModelsConfig, ProvidersConfig, SkillsConfig, TelemetryConfig, UsageConfig } from "./schema.js";
@@ -199,7 +199,7 @@ export async function loadConfig(cwd: string): Promise<CodepilotConfig> {
  * @param explicit caller overrides; profile and patch compose on top
  */
 export async function loadConfigWithSources(
-  cwd: string,
+  cwd: string | undefined,
   explicit?: Partial<CodepilotConfig>,
   options: {
     readFiles?: boolean;
@@ -222,7 +222,12 @@ export async function loadConfigWithSources(
     : getUserConfigPath();
 
   const userPath = userConfigPath;
-  const repoPath = getRepoConfigPath(cwd);
+  // A missing cwd means the caller has no project context at all (settings
+  // surfaces, daemon-wide RPCs) — every project layer below is skipped rather
+  // than crashing path joins on undefined, and the user-level config must
+  // still load in full.
+  const hasProject = typeof cwd === "string" && cwd.length > 0;
+  const repoPath = hasProject ? getRepoConfigPath(cwd) : undefined;
 
   // The policy is read from the USER config layer only — never the repo
   // layer: a project setting its own gate to "always" would neuter it.
@@ -232,7 +237,7 @@ export async function loadConfigWithSources(
     const v = (rawUser as { defaultProjectTrust?: string } | undefined)?.defaultProjectTrust;
     if (v === "always" || v === "never" || v === "ask") userPolicy = v;
   }
-  const resourcesPresent = readFiles && hasTrustRequiringResources(cwd);
+  const resourcesPresent = readFiles && hasProject && hasTrustRequiringResources(cwd);
   const projectTrusted = !resourcesPresent
     ? true
     : await resolveProjectTrust({
@@ -245,7 +250,7 @@ export async function loadConfigWithSources(
   // decision AND the policy actually allows asking. A "never" policy must not
   // produce prompts the answer to which cannot change the outcome.
   const undecided = resourcesPresent
-    && openTrustStore(options.homeDir).getNearest(cwd) === undefined
+    && openTrustStore(options.homeDir).getNearest(cwd!) === undefined
     && (userPolicy ?? "ask") === "ask";
   const projectTrust = { trusted: projectTrusted, undecided, resourcesPresent };
 
@@ -289,7 +294,7 @@ export async function loadConfigWithSources(
   }
 
  // 3) repo-level file — only when the project is trusted.
-  if (readFiles && projectTrusted && existsSync(repoPath)) {
+  if (readFiles && projectTrusted && repoPath && existsSync(repoPath)) {
     const parsed = await readAndParse(repoPath);
     if (parsed !== undefined) {
       sources.push({ name: "repo", source: repoPath, value: parsed });
@@ -301,8 +306,8 @@ export async function loadConfigWithSources(
  // `mcpServers` map. It lets projects ship MCP server definitions
  // alongside the code without polluting the user config. Merged at
  // the same priority as the repo-level config (project-scoped).
-  const mcpJsonPath = join(cwd, ".mcp.json");
-  if (readFiles && projectTrusted && existsSync(mcpJsonPath)) {
+  const mcpJsonPath = hasProject ? join(cwd, ".mcp.json") : undefined;
+  if (readFiles && projectTrusted && mcpJsonPath && existsSync(mcpJsonPath)) {
     const parsed = await readAndParse(mcpJsonPath);
     if (parsed !== undefined && parsed.mcpServers && typeof parsed.mcpServers === "object") {
       sources.push({ name: "mcp-json", source: mcpJsonPath, value: parsed });
@@ -383,7 +388,13 @@ export async function loadConfigWithSources(
   const interpolated = interpolateEnv(resolved);
 
  // Validate (this is the "schema validation" boundary).
-  const validated = validateConfig(interpolated);
+  const tolerant = validateConfigTolerant(interpolated);
+  if (tolerant.dropped.length > 0) {
+    console.error(
+      `[config] dropped malformed entries instead of failing the whole file: ${tolerant.dropped.join(", ")}`,
+    );
+  }
+  const validated = tolerant.config;
 
   // ChatGPT OAuth bundles carry short-lived access tokens; refresh expiring
   // ones here so every consumer of this config sees a usable key.
@@ -394,8 +405,8 @@ export async function loadConfigWithSources(
   // native hooks always keep their authored order and the adapter's rewrites
   // stay visible. Project file only for trusted projects (executable content).
   let finalConfig = refreshed;
-  if (readFiles) {
-    const compat = loadClaudeCompatHooks(cwd, {
+  if (readFiles && hasProject) {
+    const compat = loadClaudeCompatHooks(cwd!, {
       projectTrusted,
       ...(options.homeDir ? { homeDir: options.homeDir } : {}),
     });
