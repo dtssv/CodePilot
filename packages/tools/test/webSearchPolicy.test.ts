@@ -4,21 +4,22 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
 import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 import {
   activeSearchCooldowns,
+  classifySearchError,
   recordSearchFailure,
   SearchProviderError,
   webSearchTool,
 } from "@codepilot/tools/web_search.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let cwd = "";
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), "cp-search-policy-"));
-  for (const key of ["BRAVE_API_KEY", "SERPER_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CSE_ID"]) {
+  for (const key of ["BRAVE_API_KEY", "SERPER_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CSE_ID", "EXA_API_KEY", "TAVILY_API_KEY", "PARALLEL_API_KEY", "FIRECRAWL_API_KEY"]) {
     vi.stubEnv(key, "");
   }
 });
@@ -86,6 +87,63 @@ describe("web_search provider policy", () => {
     });
   });
 
+  it("auto mode tries the structured keyless pool before HTML scraping", async () => {
+    const hosts: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const host = new URL(url).hostname;
+      hosts.push(host);
+      if (host === "mcp.exa.ai") {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              content: [{ type: "text", text: "URL: https://exa.dev\nTitle: Exa Hit\nText:\nstructured snippet" }],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`${host} should not be contacted after the first structured keyless success`);
+    });
+
+    const r = await webSearchTool.execute({ query: "q" }, ctx("structured-first"));
+    expect(r.isError).toBeFalsy();
+    expect(hosts).toEqual(["mcp.exa.ai"]);
+    expect(r.content).toContain("Exa Hit");
+    expect(r.content).toContain("https://exa.dev");
+    expect(r.structuredContent).toMatchObject({
+      search: { provider: "exa", costModel: "keyless", privacyHosts: ["mcp.exa.ai"] },
+    });
+  });
+
+
+  it("provider-specific unknown errors fall forward in auto mode", async () => {
+    const hosts: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const host = new URL(url).hostname;
+      hosts.push(host);
+      if (host === "mcp.exa.ai") return new Response("bad request", { status: 400 });
+      if (host === "api.tavily.com") {
+        return new Response(JSON.stringify({ results: [{ title: "Tavily Hit", url: "https://t.dev", content: "snippet" }] }), { status: 200 });
+      }
+      throw new Error(`${host} should not be contacted`);
+    });
+    const r = await webSearchTool.execute({ query: "q" }, ctx("unknown-fallback"));
+    expect(r.isError).toBeFalsy();
+    expect(hosts).toEqual(["mcp.exa.ai", "api.tavily.com"]);
+    expect(r.content).toContain("Tavily Hit");
+  });
+
+  it("caller cancellation aborts the chain instead of falling through every provider", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(webSearchTool.execute({ query: "q" }, { ...ctx("cancelled"), signal: controller.signal })).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("auto mode falls forward on keyed 401 and then cooldown-skips the invalid credential", async () => {
     keyedEnv();
     const hosts: string[] = [];
@@ -121,7 +179,7 @@ describe("web_search provider policy", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       const host = new URL(url).hostname;
       hosts.push(host);
-      if (host === "html.duckduckgo.com" || host === "www.bing.com") {
+      if (["mcp.exa.ai", "api.tavily.com", "mcp.parallel.ai", "mcp.firecrawl.dev", "html.duckduckgo.com", "www.bing.com"].includes(host)) {
         return new Response("blocked", { status: 403 });
       }
       return new Response(
@@ -132,11 +190,25 @@ describe("web_search provider policy", () => {
 
     const r = await webSearchTool.execute({ query: "q" }, ctx("free-first"));
     expect(r.isError).toBeFalsy();
-    expect(hosts).toEqual(["html.duckduckgo.com", "www.bing.com", "api.search.brave.com"]);
+    expect(hosts).toEqual([
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
+      "html.duckduckgo.com",
+      "www.bing.com",
+      "api.search.brave.com",
+    ]);
     expect(r.structuredContent).toMatchObject({
       search: {
         provider: "brave",
-        fallback: [{ provider: "duckduckgo", reason: "keyless-exhaustion" }],
+        fallback: [
+          { provider: "exa", reason: "keyless-exhaustion" },
+          { provider: "tavily", reason: "keyless-exhaustion" },
+          { provider: "parallel", reason: "keyless-exhaustion" },
+          { provider: "firecrawl", reason: "keyless-exhaustion" },
+          { provider: "duckduckgo", reason: "keyless-exhaustion" },
+        ],
       },
     });
   });
@@ -148,7 +220,7 @@ describe("web_search provider policy", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       const host = new URL(url).hostname;
       hosts.push(host);
-      if (host === "html.duckduckgo.com" || host === "www.bing.com") {
+      if (["mcp.exa.ai", "api.tavily.com", "mcp.parallel.ai", "mcp.firecrawl.dev", "html.duckduckgo.com", "www.bing.com"].includes(host)) {
         return new Response("blocked", { status: 403 });
       }
       if (host === "search.internal.example") {
@@ -173,17 +245,25 @@ describe("web_search provider policy", () => {
     );
     expect(r.isError).toBeFalsy();
     expect(hosts).toEqual([
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
+      "search.internal.example",
       "html.duckduckgo.com",
       "www.bing.com",
-      "search.internal.example",
       "api.search.brave.com",
     ]);
     expect(r.structuredContent).toMatchObject({
       search: {
         provider: "brave",
         fallback: [
-          { provider: "duckduckgo", reason: "keyless-exhaustion" },
+          { provider: "exa", reason: "keyless-exhaustion" },
+          { provider: "tavily", reason: "keyless-exhaustion" },
+          { provider: "parallel", reason: "keyless-exhaustion" },
+          { provider: "firecrawl", reason: "keyless-exhaustion" },
           { provider: "custom", reason: "server" },
+          { provider: "duckduckgo", reason: "keyless-exhaustion" },
         ],
       },
     });
@@ -195,7 +275,7 @@ describe("web_search provider policy", () => {
     vi.stubGlobal("fetch", async (url: string) => {
       const host = new URL(url).hostname;
       hosts.push(host);
-      if (host === "html.duckduckgo.com" || host === "www.bing.com") {
+      if (["mcp.exa.ai", "api.tavily.com", "mcp.parallel.ai", "mcp.firecrawl.dev", "html.duckduckgo.com", "www.bing.com"].includes(host)) {
         return new Response("blocked", { status: 403 });
       }
       if (host === "search.internal.example") {
@@ -216,13 +296,21 @@ describe("web_search provider policy", () => {
             apiKey: "custom-template-key",
             custom: {
               url: "https://search.internal.example/search?q={query}",
-              headers: { authorization: "Bearer ${CUSTOM_SEARCH_KEY}" },
+              headers: { authorization: "Bearer $" + "{CUSTOM_SEARCH_KEY}" },
             },
           },
         },
       },
     );
-    expect(hosts).toEqual(["html.duckduckgo.com", "www.bing.com", "search.internal.example"]);
+    expect(hosts).toEqual([
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
+      "search.internal.example",
+      "html.duckduckgo.com",
+      "www.bing.com",
+    ]);
     expect(hosts).not.toContain("api.search.brave.com");
     expect(r.isError).toBe(true);
   });
@@ -359,6 +447,10 @@ describe("web_search provider policy", () => {
   });
 
 
+  it("classifies an aborted provider attempt as retriable network exhaustion", () => {
+    expect(classifySearchError(new DOMException("aborted", "AbortError")).kind).toBe("network");
+  });
+
   it("keyless 403 exhaustion is cooled down instead of repeatedly scraping blocked endpoints", async () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
@@ -373,7 +465,15 @@ describe("web_search provider policy", () => {
     expect(second.isError).toBe(true);
     expect(urls).toEqual([]);
     expect(second.structuredContent).toMatchObject({
-      search: { cooldownSkips: [{ provider: "duckduckgo", kind: "keyless-exhaustion" }] },
+      search: {
+        cooldownSkips: [
+          { provider: "exa", kind: "keyless-exhaustion" },
+          { provider: "tavily", kind: "keyless-exhaustion" },
+          { provider: "parallel", kind: "keyless-exhaustion" },
+          { provider: "firecrawl", kind: "keyless-exhaustion" },
+          { provider: "duckduckgo", kind: "keyless-exhaustion" },
+        ],
+      },
     });
   });
 

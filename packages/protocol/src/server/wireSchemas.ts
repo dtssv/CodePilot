@@ -530,7 +530,7 @@ export const METHOD_PARAM_SCHEMAS = {
   "workspace/git-status": z.object({ cwd: z.string().optional() }).strict().optional(),
   "workspace/init": z.object({ force: z.boolean().optional(), filename: z.enum(["AGENTS.md", "CODEPILOT.md"]).optional() }).strict().optional(),
   "config/listRemoteModels": z.object({ providerId: z.string().optional(), provider: z.enum(["anthropic", "openai", "copilot", "gemini", "azure", "bedrock"]).optional(), baseURL: z.string().optional(), apiKey: z.string().optional(), headers: z.record(z.string()).optional() }).strict().optional(),
-  "config/setWebSearch": z.object({ provider: z.enum(["duckduckgo", "brave", "serper", "google", "custom"]).optional(), apiKey: z.string().optional(), cx: z.string().optional(), engineId: z.string().nullable().optional(), env: z.record(z.string()).nullable().optional(), custom: z.unknown().nullable().optional() }).strict().optional(),
+  "config/setWebSearch": z.object({ provider: z.enum(["duckduckgo", "exa", "tavily", "parallel", "firecrawl", "brave", "serper", "google", "custom"]).nullable().optional(), apiKey: z.string().optional(), cx: z.string().optional(), engineId: z.string().nullable().optional(), env: z.record(z.string()).nullable().optional(), custom: z.unknown().nullable().optional() }).strict().optional(),
   "connectors/install": z.object({ connectorId: z.string(), values: z.record(z.string()) }).strict(),
   "connectors/list": z.object({ q: z.string().optional(), tab: z.enum(["all","installed","available"]).optional(), offset: z.number().optional(), limit: z.number().optional() }).strict().optional(),
   "connectors/update": z.object({ connectorId: z.string(), values: z.record(z.string()) }).strict(),

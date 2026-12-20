@@ -60,7 +60,7 @@ describe("session introspection environment", () => {
     const env = session.introspection.getEnvironment();
     expect(env.model).toBe("mock-model");
     expect(env.provider).toBe("openai");
-    expect(env.search.backend).toBe("duckduckgo");
+    expect(env.search.backend).toBe("exa");
     expect(env.search.mode).toBe("auto");
     expect(typeof env.search.keyed).toBe("boolean");
     expect(env.profile.permissionMode).toBe("yolo");

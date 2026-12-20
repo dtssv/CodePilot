@@ -1205,7 +1205,7 @@ export class CodepilotClient {
    * stored one; `custom` carries a full HTTP template.
    */
   async setWebSearch(patch: {
-    provider?: "duckduckgo" | "brave" | "serper" | "google" | "custom";
+    provider?: "duckduckgo" | "exa" | "tavily" | "parallel" | "firecrawl" | "brave" | "serper" | "google" | "custom" | null;
     apiKey?: string;
     cx?: string;
     engineId?: string | null;

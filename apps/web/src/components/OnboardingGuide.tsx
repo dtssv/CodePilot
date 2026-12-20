@@ -76,7 +76,7 @@ export function OnboardingGuide({
           <p>{t("Let's get you set up. These are optional and can be changed anytime in Settings:")}</p>
           <ul className="list-disc space-y-1 pl-5 text-[var(--color-ink-faint)]">
             <li>{t("Provider — connect a model (needed to chat)")}</li>
-            <li>{t("Web search — keyless default, or pick a stronger engine")}</li>
+            <li>{t("Web search — automatic keyless pool, or pick a stronger engine")}</li>
             <li>{t("Image generation — off by default, opt in here")}</li>
           </ul>
           <p className="text-[11.5px] text-[var(--color-ink-faint)]">

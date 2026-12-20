@@ -66,7 +66,7 @@ export function useSettingsExtras({
     enabled: true,
     hasApiKey: false,
   });
-  // Web search: catalog pick (`choice` = engine id / duckduckgo / "__custom__"),
+  // Web search: catalog pick (`choice` = auto / builtin:id / engine id / duckduckgo / "__custom__"),
   // apiKey + env for `${VAR}` fills, and an editable custom template draft.
   const [search, setSearch] = useState<{
     engines: SearchEngineInfo[];
@@ -87,7 +87,7 @@ export function useSettingsExtras({
     };
   }>({
     engines: [],
-    choice: "duckduckgo",
+    choice: "__auto__",
     apiKey: "",
     hasApiKey: false,
     customUrl: "",
@@ -208,7 +208,11 @@ export function useSettingsExtras({
             const ws = cfg.webSearch;
             const engines = ws.engines ?? [];
             // Prefer stored engineId; else match catalog by URL; else free-form custom.
-            let choice = ws.provider ?? "duckduckgo";
+            let choice = ws.provider
+              ? ["exa", "tavily", "parallel", "firecrawl"].includes(ws.provider)
+                ? `builtin:${ws.provider}`
+                : ws.provider
+              : "__auto__";
             if (ws.provider === "custom") {
               if (ws.engineId && engines.some((e) => e.id === ws.engineId)) {
                 choice = ws.engineId;
@@ -609,8 +613,15 @@ export function useSettingsExtras({
     setError(undefined);
     try {
       let patch: Parameters<typeof client.setWebSearch>[0];
-      if (search.choice === "duckduckgo") {
+      if (search.choice === "__auto__") {
+        patch = { provider: null };
+      } else if (search.choice === "duckduckgo") {
         patch = { provider: "duckduckgo" };
+      } else if (search.choice.startsWith("builtin:")) {
+        patch = {
+          provider: search.choice.slice("builtin:".length) as "exa" | "tavily" | "parallel" | "firecrawl",
+          apiKey: search.apiKey,
+        };
       } else if (search.choice === "__custom__") {
         const headers = parseHeaderLines(search.customDraft.headersText);
         const url = search.customDraft.url.trim();
@@ -647,7 +658,10 @@ export function useSettingsExtras({
           custom: selectedEngine.template,
         };
       } else {
-        patch = { provider: search.choice as "brave" | "serper" | "google", apiKey: search.apiKey };
+        patch = {
+          provider: search.choice as "exa" | "tavily" | "parallel" | "firecrawl" | "brave" | "serper" | "google",
+          apiKey: search.apiKey,
+        };
       }
       const r = await client.setWebSearch(patch);
       setSearch((prev) => ({

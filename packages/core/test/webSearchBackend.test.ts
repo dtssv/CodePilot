@@ -5,6 +5,7 @@ import {
   filterSearchHitsByDomain,
   formatSearchResultsForModel,
   hostMatchesDomain,
+  listAutoSearchBackends,
   resolveSearchBackend,
   resolveSearchLocale,
   webSearchTool,
@@ -24,8 +25,15 @@ function ctx(config?: CodepilotConfig): ToolContext {
 }
 
 describe("resolveSearchBackend", () => {
-  it("defaults to DuckDuckGo with no config or keys", () => {
-    expect(resolveSearchBackend(undefined, {})).toEqual({ provider: "duckduckgo" });
+  it("defaults to the structured keyless pool with no config or keys", () => {
+    expect(resolveSearchBackend(undefined, {})).toEqual({ provider: "exa", apiKey: undefined });
+    expect(listAutoSearchBackends(undefined, {}).map((b) => b.provider)).toEqual([
+      "exa",
+      "tavily",
+      "parallel",
+      "firecrawl",
+      "duckduckgo",
+    ]);
   });
 
   it("honours an explicit provider and pulls its key from the conventional env", () => {
@@ -38,14 +46,12 @@ describe("resolveSearchBackend", () => {
     expect(b).toMatchObject({ provider: "serper", apiKey: "cfg" });
   });
 
-  it("auto defaults to the keyless provider even when keys are present", () => {
-    expect(resolveSearchBackend(undefined, { BRAVE_API_KEY: "bk" })).toMatchObject({
-      provider: "duckduckgo",
-    });
-    expect(resolveSearchBackend(undefined, { SERPER_API_KEY: "sk" })).toMatchObject({ provider: "duckduckgo" });
+  it("auto defaults to structured keyless search even when keyed-provider credentials are present", () => {
+    expect(resolveSearchBackend(undefined, { BRAVE_API_KEY: "bk" })).toMatchObject({ provider: "exa" });
+    expect(resolveSearchBackend(undefined, { SERPER_API_KEY: "sk" })).toMatchObject({ provider: "exa" });
     expect(
       resolveSearchBackend(undefined, { GOOGLE_API_KEY: "gk", GOOGLE_CSE_ID: "cx1" }),
-    ).toMatchObject({ provider: "duckduckgo" });
+    ).toMatchObject({ provider: "exa" });
   });
 
   it("keyed-first makes the first keyed backend primary", () => {
@@ -61,7 +67,7 @@ describe("resolveSearchBackend", () => {
   });
 
   it("does not auto-pick google without a CSE id", () => {
-    expect(resolveSearchBackend(undefined, { GOOGLE_API_KEY: "gk" })).toEqual({ provider: "duckduckgo" });
+    expect(resolveSearchBackend(undefined, { GOOGLE_API_KEY: "gk" })).toMatchObject({ provider: "exa" });
   });
 
   it("fills the google cx from config or env for an explicit provider", () => {
@@ -337,13 +343,7 @@ describe("webSearchTool backends", () => {
     expect(r.content).toContain("HTTP 429");
   });
 
-  it("falls back to DuckDuckGo scraping when no backend is configured", async () => {
-    // Hermetic: a real backend key in the ambient env must not hijack the
-    // default path.
-    vi.stubEnv("BRAVE_API_KEY", "");
-    vi.stubEnv("SERPER_API_KEY", "");
-    vi.stubEnv("GOOGLE_API_KEY", "");
-    vi.stubEnv("GOOGLE_CSE_ID", "");
+  it("uses DuckDuckGo scraping when explicitly selected", async () => {
     let url: string | undefined;
     vi.stubGlobal("fetch", async (u: string) => {
       url = u;
@@ -353,7 +353,7 @@ describe("webSearchTool backends", () => {
         { status: 200 },
       );
     });
-    const r = await webSearchTool.execute({ query: "q" }, ctx());
+    const r = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "duckduckgo" } }));
     expect(url).toContain("html.duckduckgo.com");
     expect(r.content).toContain("DDG Title");
     expect(r.content).toContain("https://d.dev");
@@ -499,10 +499,6 @@ describe("webSearchTool backends", () => {
   });
 
   it("falls back to Bing HTML when DuckDuckGo is unreachable", async () => {
-    vi.stubEnv("BRAVE_API_KEY", "");
-    vi.stubEnv("SERPER_API_KEY", "");
-    vi.stubEnv("GOOGLE_API_KEY", "");
-    vi.stubEnv("GOOGLE_CSE_ID", "");
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (u: string) => {
       urls.push(u);
@@ -516,7 +512,7 @@ describe("webSearchTool backends", () => {
         { status: 200 },
       );
     });
-    const r = await webSearchTool.execute({ query: "q" }, ctx());
+    const r = await webSearchTool.execute({ query: "q" }, ctx({ webSearch: { provider: "duckduckgo" } }));
     expect(r.isError).toBeFalsy();
     expect(urls.some((u) => u.includes("duckduckgo"))).toBe(true);
     expect(urls.some((u) => u.includes("bing.com"))).toBe(true);

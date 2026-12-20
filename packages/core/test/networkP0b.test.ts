@@ -319,14 +319,23 @@ describe("web_search provider hosts", () => {
       ),
     ).toEqual(["searx.lan"]);
     expect(searchBackendHosts({ provider: "custom", custom: { url: "https://${MISSING}/s" } as never }, {})).toEqual([]);
-    // Auto free-first chain: keyless hosts first, keyed fallbacks after, deduplicated.
+    // Auto free-first chain: structured keyless API hosts first, HTML and
+    // keyed fallbacks after, deduplicated.
     expect(webSearchHosts(undefined, { SERPER_API_KEY: "k" })).toEqual([
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
       "html.duckduckgo.com",
       "www.bing.com",
       "google.serper.dev",
     ]);
     expect(webSearchHosts({ strategy: "keyed-first" }, { SERPER_API_KEY: "k" })).toEqual([
       "google.serper.dev",
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
       "html.duckduckgo.com",
       "www.bing.com",
     ]);
@@ -334,14 +343,22 @@ describe("web_search provider hosts", () => {
       custom: { url: "https://search.internal.example/search?q={query}" },
     } as const;
     expect(webSearchHosts(withCustom, { SERPER_API_KEY: "k" })).toEqual([
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
+      "search.internal.example",
       "html.duckduckgo.com",
       "www.bing.com",
-      "search.internal.example",
       "google.serper.dev",
     ]);
     expect(webSearchHosts({ ...withCustom, strategy: "keyed-first" }, { SERPER_API_KEY: "k" })).toEqual([
       "google.serper.dev",
       "search.internal.example",
+      "mcp.exa.ai",
+      "api.tavily.com",
+      "mcp.parallel.ai",
+      "mcp.firecrawl.dev",
       "html.duckduckgo.com",
       "www.bing.com",
     ]);

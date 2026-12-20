@@ -429,12 +429,12 @@ export async function handleConfigSetImageGen(
  * Persist the web_search backend to the shared user config, so every client
  * (TUI / web / desktop) that follows the same daemon inherits it. Writing an
  * empty apiKey preserves the stored one; a `custom` template is stored verbatim.
- * Pass `engineId`/`env`/`custom` as `null` to clear those fields.
+ * Pass `provider`/`engineId`/`env`/`custom` as `null` to clear those fields.
  */
 export async function handleConfigSetWebSearch(
   ctx: ServerContext,
   params: {
-    provider?: WebSearchConfig["provider"];
+    provider?: WebSearchConfig["provider"] | null;
     apiKey?: string;
     cx?: string;
     engineId?: string | null;
@@ -457,7 +457,9 @@ export async function handleConfigSetWebSearch(
   const apiKey =
     params.apiKey === undefined || params.apiKey === "" ? prev.apiKey : params.apiKey.trim();
   const next: WebSearchConfig = { ...prev };
-  if (params.provider !== undefined) next.provider = params.provider;
+  if (params.provider !== undefined) {
+    next.provider = params.provider === null ? undefined : params.provider;
+  }
   if (apiKey !== undefined) next.apiKey = apiKey;
   if (params.cx !== undefined) next.cx = params.cx.trim() || undefined;
   if (params.custom !== undefined) {

@@ -68,7 +68,7 @@ export async function importBrowserLoginState(
 export async function setWebSearch(
   host: ClientRpcHost,
   patch: {
-    provider?: "duckduckgo" | "brave" | "serper" | "google" | "custom";
+    provider?: "duckduckgo" | "exa" | "tavily" | "parallel" | "firecrawl" | "brave" | "serper" | "google" | "custom" | null;
     apiKey?: string;
     cx?: string;
     engineId?: string | null;

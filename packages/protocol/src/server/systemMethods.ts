@@ -112,7 +112,7 @@ export function registerSystemMethods(peer: Peer, ctx: ServerContext): void {
 
   registerMethod<
     {
-      provider?: WebSearchConfig["provider"];
+      provider?: WebSearchConfig["provider"] | null;
       apiKey?: string;
       cx?: string;
       engineId?: string | null;

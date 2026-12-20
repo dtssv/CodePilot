@@ -12,7 +12,7 @@ import { classifySearchError, type SearchErrorKind } from "./types.js";
 import { searchBackendHosts, type ResolvedSearchBackend } from "./backend.js";
 
 /** Classify a failure in the context of the backend that produced it. A
- * keyless HTML endpoint cannot have a credential fault: auth-looking blocks
+ * keyless endpoint cannot have a credential fault: auth-looking blocks
  * and unparseable aggregate scraper failures are free-path exhaustion. */
 export function classifyBackendSearchError(
   backend: ResolvedSearchBackend,

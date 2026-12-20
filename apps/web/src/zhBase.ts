@@ -552,7 +552,12 @@ export const ZH_BASE: Record<string, string> = {
     "图片生成设置已保存 — 下次会话生效。",
   "Web search": "网络搜索",
   "Search engine": "搜索引擎",
-  "DuckDuckGo (default, keyless)": "DuckDuckGo（默认，无需密钥）",
+  "Automatic keyless pool (default)": "自动免密钥搜索池（默认）",
+  "Exa (keyless, structured)": "Exa（免密钥，结构化）",
+  "Tavily (keyless, structured)": "Tavily（免密钥，结构化）",
+  "Parallel (keyless, structured)": "Parallel（免密钥，结构化）",
+  "Firecrawl (keyless, structured)": "Firecrawl（免密钥，结构化）",
+  "DuckDuckGo HTML fallback (explicit)": "DuckDuckGo HTML 兜底（显式）",
   "Get a key": "获取密钥",
   Endpoint: "接口地址",
   "Search settings saved — applies on next session.": "搜索设置已保存 — 下次会话生效。",
@@ -560,8 +565,8 @@ export const ZH_BASE: Record<string, string> = {
   "Let's get you set up. These are optional and can be changed anytime in Settings:":
     "来做个简单配置。以下都是可选项，随时可在「设置」里修改：",
   "Provider — connect a model (needed to chat)": "服务商 — 连接一个模型（对话必需）",
-  "Web search — keyless default, or pick a stronger engine":
-    "网络搜索 — 默认无需密钥，也可选更强的引擎",
+  "Web search — automatic keyless pool, or pick a stronger engine":
+    "网络搜索 — 默认使用自动免密钥搜索池，也可选更强的引擎",
   "Image generation — off by default, opt in here": "图片生成 — 默认关闭，可在此开启",
   "Settings are shared across all CodePilot clients on this machine.":
     "设置在本机所有 CodePilot 客户端之间共享。",

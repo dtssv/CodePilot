@@ -2178,6 +2178,9 @@
             "steer",
             "interrupt"
           ]
+        },
+        "displayAs": {
+          "type": "string"
         }
       },
       "required": [

@@ -64,7 +64,10 @@ export function classifySearchError(err: unknown): {
   if (/missing API key|missing CSE id|missing webSearch\.custom/i.test(msg)) {
     return { kind: "config", status: code, retryAfterMs };
   }
-  if (/fetch failed|timeout|timed out|network|ECONN|ENOTFOUND|EAI_AGAIN/i.test(msg)) {
+  if (
+    (err instanceof Error && err.name === "AbortError") ||
+    /fetch failed|timeout|timed out|network|ECONN|ENOTFOUND|EAI_AGAIN/i.test(msg)
+  ) {
     return { kind: "network", status: code, retryAfterMs };
   }
   return { kind: "unknown", status: code, retryAfterMs };

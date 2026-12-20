@@ -1,27 +1,31 @@
-import { z } from "zod";
-import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import { sanitizeUntrustedMcpText } from "@codepilot/mcp/mcpResultSanitize.js";
+import type { ToolDef } from "@codepilot/toolkernel/types.js";
+import { z } from "zod";
 import {
   listAutoSearchBackends,
+  type ResolvedSearchBackend,
   resolveSearchLocale,
   searchProviderMetadata,
   webSearchHosts,
-  type ResolvedSearchBackend,
 } from "./backend.js";
 import {
   activeSearchCooldowns,
   classifyBackendSearchError,
   recordSearchFailure,
   recordSearchSuccess,
-  searchBackendKey,
   type SearchCooldownEntry,
+  searchBackendKey,
 } from "./cooldown.js";
 import { filterSearchHitsByDomain, formatSearchResultsForModel } from "./filter.js";
 import { braveSearch } from "./providers/brave.js";
 import { customSearch } from "./providers/custom.js";
 import { duckDuckGoSearch } from "./providers/duckduckgo.js";
+import { exaSearch } from "./providers/exa.js";
+import { firecrawlSearch } from "./providers/firecrawl.js";
 import { googleSearch } from "./providers/google.js";
+import { parallelSearch } from "./providers/parallel.js";
 import { serperSearch } from "./providers/serper.js";
+import { tavilySearch } from "./providers/tavily.js";
 import {
   classifySearchError,
   formatFetchError,
@@ -105,14 +109,17 @@ function affinityKey(ctx: { cwd: string; sessionId?: string }): string | undefin
 }
 
 function fallbackAllowed(kind: SearchErrorKind): boolean {
-  return kind === "auth" || kind === "quota" || kind === "keyless-exhaustion" || kind === "rate-limit" || kind === "server" || kind === "network";
+  // Auto mode treats provider-specific faults (including unrecognized ones)
+  // as lane failures. Only configuration faults are deterministic across the
+  // whole chain and therefore fail without probing every remaining provider.
+  return kind !== "config";
 }
 
 export const webSearchTool: ToolDef<typeof schema> = {
   name: "web_search",
   description:
     "Web search → markdown-linked titles/URLs/snippets; follow up with `web_fetch` for page body. " +
-    "Prefer for current docs/errors over training data. Default backend is keyless best-effort. " +
+    "Prefer for current docs/errors over training data. Default backend is a keyless structured-search pool with HTML fallback. " +
     "Results are auto-anchored to the query's language (a Chinese query returns Chinese-language results); " +
     "configure webSearch.language/region/freshness to override. " +
     "Use allowed_domains / blocked_domains to restrict sources. " +
@@ -134,19 +141,37 @@ export const webSearchTool: ToolDef<typeof schema> = {
     return { hosts, kind: "search", method: "GET" };
   },
   async execute(input, ctx) {
+    ctx.signal?.throwIfAborted();
     const backends = listAutoSearchBackends(ctx.config?.webSearch);
     const locale = resolveSearchLocale(input.query, ctx.config?.webSearch, {
       language: input.language,
       region: input.region,
       freshness: input.freshness,
     });
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
-    const onAbort = () => controller.abort();
-    if (ctx.signal) {
-      if (ctx.signal.aborted) controller.abort();
-      else ctx.signal.addEventListener("abort", onAbort, { once: true });
-    }
+    let cleanupAttempt: (() => void) | undefined;
+    // Structured keyless lanes are only useful when they answer quickly; a
+    // bounded 10s lane keeps the enlarged chain from spending the whole tool
+    // budget before custom/keyed fallbacks. HTML/keyed/custom attempts keep
+    // the legacy 20s budget.
+    const attemptTimeoutMs = (provider: ResolvedSearchBackend["provider"]): number =>
+      provider === "exa" || provider === "tavily" || provider === "parallel" || provider === "firecrawl"
+        ? 10_000
+        : SEARCH_TIMEOUT_MS;
+    const startAttempt = (timeoutMs: number): AbortSignal => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const onAbort = () => controller.abort();
+      const listens = Boolean(ctx.signal && !ctx.signal.aborted);
+      if (ctx.signal) {
+        if (ctx.signal.aborted) controller.abort();
+        else ctx.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      cleanupAttempt = () => {
+        clearTimeout(timer);
+        if (listens) ctx.signal!.removeEventListener("abort", onAbort);
+      };
+      return controller.signal;
+    };
     const max = input.max_results ?? 8;
     const allowed = [
       ...(ctx.config?.webSearch?.allowedDomains ?? []),
@@ -157,21 +182,29 @@ export const webSearchTool: ToolDef<typeof schema> = {
       ...(input.blocked_domains ?? []),
     ];
 
-    async function runOne(backend: ResolvedSearchBackend): Promise<SearchHit[]> {
+    async function runOne(backend: ResolvedSearchBackend, signal: AbortSignal): Promise<SearchHit[]> {
       switch (backend.provider) {
+        case "exa":
+          return exaSearch(input.query, max, backend, locale, signal);
+        case "tavily":
+          return tavilySearch(input.query, max, backend, locale, signal);
+        case "parallel":
+          return parallelSearch(input.query, max, backend, locale, signal);
+        case "firecrawl":
+          return firecrawlSearch(input.query, max, backend, locale, signal);
         case "brave":
-          return braveSearch(input.query, max, backend, locale, controller.signal, ctx);
+          return braveSearch(input.query, max, backend, locale, signal, ctx);
         case "serper":
-          return serperSearch(input.query, max, backend, locale, controller.signal, ctx);
+          return serperSearch(input.query, max, backend, locale, signal, ctx);
         case "google":
-          return googleSearch(input.query, max, backend, locale, controller.signal, ctx);
+          return googleSearch(input.query, max, backend, locale, signal, ctx);
         case "custom":
-          return customSearch(input.query, max, backend.custom, locale, controller.signal, {
+          return customSearch(input.query, max, backend.custom, locale, signal, {
             storedKey: backend.apiKey,
             env: backend.env,
           });
         default:
-          return duckDuckGoSearch(input.query, max, locale, controller.signal);
+          return duckDuckGoSearch(input.query, max, locale, signal);
       }
     }
 
@@ -180,7 +213,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
       const cooldowns = explicitProvider
         ? new Map<string, SearchCooldownEntry & { backendKey: string }>()
         : await activeSearchCooldowns(ctx.cwd, backends);
-      let ordered = [...backends];
+      const ordered = [...backends];
       let affinityHit = false;
       const affKey = affinityKey(ctx);
       if (!explicitProvider && affKey) {
@@ -206,6 +239,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
         ? new Error("all configured search providers are in cooldown")
         : undefined;
       let lastBackend: ResolvedSearchBackend | undefined;
+      let lastTimeoutMs = SEARCH_TIMEOUT_MS;
       let used: ResolvedSearchBackend | undefined;
       let hits: SearchHit[] = [];
       const failures: SearchDecision[] = [];
@@ -214,8 +248,10 @@ export const webSearchTool: ToolDef<typeof schema> = {
         const backend = candidates[i]!;
         lastBackend = backend;
         const startedAt = Date.now();
+        lastTimeoutMs = attemptTimeoutMs(backend.provider);
+        const signal = startAttempt(lastTimeoutMs);
         try {
-          hits = await runOne(backend);
+          hits = await runOne(backend, signal);
           attempts.push({
             provider: backend.provider,
             latencyMs: Date.now() - startedAt,
@@ -227,6 +263,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
           if (!explicitProvider && affKey) sessionAffinity.set(affKey, searchBackendKey(backend));
           break;
         } catch (err) {
+          if (ctx.signal?.aborted) throw err;
           lastErr = err;
           const cls = classifyBackendSearchError(backend, err);
           attempts.push({
@@ -239,6 +276,9 @@ export const webSearchTool: ToolDef<typeof schema> = {
           await recordSearchFailure(ctx.cwd, backend, err);
           const more = i < candidates.length - 1;
           if (!more || explicitProvider || !fallbackAllowed(cls.kind)) break;
+        } finally {
+          cleanupAttempt?.();
+          cleanupAttempt = undefined;
         }
       }
 
@@ -290,7 +330,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
       if (lastErr || !used) {
         const backend = lastBackend ?? candidates[0] ?? backends[0]!;
         const cls = classifySearchError(lastErr ?? new Error("no backend"));
-        const msg = formatFetchError(lastErr ?? new Error("no backend"), SEARCH_TIMEOUT_MS);
+        const msg = formatFetchError(lastErr ?? new Error("no backend"), lastTimeoutMs);
         const kindNote =
           cls.kind === "auth"
             ? " (auth: the provider rejected this credential)"
@@ -302,7 +342,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
         const hint = explicitProvider
           ? " Fix the credential/quota, change webSearch.provider, or use web_fetch with a direct URL; explicit provider mode never performs hidden fallback."
           : backend.provider === "duckduckgo"
-            ? " DuckDuckGo is often blocked; set BRAVE_API_KEY / SERPER_API_KEY, configure webSearch.provider=custom, or web_fetch a known URL."
+            ? " DuckDuckGo HTML search is often blocked; set BRAVE_API_KEY / SERPER_API_KEY, configure webSearch.provider=custom, or web_fetch a known URL."
             : " Try web_fetch with a direct URL, or pin another webSearch.provider.";
         annotateSpan(backend, cls.kind);
         return {
@@ -332,8 +372,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
         structuredContent: { results: hits, search: searchMeta(used) },
       };
     } finally {
-      clearTimeout(timer);
-      if (ctx.signal) ctx.signal.removeEventListener("abort", onAbort);
+      cleanupAttempt?.();
     }
   },
 };

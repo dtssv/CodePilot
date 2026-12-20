@@ -1,7 +1,7 @@
 /**
  * First-run setup guide (`/setup`, auto-opened once on first launch). Three
  * optional, skippable steps: provider (the `/connect` flow, required to chat),
- * search (web_search backend; DuckDuckGo default/skip = keyless), image_gen
+ * search (web_search backend; automatic keyless pool default/skip), image_gen
  * (baseURL + key, or disabled). On close the caller stamps `onboardedAt` so it
  * never reopens; settings persist to `~/.codepilot/config.json`.
  */
@@ -46,13 +46,13 @@ type SearchChoice = {
   signupUrl?: string;
 };
 
-// Fixed endpoints of the search step: the keyless default and the hand-written
+// Fixed endpoints of the search step: the automatic keyless default and the hand-written
 // custom template. Ready-made keyed engines come from the catalog at runtime.
 const BASE_SEARCH_CHOICES: readonly SearchChoice[] = [
   {
     provider: "duckduckgo",
-    label: "DuckDuckGo (default, keyless)",
-    description: "free, no key — best-effort quality",
+    label: "Automatic keyless pool (default)",
+    description: "structured keyless APIs first, DuckDuckGo/Bing HTML fallback",
     needsKey: false,
   },
   {
@@ -182,7 +182,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     const defaultChoice = BASE_SEARCH_CHOICES[0]!;
     const customChoice = BASE_SEARCH_CHOICES[1]!;
     const options = [
-      { label: defaultChoice.label, description: defaultChoice.description, value: "duckduckgo" },
+      { label: defaultChoice.label, description: defaultChoice.description, value: "auto" },
       ...engines.map((e) => ({
         label: e.displayName,
         description: e.description ?? "",
@@ -193,13 +193,13 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     return (
       <WizardFrame title="Setup · 2/3 web search" hint="Esc keep default">
         <Text dimColor>
-          DuckDuckGo works with no key but quality is weak. Pick a ready-made
-          engine (some need a free key) or keep the default:
+          The automatic pool uses structured keyless search APIs before HTML scraping.
+          Pick a ready-made engine (some need a free key) or keep the default:
         </Text>
         <OptionList
           options={options}
           onEscape={() => {
-            summary.current.push("Search → DuckDuckGo (default)");
+            summary.current.push("Search → automatic keyless pool (default)");
             advance("search-pick");
           }}
           onPick={(value) => {
@@ -207,9 +207,9 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
               setStep({ kind: "search-custom-url" });
               return;
             }
-            if (value === "duckduckgo") {
-              // Leave config untouched (auto-fallback already does this).
-              summary.current.push("Search → DuckDuckGo (default)");
+            if (value === "auto") {
+              // Leave config untouched; auto mode already uses the keyless pool.
+              summary.current.push("Search → automatic keyless pool (default)");
               setStep({ kind: "image-ask" });
               return;
             }
@@ -257,7 +257,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
         {error && <Text color={palette.remove}>{error}</Text>}
         <Text dimColor>
           {engine.signupUrl ? `Get a key at ${engine.signupUrl}. ` : ""}
-          Paste it below, or press Esc to keep DuckDuckGo.
+          Paste it below, or press Esc to keep the automatic keyless pool.
           {engine.keyEnvVar ? ` (You can also set ${engine.keyEnvVar} in your shell.)` : ""}
         </Text>
         <Text>API key:</Text>
@@ -265,7 +265,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
           mask
           placeholder="paste key…"
           onEscape={() => {
-            summary.current.push("Search → DuckDuckGo (default)");
+            summary.current.push("Search → automatic keyless pool (default)");
             advance("search-engine-key");
           }}
           onSubmit={(apiKey) => {
@@ -311,7 +311,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
         <FreeText
           placeholder="https://…?q={query}"
           onEscape={() => {
-            summary.current.push("Search → DuckDuckGo (default)");
+            summary.current.push("Search → automatic keyless pool (default)");
             advance("search-pick");
           }}
           onSubmit={(url) => setStep({ kind: "search-custom-header", url })}

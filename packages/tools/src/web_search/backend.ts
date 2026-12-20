@@ -2,7 +2,14 @@ import type { CustomSearchTemplate, WebSearchConfig, WebSearchProvider } from "@
 import type { SearchLocale } from "./types.js";
 
 /** Conventional env var holding each backend's API key. */
-const ENV_KEY: Record<"brave" | "serper" | "google", string> = {
+const ENV_KEY: Record<
+  "exa" | "tavily" | "parallel" | "firecrawl" | "brave" | "serper" | "google",
+  string
+> = {
+  exa: "EXA_API_KEY",
+  tavily: "TAVILY_API_KEY",
+  parallel: "PARALLEL_API_KEY",
+  firecrawl: "FIRECRAWL_API_KEY",
   brave: "BRAVE_API_KEY",
   serper: "SERPER_API_KEY",
   google: "GOOGLE_API_KEY",
@@ -93,6 +100,13 @@ function keyedSearchBackends(
   if (env.GOOGLE_API_KEY && env.GOOGLE_CSE_ID) {
     out.push({ provider: "google", apiKey: env.GOOGLE_API_KEY, cx: env.GOOGLE_CSE_ID });
   }
+  // These providers are useful without credentials too, so keyed entries are
+  // deduplicated against the keyless pool below. Keeping them in the keyed
+  // layer preserves their position in `keyed-first` mode.
+  for (const provider of ["exa", "tavily", "parallel", "firecrawl"] as const) {
+    const key = env[ENV_KEY[provider]];
+    if (key) out.push({ provider, apiKey: key });
+  }
   return out;
 }
 
@@ -108,11 +122,19 @@ function configuredCustomSearchBackend(cfg: WebSearchConfig | undefined): Resolv
   };
 }
 
+function keylessApiSearchBackends(env: NodeJS.ProcessEnv): ResolvedSearchBackend[] {
+  return (["exa", "tavily", "parallel", "firecrawl"] as const).map((provider) => ({
+    provider,
+    apiKey: env[ENV_KEY[provider]],
+  }));
+}
+
 /**
  * Auto-mode fallback chain (explicit `webSearch.provider` skips this).
- * `free-first` is the default: duckduckgo → custom (when configured) →
- * brave → serper → google. `keyed-first` preserves the legacy keyed order
- * before the configured custom endpoint and keyless fallback.
+ * `free-first` is the default: structured keyless search APIs → custom (when
+ * configured) → DuckDuckGo/Bing HTML → keyed providers. `keyed-first`
+ * preserves the legacy keyed order before the configured custom endpoint and
+ * keyless fallbacks.
  */
 export function listAutoSearchBackends(
   cfg: WebSearchConfig | undefined,
@@ -120,12 +142,14 @@ export function listAutoSearchBackends(
 ): ResolvedSearchBackend[] {
   if (cfg?.provider) return [resolveSearchBackend(cfg, env)];
   const keyed = keyedSearchBackends(cfg, env);
-  const keyless: ResolvedSearchBackend = { provider: "duckduckgo" };
+  const keylessApis = keylessApiSearchBackends(env);
+  const htmlFallback: ResolvedSearchBackend = { provider: "duckduckgo" };
+  const keyless = [...keylessApis, htmlFallback];
   const custom = configuredCustomSearchBackend(cfg);
   const customLayer = custom ? [custom] : [];
   const ordered = cfg?.strategy === "keyed-first"
-    ? [...keyed, ...customLayer, keyless]
-    : [keyless, ...customLayer, ...keyed];
+    ? [...keyed, ...customLayer, ...keyless]
+    : [...keylessApis, ...customLayer, htmlFallback, ...keyed];
   const out: ResolvedSearchBackend[] = [];
   const seen = new Set<string>();
   for (const backend of ordered) {
@@ -134,7 +158,7 @@ export function listAutoSearchBackends(
     seen.add(key);
     out.push(backend);
   }
-  return out.length > 0 ? out : [keyless];
+  return out.length > 0 ? out : [htmlFallback];
 }
 
 /** True when an error looks like auth / rate-limit / server fault worth trying next backend. */
@@ -150,6 +174,10 @@ const PROVIDER_HOSTS: Record<Exclude<WebSearchProvider, "custom">, readonly stri
   serper: ["google.serper.dev"],
   google: ["www.googleapis.com"],
   duckduckgo: ["html.duckduckgo.com", "www.bing.com"],
+  exa: ["mcp.exa.ai"],
+  tavily: ["api.tavily.com"],
+  parallel: ["mcp.parallel.ai"],
+  firecrawl: ["mcp.firecrawl.dev"],
 };
 
 function httpHost(url: string | undefined): string | undefined {
@@ -226,6 +254,22 @@ export function searchProviderMetadata(
         privacyHosts,
         needsKey: false,
         dataRetentionNote: "keyless HTML search; query is sent to the listed host(s)",
+      };
+    case "exa":
+    case "tavily":
+    case "parallel":
+    case "firecrawl":
+      return {
+        costModel: backend.apiKey ? "byo-key" : "keyless",
+        privacyHosts,
+        needsKey: false,
+        signupUrl: {
+          exa: "https://exa.ai",
+          tavily: "https://www.tavily.com",
+          parallel: "https://parallel.ai",
+          firecrawl: "https://www.firecrawl.dev",
+        }[backend.provider],
+        dataRetentionNote: "hosted structured-search API with a limited keyless lane; query is sent upstream",
       };
     case "brave":
       return {

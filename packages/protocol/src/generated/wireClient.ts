@@ -195,7 +195,7 @@ export class WireClient {
     return this.peer.request("config/setSandbox", params);
   }
 
-  configSetWebSearch(params: {provider?:WebSearchConfig["provider"];  apiKey?:string;  cx?:string;  engineId?:string|null;  env?:Record<string, string>|null;  custom?:CustomSearchTemplate|null;}): Promise<{webSearch:{provider?:string;  hasApiKey:boolean;  customUrl?:string;  engineId?:string;  custom?:CustomSearchTemplate;  env?:Record<string, string>;};}> {
+  configSetWebSearch(params: {provider?:WebSearchConfig["provider"]|null;  apiKey?:string;  cx?:string;  engineId?:string|null;  env?:Record<string, string>|null;  custom?:CustomSearchTemplate|null;}): Promise<{webSearch:{provider?:string;  hasApiKey:boolean;  customUrl?:string;  engineId?:string;  custom?:CustomSearchTemplate;  env?:Record<string, string>;};}> {
     return this.peer.request("config/setWebSearch", params);
   }
 

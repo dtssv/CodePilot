@@ -37,7 +37,16 @@ export interface ImageGenConfig {
 }
 
 /** Which search backend `web_search` uses. */
-export type WebSearchProvider = "duckduckgo" | "brave" | "serper" | "google" | "custom";
+export type WebSearchProvider =
+  | "duckduckgo"
+  | "exa"
+  | "tavily"
+  | "parallel"
+  | "firecrawl"
+  | "brave"
+  | "serper"
+  | "google"
+  | "custom";
 
 /**
  * A user-defined HTTP search backend. URL/headers/body support `{query}`/`{max}`/
@@ -68,10 +77,11 @@ export interface WebSearchConfig {
  /** Search backend. Defaults to auto mode: a deterministic provider chain
   * with health cooldowns. Explicitly setting a provider disables fallback. */
   provider?: WebSearchProvider;
- /** Auto-mode provider ordering. `free-first` (default) tries the keyless
-  * HTML path, then a configured custom endpoint, before spending keyed quota;
-  * `keyed-first` preserves the legacy Brave/Serper/Google-before-keyless
-  * order, with a configured custom endpoint after those keyed providers.
+ /** Auto-mode provider ordering. `free-first` (default) tries structured keyless
+  * search APIs, then a configured custom endpoint and the DuckDuckGo/Bing HTML
+  * fallback, before spending keyed quota;
+  * `keyed-first` tries credential-backed providers first, then a configured
+  * custom endpoint, before the keyless lanes.
   * Explicit `provider` ignores this setting because fallback is disabled. */
   strategy?: "free-first" | "keyed-first";
  /** API key for the chosen backend. Supports `${ENV}` interpolation.

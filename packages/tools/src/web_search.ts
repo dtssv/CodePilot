@@ -4,6 +4,7 @@ export {
   parseDuckDuckGoHtml,
   parseBingHtml,
   resolveSearchBackend,
+  listAutoSearchBackends,
   describeSearchBackend,
   resolveSearchLocale,
   hitHost,

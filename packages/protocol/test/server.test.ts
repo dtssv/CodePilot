@@ -422,7 +422,7 @@ class FakeSession {
     getEnvironment: () => ({
       model: this.getModel(),
       provider: this.config.provider as string | undefined,
-      search: { backend: "duckduckgo", mode: "auto", keyed: false },
+      search: { backend: "exa", mode: "auto", keyed: false },
       profile: this.permissions.getPermissionProfile(),
     }),
   };
@@ -1021,7 +1021,7 @@ describe("server / protocol handlers", () => {
     >("session/environment", { sessionId });
     expect(res.model).toBe("claude-sonnet-4-5");
     expect(res.provider).toBe("anthropic");
-    expect(res.search.backend).toBe("duckduckgo");
+    expect(res.search.backend).toBe("exa");
     expect(res.search.mode).toBe("auto");
     expect(typeof res.search.keyed).toBe("boolean");
     // The resolved profile rides the same composite answer — clients never
@@ -1139,6 +1139,32 @@ describe("server / protocol handlers", () => {
     expect(stored.custom?.url).toBe("https://api.example.com/s?q={query}");
     expect(stored.engineId).toBe("tavily");
     expect(stored.env?.SEARXNG_URL).toBe("https://searx.example");
+  });
+
+  it("config/setWebSearch accepts a structured keyless provider and provider null restores auto mode", async () => {
+    registerServer(server, { defaultCwd: "/tmp" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/tmp",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const keyed = await client.request<
+      { provider: string; apiKey: string },
+      { webSearch: { provider?: string; hasApiKey: boolean } }
+    >("config/setWebSearch", { provider: "exa", apiKey: "exa-key" });
+    expect(keyed.webSearch).toMatchObject({ provider: "exa", hasApiKey: true });
+    expect((fakeUserConfig.webSearch as { provider?: string }).provider).toBe("exa");
+
+    const auto = await client.request<
+      { provider: null },
+      { webSearch: { provider?: string; hasApiKey: boolean } }
+    >("config/setWebSearch", { provider: null });
+    expect(auto.webSearch.provider).toBeUndefined();
+    expect((fakeUserConfig.webSearch as { provider?: string }).provider).toBeUndefined();
+    // Auto mode can still use a configured custom endpoint/key as one chain
+    // layer, so returning to auto does not destroy those settings.
+    expect(auto.webSearch.hasApiKey).toBe(true);
   });
 
   it("config/setWebSearch(duckduckgo) clears a stale key/template", async () => {

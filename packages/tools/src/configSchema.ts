@@ -32,7 +32,7 @@ export const CustomSearchTemplateSchema = z
 
 export const WebSearchConfigSchema = z
   .object({
-    provider: z.enum(["duckduckgo", "brave", "serper", "google", "custom"]).optional(),
+    provider: z.enum(["duckduckgo", "exa", "tavily", "parallel", "firecrawl", "brave", "serper", "google", "custom"]).optional(),
     strategy: z.enum(["free-first", "keyed-first"]).optional(),
     apiKey: z.string().optional(),
     cx: z.string().optional(),

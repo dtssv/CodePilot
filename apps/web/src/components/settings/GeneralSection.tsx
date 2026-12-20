@@ -345,7 +345,12 @@ export function GeneralSection({
                     }));
                   }}
                 >
-                  <option value="duckduckgo">{t("DuckDuckGo (default, keyless)")}</option>
+                  <option value="__auto__">{t("Automatic keyless pool (default)")}</option>
+                  <option value="builtin:exa">{t("Exa (keyless, structured)")}</option>
+                  <option value="builtin:tavily">{t("Tavily (keyless, structured)")}</option>
+                  <option value="builtin:parallel">{t("Parallel (keyless, structured)")}</option>
+                  <option value="builtin:firecrawl">{t("Firecrawl (keyless, structured)")}</option>
+                  <option value="duckduckgo">{t("DuckDuckGo HTML fallback (explicit)")}</option>
                   {search.engines.map((eng) => (
                     <option key={eng.id} value={eng.id}>
                       {eng.displayName}
