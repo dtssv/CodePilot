@@ -6,6 +6,7 @@
 
 import type {
   BranchNodeSummary,
+  BrowserHostAttachParams,
   BudgetReport,
   CacheWasteReport,
   CatalogListTab,
@@ -137,6 +138,10 @@ export interface WireRequestPeer {
  * names are the wire path camelized (`session/eventsSince` → `sessionEventsSince`). */
 export class WireClient {
   constructor(private readonly peer: WireRequestPeer) {}
+
+  browserHostAttach(params: BrowserHostAttachParams): Promise<Record<string, never>> {
+    return this.peer.request("browserHost/attach", params);
+  }
 
   commandsExpand(params: CommandsExpandParams): Promise<CommandsExpandResult> {
     return this.peer.request("commands/expand", params);

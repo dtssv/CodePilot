@@ -447,6 +447,77 @@
                         "max"
                       ]
                     }
+                  },
+                  "truncationPolicy": {
+                    "type": "object",
+                    "properties": {
+                      "toolResults": {
+                        "type": "object",
+                        "properties": {
+                          "unit": {
+                            "type": "string",
+                            "enum": [
+                              "chars",
+                              "tokens"
+                            ]
+                          },
+                          "budget": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0
+                          },
+                          "omission": {
+                            "type": "string",
+                            "enum": [
+                              "middle",
+                              "tail"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "unit",
+                          "budget"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "retryBudget": {
+                    "type": "object",
+                    "properties": {
+                      "streamAttempts": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "unreachableRetries": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100
+                      },
+                      "timeoutRetries": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "autoCompactScope": {
+                    "type": "object",
+                    "properties": {
+                      "triggerTokens": {
+                        "type": "integer",
+                        "exclusiveMinimum": true,
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "instructionsRef": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
@@ -3350,6 +3421,214 @@
       },
       "required": [
         "sandbox"
+      ],
+      "additionalProperties": false
+    },
+    "SessionGetEnvironmentParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionGetEnvironmentResult": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "providerId": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "search": {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "explicit"
+              ]
+            },
+            "keyed": {
+              "type": "boolean"
+            },
+            "engineId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend",
+            "mode",
+            "keyed"
+          ],
+          "additionalProperties": false
+        },
+        "profile": {
+          "type": "object",
+          "properties": {
+            "permissionMode": {
+              "type": "string",
+              "enum": [
+                "ask",
+                "auto-edit",
+                "yolo",
+                "auto",
+                "dont-ask"
+              ]
+            },
+            "sandboxMode": {
+              "type": "string",
+              "enum": [
+                "off",
+                "workspace-write",
+                "read-only"
+              ]
+            },
+            "backend": {
+              "type": "string",
+              "enum": [
+                "seatbelt",
+                "bwrap",
+                "landlock",
+                "wsl-bwrap",
+                "win32-jobobject",
+                "none"
+              ]
+            },
+            "enforcement": {
+              "type": "string",
+              "enum": [
+                "full",
+                "partial",
+                "unavailable"
+              ]
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "os-sandbox",
+                  "network-namespace",
+                  "network-proxy-os-enforcement",
+                  "filesystem-write",
+                  "filesystem-write-unverified",
+                  "sensitive-read-floor-unverified"
+                ]
+              }
+            },
+            "network": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "full",
+                    "proxy"
+                  ]
+                },
+                "allowCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "enforcement": {
+                  "type": "string",
+                  "enum": [
+                    "enforced",
+                    "best-effort",
+                    "unavailable"
+                  ]
+                },
+                "defaulted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "mode",
+                "allowCount"
+              ],
+              "additionalProperties": false
+            },
+            "filesystem": {
+              "type": "object",
+              "properties": {
+                "strictReadModel": {
+                  "type": "boolean"
+                },
+                "writableRootCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "readableRootCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "protectedSubpathCount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "strictReadModel",
+                "writableRootCount",
+                "readableRootCount",
+                "protectedSubpathCount"
+              ],
+              "additionalProperties": false
+            },
+            "classifierActive": {
+              "type": "boolean"
+            },
+            "ignoringPersistedAllows": {
+              "type": "boolean"
+            },
+            "summary": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "permissionMode",
+            "sandboxMode",
+            "backend",
+            "enforcement",
+            "missing",
+            "network",
+            "filesystem",
+            "classifierActive",
+            "ignoringPersistedAllows",
+            "summary",
+            "warnings"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "model",
+        "search",
+        "profile"
       ],
       "additionalProperties": false
     }

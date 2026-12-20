@@ -48,6 +48,7 @@ export type {
 export type { McpOauthState } from "./mcpOpenAuth.js";
 export type { DeviceAuthSnapshot } from "./deviceOauth.js";
 export type { GatewayGetResult } from "./handlers/gateway.js";
+export type { BrowserHostAttachParams } from "./handlers/browserHost.js";
 export type { GatewayStatsSummary } from "../gateway/stats.js";
 export type { TerminalShellsResult } from "../terminalHost.js";
 
