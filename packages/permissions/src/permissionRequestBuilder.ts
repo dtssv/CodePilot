@@ -143,16 +143,23 @@ export function buildPermissionRequest(
   const netTarget = deps.networkTargetFor(tool, input);
   if (netTarget && netTarget.hosts.length > 0) {
     const host = netTarget.hosts[0]!;
-    networkDomain = {
-      host,
-      hosts: [...netTarget.hosts],
-      kind: netTarget.kind,
-      rule: domainRuleFor(tool.name, host),
-    };
-    reason +=
-      netTarget.kind === "search"
-        ? ` NETWORK DOMAIN: the search query is sent to ${netTarget.hosts.join(", ")}.`
-        : ` NETWORK DOMAIN: ${host}.`;
+    // A search is approved as a capability — the bare tool grant settles it —
+    // so it never carries the domain-scoped payload; the reason still names
+    // every provider lane the query may reach, for transparency. Only a fetch
+    // keeps the per-domain approval flow.
+    if (netTarget.kind === "search") {
+      reason +=
+        ` NETWORK: the search query goes to one of these providers — a fallback is ` +
+        `contacted only when the earlier provider fails: ${netTarget.hosts.join(", ")}.`;
+    } else {
+      networkDomain = {
+        host,
+        hosts: [...netTarget.hosts],
+        kind: netTarget.kind,
+        rule: domainRuleFor(tool.name, host),
+      };
+      reason += ` NETWORK DOMAIN: ${host}.`;
+    }
   }
   // Flag a sensitive system/credential target so the approval card states the
   // stakes — this is the ask forced by the sensitive-path floor in preflight.

@@ -5,7 +5,7 @@ import { estimateTokens } from "@codepilot/context/tokens.js";
 export interface StaticSection {
   name: string;
   order: number;
-  source?: "core" | "model";
+  source?: "core" | "model" | "plugin";
   /**
    * Tools this section requires. Renders only when every listed tool is
    * exposed this session. Omit for always-on sections.

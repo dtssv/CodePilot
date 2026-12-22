@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
+import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
 import lockfile from "proper-lockfile";
 import type { RuleBuckets, RuleEffect } from "./permissionEngine.js";
 
@@ -99,7 +99,7 @@ async function persistRuleSerialized(
 /** Config file path for a persisted-rule scope. */
 function configPathFor(cwd: string, scope: "repo" | "user"): string {
   return scope === "user"
-    ? join(homedir(), ".codepilot", "config.json")
+    ? getUserConfigPath()
     : join(cwd, ".codepilot", "config.json");
 }
 

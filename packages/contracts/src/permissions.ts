@@ -69,7 +69,7 @@ export interface SandboxConfig {
          * filled from the named host-process env var, so sandboxed commands
          * wield the credential's authority without ever seeing its value.
          * Requires openssl on the host for the local CA; without it the
-         * rules are inert and traffic blind-tunnels as before. */
+         * rules are inert and traffic tunnels uninspected. */
         inject?: {
           /** Host glob (same single-label `*` syntax as `allow`). */
           host: string;
@@ -367,12 +367,17 @@ export interface NetworkTarget {
    * the key of the `(domain:…)` rule a grant records. */
   hosts: string[];
   /** `fetch`: a GET of a model-chosen URL. `search`: the query is sent to the
-   * configured search provider(s) — never pre-approved, the query itself is
-   * data leaving the machine. */
+   * configured search provider(s). */
   kind: "fetch" | "search";
   method: "GET" | "POST";
   /** URL path, for path-scoped pre-approved entries. */
   pathname?: string;
+  /** True only when every host is a built-in provider endpoint shipped with
+   * the binary — the closed curated inventory, never a user- or
+   * project-configured custom endpoint / endpoint override. A builtin-only
+   * search is pre-approved as a product capability: the egress destinations
+   * are fixed and bounded, so approval is keyed on the tool, not the host. */
+  builtinOnly?: boolean;
 }
 
 /** Detailed permission-policy decision: the verdict plus its provenance and

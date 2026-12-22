@@ -75,6 +75,33 @@ export interface SystemPromptContext {
    */
   deliveryRoots?: string[];
   /**
+   * Additional sections contributed outside the core block registry (plugin
+   * prompt sections). Merged into the static tier before adjudication and
+   * assembly — a contributed section is a first-class section, so the
+   * adjudication surface reaches it exactly like a core one.
+   */
+  additionalSections?: Array<{
+    name: string;
+    order: number;
+    source?: "core" | "model" | "plugin";
+    requires?: string[];
+    text: string;
+  }>;
+  /**
+   * Adjudication seam for the SystemPromptSection hook chain: invoked once
+   * per materialized section (after requires-filtering, before join).
+   * Returning undefined leaves the section untouched; a result carries the
+   * replacement text, or null to drop the section. Injection-shaped rather
+   * than hook-shaped so this leaf package never depends on the hook engine.
+   */
+  sectionAdjudicator?: (input: {
+    section: string;
+    order: number;
+    text: string;
+    toolNames: string[];
+    cwd: string;
+  }) => Promise<{ text: string | null } | undefined>;
+  /**
    * Override the environment provider. Tests should always supply a
    * deterministic provider.
    */

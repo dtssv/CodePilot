@@ -47,7 +47,7 @@ export async function buildSystemPrompt(
     return buildSubagentSystemPrompt(ctx);
   }
 
-  const assembled = buildStaticPrefixDetailed(ctx);
+  const assembled = await buildStaticPrefixDetailed(ctx);
   warnStaticPrefixBudget(assembled.sections, assembled.totalTokens, ctx.contextWindow);
   const harness = await buildHarnessSuffix(ctx, {
     mode: "parent",
@@ -116,7 +116,7 @@ function assembleResult(
   };
 }
 
-function buildStaticPrefixDetailed(ctx: SystemPromptContext) {
+async function buildStaticPrefixDetailed(ctx: SystemPromptContext) {
   const have = new Set(ctx.toolNames);
   const parts = materializeBlocks(blocksForContext(ctx), ctx);
   const modelInstructions = ctx.modelInstructions?.trim();
@@ -130,6 +130,35 @@ function buildStaticPrefixDetailed(ctx: SystemPromptContext) {
       source: "model",
       text: modelInstructions,
     });
+  }
+  if (ctx.additionalSections) {
+    for (const s of ctx.additionalSections) parts.push({ ...s });
+  }
+  // Adjudication reaches only sections that will actually render: rewriting
+  // a section the requires-filter would drop anyway is pure process-spawn
+  // cost with no effect on the prompt.
+  if (ctx.sectionAdjudicator) {
+    const renderable = parts.filter(
+      (s) => !s.requires || s.requires.every((t) => have.has(t)),
+    );
+    const adjudicated: typeof parts = [];
+    for (const s of renderable) {
+      const r = await ctx.sectionAdjudicator({
+        section: s.name,
+        order: s.order,
+        text: s.text,
+        toolNames: ctx.toolNames,
+        cwd: ctx.cwd,
+      });
+      if (r === undefined) {
+        adjudicated.push(s);
+      } else if (r.text !== null && r.text.length > 0) {
+        adjudicated.push({ ...s, text: r.text });
+      }
+      // null or empty text drops the section — the deletion half of the
+      // adjudication contract.
+    }
+    return assembleSectionsDetailed(adjudicated, have);
   }
   return assembleSectionsDetailed(parts, have);
 }

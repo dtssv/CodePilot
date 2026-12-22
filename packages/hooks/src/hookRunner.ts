@@ -17,6 +17,10 @@ function effectIntent(r: HookRawResult): string[] {
   const json = extractJson(r.stdout);
   if (json) {
     if (json.decision === "block") intents.push("decision:block");
+    // Adjudication vocabulary (PermissionCheck): settling a decision in either
+    // direction is an effect — `ask` alone is the no-opinion there.
+    if (json.decision === "deny") intents.push("decision:deny");
+    if (json.decision === "allow") intents.push("decision:allow");
     if ("updatedInput" in json) intents.push("updatedInput rewrite");
     if (typeof json.prompt === "string") intents.push("prompt rewrite");
     if (typeof json.updatedResult === "string") intents.push("updatedResult rewrite");

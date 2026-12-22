@@ -18,6 +18,7 @@ import { HookEventContext } from "./hookEventContext.js";
 import { HookToolEvents } from "./hookToolEvents.js";
 import { HookGateEvents } from "./hookGateEvents.js";
 import { HookObservationEvents } from "./hookObservationEvents.js";
+import { runPermissionCheckChain, runSystemPromptSectionChain } from "./hookAdjudication.js";
 
 export class HookEngine {
   private readonly hooks: Record<HookEvent, HookEntry[]>;
@@ -43,6 +44,8 @@ export class HookEngine {
       PreToolUse: withRuntimeHookProvenance(config?.PreToolUse),
       PostToolUse: withRuntimeHookProvenance(config?.PostToolUse),
       PostToolUseFailure: withRuntimeHookProvenance(config?.PostToolUseFailure),
+      PermissionCheck: withRuntimeHookProvenance(config?.PermissionCheck),
+      SystemPromptSection: withRuntimeHookProvenance(config?.SystemPromptSection),
       PermissionRequest: withRuntimeHookProvenance(config?.PermissionRequest),
       PermissionDenied: withRuntimeHookProvenance(config?.PermissionDenied),
       PostPermissionDecision: withRuntimeHookProvenance(config?.PostPermissionDecision),
@@ -154,6 +157,29 @@ export class HookEngine {
     cause?: { kind: string; detail?: string; subject?: string };
   }): Promise<SimpleHookResult> {
     return this.observationEvents.runPermissionDenied(payload);
+  }
+
+ /** The PermissionCheck adjudication chain. Unlike observational permission
+  * events this one DECIDES: the chain's verdict replaces the internal ask.
+  * Returns undefined when no entries match — callers then skip the chain
+  * entirely rather than paying a no-op execution. */
+  async runPermissionCheck(
+    input: import("@codepilot/contracts/hooks.js").PermissionCheckHookInput,
+  ): Promise<import("./hookAdjudication.js").PermissionChainResult | undefined> {
+    const entries = this.eventContext.matching("PermissionCheck", input.tool, { tool: input.tool });
+    if (entries.length === 0) return undefined;
+    return runPermissionCheckChain(this.eventContext, entries, input);
+  }
+
+ /** The SystemPromptSection adjudication chain: hooks rewrite or delete one
+  * materialized section before it joins the static prefix. Returns undefined
+  * when no entries match — the section then assembles unadjudicated. */
+  async runSystemPromptSection(
+    input: import("@codepilot/contracts/hooks.js").SystemPromptSectionHookInput,
+  ): Promise<import("./hookAdjudication.js").SectionChainResult | undefined> {
+    const entries = this.eventContext.matching("SystemPromptSection", input.section, { tool: input.section });
+    if (entries.length === 0) return undefined;
+    return runSystemPromptSectionChain(this.eventContext, entries, input);
   }
 
   async runPostPermissionDecision(payload: {

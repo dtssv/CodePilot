@@ -666,9 +666,18 @@ function evaluateBasePolicyDetailed(req: PolicyDecisionInput): PolicyDecisionDet
     if (req.networkApproval === "full") {
       return decide("mode-network-sandbox-defaults", "allow", "network tool (permissions.network: full)", { kind: "network", detail: "full-approval" });
     }
+    // A search whose entire provider chain resolves to built-in endpoints is
+    // pre-approved as a product capability: the destinations are the closed
+    // curated inventory shipped with the binary, so approval is keyed on the
+    // tool rather than the host. A custom template or endpoint override drops
+    // the marker and asks — once, settled by the bare tool grant. Deny / ask
+    // rules above still win, so a user can re-tighten any lane.
+    if (netTarget?.kind === "search" && netTarget.builtinOnly === true && netTarget.hosts.length > 0) {
+      return decide("mode-network-sandbox-defaults", "allow", "web search over built-in providers", { kind: "network", detail: "builtin-search" });
+    }
     // Only a single-host GET fetch of a documentation / registry host skips
-    // the prompt; any other host, every search query and an unknown target
-    // ask (the request card offers once / this domain for the session / save).
+    // the prompt; any other host, a custom-endpoint search and an unknown
+    // target ask.
     if (isPreapprovedTarget(netTarget)) {
       return decide("mode-network-sandbox-defaults", "allow", `pre-approved domain ${netHost}`, { kind: "network", detail: "preapproved-host", subject: netHost });
     }

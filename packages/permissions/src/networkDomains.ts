@@ -3,8 +3,11 @@
 // `web_fetch` / `web_search` declare the hosts a call will contact
 // (`ToolDef.networkTarget`). The permission policy then:
 //   - allows a GET `web_fetch` of a pre-approved documentation / registry host;
+//   - allows a `web_search` whose entire chain resolves to built-in provider
+//     endpoints (the tool is the approved capability, not the host);
 //   - honours `<tool>(domain:<host>)` deny / ask / allow rules (session
-//     "Always" grants and project rules are written in this form);
+//     "Always" grants and project rules are written in this form for fetch;
+//     a search grant is the bare tool rule);
 //   - asks for everything else.
 // The WebFetch permission flow (WebFetchTool.ts
 // checkPermissions + preapproved.ts). The pre-approved list is ONLY for the
@@ -198,8 +201,10 @@ export function isPreapprovedHost(hostname: string, pathname = "/"): boolean {
   return false;
 }
 
-/** Pre-approval applies only to a single-host GET fetch, never to a search
- * (the query is user data) or to any other method. */
+/** Pre-approval here applies only to a single-host GET fetch, never to a
+ * search or to any other method. Search pre-approval is a separate path keyed
+ * on the built-in provider inventory (the network tier of the policy
+ * decision), not on this documentation/registry host list. */
 export function isPreapprovedTarget(target: NetworkTarget | undefined): boolean {
   if (!target || target.kind !== "fetch" || target.method !== "GET") return false;
   if (target.hosts.length !== 1) return false;

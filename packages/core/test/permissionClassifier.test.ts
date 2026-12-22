@@ -47,6 +47,38 @@ describe("parseClassification", () => {
     expect(r.decision).toBe("deny");
     expect((r as { reason: string }).reason).toMatch(/refused/i);
   });
+
+  it("a low-confidence allow is no decision at all: it normalizes to uncertain with the demotion on record", () => {
+    const r = parseClassification('{"decision":"allow","confidence":0.5,"evidence":"user: run tests"}');
+    expect(r.decision).toBe("uncertain");
+    expect((r as { demotedFrom?: string }).demotedFrom).toBe("allow");
+    expect((r as { confidence?: number }).confidence).toBe(0.5);
+  });
+
+  it("a low-confidence deny demotes likewise — the reviewer said it was guessing", () => {
+    const r = parseClassification('{"decision":"deny","reason":"maybe bad","confidence":0.3}');
+    expect(r.decision).toBe("uncertain");
+    expect((r as { demotedFrom?: string }).demotedFrom).toBe("deny");
+  });
+
+  it("a confident verdict passes with confidence and evidence attached", () => {
+    const r = parseClassification('{"decision":"allow","confidence":0.9,"evidence":"tool bash(npm test) → ok"}');
+    expect(r).toEqual({ decision: "allow", confidence: 0.9, evidenceCited: "tool bash(npm test) → ok" });
+  });
+
+  it("a missing confidence field passes through — half-followed schemas must not disable every verdict", () => {
+    expect(parseClassification('{"decision":"allow"}')).toEqual({ decision: "allow" });
+  });
+
+  it("out-of-range confidence is treated as absent, not as low", () => {
+    const r = parseClassification('{"decision":"allow","confidence":7}');
+    expect(r).toEqual({ decision: "allow" });
+  });
+
+  it("the floor boundary itself still counts as a decision", () => {
+    const r = parseClassification('{"decision":"allow","confidence":0.6}');
+    expect(r.decision).toBe("allow");
+  });
 });
 
 describe("createPromptPermissionClassifier", () => {

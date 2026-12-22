@@ -7,7 +7,7 @@ import { t } from "./i18n.js";
 /** Longer / more specific fragments first. */
 const FRAGMENTS: string[] = [
   " SANDBOX ESCALATION: this command will run WITHOUT the OS sandbox (full host access for this one command).",
-  " NETWORK DOMAIN: the search query is sent to ",
+  " NETWORK: the search query goes to one of these providers — a fallback is contacted only when the earlier provider fails: ",
   " NETWORK DOMAIN: ",
   "Write path is outside the sandbox writable roots. Allow once adds “",
   "” for this session; Always allow also saves it to sandbox.writablePaths. ",

@@ -13,11 +13,13 @@ export function suggestPermissionRule(tool: ToolPermissionDescriptor, input?: un
     return suggestBashRule(primary);
   }
   // Network tools scope to the contacted host: `web_fetch(domain:docs.x.dev)`.
-  // Static, so a search provider is resolved from env only; buildRequest
-  // attaches the session-accurate rule as `networkDomain.rule`.
+  // A search is approved as a capability instead — the bare tool rule covers
+  // every provider lane, so a fallback or endpoint change never re-asks.
   if (tool.permission === "network" && !tool.mcpMeta && tool.networkTarget) {
     try {
-      const host = tool.networkTarget(input as never)?.hosts[0];
+      const target = tool.networkTarget(input as never);
+      if (target?.kind === "search") return tool.name;
+      const host = target?.hosts[0];
       if (host) return domainRuleFor(tool.name, host);
     } catch {
       /* unparseable input: fall back to the bare tool name */

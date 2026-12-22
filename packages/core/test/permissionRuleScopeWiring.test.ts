@@ -4,15 +4,16 @@
 // of impact" answer, server-computed so no client reconstructs it.
 
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSession } from "../src/session/session-utils.js";
+import { testUserConfigPath, testUserHome } from "../../../scripts/test-user-home.mjs";
 
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-  rmSync(join(homedir(), ".codepilot", "config.json"), { force: true });
+  rmSync(testUserConfigPath(), { force: true });
 });
 
 function tmp(): string {
@@ -41,9 +42,9 @@ describe("permission rule-scope wiring", () => {
   });
 
   it("a user-config deny rule attributes to user scope end-to-end", async () => {
-    mkdirSync(join(homedir(), ".codepilot"), { recursive: true });
+    mkdirSync(join(testUserHome(), ".codepilot"), { recursive: true });
     writeFileSync(
-      join(homedir(), ".codepilot", "config.json"),
+      testUserConfigPath(),
       JSON.stringify({ permissions: { deny: ["bash(rm *)"] } }),
     );
     const dir = tmp();

@@ -15,6 +15,7 @@ export const HookEntrySchema = z
     agent: z.string().min(1).optional(),
     failClosed: z.boolean().optional(),
     mode: z.enum(["blocking", "observer"]).optional(),
+    tier: z.enum(["managed", "user", "builtin"]).optional(),
     provenance: z
       .object({
         kind: z.enum(["config", "plugin", "runtime"]),
@@ -39,6 +40,8 @@ export const HooksConfigSchema = z
     PreToolUse: z.array(HookEntrySchema).optional(),
     PostToolUse: z.array(HookEntrySchema).optional(),
     PostToolUseFailure: z.array(HookEntrySchema).optional(),
+    PermissionCheck: z.array(HookEntrySchema).optional(),
+    SystemPromptSection: z.array(HookEntrySchema).optional(),
     PermissionRequest: z.array(HookEntrySchema).optional(),
     PermissionDenied: z.array(HookEntrySchema).optional(),
     PostPermissionDecision: z.array(HookEntrySchema).optional(),
@@ -59,7 +62,7 @@ export const HooksConfigSchema = z
       .record(
         z.enum([
           "SessionStart", "SessionEnd", "Setup", "UserPromptSubmit", "PreToolUse",
-          "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
+          "PostToolUse", "PostToolUseFailure", "PermissionCheck", "SystemPromptSection", "PermissionRequest", "PermissionDenied",
           "PostPermissionDecision", "PreCompact", "PostCompact", "SubagentStart",
           "SubagentStop", "FileChanged", "CwdChanged", "WorktreeCreate", "WorktreeRemove", "PostToolBatch", "ModelSwitch", "Notification", "Stop",
         ]),

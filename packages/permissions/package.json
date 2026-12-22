@@ -57,6 +57,11 @@
       "types": "./dist/permissionClassifier.d.ts",
       "import": "./dist/permissionClassifier.js"
     },
+    "./reviewEvidence.js": {
+      "source": "./src/reviewEvidence.ts",
+      "types": "./dist/reviewEvidence.d.ts",
+      "import": "./dist/reviewEvidence.js"
+    },
     "./permissionEngine.js": {
       "source": "./src/permissionEngine.ts",
       "types": "./dist/permissionEngine.d.ts",

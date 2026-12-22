@@ -209,7 +209,6 @@ describe("grantSandboxForMentionedRoots resolution contract", () => {
       cwd,
       config: { provider: "anthropic" } as never,
       sandboxResolution: sandbox,
-      _sandboxUnavailable: false,
       permissionEngine: new PermissionEngine({ permissionMode: "ask" }),
       persistentShell: null,
       hooks: {} as never,

@@ -30,7 +30,72 @@ export type HookEventName =
   | "PostToolBatch"
   | "ModelSwitch"
   | "Notification"
+  | "PermissionCheck"
+  | "SystemPromptSection"
   | "Stop";
+
+/** Events whose hooks RETURN a decision the engine adopts. Kept type-distinct
+ * from notification events so a notification-grade hook cannot believe it
+ * adjudicates: notification hooks observe; adjudication hooks decide.
+ * UserPromptSubmit rewrites the prompt (a decision); PermissionCheck
+ * adjudicates a permission ask. */
+export type AdjudicationEventName = "PermissionCheck" | "SystemPromptSection" | "UserPromptSubmit";
+
+/** Execution tier of a hook entry. `managed` entries run first and their
+ * decisions form a strictness floor for every lower tier: user/builtin hooks
+ * may keep or tighten a managed verdict, never loosen it. Tiers are derived
+ * from provenance (managed config layer = managed, plugin-shipped = builtin,
+ * everything else = user); an explicit `tier` may only de-escalate. */
+export type HookTier = "managed" | "user" | "builtin";
+
+/** Wire input for the PermissionCheck adjudication event. Fired only when the
+ * engine's internal evaluation already resolved to a non-hard ask — allow,
+ * deny, and hard-floor asks never enter the chain. */
+export interface PermissionCheckHookInput {
+  event: "PermissionCheck";
+  tool: string;
+  input: unknown;
+  primaryArg?: string;
+  cwd: string;
+  internalDecision: "ask";
+  internalReason: string;
+  /** Machine-readable provenance of the internal ask (rule/boundary/mode…). */
+  provenanceKind: string;
+}
+
+/** Wire output one PermissionCheck hook may return. `ask` (or no output at
+ * all) leaves the adjudication unchanged; `deny` and `allow` settle it. */
+export interface PermissionCheckHookOutput {
+  decision: "allow" | "ask" | "deny";
+  reason?: string;
+}
+
+/** Wire input for the SystemPromptSection adjudication event. Fired once per
+ * materialized section while the static prefix is assembled. `text` is the
+ * section's CURRENT text — as rewritten by earlier hooks in the same chain —
+ * so a hook always adjudicates what the next one will see. */
+export interface SystemPromptSectionHookInput {
+  event: "SystemPromptSection";
+  /** Registered section name (e.g. "safety", "tools"). Matcher target. */
+  section: string;
+  order: number;
+  text: string;
+  /** Tool names exposed this session — the same surface requires-filtering
+   * uses, so hooks can tell whether the section will render at all. */
+  toolNames: string[];
+  cwd: string;
+}
+
+/** Wire output one SystemPromptSection hook may return. `{"text": "..."}`
+ * replaces the section text for every downstream consumer; `{"text": null}`
+ * (or empty string) deletes the section outright. No output = no opinion.
+ * Deletion is tier-final: once a tier boundary passes with the section
+ * deleted, lower tiers cannot resurrect it — removal of policy text is the
+ * operation that must survive user-tier disagreement, while replacement
+ * text stays freely rewritable (every rewrite is audited). */
+export interface SystemPromptSectionHookOutput {
+  text?: string | null;
+}
 
 export type HookExecutionOutcome = "ok" | "blocked" | "error" | "timeout" | "untrusted";
 
@@ -65,6 +130,11 @@ export interface HookEntryConfig {
  * fail-closed. The attempt is surfaced as a warning, never silent — an
  * observer emitting effect decisions is misconfiguration or compromise. */
   mode?: "blocking" | "observer";
+ /** Execution tier override. May only DE-escalate the tier derived from
+ * provenance — a user hook cannot promote itself into the managed tier,
+ * or managed-tier floors would be user-rewritable, defeating the point
+ * of having floors. */
+  tier?: HookTier;
  /** Agent handler: spawn a sub-agent with the payload as its objective; its
  * conclusion text is parsed as JSON decisions. Heavier than `prompt` but can
  * read_file to inspect the repo. Mutually exclusive with `command`/`http`.
@@ -112,6 +182,18 @@ export interface HooksConfig {
   Setup?: HookEntryConfig[];
  /** Fires when the user submits a prompt, before the model sees it. Can block or rewrite. */
   UserPromptSubmit?: HookEntryConfig[];
+ /** Fires when the permission engine's internal evaluation settles on a
+  * non-hard ask, before mode/classifier/prompt processing. Matcher: tool
+  * name. Hooks return `{"decision":"allow"|"ask"|"deny","reason":...}` —
+  * an adjudication event: the chain's verdict replaces the internal ask. */
+  PermissionCheck?: HookEntryConfig[];
+ /** Fires once per materialized system-prompt section while the static prefix
+  * assembles. Matcher: section name. Hooks return `{"text": "..."}` to replace
+  * the section or `{"text": null}` to delete it — an adjudication event: the
+  * chain's output is what the model actually reads. Rewrites only reach
+  * registered sections; contributing NEW sections goes through the plugin
+  * registration surface so the two surfaces audit separately. */
+  SystemPromptSection?: HookEntryConfig[];
   PreToolUse?: HookEntryConfig[];
   PostToolUse?: HookEntryConfig[];
   /**

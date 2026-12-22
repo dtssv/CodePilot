@@ -32,6 +32,7 @@ export function buildPermissionDecisionEvent(input: {
   policyVersion: number;
   toolInput: unknown;
   grantedRules?: string[];
+  classifier?: Extract<Event, { type: "permission_decision" }>["classifier"];
 }): Extract<Event, { type: "permission_decision" }> {
   return {
     type: "permission_decision",
@@ -49,5 +50,6 @@ export function buildPermissionDecisionEvent(input: {
     policyVersion: input.policyVersion,
     inputHash: permissionInputHash(input.toolInput),
     ...(input.grantedRules?.length ? { grantedRules: [...input.grantedRules] } : {}),
+    ...(input.classifier ? { classifier: input.classifier } : {}),
   };
 }

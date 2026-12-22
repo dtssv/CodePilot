@@ -17,6 +17,7 @@ export const ALL_HOOK_EVENTS: HookEvent[] = [
   "PreToolUse",
   "PostToolUse",
   "PostToolUseFailure",
+  "PermissionCheck",
   "PermissionRequest",
   "PermissionDenied",
   "PostPermissionDecision",
