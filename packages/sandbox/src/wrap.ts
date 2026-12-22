@@ -15,6 +15,8 @@ import { jobObjectLauncherPath,
   slirp4netnsPath,
 } from "./backend.js";
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
+import { winPathToWsl } from "./pathUtils.js";
+import { ensureWinAclGrant } from "./winAcl.js";
 import { buildSeatbeltProfile, runtimeToolchainRoots, sshAgentForwardTarget } from "./seatbeltProfile.js";
 export { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "./seatbeltProfile.js";
 import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "@codepilot/contracts/sandbox.js";
@@ -239,6 +241,8 @@ export function wrapCommand(
     slirpPath?: string | null;
     /** Test seam: force the Landlock launcher path (or null for "absent"). */
     landlockPath?: string | null;
+    /** Test seam: force the jobobject helper path (or null for "absent"). */
+    jobobjectPath?: string | null;
   },
 ): WrappedCommand {
   if (policy.mode === "off") {
@@ -408,6 +412,71 @@ export function wrapCommand(
       unavailable,
     };
   }
+  if (backend === "win32-acl") {
+ // Native Windows path: restricted-token confinement through the jobobject
+ // helper. Write capability is carved per target with hash-derived
+ // capability SIDs; the confined token carries only those SIDs, so every
+ // other object on the host denies writes by DACL. Grants are standing and
+ // idempotent — the first wrap per process performs the helper round-trip,
+ // later wraps reuse the in-process cache entry.
+    const helper = opts?.jobobjectPath !== undefined ? opts.jobobjectPath : jobObjectLauncherPath();
+    if (helper && ensurePrivateTmpDir(policy)) {
+      const grantTargets = [policy.privateTmpDir, ...policy.writableRoots.filter((r) => existsSync(r))];
+      const sids: string[] = [];
+      const failures: string[] = [];
+      for (const target of grantTargets) {
+        const grant = ensureWinAclGrant(helper, target);
+        if (grant.ok) {
+          if (!sids.includes(grant.sid)) sids.push(grant.sid);
+        } else {
+          failures.push(`${target}: ${grant.error ?? "grant failed"}`);
+        }
+      }
+      if (failures.length === 0 && sids.length > 0) {
+        const shellArgs = ["run"];
+        for (const sid of sids) shellArgs.push("--sid", sid);
+        // The confined token cannot write the user's normal TEMP (DACL'd to
+        // the full user), so TEMP/TMP always redirect into the granted
+        // private scratch dir regardless of the tmpWrite policy — the
+        // alternative is every temp-writing tool breaking inside the jail.
+        shellArgs.push("--tempdir", policy.privateTmpDir, "--");
+        return {
+          command,
+          shell: helper,
+          shellArgs,
+          sandboxed: true,
+          backend,
+        };
+      }
+      // Fail-closed: a confined process without its workspace grants is
+      // useless (even legitimate writes deny), and running bare would be
+      // the lie the matrix exists to prevent.
+      const unavailable = buildSandboxUnavailable();
+      return {
+        command: `echo ${shellQuote(
+          `[sandbox] denied: win32-acl backend could not establish write grants ` +
+          `(${failures.join("; ") || "no writable targets"}). Refusing to run the command ` +
+          `bare. ${unavailable.hint}`
+        )} >&2; exit 126`,
+        sandboxed: false,
+        backend,
+        unavailable,
+      };
+    }
+    // Helper absent or private temp unavailable: never fall through into the
+    // POSIX backend construction below — a cmd-dialect command wrapped in
+    // bwrap/seatbelt shape would run nowhere while claiming confinement.
+    const unavailable = buildSandboxUnavailable();
+    return {
+      command: `echo ${shellQuote(
+        `[sandbox] denied: win32-acl backend selected but the jobobject helper or the ` +
+        `private temp root is unavailable. Refusing to run the command bare. ${unavailable.hint}`
+      )} >&2; exit 126`,
+      sandboxed: false,
+      backend,
+      unavailable,
+    };
+  }
   if (backend === "wsl-bwrap") {
  // Windows path: re-exec the command inside the default WSL distro under
  // bwrap. The Windows cwd is mapped via /mnt/<drive>/...; writable roots
@@ -444,10 +513,14 @@ export function wrapCommand(
       args.push("--bind", root, root);
     }
     // Re-bind protected metadata read-only so hooks/config/objects can't be
-    // rewritten through an approved shell command.
+    // rewritten through an approved shell command. The list is a speculative
+    // superset (config.worktree/commondir/gitdir exist only in linked
+    // worktrees); bwrap aborts the whole launch when a bind source is absent.
     for (const p of policy.protectedSubpaths) {
-      const wp = winPathToWsl(p);
-      args.push("--ro-bind", wp, wp);
+      if (existsSync(p)) {
+        const wp = winPathToWsl(p);
+        args.push("--ro-bind", wp, wp);
+      }
     }
     for (const p of policy.controlPaths ?? []) {
       if (existsSync(p)) {
@@ -633,9 +706,4 @@ export function bwrapSensitiveMasks(
   return args;
 }
 
-/** Translate a Windows path (C:\foo\bar) to its WSL mount (/mnt/c/foo/bar). */
-export function winPathToWsl(p: string): string {
-  const m = p.match(/^([A-Za-z]):[\\/](.*)$/);
-  if (!m) return p.replace(/\\/g, "/");
-  return `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}`;
-}
+export { winPathToWsl } from "./pathUtils.js";

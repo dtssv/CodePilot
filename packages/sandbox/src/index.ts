@@ -14,4 +14,5 @@ export * from "./sensitivePaths.js";
 export * from "./sessionBind.js";
 export * from "./shellParse.js";
 export * from "./terminateTree.js";
+export * from "./winAcl.js";
 export * from "./wrap.js";

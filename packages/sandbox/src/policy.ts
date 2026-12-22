@@ -5,7 +5,7 @@
 
 export type { NetworkUploadCheck } from "./commandChecks.js";
 export { checkDangerousCommand, checkNetworkUpload } from "./commandChecks.js";
-export { looksLikeSandboxNetworkDenial, looksLikeSandboxWriteDenial } from "./denialDetection.js";
+export { looksLikeSandboxNetworkDenial, looksLikeSandboxWriteDenial, windowsIsmInWslHint } from "./denialDetection.js";
 export { assertPathAllowed, assertPathAllowedAsync } from "./pathEnforcement.js";
 export {
   addWritableRoot,

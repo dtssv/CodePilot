@@ -67,6 +67,20 @@ const MATRIX: Record<SandboxBackend, Omit<BackendCapabilities, "backend">> = {
       "no resource limits",
     ],
   },
+  "win32-acl": {
+    filesystem: "enforced",
+    network: "none",
+    credentialMasking: "partial",
+    envScrub: "none",
+    resourceLimits: "none",
+    degradations: [
+      "NETWORK NOT ENFORCED: ACL/integrity-level confinement is filesystem-only — a sandboxed command retains full network access; the network policy is advisory only on this backend",
+      "READS NOT CONFINED: the token is write-restricted by necessity — a fully restricted token cannot initialize a process (verified: dies before main) — so even user-only-DACL credential files remain readable inside the jail; sensitive reads rely entirely on the file-tool floor and bash token ask",
+      "no environment scrub yet: the confined process inherits the launcher's environment including credential-shaped variables",
+      "no resource limits: the job object binds process-tree lifetime but does not cap process count or memory — a fork bomb inside the jail affects the host",
+      "grants are standing host-visible ACL mutations: workspace write ACEs persist across sessions by design (same path re-derives the same capability SID) and are removed only by explicit revocation",
+    ],
+  },
   "win32-jobobject": {
     filesystem: "none",
     network: "none",

@@ -13,6 +13,7 @@ import {
   refreshGitProtectedSubpaths,
   looksLikeSandboxWriteDenial,
   looksLikeSandboxNetworkDenial,
+  windowsIsmInWslHint,
   modelShellEnv,
   type ShellEnvOptions,
 } from "@codepilot/sandbox/sandbox.js";
@@ -361,6 +362,24 @@ ${r.stderr}`;
       }
     }
 
+    // Windows idioms failing inside the WSL Linux shell: teach the repair on
+    // the first failure instead of leaving the model to rediscover POSIX
+    // syntax by trial and error. Only the sandboxed Linux run carries the
+    // hint — once the command escalated, it executes in native cmd.exe where
+    // the same idioms are correct.
+    let windowsIsmNote = "";
+    if (
+      r.reason !== "timeout" &&
+      r.code !== 0 &&
+      wrapped.sandboxed &&
+      wrapped.backend === "wsl-bwrap" &&
+      !escalated &&
+      !escalatedRetried
+    ) {
+      const hint = windowsIsmInWslHint(input.command, `${r.stdout}\n${r.stderr}`);
+      if (hint) windowsIsmNote = `${hint}\n`;
+    }
+
     if (r.reason === "timeout" && r.proc) {
       const partial = [r.stdout, r.stderr].filter((s) => s.length > 0).join("\n");
       const job = await adoptBackgroundJob({
@@ -397,6 +416,9 @@ ${r.stderr}`;
             ? (r.stdout.length > 0 ? "\n" : "") + `[stderr]\n${r.stderr}`
             : "");
     content = elideBinaryLines(content);
+    if (windowsIsmNote) {
+      content = windowsIsmNote + content;
+    }
     if (escalationNote) {
       content = escalationNote + content;
     }

@@ -107,6 +107,11 @@
       "types": "./dist/terminateTree.d.ts",
       "import": "./dist/terminateTree.js"
     },
+    "./winAcl.js": {
+      "source": "./src/winAcl.ts",
+      "types": "./dist/winAcl.d.ts",
+      "import": "./dist/winAcl.js"
+    },
     "./wrap.js": {
       "source": "./src/wrap.ts",
       "types": "./dist/wrap.d.ts",

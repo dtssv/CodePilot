@@ -69,6 +69,23 @@ interface SandboxPermissionSink {
   addWorkingDirectory(dir: string): void;
 }
 
+/** Live answer to "is the active sandbox mode without a usable OS backend".
+ * Backend absence is often transient — a WSL VM still booting when the
+ * session bound, a spawn starved on a loaded host — so this is re-evaluated
+ * from current detection (TTL-cached, cheap) rather than frozen at bind
+ * time: sessions self-heal when the backend appears, and the inverse
+ * direction stays fail-closed because a backend that vanishes mid-session
+ * is re-detected on the same path. */
+export function sandboxUnavailableNow(host: {
+  sandboxResolution: ResolvedSandbox;
+}): boolean {
+  return (
+    host.sandboxResolution.mode !== "off" &&
+    detectSandboxBackend() === "none" &&
+    host.sandboxResolution.fallback === "deny"
+  );
+}
+
 interface CommandSandboxSink {
   setCommandSandbox(policy: ResolvedSandbox | undefined): void;
 }
@@ -76,7 +93,6 @@ interface CommandSandboxSink {
 export type SandboxHost = {
   config: CodepilotConfig;
   sandboxResolution: ResolvedSandbox;
-  _sandboxUnavailable: boolean;
   permissionEngine: SandboxPermissionSink;
   persistentShell: PersistentShell | null;
   hooks: CommandSandboxSink;
@@ -263,10 +279,6 @@ export function setSandboxMode(
     host.sandboxResolution.proxyUrl = priorProxy.url;
     host.sandboxResolution.proxyEnforcement = priorProxy.enforcement;
   }
-  host._sandboxUnavailable =
-    host.sandboxResolution.mode !== "off" &&
-    detectSandboxBackend() === "none" &&
-    host.sandboxResolution.fallback === "deny";
   host.permissionEngine.setSandbox(host.sandboxResolution, host.cwd);
   if (host.config.hookSandbox !== false) {
     host.hooks.setCommandSandbox(host.sandboxResolution);
@@ -297,8 +309,9 @@ export function setSandboxMode(
  * specific install guidance when unavailable. */
 export function getSandboxStatus(host: SandboxHost): SandboxStatus {
   const probed = detectSandboxEnforcement();
-  const missing: SandboxMissingCapability[] = host._sandboxUnavailable ? ["os-sandbox"] : [...probed.missing];
-  let enforcement = host._sandboxUnavailable ? "unavailable" : probed.enforcement;
+  const unavailable = sandboxUnavailableNow(host);
+  const missing: SandboxMissingCapability[] = unavailable ? ["os-sandbox"] : [...probed.missing];
+  let enforcement: SandboxStatus["enforcement"] = unavailable ? "unavailable" : probed.enforcement;
   if (
     host.sandboxResolution.networkPolicy.mode === "proxy" &&
     (host.sandboxResolution.proxyEnforcement === "best-effort" || host.sandboxResolution.proxyEnforcement === "unavailable") &&
@@ -309,7 +322,7 @@ export function getSandboxStatus(host: SandboxHost): SandboxStatus {
   }
   return {
     mode: host.sandboxResolution.mode,
-    unavailable: host._sandboxUnavailable,
+    unavailable,
     backend: probed.backend,
     enforcement,
     missing,
@@ -329,6 +342,6 @@ export function getSandboxStatus(host: SandboxHost): SandboxStatus {
       readable: [...(host.sandboxResolution.readableRoots ?? [])],
       writable: [...host.sandboxResolution.writablePaths],
     },
-    reason: host._sandboxUnavailable ? buildSandboxUnavailable() : undefined,
+    reason: unavailable ? buildSandboxUnavailable() : undefined,
   };
 }

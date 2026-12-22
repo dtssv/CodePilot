@@ -17,6 +17,8 @@ import {
   gitMetadataWriteHit,
   looksLikeSandboxWriteDenial,
   looksLikeSandboxNetworkDenial,
+  windowsIsmInWslHint,
+  parseWslEnvironmentProbe,
   winPathToWsl,
   bwrapSensitiveMasks,
   wrapCommand,
@@ -698,6 +700,24 @@ describe("bwrap strict read model", () => {
     expect(resolveSandbox(undefined, cwd).strictReadModel).toBe(true);
     expect(resolveSandbox({ strictReadModel: false }, cwd).strictReadModel).toBe(false);
   });
+
+  it("wsl-bwrap ro-binds only protected subpaths that exist — a missing source aborts bwrap", async () => {
+    const d = await mkdtemp(join(tmpdir(), "cp-wsl-robind-"));
+    try {
+      const present = join(d, "config");
+      await writeFile(present, "[core]\n");
+      const absent = join(d, "config.worktree");
+      const base = resolveSandbox({ network: true }, d);
+      const p = { ...base, protectedSubpaths: [present, absent] };
+      const w = wrapCommand("true", p, { backend: "wsl-bwrap" });
+      const presentJail = winPathToWsl(present);
+      const absentJail = winPathToWsl(absent);
+      expect(w.command).toContain(`'--ro-bind' '${presentJail}' '${presentJail}'`);
+      expect(w.command).not.toContain(absentJail);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("bwrapSensitiveMasks", () => {
@@ -1315,6 +1335,74 @@ describe("formatSandboxPromptNote", () => {
     expect(note).toMatch(/WARNING: no OS sandbox backend/);
     expect(note).toContain("install bubblewrap");
   });
+
+  it("declares the Linux execution environment on wsl-bwrap", () => {
+    const note = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+      backend: "wsl-bwrap",
+      tmpWrite: "private",
+      privateTmpDir: "D:\\work\\proj\\.codepilot\\tmp",
+      wsl: { interop: true, missingTools: ["node"] },
+    });
+    expect(note).toContain("Linux /bin/sh inside the WSL2 distro, NOT Windows cmd");
+    expect(note).toContain("POSIX syntax");
+    expect(note).toContain("/mnt/<drive>/...");
+    expect(note).toContain("read_file/edit_file/write_file) keep using Windows paths");
+    expect(note).toContain("/mnt/d/work/proj/.codepilot/tmp");
+    expect(note).not.toContain("D:\\work\\proj\\.codepilot\\tmp");
+    expect(note).toContain("via interop as <name>.exe");
+    expect(note).toContain("WSL distro PATH lacks: node");
+    expect(note).toContain("escalate_sandbox on Windows runs THAT command in native cmd.exe");
+  });
+
+  it("keeps conditional wsl lines out when the probe did not answer or disprove them", () => {
+    const noProbe = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+      backend: "wsl-bwrap",
+    });
+    expect(noProbe).toContain("Linux /bin/sh inside the WSL2 distro");
+    expect(noProbe).not.toContain("via interop as <name>.exe");
+    expect(noProbe).not.toContain("WSL distro PATH lacks");
+
+    const noInterop = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+      backend: "wsl-bwrap",
+      wsl: { interop: false, missingTools: [] },
+    });
+    expect(noInterop).not.toContain("via interop as <name>.exe");
+    expect(noInterop).not.toContain("WSL distro PATH lacks");
+  });
+
+  it("never mentions the Linux environment on non-wsl backends", () => {
+    for (const backend of ["seatbelt", "bwrap", "landlock", "win32-jobobject"]) {
+      const note = formatSandboxPromptNote({
+        mode: "workspace-write",
+        network: true,
+        extraWritablePaths: [],
+        backend,
+      });
+      expect(note).not.toContain("WSL2 distro");
+      expect(note).not.toContain("cmd.exe, not in WSL");
+    }
+  });
+
+  it("shows the host form of the private temp dir on non-wsl backends", () => {
+    const note = formatSandboxPromptNote({
+      mode: "workspace-write",
+      network: true,
+      extraWritablePaths: [],
+      backend: "seatbelt",
+      tmpWrite: "private",
+      privateTmpDir: "/Users/x/proj/.codepilot/tmp",
+    });
+    expect(note).toContain("/Users/x/proj/.codepilot/tmp");
+  });
 });
 
 describe("P0 sandbox hardening", () => {
@@ -1413,5 +1501,111 @@ describe("control-plane write protection (writable root overlapping ~/.codepilot
     // the whole point of the minimal-writable posture.
     expect(cp).not.toContain(projectStatePath(home, "scratch"));
     expect(cp).not.toContain(projectStatePath(home, "tmp"));
+  });
+});
+
+describe("windowsIsmInWslHint", () => {
+  it("detects cmd builtins from dash not-found output", () => {
+    const hint = windowsIsmInWslHint("dir", "sh: 1: dir: not found");
+    expect(hint).not.toBeNull();
+    expect(hint).toContain("`dir` is a cmd.exe builtin");
+    expect(hint).toContain("`ls`");
+  });
+
+  it("detects cmd builtins from bash command-not-found output", () => {
+    const hint = windowsIsmInWslHint("copy a b", "bash: line 1: copy: command not found");
+    expect(hint).toContain("`cp`");
+  });
+
+  it("does not treat type as a cmd builtin — it is a POSIX shell builtin", () => {
+    // `type foo` inside sh fails as the builtin reporting the missing operand,
+    // and the extraction must not mistake that for a cmd-ism either.
+    expect(windowsIsmInWslHint("type foo", "type: foo: not found")).toBeNull();
+    expect(windowsIsmInWslHint("type foo", "sh: 1: type: not found")).toBeNull();
+  });
+
+  it("ignores not-found words that exist in both worlds", () => {
+    expect(windowsIsmInWslHint("node app.js", "bash: node: command not found")).toBeNull();
+  });
+
+  it("detects Windows drive paths confirmed by the output", () => {
+    const hint = windowsIsmInWslHint(
+      "cat D:\\work\\out.txt",
+      "cat: 'D:\\work\\out.txt': No such file or directory",
+    );
+    expect(hint).not.toBeNull();
+    expect(hint).toContain("/mnt/d/work/out.txt");
+  });
+
+  it("detects drive paths the shell de-escaped before failing", () => {
+    // Unquoted `D:\x` in POSIX sh loses the backslash before execution, so the
+    // error shows `D:x` — same drive letter still confirms the signature.
+    const hint = windowsIsmInWslHint(
+      "cat D:\\x\\y",
+      "cat: D:xy: No such file or directory",
+    );
+    expect(hint).not.toBeNull();
+    expect(hint).toContain("/mnt/d/x/y");
+  });
+
+  it("requires the not-found signature even when the failure quotes the drive path", () => {
+    // A failure of a different kind quoting the same path is ambiguous — the
+    // literal-name file may genuinely exist — so the hint stays out.
+    expect(
+      windowsIsmInWslHint("cat D:\\work\\out.txt", "cat: 'D:\\work\\out.txt': Permission denied"),
+    ).toBeNull();
+  });
+
+  it("requires the drive token in the output — a bare command-side path is not enough", () => {
+    expect(windowsIsmInWslHint("cat D:\\work\\out.txt", "cat: some other failure")).toBeNull();
+  });
+
+  it("requires the output to carry the same drive letter", () => {
+    expect(
+      windowsIsmInWslHint("cat D:\\work\\out.txt", "cat: /mnt/c/unrelated: No such file or directory"),
+    ).toBeNull();
+  });
+
+  it("does not fire on ordinary POSIX failures", () => {
+    expect(windowsIsmInWslHint("ls /nonexistent", "ls: cannot access '/nonexistent': No such file or directory")).toBeNull();
+  });
+
+  it("detects Windows executables hitting the exec format wall", () => {
+    const hint = windowsIsmInWslHint("node.exe --version", "sh: 1: node.exe: cannot execute binary file");
+    expect(hint).not.toBeNull();
+    expect(hint).toContain("interop");
+  });
+
+  it("does not fire exec-format hints for Linux binaries", () => {
+    expect(
+      windowsIsmInWslHint("./build/agent", "./build/agent: cannot execute binary file: Exec format error"),
+    ).toBeNull();
+  });
+});
+
+describe("parseWslEnvironmentProbe", () => {
+  it("parses the full probe output", () => {
+    const parsed = parseWslEnvironmentProbe(
+      "miss:node\nhave:git\nmiss:python3\ninterop:yes\n",
+    );
+    expect(parsed).toEqual({ interop: true, missingTools: ["node", "python3"] });
+  });
+
+  it("parses negative interop and empty missing tools", () => {
+    const parsed = parseWslEnvironmentProbe("have:node\nhave:git\nhave:python3\ninterop:no\n");
+    expect(parsed).toEqual({ interop: false, missingTools: [] });
+  });
+
+  it("returns null when the interop line is absent", () => {
+    expect(parseWslEnvironmentProbe("have:node\nhave:git\nhave:python3\n")).toBeNull();
+  });
+
+  it("returns null when no tool line is present", () => {
+    expect(parseWslEnvironmentProbe("interop:yes\n")).toBeNull();
+  });
+
+  it("returns null for garbage output", () => {
+    expect(parseWslEnvironmentProbe("bwrap (0.9.0)\\nnoise")).toBeNull();
+    expect(parseWslEnvironmentProbe("")).toBeNull();
   });
 });

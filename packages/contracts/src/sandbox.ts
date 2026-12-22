@@ -114,8 +114,8 @@ export interface WrappedCommand {
  /** Shell args prefix (e.g. ["-e"] for wsl.exe). */
   shellArgs?: string[];
   sandboxed: boolean;
- /** "seatbelt" | "bwrap" | "landlock" | "wsl-bwrap" | "win32-jobobject" | "none" */
-  backend: "seatbelt" | "bwrap" | "landlock" | "wsl-bwrap" | "win32-jobobject" | "none";
+ /** "seatbelt" | "bwrap" | "landlock" | "wsl-bwrap" | "win32-acl" | "win32-jobobject" | "none" */
+  backend: "seatbelt" | "bwrap" | "landlock" | "wsl-bwrap" | "win32-acl" | "win32-jobobject" | "none";
  /** Human-readable note to prefix to output when unsandboxed. */
   warning?: string;
  /** When no backend could sandbox the command (fail-closed), a structured

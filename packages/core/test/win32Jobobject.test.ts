@@ -4,6 +4,7 @@
 // stub, USERPROFILE redirect, a fake helper file — never the real job object.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,32 @@ import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
 const originalUserprofile = process.env.USERPROFILE;
+// Captured before any platform stub: whether this test runs on a real
+// Windows host decides if the WSL fallback ordering is exercisable at all.
+const realPlatform = process.platform;
+
+/** The launcher probe deliberately builds forward-slash paths (valid for
+ * every Windows file API), so path equality here is separator-insensitive. */
+const fwd = (p: string): string => p.replaceAll("\\", "/");
+
+/** True when this host genuinely answers the WSL bubblewrap probe. On such a
+ * host detection correctly prefers wsl-bwrap, and the jobobject fallback
+ * ordering is untestable — no test-side composition can hide a System32
+ * wsl.exe from the spawn search order. */
+function hostWslBwrapPresent(): boolean {
+  if (realPlatform !== "win32") return false;
+  try {
+    execFileSync("wsl.exe", ["-e", "bwrap", "--version"], {
+      stdio: ["ignore", "ignore", "ignore"],
+      // Cold VM boot dominates; probing here once keeps the skip decision
+      // consistent with what real detection will find.
+      timeout: 25_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function stubPlatform(value: string): void {
   Object.defineProperty(process, "platform", { value, configurable: true });
@@ -52,7 +79,7 @@ describe("win32-jobobject backend", () => {
     expect(jobObjectLauncherPath()).toBeNull();
     const helper = installFakeHelper(process.env.USERPROFILE!);
     resetSandboxBackendCache();
-    expect(jobObjectLauncherPath()).toBe(helper);
+    expect(fwd(jobObjectLauncherPath() ?? "")).toBe(fwd(helper));
   });
 
   it("probe without USERPROFILE falls back to the system-wide install path only", () => {
@@ -63,7 +90,8 @@ describe("win32-jobobject backend", () => {
     expect(jobObjectLauncherPath()).toBeNull();
   });
 
-  it("detection selects win32-jobobject on win32 when no WSL bwrap answers", () => {
+  it("detection selects win32-jobobject on win32 when no WSL bwrap answers", (ctx) => {
+    if (hostWslBwrapPresent()) return ctx.skip();
     installFakeHelper(process.env.USERPROFILE!);
     resetSandboxBackendCache();
     expect(detectSandboxBackend()).toBe("win32-jobobject");
@@ -91,7 +119,7 @@ describe("win32-jobobject backend", () => {
     Object.defineProperty(process, "execPath", { value: join(binDir, "codepilot.exe"), configurable: true });
     try {
       resetSandboxBackendCache();
-      expect(jobObjectLauncherPath()).toBe(adjacent);
+      expect(fwd(jobObjectLauncherPath() ?? "")).toBe(fwd(adjacent));
     } finally {
       if (originalExecPath) Object.defineProperty(process, "execPath", originalExecPath);
     }
@@ -133,7 +161,7 @@ describe("win32-jobobject backend", () => {
     const wrapped = wrapCommand("echo hi & dir", policy, { backend: "win32-jobobject" });
     expect(wrapped.sandboxed).toBe(false);
     expect(wrapped.backend).toBe("win32-jobobject");
-    expect(wrapped.shell).toBe(helper);
+    expect(fwd(wrapped.shell ?? "")).toBe(fwd(helper));
     expect(wrapped.shellArgs).toEqual(["--"]);
     expect(wrapped.warning).toMatch(/cannot confine filesystem writes/);
  // Metacharacters pass through unescaped: the command is one argv element,

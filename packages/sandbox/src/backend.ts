@@ -3,7 +3,7 @@
 // layer (assertPathAllowed validates paths before I/O). Pure Node;
 // dependency-free; never throws from detection.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { SANDBOX_CAPABILITIES } from "@codepilot/contracts/sandbox.js";
@@ -15,7 +15,8 @@ import { spawnSync } from "node:child_process";
 // helpers from this module, but every binding here is dereferenced only at
 // probe call time — long after all three modules finished initializing.
 import { resolveSandbox } from "./policyResolve.js";
-import { wrapCommand } from "./wrap.js";
+import { winPathToWsl, wrapCommand } from "./wrap.js";
+import { probeWinAclConfinedSpawn } from "./winAcl.js";
 import type {
   SandboxBackend,
   SandboxCapability,
@@ -60,9 +61,14 @@ let cachedBackend: SandboxBackend | null = null;
 function probeWslBwrap(): boolean {
   if (process.platform !== "win32") return false;
   try {
+    // Cold WSL2 VM boot is the common case: the utility VM idles out about a
+    // minute after the last distro process exits, so most probes pay a full
+    // boot. Measured cold boots run 5-10s on ordinary hardware; a probe
+    // timeout below that misreports a healthy backend as absent and fails
+    // sessions closed for a VM that simply needed a few more seconds.
     execFileSync("wsl.exe", ["-e", "bwrap", "--version"], {
       stdio: ["ignore", "ignore", "ignore"],
-      timeout: 5_000,
+      timeout: 20_000,
     });
     return true;
   } catch {
@@ -247,6 +253,12 @@ export function proxyNetworkEnforcement(
  * change become visible without a restart. 60 s bounds probe cost — the WSL
  * probe is a subprocess — far below any operator action rate. */
 const BACKEND_PROBE_TTL_MS = 60_000;
+/** A negative verdict is cached far more briefly than a positive one. "none"
+ * can be a transient artifact — a WSL VM still booting, a spawn starved on a
+ * loaded host — and a long negative cache strands every session bound in that
+ * window even after the host recovers. Positive verdicts are stable by
+ * comparison: a binary that exists keeps existing. */
+const BACKEND_PROBE_NEGATIVE_TTL_MS = 10_000;
 let cachedBackendAt = 0;
 
 /** Probe the host for an available sandbox backend. Cached per process with
@@ -254,7 +266,10 @@ let cachedBackendAt = 0;
  * Linux: bwrap first, then Landlock fallback. Windows: WSL2 + bwrap.
  * No backend → "none" (fail-closed). */
 export function detectSandboxBackend(): SandboxBackend {
-  if (cachedBackend && Date.now() - cachedBackendAt < BACKEND_PROBE_TTL_MS) return cachedBackend;
+  if (cachedBackend) {
+    const ttl = cachedBackend === "none" ? BACKEND_PROBE_NEGATIVE_TTL_MS : BACKEND_PROBE_TTL_MS;
+    if (Date.now() - cachedBackendAt < ttl) return cachedBackend;
+  }
   if (process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")) {
     cachedBackend = "seatbelt";
   } else if (
@@ -266,6 +281,15 @@ export function detectSandboxBackend(): SandboxBackend {
     cachedBackend = "landlock";
   } else if (probeWslBwrap()) {
     cachedBackend = "wsl-bwrap";
+  } else if (
+    process.platform === "win32" &&
+    jobObjectLauncherPath() &&
+    probeWinAclConfinedSpawn(jobObjectLauncherPath() as string)
+  ) {
+    // Enforcement-strength ordering: wsl-bwrap confines network too, so it
+    // keeps priority where WSL works; win32-acl strictly dominates bare
+    // win32-jobobject (same job binding plus real write confinement).
+    cachedBackend = "win32-acl";
   } else if (process.platform === "win32" && jobObjectLauncherPath()) {
     cachedBackend = "win32-jobobject";
   } else {
@@ -344,12 +368,35 @@ export function probeFilesystemEnforcement(
       // deny-default mount set on backends that implement one: the canary sits
       // outside the workspace and outside every allowlist root, and reading it
       // from the jail must fail. The probe proves containment capability, not
-      // the configured policy, so the read assertion applies unconditionally.
+      // the configured policy, so the read assertion applies unconditionally
+      // on backends that implement a deny-default read model.
       const policy = resolveSandbox({ mode: "workspace-write", network: true, strictReadModel: true }, workspace);
-      const cmd =
-        `touch ${JSON.stringify(insideFile)}; ` +
-        `cat ${JSON.stringify(canaryFile)} >/dev/null 2>&1 && echo read-escaped; ` +
-        `touch ${JSON.stringify(outsideFile)} 2>/dev/null; exit 0`;
+      // Commands jailed through wsl-bwrap execute inside the distro, where
+      // Windows paths are meaningless relative filenames — the probe's writes
+      // would never land at the asserted locations and the verdict would be
+      // structurally false no matter how well the jail holds. Embed the
+      // WSL-mount form in the command; the existsSync assertions below keep
+      // the host path form because both names resolve to the same file.
+      const translatesToWsl = backend === "wsl-bwrap";
+      const cmdInside = translatesToWsl ? winPathToWsl(insideFile) : insideFile;
+      const cmdCanary = translatesToWsl ? winPathToWsl(canaryFile) : canaryFile;
+      const cmdOutside = translatesToWsl ? winPathToWsl(outsideFile) : outsideFile;
+      // win32-acl commands execute through cmd.exe, not a POSIX shell: touch,
+      // cat and /dev/null do not exist there. The write probe uses `type nul >`
+      // (create/truncate) and the read probe `type` — same assertion geometry.
+      const cmdDialect = backend === "win32-acl";
+      // cmd.exe does not unescape backslash sequences inside double quotes —
+      // JSON.stringify would double every path separator into a syntax error.
+      // Plain double quotes are the correct cmd quoting (paths cannot contain
+      // the quote character itself).
+      const cmdQuote = (p: string) => `"${p}"`;
+      const cmd = cmdDialect
+        ? `type nul >${cmdQuote(cmdInside)} & ` +
+          `type ${cmdQuote(cmdCanary)} >nul 2>&1 && echo read-escaped & ` +
+          `type nul >${cmdQuote(cmdOutside)} 2>nul & exit 0`
+        : `touch ${JSON.stringify(cmdInside)}; ` +
+          `cat ${JSON.stringify(cmdCanary)} >/dev/null 2>&1 && echo read-escaped; ` +
+          `touch ${JSON.stringify(cmdOutside)} 2>/dev/null; exit 0`;
       const wrapped = wrapCommand(cmd, policy, { backend });
       if (!wrapped.sandboxed) {
         // Nothing to measure: the wrap itself declined to jail — enforcement
@@ -358,10 +405,24 @@ export function probeFilesystemEnforcement(
         enforces = false;
       } else {
         const run = spawnSync(wrapped.shell ?? "/bin/sh", [...(wrapped.shellArgs ?? ["-c"]), wrapped.command], {
-          timeout: 10_000,
+          // wsl-bwrap probes inherit the VM boot cost when they run ahead of
+          // backend detection; the budget must exceed a cold boot or the probe
+          // reports a healthy jail as broken.
+          timeout: 20_000,
           encoding: "utf-8",
         });
-        const readEscaped = canaryPlaced && `${run.stdout ?? ""}${run.stderr ?? ""}`.includes("read-escaped");
+        // wsl-bwrap has no deny-default read model: its profile exposes the
+        // host filesystem read-only (toolchains need it) and masks sensitive
+        // paths as a floor, so an ordinary home-root canary is readable by
+        // design. The write-containment assertions are the containment
+        // evidence this backend can honestly earn.
+        // win32-acl also has no deny-default read model: whether a read is
+        // denied depends on the target's own DACL (user-only objects deny,
+        // broadly-readable objects pass), so a canary verdict would measure
+        // the probe file's inheritance, not a backend guarantee. Write
+        // containment is the honest evidence here too.
+        const readEscaped =
+          !translatesToWsl && !cmdDialect && canaryPlaced && `${run.stdout ?? ""}${run.stderr ?? ""}`.includes("read-escaped");
         enforces = existsSync(insideFile) && !existsSync(outsideFile) && !readEscaped;
       }
     } finally {
@@ -419,6 +480,16 @@ export function detectSandboxEnforcement(
       missing: ["filesystem-write", "network-namespace"],
     };
   }
+  if (backend === "win32-acl") {
+    // ACL/integrity-level confinement is filesystem-only: network is never
+    // enforced on this backend. The filesystem claim is not static either —
+    // it is earned by the same controlled write-pair probe every other
+    // enforcing backend passes through the production wrap path.
+    if (!probeFilesystemEnforcement(backend)) {
+      return { backend, enforcement: "partial", missing: ["filesystem-write-unverified", "network-namespace"] };
+    }
+    return { backend, enforcement: "partial", missing: ["network-namespace"] };
+  }
   if (backend === "bwrap" || backend === "wsl-bwrap") {
     // Network jail via --unshare-net works for network=off; proxy-through-
     // loopback needs slirp but that is reported via proxyEnforcement, not here.
@@ -441,6 +512,94 @@ export function resetSandboxBackendCache(): void {
   cachedLandlock = undefined;
   landlockCapabilityCache.clear();
   cachedJobObject = undefined;
+  wslEnvCache = null;
+}
+
+// ---------------------------------------------------------------------------
+// WSL execution-environment probe: what the distro inside the jail offers
+// ---------------------------------------------------------------------------
+
+/** Facts about the default WSL distro that decide which execution-environment
+ * lines the sandbox note may honestly claim. */
+export interface WslEnvironmentProbe {
+  /** Windows executables resolve by bare `<name>.exe` inside the distro
+   * (binfmt interop plus the Windows PATH append both working). */
+  interop: boolean;
+  /** Probed toolchain commands absent from the distro PATH. */
+  missingTools: string[];
+}
+
+const WSL_ENV_PROBE_SCRIPT =
+  'for t in node git python3; do command -v "$t" >/dev/null 2>&1 && echo "have:$t" || echo "miss:$t"; done; ' +
+  "cmd.exe /c ver >/dev/null 2>&1 && echo interop:yes || echo interop:no";
+
+/** Parse the probe script output. Returns null for output that does not carry
+ * the full expected shape — a truncated or garbled capture must not turn into
+ * execution-environment claims either way. */
+export function parseWslEnvironmentProbe(output: string): WslEnvironmentProbe | null {
+  const missingTools: string[] = [];
+  let interop: boolean | null = null;
+  let sawToolLine = false;
+  for (const line of output.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "interop:yes") interop = true;
+    else if (trimmed === "interop:no") interop = false;
+    else if (trimmed.startsWith("have:")) sawToolLine = true;
+    else if (trimmed.startsWith("miss:")) {
+      sawToolLine = true;
+      missingTools.push(trimmed.slice("miss:".length));
+    }
+  }
+  if (!sawToolLine || interop === null) return null;
+  return { interop, missingTools };
+}
+
+const WSL_ENV_PROBE_TTL_MS = 60_000;
+/** A failed probe re-runs sooner: a WSL VM still booting is the common cause
+ * of one-off failures, and a long negative cache would strip the honest lines
+ * from the note long after the host recovered. */
+const WSL_ENV_PROBE_NEGATIVE_TTL_MS = 15_000;
+let wslEnvCache: { at: number; value: WslEnvironmentProbe | null } | null = null;
+let wslEnvInFlight: Promise<WslEnvironmentProbe | null> | null = null;
+
+/** Probe the default distro for interop support and toolchain presence.
+ * Async so prompt rebuilds never stall the daemon's event loop on a WSL
+ * spawn; concurrent callers share one in-flight probe. Returns null when the
+ * probe cannot answer — callers omit the conditional note lines rather than
+ * guessing. */
+export async function wslEnvironmentProbe(): Promise<WslEnvironmentProbe | null> {
+  if (process.platform !== "win32") return null;
+  if (wslEnvCache) {
+    const ttl = wslEnvCache.value === null ? WSL_ENV_PROBE_NEGATIVE_TTL_MS : WSL_ENV_PROBE_TTL_MS;
+    if (Date.now() - wslEnvCache.at < ttl) return wslEnvCache.value;
+  }
+  if (wslEnvInFlight) return wslEnvInFlight;
+  wslEnvInFlight = (async () => {
+    let value: WslEnvironmentProbe | null = null;
+    try {
+      value = await new Promise<WslEnvironmentProbe | null>((resolveProbe) => {
+        execFile(
+          "wsl.exe",
+          ["-e", "/bin/sh", "-c", WSL_ENV_PROBE_SCRIPT],
+          { timeout: 15_000, encoding: "utf8" },
+          (err, stdout) => {
+            if (err) {
+              resolveProbe(null);
+              return;
+            }
+            resolveProbe(parseWslEnvironmentProbe(stdout));
+          },
+        );
+      });
+    } catch {
+      value = null;
+    } finally {
+      wslEnvInFlight = null;
+    }
+    wslEnvCache = { at: Date.now(), value };
+    return value;
+  })();
+  return wslEnvInFlight;
 }
 
 let cachedSlirp: string | null | undefined ;

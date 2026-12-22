@@ -1,16 +1,18 @@
 // Re-export barrel — keep `from "./sandbox/sandbox.js"` stable.
 
-export type { LandlockLauncherCapabilityReport } from "./backend.js";
+export type { LandlockLauncherCapabilityReport, WslEnvironmentProbe } from "./backend.js";
 export {
   buildSandboxUnavailable,
   detectSandboxBackend,
   detectSandboxEnforcement,
   landlockLauncherCapabilities,
   landlockLauncherPath,
+  parseWslEnvironmentProbe,
   proxyNetworkEnforcement,
   resetSandboxBackendCache,
   sandboxUnavailableHint,
   slirp4netnsPath,
+  wslEnvironmentProbe,
 } from "./backend.js";
 export type { NetworkUploadCheck } from "./policy.js";
 export {
@@ -38,6 +40,7 @@ export {
   SENSITIVE_WRITE_PATHS,
   sensitivePathHit,
   sensitiveReadPathsForJail,
+  windowsIsmInWslHint,
   writableRootForTarget,
 } from "./policy.js";
 export type {

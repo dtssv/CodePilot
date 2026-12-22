@@ -50,8 +50,14 @@ type jobobjectExtendedLimitInformation struct {
 }
 
 func main() {
-	// Split at the first "--": everything after it is the command line.
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "acl" {
+		os.Exit(runAcl(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "run" {
+		os.Exit(runConfined(args[1:]))
+	}
+	// Split at the first "--": everything after it is the command line.
 	sep := -1
 	for i, a := range args {
 		if a == "--" {

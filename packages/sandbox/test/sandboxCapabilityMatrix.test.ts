@@ -8,7 +8,7 @@ import { detectSandboxEnforcement } from "@codepilot/sandbox/backend.js";
 
 describe("backendCapabilities coherence", () => {
   it("every backend entry carries degradation notes for non-enforced dimensions", () => {
-    for (const backend of ["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-jobobject", "none"] as const) {
+    for (const backend of ["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"] as const) {
       const caps = backendCapabilities(backend);
       // Any dimension below "enforced" must be explained — the matrix is
       // worthless if it hides a gap by omission.

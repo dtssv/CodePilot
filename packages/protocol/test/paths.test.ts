@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseReference, looksLikeWorkspacePath } from "../src/paths.js";
+import { normalizeInputPath, parseReference, looksLikeWorkspacePath } from "../src/paths.js";
 
 describe("parseReference", () => {
   it("splits a path with a line anchor (grep's file:line form)", () => {
@@ -83,5 +83,36 @@ describe("looksLikeWorkspacePath", () => {
     expect(looksLikeWorkspacePath("--force")).toBe(false);
     expect(looksLikeWorkspacePath("hello world")).toBe(false);
     expect(looksLikeWorkspacePath("localhost:8080")).toBe(false);
+  });
+});
+
+describe("normalizeInputPath", () => {
+  const win = { platform: "win32" as const, homedir: "C:\\Users\\u" };
+  const posix = { platform: "linux" as const, homedir: "/home/u" };
+
+  it("translates git-bash drive paths on Windows only", () => {
+    expect(normalizeInputPath("/d/workspace/CodePilot/x.ts", win)).toBe("D:\\workspace\\CodePilot\\x.ts");
+    expect(normalizeInputPath("/c/Users/u/notes.md", win)).toBe("C:\\Users\\u\\notes.md");
+    expect(normalizeInputPath("/d", win)).toBe("D:");
+    expect(normalizeInputPath("/d/workspace/x.ts", posix)).toBe("/d/workspace/x.ts");
+  });
+
+  it("does not mangle genuine posix paths or current-drive rooted paths", () => {
+    expect(normalizeInputPath("/usr/bin/node", win)).toBe("/usr/bin/node");
+    expect(normalizeInputPath("/tmp/x.ts", win)).toBe("/tmp/x.ts");
+    expect(normalizeInputPath("/u", win)).toBe("U:");
+  });
+
+  it("expands a leading tilde to the home directory", () => {
+    expect(normalizeInputPath("~", posix)).toBe("/home/u");
+    expect(normalizeInputPath("~/notes.md", posix)).toBe("/home/u/notes.md");
+    expect(normalizeInputPath("~/notes.md", win)).toBe("C:\\Users\\u\\notes.md");
+    expect(normalizeInputPath("src/~/x.ts", posix)).toBe("src/~/x.ts");
+  });
+
+  it("leaves ordinary relative and absolute paths untouched", () => {
+    expect(normalizeInputPath("src/foo.ts", win)).toBe("src/foo.ts");
+    expect(normalizeInputPath("D:\\workspace\\x.ts", win)).toBe("D:\\workspace\\x.ts");
+    expect(normalizeInputPath("generated-images/a.png", posix)).toBe("generated-images/a.png");
   });
 });

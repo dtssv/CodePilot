@@ -88,3 +88,36 @@ export function looksLikeWorkspacePath(raw: string): boolean {
   // Judge path-shape on the anchor-stripped head so `src/foo.ts:42` counts.
   return hasPathShape(parseReference(s).path);
 }
+
+/**
+ * Platform corrections for model/user-supplied path strings, applied before
+ * OS resolution. Pure and injectable so tests drive every platform branch.
+ *
+ * Two translations, both semantic repairs rather than conveniences:
+ *
+ * - **MSYS/git-bash drive paths on Windows** — shell output on Windows shows
+ *   `D:\workspace` as `/d/workspace`, and models copy that form back into
+ *   prose. `path.win32.resolve` treats `/d/…` as a drive-relative rooted path
+ *   and produces the garbage `D:\d\workspace\…`. Only the exact single-letter
+ *   `/x/` or `/x` shape translates, so genuine posix paths (`/usr/bin`) and
+ *   current-drive rooted paths (`/tmp/x`) pass through untouched.
+ * - **`~` home expansion** — node's resolver treats `~` as a literal directory
+ *   name; a model writing `~/notes.md` means the home directory.
+ */
+export function normalizeInputPath(
+  raw: string,
+  env: { platform: NodeJS.Platform; homedir: string },
+): string {
+  let s = raw;
+  if (env.platform === "win32") {
+    const msys = /^\/([a-zA-Z])(\/|$)/.exec(s);
+    if (msys) {
+      s = `${msys[1]!.toUpperCase()}:${s.slice(2).replace(/\//g, "\\")}`;
+    }
+  }
+  if (s === "~") return env.homedir;
+  if (s.startsWith("~/") || s.startsWith("~\\")) {
+    return env.homedir.replace(/[/\\]+$/, "") + s.slice(1).replace(/\//g, env.platform === "win32" ? "\\" : "/");
+  }
+  return s;
+}

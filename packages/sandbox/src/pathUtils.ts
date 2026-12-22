@@ -21,3 +21,9 @@ export function isUnder(path: string, root: string): boolean {
   return p.startsWith(r.endsWith(sep) ? r : r + sep);
 }
 
+/** Translate a Windows path (C:\foo\bar) to its WSL mount (/mnt/c/foo/bar). */
+export function winPathToWsl(p: string): string {
+  const m = p.match(/^([A-Za-z]):[\\/](.*)$/);
+  if (!m) return p.replace(/\\/g, "/");
+  return `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}`;
+}
