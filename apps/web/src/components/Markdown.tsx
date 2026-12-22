@@ -8,10 +8,61 @@ import { parseMarkdownBlocks } from "@codepilot/ui-kit";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { t } from "../i18n.js";
-import { looksLikeWorkspacePath } from "../state/paths.js";
+import { looksLikeWorkspacePath, parseReference } from "../state/paths.js";
 import { splitThinking } from "../state/stripThinking.js";
 import { HighlightedCode } from "./HighlightedCode.js";
 import { CheckIcon, ChevronIcon, CopyIcon } from "./Icons.js";
+import { useProvenPath } from "./transcript/useProvenPath.js";
+
+/** Inline-code path reference whose clickability is EARNED, not syntactic.
+ * Renders as plain code until the resolve oracle proves the path exists —
+ * a rendered link must never lead to ENOENT. When the host provides no
+ * resolver the reference degrades to the legacy optimistic link rather than
+ * losing preview entirely. */
+function PathRef({
+  code,
+  onOpenPath,
+}: {
+  code: string;
+  onOpenPath: (path: string) => void;
+}): React.ReactElement {
+  const proven = useProvenPath(code);
+
+  const plain = (
+    <code className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)]">
+      {code}
+    </code>
+  );
+  if (proven.state === "proven") {
+    // Open the RESOLVED path but carry over any `:line[:col]` anchor from the
+    // original reference — resolution strips it, and the preview's scroll
+    // target depends on it.
+    const anchor = code.slice(parseReference(code).path.length);
+    return (
+      <button
+        type="button"
+        title={t("Preview")}
+        onClick={() => onOpenPath(proven.path + anchor)}
+        className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)] underline-offset-2 hover:underline"
+      >
+        {code}
+      </button>
+    );
+  }
+  if (proven.state === "no-oracle") {
+    return (
+      <button
+        type="button"
+        title={t("Preview")}
+        onClick={() => onOpenPath(code)}
+        className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)] underline-offset-2 hover:underline"
+      >
+        {code}
+      </button>
+    );
+  }
+  return plain;
+}
 
 export function Markdown({
   text,
@@ -366,17 +417,7 @@ function inline(text: string, onOpenPath?: (path: string) => void): ReactNode {
     if (m[1]) {
       const code = part.slice(1, -1);
       if (onOpenPath && looksLikeWorkspacePath(code)) {
-        out.push(
-          <button
-            key={k++}
-            type="button"
-            title={t("Preview")}
-            onClick={() => onOpenPath(code)}
-            className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)] underline-offset-2 hover:underline"
-          >
-            {code}
-          </button>,
-        );
+        out.push(<PathRef key={k++} code={code} onOpenPath={onOpenPath} />);
       } else {
         out.push(
           <code key={k++} className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)]">

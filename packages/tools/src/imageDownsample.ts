@@ -115,6 +115,44 @@ async function runHost(bin: string, args: string[]): Promise<boolean> {
 }
 
 /**
+ * Windows host resize through the in-box Windows PowerShell 5.1 + .NET
+ * Framework System.Drawing — the platform counterpart of sips/magick, with
+ * no install dependency. Paths travel as argv, never interpolated into the
+ * script text. Decode coverage: png/jpeg/gif(first frame)/bmp; webp has no
+ * System.Drawing codec and falls through to the caller's error path.
+ */
+const WINDOWS_RESIZE_SCRIPT = [
+  "param([string]$src, [string]$dst, [int]$maxDim)",
+  "Add-Type -AssemblyName System.Drawing",
+  "$img = [System.Drawing.Image]::FromFile($src)",
+  "try {",
+  "  $w = $img.Width",
+  "  $h = $img.Height",
+  "  $scale = 1.0",
+  "  $longest = [Math]::Max($w, $h)",
+  "  if ($longest -gt $maxDim) { $scale = $maxDim / $longest }",
+  "  $nw = [Math]::Max(1, [int][Math]::Round($w * $scale))",
+  "  $nh = [Math]::Max(1, [int][Math]::Round($h * $scale))",
+  "  $bmp = New-Object System.Drawing.Bitmap($nw, $nh)",
+  "  try {",
+  "    $g = [System.Drawing.Graphics]::FromImage($bmp)",
+  "    try {",
+  "      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic",
+  "      $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality",
+  "      $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality",
+  "      $g.DrawImage($img, 0, 0, $nw, $nh)",
+  "    } finally { $g.Dispose() }",
+  "    $ext = [System.IO.Path]::GetExtension($dst).ToLowerInvariant()",
+  "    $format = [System.Drawing.Imaging.ImageFormat]::Png",
+  "    if ($ext -eq '.jpg' -or $ext -eq '.jpeg') { $format = [System.Drawing.Imaging.ImageFormat]::Jpeg }",
+  "    elseif ($ext -eq '.bmp') { $format = [System.Drawing.Imaging.ImageFormat]::Bmp }",
+  "    $bmp.Save($dst, $format)",
+  "  } finally { $bmp.Dispose() }",
+  "} finally { $img.Dispose() }",
+  "",
+].join("\r\n");
+
+/**
  * Downscale `buf` to fit {@link IMAGE_MAX_DIMENSION} via sips/magick when
  * needed. Returns original buffer when already within limits or no host tool
  * is available.
@@ -159,7 +197,26 @@ export async function maybeDownsampleImage(
       ok = await runHost("magick", [src, "-resize", `${IMAGE_MAX_DIMENSION}x${IMAGE_MAX_DIMENSION}>`, dst]);
       if (ok) tool = "magick";
     }
-    if (!ok) {
+    if (!ok && process.platform === "win32") {
+      const ps1 = join(dir, "resize.ps1");
+      await writeFile(ps1, WINDOWS_RESIZE_SCRIPT, "utf-8");
+      ok = await runHost("powershell.exe", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        ps1,
+        src,
+        dst,
+        String(IMAGE_MAX_DIMENSION),
+      ]);
+      if (ok) tool = "powershell";
+    }
+    // Never try `convert` on Windows: the name resolves to the in-box NTFS
+    // filesystem conversion utility (System32\convert.exe), never to
+    // ImageMagick — ImageMagick's modern binary there is `magick`.
+    if (!ok && process.platform !== "win32") {
       ok = await runHost("convert", [src, "-resize", `${IMAGE_MAX_DIMENSION}x${IMAGE_MAX_DIMENSION}>`, dst]);
       if (ok) tool = "convert";
     }

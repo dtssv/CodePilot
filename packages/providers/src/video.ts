@@ -18,6 +18,12 @@ interface VideoGenRequest {
   seconds?: number;
   /** WxH or aspect-style size string, passed through verbatim. */
   size?: string;
+  /** Visible-watermark switch for endpoints that support it (seedance-family
+   * and most relays take a boolean `watermark`; some watermark by default, so
+   * callers pass false explicitly rather than omitting the field). Strict
+   * endpoints reject unknown parameters — those are retried without the
+   * field automatically, same contract as the image adapter. */
+  watermark?: boolean;
   /** Base64 (no data-URL prefix) first-frame image for image-to-video. */
   startImage?: string;
   /** Base64 final frame — models that support end anchors interpolate to it. */
@@ -51,31 +57,58 @@ async function safeText(res: Response): Promise<string> {
   }
 }
 
+/**
+ * True when a 400 complains specifically about the `watermark` field being
+ * unknown — the strict-endpoint signature that triggers one retry without
+ * the field. Kept identical in shape to the image adapter's rule.
+ */
+function isUnknownWatermarkError(status: number, text: string): boolean {
+  return (
+    status === 400 &&
+    /watermark/i.test(text) &&
+    /unknown|unrecognized|unsupported|not\s+permitted|unexpected/i.test(text)
+  );
+}
+
 async function createVideoJob(endpoint: VideoGenEndpoint, req: VideoGenRequest): Promise<string> {
   // multipart like the edits route: the start frame rides as input_reference.
-  const form = new FormData();
-  form.set("model", endpoint.model);
-  form.set("prompt", req.prompt);
-  if (req.seconds !== undefined) form.set("seconds", String(req.seconds));
-  if (req.size) form.set("size", req.size);
-  if (req.startImage) {
-    const bytes = Uint8Array.from(Buffer.from(req.startImage, "base64"));
-    form.append("input_reference", new Blob([bytes], { type: "image/png" }), "start.png");
+  const buildForm = (withWatermark: boolean) => {
+    const form = new FormData();
+    form.set("model", endpoint.model);
+    form.set("prompt", req.prompt);
+    if (req.seconds !== undefined) form.set("seconds", String(req.seconds));
+    if (req.size) form.set("size", req.size);
+    if (withWatermark && req.watermark !== undefined) form.set("watermark", String(req.watermark));
+    if (req.startImage) {
+      const bytes = Uint8Array.from(Buffer.from(req.startImage, "base64"));
+      form.append("input_reference", new Blob([bytes], { type: "image/png" }), "start.png");
+    }
+    if (req.endImage) {
+      const bytes = Uint8Array.from(Buffer.from(req.endImage, "base64"));
+      form.append("end_reference", new Blob([bytes], { type: "image/png" }), "end.png");
+    }
+    (req.references ?? []).forEach((b64, i) => {
+      const bytes = Uint8Array.from(Buffer.from(b64, "base64"));
+      form.append("reference_assets", new Blob([bytes]), `reference-${i}`);
+    });
+    return form;
+  };
+  const post = (withWatermark: boolean) =>
+    fetchWithRetry(
+      joinUrl(endpoint.baseURL, "videos"),
+      { method: "POST", headers: headers(endpoint.apiKey), body: buildForm(withWatermark), signal: req.signal },
+      { signal: req.signal },
+    );
+  let res = await post(true);
+  if (!res.ok) {
+    const text = await safeText(res);
+    if (req.watermark !== undefined && isUnknownWatermarkError(res.status, text)) {
+      res = await post(false);
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
+    } else {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
   }
-  if (req.endImage) {
-    const bytes = Uint8Array.from(Buffer.from(req.endImage, "base64"));
-    form.append("end_reference", new Blob([bytes], { type: "image/png" }), "end.png");
-  }
-  (req.references ?? []).forEach((b64, i) => {
-    const bytes = Uint8Array.from(Buffer.from(b64, "base64"));
-    form.append("reference_assets", new Blob([bytes]), `reference-${i}`);
-  });
-  const res = await fetchWithRetry(
-    joinUrl(endpoint.baseURL, "videos"),
-    { method: "POST", headers: headers(endpoint.apiKey), body: form, signal: req.signal },
-    { signal: req.signal },
-  );
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
   const job = (await res.json()) as Partial<VideoJob>;
   if (!job.id) throw new Error("video endpoint returned no job id");
   return job.id;

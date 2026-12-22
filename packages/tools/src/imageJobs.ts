@@ -26,7 +26,11 @@ export interface ImageJobMeta {
   status: ImageJobStatus;
   startedAt: number;
   finishedAt?: number;
-  /** Final workspace-relative path (extension follows the real media type). */
+  /** Final workspace-relative paths, one per generated candidate (extension
+   * follows the real media type). */
+  resultPaths?: string[];
+  /** Legacy single-path field in records written before multi-candidate
+   * support — read tolerance only, never written. */
   resultPath?: string;
   width?: number;
   height?: number;
@@ -88,7 +92,7 @@ export function spawnImageJob(
     outputRel: string;
     kind?: "image" | "video";
     ownerSessionId?: string;
-    work: (jobId: string) => Promise<{ resultPath: string; width?: number; height?: number }>;
+    work: (jobId: string) => Promise<{ resultPaths: string[]; width?: number; height?: number }>;
   },
 ): ImageJobMeta {
   const r = registryFor(cwd);
@@ -110,7 +114,7 @@ export function spawnImageJob(
     .then((result) => {
       meta.status = "done";
       meta.finishedAt = Date.now();
-      meta.resultPath = result.resultPath;
+      meta.resultPaths = result.resultPaths;
       if (result.width !== undefined) meta.width = result.width;
       if (result.height !== undefined) meta.height = result.height;
     })

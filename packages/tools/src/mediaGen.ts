@@ -7,6 +7,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { toPosixPath } from "@codepilot/paths/posixPath.js";
 import type { ImageGenConfig } from "@codepilot/contracts/config.js";
 import type { ToolContext, ToolResult } from "@codepilot/toolkernel/types.js";
 import { guardDeliveryWrite, guardPath } from "./_shared.js";
@@ -51,7 +52,10 @@ export async function prepareMediaGenOutput(
   const outDir = outDirInput?.trim() || defaultDir;
   const guard = await guardPath(ctx, outDir, "write");
   if (guard) return { ok: false, error: guard };
-  const stemRel = join(outDir, `${stemPrefix}-${Date.now()}`);
+  // The stem becomes the job's persisted/steered result reference: posix
+  // separators keep it valid inside the shell dialects the model actually
+  // uses (git-bash, WSL) as well as in session logs and client links.
+  const stemRel = toPosixPath(join(outDir, `${stemPrefix}-${Date.now()}`));
   const delivery = await guardDeliveryWrite(ctx, `${stemRel}${probeExt}`);
   if (delivery) return { ok: false, error: delivery };
   return { ok: true, stemRel };

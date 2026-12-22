@@ -34,6 +34,8 @@ import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { TaskStatusChip } from "./TaskStatusChip.js";
 import { useComposer } from "./useComposer.js";
+import { fetchWorkspaceImageData } from "../state/workspaceImage.js";
+import { resolveWorkspacePathCached } from "../state/pathResolution.js";
 
 export function AgentLayout({
   cp,
@@ -75,6 +77,14 @@ export function AgentLayout({
   );
   const connected = state.connection === "connected";
   const inTask = !!state.sessionId;
+  const fetchWorkspaceImage = useCallback(
+    (p: string) => fetchWorkspaceImageData(cp.client, p, state.cwd),
+    [cp.client, state.cwd],
+  );
+  const resolveWorkspacePath = useCallback(
+    (p: string) => resolveWorkspacePathCached(cp.client, state.cwd, p),
+    [cp.client, state.cwd],
+  );
   // ⌘F opens the transcript find bar while a task is open; an open file preview
   // registers a later scope and takes the shortcut over.
   useFindShortcut(openFind, inTask && state.rows.length > 0);
@@ -285,6 +295,8 @@ export function AgentLayout({
                   onAnswer={(a) => void cp.answerQuestion(a)}
                   onRetry={() => void cp.retryLast()}
                   onOpenPath={(p) => setPreview(parseReference(p).path)}
+                  fetchWorkspaceImage={fetchWorkspaceImage}
+                  resolveWorkspacePath={resolveWorkspacePath}
                   onAddToChat={(text) => {
                     const quote = text
                       .split("\n")

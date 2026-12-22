@@ -46,6 +46,14 @@ const schema = z.object({
     .describe("Reference asset (image/video/audio) guiding subject, style, motion or voice — local path or http(s) URL. Not shown as-is."),
   reference2: z.string().optional().describe("Optional second reference asset. Use with reference1."),
   reference3: z.string().optional().describe("Optional third reference asset. Use with reference1 and reference2."),
+  watermark: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the generated video carries a visible watermark. Defaults to false — watermark-free — " +
+        "unless the user explicitly asks for a watermark. Honored only by endpoints that support it " +
+        "(seedance-family, most relays); strict endpoints ignore it.",
+    ),
   output_dir: z
     .string()
     .optional()
@@ -107,6 +115,7 @@ export const videoGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
           prompt: input.prompt,
           ...(input.seconds !== undefined ? { seconds: input.seconds } : {}),
           ...(input.size ? { size: input.size } : {}),
+          watermark: input.watermark ?? false,
           ...(startImage ? { startImage } : {}),
           ...(endImage ? { endImage } : {}),
           ...(references.length > 0 ? { references } : {}),
@@ -115,7 +124,7 @@ export const videoGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
         const abs = resolve(ctx.cwd, fileRel);
         await mkdir(dirname(abs), { recursive: true });
         await writeFile(abs, result.bytes);
-        return { resultPath: fileRel };
+        return { resultPaths: [fileRel] };
       },
     });
 

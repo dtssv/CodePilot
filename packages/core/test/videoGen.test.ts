@@ -96,8 +96,9 @@ describe("video_gen tool", () => {
       expect(meta.kind).toBe("video");
       // The poll loop really iterated before completion — no shortcut path.
       expect(calls).toEqual(["create", "poll1", "poll2", "download"]);
-      expect(meta.resultPath).toMatch(/generated-videos\/video-\d+-[0-9a-f]{8}\.mp4/);
-      expect(readFileSync(join(dir, meta.resultPath!)).toString()).toBe("fake-video-bytes");
+      expect(meta.resultPaths).toHaveLength(1);
+      expect(meta.resultPaths![0]).toMatch(/generated-videos\/video-\d+-[0-9a-f]{8}\.mp4/);
+      expect(readFileSync(join(dir, meta.resultPaths![0]!)).toString()).toBe("fake-video-bytes");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -233,6 +234,114 @@ describe("video_gen tool", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  it('sends watermark:false by default in the create form', async () => {
+    let seen: string | null = null;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/videos') && init?.method === 'POST') {
+        seen = String((init.body as FormData).get('watermark'));
+        return new Response(JSON.stringify({ id: 'j1', status: 'queued' }), { status: 200 });
+      }
+      if (u.endsWith('/videos/j1')) {
+        return new Response(JSON.stringify({ id: 'j1', status: 'completed' }), { status: 200 });
+      }
+      if (u.endsWith('/videos/j1/content')) {
+        return new Response(Buffer.from('v'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      }
+      return new Response('nf', { status: 404 });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'waves' }, dir);
+      expect(meta.status).toBe('done');
+      expect(seen).toBe('false');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards watermark:true when the user asks for one', async () => {
+    let seen: string | null = null;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/videos') && init?.method === 'POST') {
+        seen = String((init.body as FormData).get('watermark'));
+        return new Response(JSON.stringify({ id: 'j1', status: 'queued' }), { status: 200 });
+      }
+      if (u.endsWith('/videos/j1')) {
+        return new Response(JSON.stringify({ id: 'j1', status: 'completed' }), { status: 200 });
+      }
+      if (u.endsWith('/videos/j1/content')) {
+        return new Response(Buffer.from('v'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      }
+      return new Response('nf', { status: 404 });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'waves', watermark: true }, dir);
+      expect(meta.status).toBe('done');
+      expect(seen).toBe('true');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retries without the field when a strict endpoint rejects it as unknown', async () => {
+    const forms: FormData[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/videos') && init?.method === 'POST') {
+        const form = init.body as FormData;
+        forms.push(form);
+        if (form.get('watermark') !== null) {
+          return new Response(
+            JSON.stringify({ error: { message: "Unknown parameter: 'watermark'" } }),
+            { status: 400 },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'j1', status: 'queued' }), { status: 200 });
+      }
+      if (u.endsWith('/videos/j1')) {
+        return new Response(JSON.stringify({ id: 'j1', status: 'completed' }), { status: 200 });
+      }
+      if (u.endsWith('/videos/j1/content')) {
+        return new Response(Buffer.from('v'), { status: 200, headers: { 'content-type': 'video/mp4' } });
+      }
+      return new Response('nf', { status: 404 });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'waves' }, dir);
+      expect(meta.status).toBe('done');
+      expect(forms).toHaveLength(2);
+      expect(forms[0]!.get('watermark')).toBe('false');
+      expect(forms[1]!.get('watermark')).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not retry on an unrelated create 400 — the original error surfaces', async () => {
+    let creates = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/videos') && init?.method === 'POST') {
+        creates++;
+        return new Response(JSON.stringify({ error: { message: 'bad size' } }), { status: 400 });
+      }
+      return new Response('nf', { status: 404 });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'waves' }, dir);
+      expect(meta.status).toBe('failed');
+      expect(meta.error).toContain('bad size');
+      expect(creates).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("unconfigured endpoint and empty prompt fail synchronously with no job", async () => {
     const dir = tmp();

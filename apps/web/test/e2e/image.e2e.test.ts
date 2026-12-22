@@ -52,11 +52,15 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
   let server: WebSocketServerHandle;
   let page: ChromePage;
   const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
+  const prevCodepilotHome = process.env.CODEPILOT_HOME;
 
   beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), "cp-e2e-home-"));
     root = mkdtempSync(join(tmpdir(), "cp-e2e-img-"));
     process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.env.CODEPILOT_HOME = home;
     const fake = await startFakeModel(requests);
     model = fake.server;
     mkdirSync(join(root, ".codepilot"));
@@ -82,6 +86,8 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
     process.env.HOME = prevHome;
     page = await launchChromePage(`${httpUrl}?lang=en`);
     process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.env.CODEPILOT_HOME = home;
     await page.waitFor("!!document.querySelector('input')", 15000);
   }, 40000);
 
@@ -90,6 +96,10 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
     await server?.close().catch(() => {});
     model?.close();
     process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    if (prevCodepilotHome === undefined) delete process.env.CODEPILOT_HOME;
+    else process.env.CODEPILOT_HOME = prevCodepilotHome;
     for (const d of [home, root]) if (d) rmSync(d, { recursive: true, force: true });
   });
 

@@ -46,6 +46,8 @@ import { needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSig
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
+import { fetchWorkspaceImageData } from "../state/workspaceImage.js";
+import { resolveWorkspacePathCached } from "../state/pathResolution.js";
 
 export function WebLayout({
   cp,
@@ -86,6 +88,14 @@ export function WebLayout({
     setFindKey((k) => k + 1);
   }, []);
   const [preview, setPreview] = useState<string | null>(null);
+  const fetchWorkspaceImage = useCallback(
+    (p: string) => fetchWorkspaceImageData(cp.client, p, state.cwd),
+    [cp.client, state.cwd],
+  );
+  const resolveWorkspacePath = useCallback(
+    (p: string) => resolveWorkspacePathCached(cp.client, state.cwd, p),
+    [cp.client, state.cwd],
+  );
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
   const [agentBrowserOpen, setAgentBrowserOpen] = useState(false);
   const agentBrowserContainerRef = useRef<HTMLDivElement>(null);
@@ -590,6 +600,8 @@ export function WebLayout({
                 onAnswer={(a) => void cp.answerQuestion(a)}
                 onRetry={() => void cp.retryLast()}
                 onOpenPath={(p) => setPreview(parseReference(p).path)}
+                fetchWorkspaceImage={fetchWorkspaceImage}
+                resolveWorkspacePath={resolveWorkspacePath}
                 onAddToChat={(text) => {
                   const quote = text
                     .split("\n")

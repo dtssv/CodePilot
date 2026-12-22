@@ -111,10 +111,81 @@ describe("image_gen tool", () => {
       expect(meta.status).toBe("done");
       expect(meta.width).toBe(640);
       expect(meta.height).toBe(480);
-      expect(meta.resultPath).toMatch(/generated-images\/image-\d+-[0-9a-f]{8}\.png/);
-      const written = readFileSync(join(dir, meta.resultPath!));
+      expect(meta.resultPaths).toHaveLength(1);
+      expect(meta.resultPaths![0]).toMatch(/generated-images\/image-\d+-[0-9a-f]{8}\.png/);
+      const written = readFileSync(join(dir, meta.resultPaths![0]!));
       expect(written.length).toBeGreaterThan(0);
       expect(readdirSync(join(dir, "generated-images"))).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("defaults to four candidates and writes each to its own indexed file", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({
+          data: [
+            { b64_json: fakePng(640, 480) },
+            { b64_json: fakePng(640, 480) },
+            { b64_json: fakePng(640, 480) },
+            { b64_json: fakePng(640, 480) },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const dir = tmp();
+    try {
+      const { start, meta } = await runAndAwait({ prompt: "a cat" }, dir);
+      expect(start.content).toContain("4 candidates");
+      expect(body?.n).toBe(4);
+      expect(meta.status).toBe("done");
+      expect(meta.resultPaths).toHaveLength(4);
+      for (const [i, p] of meta.resultPaths!.entries()) {
+        expect(p).toMatch(new RegExp(`generated-images/image-\\d+-[0-9a-f]{8}-${i + 1}\\.png`));
+        expect(readFileSync(join(dir, p)).length).toBeGreaterThan(0);
+      }
+      expect(readdirSync(join(dir, "generated-images"))).toHaveLength(4);
+      expect(meta.width).toBe(640);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("honors an explicit count over the default", async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({ data: [{ b64_json: fakePng(100, 100) }, { b64_json: fakePng(100, 100) }] }),
+        { status: 200 },
+      );
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: "a cat", count: 2 }, dir);
+      expect(body?.n).toBe(2);
+      expect(meta.resultPaths).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a single returned candidate keeps the clean unindexed filename", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ data: [{ b64_json: fakePng(640, 480) }] }), { status: 200 }),
+    );
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: "a cat", count: 1 }, dir);
+      expect(meta.resultPaths).toHaveLength(1);
+      // No `-N` candidate index after the job id when there is only one file.
+      expect(meta.resultPaths![0]).not.toMatch(/[0-9a-f]{8}-\d+\.png$/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -173,6 +244,108 @@ describe("image_gen tool", () => {
       const { meta } = await runAndAwait({ prompt: "make it blue", image1: "src.png" }, dir);
       expect(meta.status).toBe("done");
       expect(urls.some((u) => u.includes("/images/edits"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sends watermark:false by default so seedream-family endpoints skip theirs', async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ data: [{ b64_json: fakePng(64, 64) }] }), {
+        status: 200,
+      });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'a cat' }, dir);
+      expect(meta.status).toBe('done');
+      expect(body?.watermark).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('forwards watermark:true when the user asks for one', async () => {
+    let body: Record<string, unknown> | undefined;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ data: [{ b64_json: fakePng(64, 64) }] }), {
+        status: 200,
+      });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'a cat', watermark: true }, dir);
+      expect(meta.status).toBe('done');
+      expect(body?.watermark).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retries without the field when a strict endpoint rejects it as unknown', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const parsed = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(parsed);
+      if ('watermark' in parsed) {
+        return new Response(
+          JSON.stringify({ error: { message: "Unknown parameter: 'watermark'" } }),
+          { status: 400 },
+        );
+      }
+      return new Response(JSON.stringify({ data: [{ b64_json: fakePng(64, 64) }] }), {
+        status: 200,
+      });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'a cat' }, dir);
+      expect(meta.status).toBe('done');
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]?.watermark).toBe(false);
+      expect('watermark' in (bodies[1] ?? {})).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not retry on an unrelated 400 — the original error surfaces', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', async () => {
+      calls++;
+      return new Response(JSON.stringify({ error: { message: 'prompt rejected' } }), {
+        status: 400,
+      });
+    });
+    const dir = tmp();
+    try {
+      const { meta } = await runAndAwait({ prompt: 'a cat' }, dir);
+      expect(meta.status).toBe('failed');
+      expect(meta.error).toContain('prompt rejected');
+      expect(calls).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('edit path carries the watermark field as multipart form data', async () => {
+    let seen: string | null = null;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const form = init.body as FormData;
+      seen = String(form.get('watermark'));
+      return new Response(JSON.stringify({ data: [{ b64_json: fakePng(64, 64) }] }), {
+        status: 200,
+      });
+    });
+    const dir = tmp();
+    try {
+      writeFileSync(join(dir, 'src.png'), Buffer.from(fakePng(10, 10), 'base64'));
+      const { meta } = await runAndAwait({ prompt: 'make it blue', image1: 'src.png' }, dir);
+      expect(meta.status).toBe('done');
+      expect(seen).toBe('false');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

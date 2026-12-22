@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { probeImageDimensions, mediaTypeForImageBuffer, IMAGE_MAX_DIMENSION } from "@codepilot/tools/imageDownsample.js";
+import zlib from "node:zlib";
+import { probeImageDimensions, mediaTypeForImageBuffer, maybeDownsampleImage, IMAGE_MAX_DIMENSION } from "@codepilot/tools/imageDownsample.js";
 
 /** Minimal 1×1 PNG. */
 function tinyPng(): Buffer {
@@ -78,4 +79,55 @@ describe("IMAGE_MAX_DIMENSION", () => {
   it("matches prior sips -Z guidance", () => {
     expect(IMAGE_MAX_DIMENSION).toBe(2000);
   });
+});
+
+describe('maybeDownsampleImage host tools', () => {
+  // Real dimension-resizing PNG (noise content, no external fixture file).
+  function noisyPng(w: number, h: number): Buffer {
+    
+    const raw = Buffer.alloc(h * (1 + w * 3));
+    for (let y = 0; y < h; y++) {
+      const row = y * (1 + w * 3);
+      for (let x = 0; x < w * 3; x++) raw[row + 1 + x] = (x * 7 + y * 13) % 256;
+    }
+    const chunk = (type: string, data: Buffer): Buffer => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length);
+      const td = Buffer.concat([Buffer.from(type), data]);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(zlib.crc32(td) >>> 0);
+      return Buffer.concat([len, td, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', zlib.deflateSync(raw, { level: 1 })),
+      chunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+
+  it('returns small images untouched', async () => {
+    const r = await maybeDownsampleImage(tinyPng(), 'tiny.png', 512 * 1024);
+    expect(r.downscaled).toBe(false);
+    expect(r.buf).toBeDefined();
+  });
+
+  // Host-tool availability is platform-dependent: sips is macOS-only, magick
+  // is an optional install, and the Windows System.Drawing chain only exists
+  // on win32 — the assertion is therefore conditional on the host platform.
+  if (process.platform === 'win32') {
+    it('downscales an oversized png through a Windows host tool', async () => {
+      const big = noisyPng(2400, 1800);
+      const r = await maybeDownsampleImage(big, 'big.png', 512 * 1024);
+      expect(r.downscaled).toBe(true);
+      expect(r.tool).toBe('powershell');
+      expect(r.prepared).toEqual({ width: 2000, height: 1500 });
+      expect(r.buf.readUInt32BE(16)).toBe(2000);
+    }, 60_000);
+  }
 });

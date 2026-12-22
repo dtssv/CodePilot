@@ -28,7 +28,7 @@ describe("image generation adapter branch matrix", () => {
       return { ok: true, headers: { get: () => null }, json: async () => ({ data: [{ b64_json: "QUJD" }] }) } as unknown as Response;
     });
     const r = await generateImage(ep, { prompt: "p", size: "1024x1024", quality: "hd" });
-    expect(r).toEqual({ base64: "QUJD", mediaType: "image/png" });
+    expect(r).toEqual({ images: [{ base64: "QUJD", mediaType: "image/png" }] });
     expect(body.size).toBe("1024x1024");
     expect(body.quality).toBe("hd");
     expect(body.style).toBeUndefined();
@@ -47,6 +47,36 @@ describe("image generation adapter branch matrix", () => {
   it("HTTP failure surfaces status and body prefix", async () => {
     stubFetch(403, {});
     await expect(generateImage(ep, { prompt: "p" })).rejects.toThrow("HTTP 403: err-body");
+  });
+
+  it("passes n through and parses every candidate entry in response order", async () => {
+    let body: Record<string, unknown> = {};
+    vi.stubGlobal("fetch", async (_u: string, init: { body: string }) => {
+      body = JSON.parse(init.body);
+      return {
+        ok: true,
+        headers: { get: () => null },
+        json: async () => ({ data: [{ b64_json: "QQ==" }, { b64_json: "Qg==" }, { b64_json: "Qw==" }] }),
+      } as unknown as Response;
+    });
+    const r = await generateImage(ep, { prompt: "p", n: 3 });
+    expect(body.n).toBe(3);
+    expect(r.images.map((i) => i.base64)).toEqual(["QQ==", "Qg==", "Qw=="]);
+  });
+
+  it("defaults n to 1 and skips entries without inline base64", async () => {
+    let body: Record<string, unknown> = {};
+    vi.stubGlobal("fetch", async (_u: string, init: { body: string }) => {
+      body = JSON.parse(init.body);
+      return {
+        ok: true,
+        headers: { get: () => null },
+        json: async () => ({ data: [{ url: "https://x/skip.png" }, { b64_json: "QQ==" }] }),
+      } as unknown as Response;
+    });
+    const r = await generateImage(ep, { prompt: "p" });
+    expect(body.n).toBe(1);
+    expect(r.images).toHaveLength(1);
   });
 
   it("editImage uses image[] for multi-image and image for single", async () => {

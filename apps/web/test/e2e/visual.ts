@@ -17,7 +17,10 @@ import { launchChromePage, type ChromePage } from "./cdp.js";
 
 // Sessions persist under $HOME/.codepilot; keep the demo runs out of the
 // real one. Set before the protocol package (and core) is loaded.
-process.env.HOME = mkdtempSync(join(tmpdir(), "cp-visual-home-"));
+const visualHome = mkdtempSync(join(tmpdir(), "cp-visual-home-"));
+process.env.HOME = visualHome;
+process.env.USERPROFILE = visualHome;
+process.env.CODEPILOT_HOME = visualHome;
 const { startWebSocketServer } = await import("@codepilot/protocol/ws");
 
 const outDir = resolve(process.argv[2] ?? join(tmpdir(), "cp-visual"));

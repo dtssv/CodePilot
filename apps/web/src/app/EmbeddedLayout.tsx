@@ -30,6 +30,8 @@ import { scrollSignature, shortCwd } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
+import { fetchWorkspaceImageData } from "../state/workspaceImage.js";
+import { resolveWorkspacePathCached } from "../state/pathResolution.js";
 
 export function EmbeddedLayout({
   cp,
@@ -79,6 +81,14 @@ export function EmbeddedLayout({
   const title = state.sessions.find((s) => s.id === state.sessionId)?.title;
   const cwdHint = state.cwd ? shortCwd(state.cwd) : "";
   const multiRoot = cp.workspaces.length > 1;
+  const fetchWorkspaceImage = useCallback(
+    (p: string) => fetchWorkspaceImageData(cp.client, p, state.cwd),
+    [cp.client, state.cwd],
+  );
+  const resolveWorkspacePath = useCallback(
+    (p: string) => resolveWorkspacePathCached(cp.client, state.cwd, p),
+    [cp.client, state.cwd],
+  );
 
   const switchWorkspace = async (next: string): Promise<void> => {
     if (!next || sameCwd(next, state.cwd)) return;
@@ -313,6 +323,8 @@ export function EmbeddedLayout({
               onOpenPath={onOpenFile}
               onOpenDiff={onOpenDiff}
               onInsertCode={onInsertCode}
+              fetchWorkspaceImage={fetchWorkspaceImage}
+              resolveWorkspacePath={resolveWorkspacePath}
               onAddToChat={(text) => {
                 const quote = text
                   .split("\n")

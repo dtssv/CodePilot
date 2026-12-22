@@ -37,6 +37,24 @@ const schema = z.object({
     .optional()
     .describe("Optional style hint: vivid (hyper-real/dramatic) or natural (more realistic)."),
   background: z.enum(["transparent", "opaque", "auto"]).optional().describe("Background."),
+  watermark: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the generated image carries a visible watermark. Defaults to false — watermark-free — " +
+        "unless the user explicitly asks for a watermark. Honored only by endpoints that support it " +
+        "(seedream, qwen-image, most relays); strict endpoints ignore it.",
+    ),
+  count: z
+    .number()
+    .int()
+    .min(1)
+    .max(10)
+    .optional()
+    .describe(
+      "How many candidate images to produce in this call. Honor the exact number the user asked for; " +
+        "when they did not specify, generate 4 so they can pick. Each image is billed — cost scales linearly.",
+    ),
   output_dir: z
     .string()
     .optional()
@@ -68,6 +86,10 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
     "Only call this when the user asks you to create or edit an image; if you think an image would help but the " +
     "user did not ask, ask them first. Image generation uses a separate image model and may incur additional " +
     "cost — tell the user about the likely credit/cost before generating. " +
+    "When the user wants any change to an image that already exists — one you generated or one they provide — " +
+    "edit it: pass the image as `image1` and describe the change in `prompt`. Never answer a change request by " +
+    "re-generating from text alone: generation is stochastic, so a fresh call discards the exact composition " +
+    "the user already saw. " +
     "It runs in the background: the call starts a job and returns right away, and you are notified automatically " +
     "when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
   inputSchema: schema,
@@ -94,40 +116,48 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
     if (!prepared.ok) return prepared.error;
     const stemRel = prepared.stemRel;
 
+    const count = input.count ?? 4;
     const action = inputRefs.length > 0 ? "edit" : "generation";
     const job = spawnImageJob(ctx.cwd, {
       prompt: input.prompt,
       ...(ctx.sessionId ? { ownerSessionId: ctx.sessionId } : {}),
       outputRel: stemRel,
       work: async (jobId) => {
-        let result: { base64: string; mediaType: string };
-        if (inputRefs.length > 0) {
-          const images = await Promise.all(inputRefs.map((r) => loadMediaRef(r, ctx.cwd)));
-          result = await editImage(endpoint, {
-            prompt: input.prompt,
-            size: input.size,
-            quality: input.quality,
-            background: input.background,
-            images,
-          });
-        } else {
-          result = await generateImage(endpoint, {
-            prompt: input.prompt,
-            size: input.size,
-            quality: input.quality,
-            style: input.style,
-            background: input.background,
-          });
+        const mediaReq = {
+          prompt: input.prompt,
+          size: input.size,
+          quality: input.quality,
+          background: input.background,
+          watermark: input.watermark ?? false,
+          n: count,
+        };
+        const result =
+          inputRefs.length > 0
+            ? await editImage(endpoint, {
+                ...mediaReq,
+                images: await Promise.all(inputRefs.map((r) => loadMediaRef(r, ctx.cwd))),
+              })
+            : await generateImage(endpoint, { ...mediaReq, style: input.style });
+        const resultPaths: string[] = [];
+        let dims: { width: number; height: number } | null = null;
+        for (let i = 0; i < result.images.length; i++) {
+          const img = result.images[i]!;
+          const ext = extForMedia(img.mediaType);
+          // Candidates share one stem; the index suffix only appears when
+          // there is more than one, keeping single-image paths clean.
+          const fileRel =
+            result.images.length > 1
+              ? `${stemRel}-${jobId}-${i + 1}${ext}`
+              : `${stemRel}-${jobId}${ext}`;
+          const abs = resolve(ctx.cwd, fileRel);
+          const buf = Buffer.from(img.base64, "base64");
+          if (!dims) dims = probeImageDimensions(buf);
+          await mkdir(dirname(abs), { recursive: true });
+          await writeFile(abs, buf);
+          resultPaths.push(fileRel);
         }
-        const ext = extForMedia(result.mediaType);
-        const fileRel = `${stemRel}-${jobId}${ext}`;
-        const abs = resolve(ctx.cwd, fileRel);
-        const buf = Buffer.from(result.base64, "base64");
-        const dims = probeImageDimensions(buf);
-        await mkdir(dirname(abs), { recursive: true });
-        await writeFile(abs, buf);
         return {
-          resultPath: fileRel,
+          resultPaths,
           ...(dims ? { width: dims.width, height: dims.height } : {}),
         };
       },
@@ -135,7 +165,7 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
 
     return {
       content:
-        `Image ${action} started as background job ${job.id} (output \`${stemRel}-*\`). ` +
+        `Image ${action} started as background job ${job.id} (${count} candidate${count === 1 ? "" : "s"}, output \`${stemRel}-*\`). ` +
         "You will be notified automatically when it completes — do not poll or check for the file.",
     };
   },

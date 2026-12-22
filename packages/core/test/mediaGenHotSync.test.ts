@@ -7,9 +7,10 @@
 // admission path re-reads the file-backed config.
 
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { testUserHome } from "../../../scripts/test-user-home.mjs";
 
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
@@ -37,7 +38,7 @@ function hostWith(config: CodepilotConfig) {
 const endpoint = { baseURL: "https://img.example.com/v1", apiKey: "test-key-1", model: "gpt-image-1" };
 
 function writeUserConfig(patch: Record<string, unknown>): void {
-  const dir = join(homedir(), ".codepilot");
+  const dir = join(testUserHome(), ".codepilot");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "config.json"), JSON.stringify(patch, null, 2));
 }

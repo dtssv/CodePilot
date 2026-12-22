@@ -12,15 +12,25 @@ interface ImageGenRequest {
   quality?: string;
   style?: string;
   background?: string;
+  /** Visible-watermark switch for endpoints that support it (seedream,
+   * qwen-image and most OpenAI-images-compatible relays all take a top-level
+   * boolean `watermark`). Seedream watermarks by DEFAULT, so callers pass
+   * false explicitly rather than omitting the field. Strict endpoints
+   * (OpenAI proper) reject unknown parameters — those are retried without
+   * the field automatically, see {@link isUnknownWatermarkError}. */
+  watermark?: boolean;
   /** Base64 (no data-URL prefix) input images for image-to-image editing. */
   images?: string[];
+  /** Number of candidate images to generate in one call. Passed through to
+   * the endpoint as `n`; cost scales linearly with the count. */
+  n?: number;
   signal?: AbortSignal;
 }
 
 interface ImageGenResult {
-  /** Raw base64 image bytes (no data-URL prefix). */
-  base64: string;
-  mediaType: string;
+  /** One entry per generated candidate, in response order — raw base64 image
+   * bytes (no data-URL prefix). */
+  images: Array<{ base64: string; mediaType: string }>;
 }
 
 export interface ImageGenEndpoint {
@@ -33,21 +43,38 @@ function joinUrl(base: string, path: string): string {
   return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }
 
-function pickImage(json: unknown): ImageGenResult {
+function pickImages(json: unknown): ImageGenResult {
   const data = (json as { data?: Array<{ b64_json?: string; url?: string }> })?.data;
-  const first = Array.isArray(data) ? data[0] : undefined;
-  if (first?.b64_json) {
-    return { base64: first.b64_json, mediaType: "image/png" };
-  }
+  const items = Array.isArray(data) ? data : [];
+  const images = items
+    .filter((item) => typeof item?.b64_json === "string" && item.b64_json.length > 0)
+    .map((item) => ({ base64: item.b64_json as string, mediaType: "image/png" }));
+  if (images.length > 0) return { images };
   // Some gateways return a URL instead of inline base64. We don't fetch it
   // here — surface a clear error so the caller can report it. Inline base64
   // is the portable path (works for remote/web clients too).
-  if (first?.url) {
+  if (items[0]?.url) {
     throw new Error(
       "image endpoint returned a URL instead of inline base64; set response_format=b64_json or use a gateway that returns base64",
     );
   }
   throw new Error("image endpoint returned no image data");
+}
+
+/**
+ * True when a 400 complains specifically about the `watermark` field being
+ * unknown. OpenAI-proper image routes validate parameters strictly and
+ * answer `400 Unknown parameter: 'watermark'`; seedream/qwen/relay endpoints
+ * accept the field, so the first attempt always carries it and only a
+ * strict-endpoint rejection pays one cheap retry — nothing against a
+ * generation that takes tens of seconds.
+ */
+function isUnknownWatermarkError(status: number, text: string): boolean {
+  return (
+    status === 400 &&
+    /watermark/i.test(text) &&
+    /unknown|unrecognized|unsupported|not\s+permitted|unexpected/i.test(text)
+  );
 }
 
 /** Generate an image from a text prompt (text-to-image). */
@@ -58,7 +85,7 @@ export async function generateImage(
   const body: Record<string, unknown> = {
     model: endpoint.model,
     prompt: req.prompt,
-    n: 1,
+    n: req.n ?? 1,
     response_format: "b64_json",
   };
   if (req.size) body.size = req.size;
@@ -66,24 +93,36 @@ export async function generateImage(
   if (req.style) body.style = req.style;
   if (req.background) body.background = req.background;
 
-  const res = await fetchWithRetry(
-    joinUrl(endpoint.baseURL, "images/generations"),
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${endpoint.apiKey}`,
+  const post = (withWatermark: boolean) => {
+    const payload = { ...body };
+    if (withWatermark && req.watermark !== undefined) payload.watermark = req.watermark;
+    return fetchWithRetry(
+      joinUrl(endpoint.baseURL, "images/generations"),
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${endpoint.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: req.signal,
       },
-      body: JSON.stringify(body),
-      signal: req.signal,
-    },
-    { signal: req.signal },
-  );
+      { signal: req.signal },
+    );
+  };
+
+  let res = await post(true);
   if (!res.ok) {
     // No prefix here — the tool layer owns the "image … failed:" wording.
-    throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
+    const text = await safeText(res);
+    if (req.watermark !== undefined && isUnknownWatermarkError(res.status, text)) {
+      res = await post(false);
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
+    } else {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
   }
-  return pickImage(await res.json());
+  return pickImages(await res.json());
 }
 
 /** Edit/transform existing image(s) with a text instruction (image-to-image).
@@ -92,35 +131,48 @@ export async function editImage(
   endpoint: ImageGenEndpoint,
   req: ImageGenRequest,
 ): Promise<ImageGenResult> {
-  const form = new FormData();
-  form.set("model", endpoint.model);
-  form.set("prompt", req.prompt);
-  form.set("n", "1");
-  form.set("response_format", "b64_json");
-  if (req.size) form.set("size", req.size);
-  if (req.quality) form.set("quality", req.quality);
-  if (req.background) form.set("background", req.background);
-  (req.images ?? []).forEach((b64, i) => {
-    const bytes = Uint8Array.from(Buffer.from(b64, "base64"));
-    const blob = new Blob([bytes], { type: "image/png" });
-    // OpenAI accepts a single `image` or an `image[]` array for multi-image.
-    form.append(req.images && req.images.length > 1 ? "image[]" : "image", blob, `image-${i}.png`);
-  });
+  const buildForm = (withWatermark: boolean) => {
+    const form = new FormData();
+    form.set("model", endpoint.model);
+    form.set("prompt", req.prompt);
+    form.set("n", String(req.n ?? 1));
+    form.set("response_format", "b64_json");
+    if (req.size) form.set("size", req.size);
+    if (req.quality) form.set("quality", req.quality);
+    if (req.background) form.set("background", req.background);
+    if (withWatermark && req.watermark !== undefined) form.set("watermark", String(req.watermark));
+    (req.images ?? []).forEach((b64, i) => {
+      const bytes = Uint8Array.from(Buffer.from(b64, "base64"));
+      const blob = new Blob([bytes], { type: "image/png" });
+      // OpenAI accepts a single `image` or an `image[]` array for multi-image.
+      form.append(req.images && req.images.length > 1 ? "image[]" : "image", blob, `image-${i}.png`);
+    });
+    return form;
+  };
 
-  const res = await fetchWithRetry(
-    joinUrl(endpoint.baseURL, "images/edits"),
-    {
-      method: "POST",
-      headers: { authorization: `Bearer ${endpoint.apiKey}` },
-      body: form,
-      signal: req.signal,
-    },
-    { signal: req.signal },
-  );
+  const post = (withWatermark: boolean) =>
+    fetchWithRetry(
+      joinUrl(endpoint.baseURL, "images/edits"),
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${endpoint.apiKey}` },
+        body: buildForm(withWatermark),
+        signal: req.signal,
+      },
+      { signal: req.signal },
+    );
+
+  let res = await post(true);
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
+    const text = await safeText(res);
+    if (req.watermark !== undefined && isUnknownWatermarkError(res.status, text)) {
+      res = await post(false);
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await safeText(res)}`);
+    } else {
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
   }
-  return pickImage(await res.json());
+  return pickImages(await res.json());
 }
 
 async function safeText(res: Response): Promise<string> {

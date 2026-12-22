@@ -2,7 +2,7 @@ import type { ProviderFailureKind } from "./provider.js";
 import type { InputFitResolution } from "./chatProvider.js";
 import type { ContentBlock, ImageAttachment, MessageDelta, PlanStep, SavedUpload, ToolErrorInfo, ToolInvocationInfo, UsageInfo } from "./blocks.js";
 import type { HookEventName, HookExecutionOutcome, HookProvenance } from "./hooks.js";
-import type { AgentMode } from "./modes.js";
+import type { AgentMode, PermissionMode } from "./modes.js";
 import type { PolicyProvenance, PreflightPolicyMatrixStep } from "./permissions.js";
 import type { UsageEvent } from "./usage.js";
 import type { FollowUpItem } from "./followUps.js";import type {
@@ -219,6 +219,23 @@ type EventBody =
        * input: the rules are the policy artifact itself, stored in plaintext
        * config by the same act. */
       grantedRules?: string[];
+      /** Coverage record of the auto-permission reviewer episode behind this
+       * decision, present whenever the classifier ran for this call — even
+       * when the verdict was uncertain and a human or mode made the final
+       * decision. Without it the audit chain cannot measure the reviewer's
+       * verdict distribution, confidence calibration, or evidence cost. */
+      classifier?: {
+        verdict: "allow" | "deny" | "uncertain";
+        confidence?: number;
+        /** The verdict the model returned before the confidence floor demoted
+         * it — audit honesty about "could not decide" vs "guessed". */
+        demotedFrom?: "allow" | "deny";
+        /** The evidence line the reviewer said decided its verdict. Untrusted
+         * transcript-derived content, bounded by the classifier. */
+        evidenceCited?: string;
+        /** Estimated tokens of transcript evidence the verdict was based on. */
+        evidenceTokens?: number;
+      };
     }
   /**
    * Nested tool invocation lifecycle (code_mode helpers / tools.call). Control
@@ -645,6 +662,11 @@ type EventBody =
       teamMember?: string;
     }
   | { type: "mode"; mode: AgentMode }
+  /** Live permission-mode switch, persisted so crash recovery can reconstruct
+   * the session's effective approval posture at interruption time — without it
+   * a tightening switch (yolo → ask) would be invisible to unattended-resume
+   * gating, silently resuming with the looser configured default. */
+  | { type: "permission_mode"; mode: PermissionMode }
   | { type: "mode_request"; mode: AgentMode; reason?: string; rememberAuto?: boolean }
  /** The model asked (via `goal` action=start) to escalate the current task into a
   * long-horizon goal loop. The host picks this up and drives rounds via
