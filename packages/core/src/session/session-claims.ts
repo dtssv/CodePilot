@@ -5,13 +5,12 @@
  // fingerprint seal history, and seal orphaned in-flight sessions — without
  // new claim fields or auto-resuming the agent.
 
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { foldSessionProjection, type SessionProjection } from "@codepilot/session-store/projection.js";
-import { join } from "node:path";
 import type { ToolErrorInfo } from "@codepilot/contracts/blocks.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event, ExecutionClaim } from "@codepilot/contracts/events.js";
-import { SESSIONS_DIR } from "@codepilot/session-store/paths.js";
+import { scanSessionsDir, SESSIONS_DIR } from "@codepilot/session-store/paths.js";
 import { flattenToolInvocationEvents } from "@codepilot/session-store/invocationLedger.js";
 import type { ReconcileSummary } from "./sessionFactory.js";
 
@@ -311,13 +310,14 @@ export function interruptedClaimResumeNote(
 
 async function readSuspendedClaimDetail(
   sessionId: string,
+  transcriptPath: string,
 ): Promise<{
   cwd: string;
   lastStatus: "running" | "waiting_permission";
   claim?: ExecutionClaim;
 } | null> {
   try {
-    const text = await readFile(join(SESSIONS_DIR, `${sessionId}.jsonl`), "utf-8");
+    const text = await readFile(transcriptPath, "utf-8");
     const parsed: Event[] = [];
     let cwd = "(unknown)";
     for (const line of text.split("\n")) {
@@ -346,17 +346,13 @@ async function readSuspendedClaimDetail(
 }
 
 async function suspendedSessionsFullScan(): Promise<SuspendedClaim[]> {
-  let entries: string[];
-  try {
-    entries = await readdir(SESSIONS_DIR);
-  } catch {
-    return [];
-  }
+  // Only live transcripts can carry an in-flight tail; scan covers both the
+  // flat legacy layout and the date-tiered one.
+  const entries = (await scanSessionsDir(SESSIONS_DIR)).filter((e) => !e.cold);
   const out: SuspendedClaim[] = [];
-  for (const name of entries) {
-    if (!name.endsWith(".jsonl")) continue;
-    const id = name.slice(0, -".jsonl".length);
-    const detail = await readSuspendedClaimDetail(id);
+  for (const entry of entries) {
+    const id = entry.id;
+    const detail = await readSuspendedClaimDetail(id, entry.path);
     if (detail) {
       out.push({
         sessionId: id,

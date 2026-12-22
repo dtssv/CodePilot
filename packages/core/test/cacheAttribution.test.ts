@@ -53,6 +53,20 @@ describe("CacheAttributionTracker", () => {
     expect(r.cause).toBe("compaction");
   });
 
+  it("miss turn with the re-billed bulk in cacheWrite still clears the cacheable floor", () => {
+    // Anthropic miss shape: nothing hit cache, so the prompt is re-billed as
+    // cacheWrite while `input` collapses to the uncached remainder. An
+    // input-only floor would exempt exactly the misses worth attributing.
+    const t = new CacheAttributionTracker(TTL);
+    t.recordTurn(turn({ usage: { input: 8000, cacheRead: 0, cacheWrite: 6000 } }));
+    const r = t.recordTurn(turn({
+      usage: { input: 300, cacheRead: 50, cacheWrite: 7000 },
+      turnGapMs: TTL + 1000,
+    }));
+    expect(r.miss).toBe(true);
+    expect(r.cause).toBe("ttl");
+  });
+
   it("provider switch outranks compaction", () => {
     const t = new CacheAttributionTracker(TTL);
     t.recordTurn(turn({ usage: { input: 8000, cacheRead: 0, cacheWrite: 6000 } }));

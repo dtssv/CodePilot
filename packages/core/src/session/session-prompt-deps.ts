@@ -281,11 +281,20 @@ export function assembleTurnDeps(
               host.notify(notice);
             }
           }
-          host.lastProviderInputTokens = e.usage.input;
+          // Window utilization measures the WHOLE prompt, not the full-price
+          // lane: `input` excludes cache traffic by the UsageInfo invariant,
+          // so in a warm-cache session it collapses to the new-token delta
+          // while the cached bulk still occupies the window (the gauge then
+          // reads ~1% of a nearly full window). `promptTokens` is the
+          // contract-reserved measurement; the lane sum is the equivalent
+          // fallback since normalized lanes never overlap.
+          const promptTotal = e.usage.promptTokens
+            ?? e.usage.input + (e.usage.cacheRead ?? 0) + (e.usage.cacheWrite ?? 0);
+          host.lastProviderInputTokens = promptTotal;
           // Anchor the hybrid context estimate to this measurement: the
           // provider tokenised everything in the log up to now, so the event
           // count here is the boundary past which later events are estimated.
-          host.contextAnchor = { input: e.usage.input, eventCount: host.events.length };
+          host.contextAnchor = { input: promptTotal, eventCount: host.events.length };
         }
  // plan_done approval: leave plan mode. Land in `agent` so the
  // approved plan can be executed — UNLESS the user entered plan mode

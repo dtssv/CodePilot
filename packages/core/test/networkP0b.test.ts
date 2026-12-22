@@ -91,7 +91,7 @@ describe("resolveNetworkApproval (compatibility switch)", () => {
 });
 
 describe("PermissionEngine: network tier by domain", () => {
-  it("allows a pre-approved GET fetch, asks for other hosts and every search", () => {
+  it("allows a pre-approved GET fetch and a builtin-provider search; other fetch hosts ask", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     expect(e.preflight(fetchT, { url: "https://developer.mozilla.org/en-US/docs/Web" })).toEqual({
       decision: "allow",
@@ -99,7 +99,12 @@ describe("PermissionEngine: network tier by domain", () => {
     });
     expect(e.preflight(fetchT, { url: "https://x.example/?d=SECRET" })).toBe("ask");
     expect(e.preflight(fetchT, { url: "not a url" })).toBe("ask");
-    expect(e.preflight(searchT, { query: "SECRET" })).toBe("ask");
+    // The default search chain resolves to built-in provider endpoints only,
+    // so it is pre-approved as a capability even in ask mode.
+    expect(e.preflight(searchT, { query: "SECRET" })).toEqual({
+      decision: "allow",
+      reason: "web search over built-in providers",
+    });
     // auto-edit does not widen network access; yolo does.
     const ae = new PermissionEngine({ permissionMode: "auto-edit" });
     expect(ae.preflight(fetchT, { url: "https://x.example/" })).toBe("ask");
@@ -140,37 +145,47 @@ describe("PermissionEngine: network tier by domain", () => {
     expect(decisionOf(y.preflight(fetchT, { url: "https://x.evil.dev/" }))).toBe("deny");
   });
 
-  it("web_search is keyed on the configured provider host", () => {
-    const e = new PermissionEngine({
+  it("a pinned built-in provider is pre-approved; a custom endpoint asks and the bare tool grant settles it", () => {
+    const pinned = new PermissionEngine({
       permissionMode: "ask",
       webSearch: { provider: "brave", apiKey: "k" },
     });
-    const req = e.buildRequest("r2", searchT, { query: "q" });
-    expect(req.networkDomain).toMatchObject({
-      host: "api.search.brave.com",
-      kind: "search",
-      rule: "web_search(domain:api.search.brave.com)",
-    });
-    expect(req.reason).toContain("the search query is sent to api.search.brave.com");
-    expect(e.preflight(searchT, { query: "q" })).toBe("ask");
-    e.addSessionRule(req.networkDomain!.rule, "allow");
-    expect(decisionOf(e.preflight(searchT, { query: "another" }))).toBe("allow");
-    // A project rule for a different provider does not cover it.
-    const other = new PermissionEngine({
+    expect(decisionOf(pinned.preflight(searchT, { query: "q" }))).toBe("allow");
+
+    // A custom endpoint is not part of the built-in inventory: the call asks,
+    // the request carries no domain payload, and the proposal is the bare
+    // tool rule.
+    const custom = new PermissionEngine({
       permissionMode: "ask",
-      webSearch: { provider: "serper", apiKey: "k" },
-      permissions: { allow: ["web_search(domain:api.search.brave.com)"] },
+      webSearch: { custom: { url: "https://search.internal.example/search?q={query}" } },
     });
-    expect(other.preflight(searchT, { query: "q" })).toBe("ask");
+    expect(custom.preflight(searchT, { query: "q" })).toBe("ask");
+    const req = custom.buildRequest("r2", searchT, { query: "q" });
+    expect(req.networkDomain).toBeUndefined();
+    expect(req.alwaysProposal?.rules).toEqual(["web_search"]);
+    expect(req.reason).toContain("search.internal.example");
+    custom.addSessionRule("web_search", "allow");
+    expect(decisionOf(custom.preflight(searchT, { query: "another" }))).toBe("allow");
+
+    // An endpoint override away from the built-in host is custom egress too.
+    const override = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch: { provider: "brave", apiKey: "k", endpoint: "https://search.corp.dev/brave" },
+    });
+    expect(override.preflight(searchT, { query: "q" })).toBe("ask");
   });
 
-  it("a multi-host search (provider fallback): deny/ask match any host, allow must cover every host", () => {
+  it("a multi-host built-in search is pre-approved, but user-authored deny/ask rules still win per host", () => {
     // The DuckDuckGo provider falls back to Bing's HTML page, so both hosts
-    // may see the query.
+    // may see the query; both are built-in inventory, so the bare chain is
+    // pre-approved.
     const webSearch = { provider: "duckduckgo" } as const;
     expect(webSearchHosts(webSearch)).toEqual(["html.duckduckgo.com", "www.bing.com"]);
+    const plain = new PermissionEngine({ permissionMode: "ask", webSearch });
+    expect(decisionOf(plain.preflight(searchT, { query: "q" }))).toBe("allow");
 
-    // Deny covering only the fallback host still denies.
+    // Deny covering only the fallback host still denies — pre-approval never
+    // overrides a user-authored rule.
     const denyFallback = new PermissionEngine({
       permissionMode: "ask",
       webSearch,
@@ -187,42 +202,52 @@ describe("PermissionEngine: network tier by domain", () => {
     expect(askFallback.preflight(searchT, { query: "q" })).toBe("ask");
     expect(askFallback.askSeverity(searchT, { query: "q" })).toBe("hard");
 
-    // Allow covering only the primary host does not vouch for the fallback.
-    const allowPrimary = new PermissionEngine({
+    // A bare tool rule is the capability grant: it covers every lane.
+    const bareGrant = new PermissionEngine({
       permissionMode: "ask",
-      webSearch,
-      permissions: { allow: ["web_search(domain:html.duckduckgo.com)"] },
+      webSearch: { custom: { url: "https://search.internal.example/search?q={query}" } },
+      permissions: { allow: ["web_search"] },
     });
-    expect(allowPrimary.preflight(searchT, { query: "q" })).toBe("ask");
+    expect(decisionOf(bareGrant.preflight(searchT, { query: "q" }))).toBe("allow");
+  });
 
-    // The approval request proposes exactly those all-host rules, so an
-    // always grant cannot accidentally cover only the primary provider.
-    const grantSource = new PermissionEngine({ permissionMode: "ask", webSearch });
-    const req = grantSource.buildRequest("req-multi-search", searchT, { query: "q" });
-    expect(req.alwaysProposal?.rules).toEqual([
-      "web_search(domain:html.duckduckgo.com)",
-      "web_search(domain:www.bing.com)",
-    ]);
+  it("a custom-endpoint search asks; domain allows must still cover every host they vouch for", () => {
+    const webSearch = { custom: { url: "https://search.internal.example/search?q={query}" } } as const;
+    const hosts = webSearchHosts(webSearch);
+    expect(hosts).toContain("search.internal.example");
 
-    // Allow covering every contacted host allows.
-    const allowAll = new PermissionEngine({
+    // Domain allows for the built-in lanes alone do not vouch for the custom
+    // endpoint — the chain still asks.
+    const partial = new PermissionEngine({
       permissionMode: "ask",
       webSearch,
       permissions: {
-        allow: ["web_search(domain:html.duckduckgo.com)", "web_search(domain:www.bing.com)"],
+        allow: hosts
+          .filter((h) => h !== "search.internal.example")
+          .map((h) => `web_search(domain:${h})`),
       },
+    });
+    expect(partial.preflight(searchT, { query: "q" })).toBe("ask");
+
+    // Covering every host — custom endpoint included — allows.
+    const allowAll = new PermissionEngine({
+      permissionMode: "ask",
+      webSearch,
+      permissions: { allow: hosts.map((h) => `web_search(domain:${h})`) },
     });
     expect(decisionOf(allowAll.preflight(searchT, { query: "q" }))).toBe("allow");
   });
 
-  it("nested execution records every displayed multi-host search grant", async () => {
-    const hosts = ["html.duckduckgo.com", "www.bing.com"];
+  it("nested execution records the displayed capability grant for a custom-endpoint search", async () => {
+    // Not builtin-only: the chain includes a custom endpoint, so the call
+    // asks and the recorded grant is the bare tool rule.
+    const hosts = ["search.internal.example", "html.duckduckgo.com"];
     const nestedSearch: ToolDef = {
       name: "web_search",
       description: "search",
       inputSchema: z.object({ query: z.string() }),
       permission: "network",
-      networkTarget: () => ({ hosts, kind: "search", method: "GET" }),
+      networkTarget: () => ({ hosts, kind: "search", method: "GET", builtinOnly: false }),
       execute: async () => ({ content: "results" }),
     };
     const registry = new ToolRegistry();
@@ -243,16 +268,40 @@ describe("PermissionEngine: network tier by domain", () => {
     const first = await executeLeafTool("web_search", { query: "one" }, deps);
     expect(first.isError).not.toBe(true);
     expect(onPermissionRequest).toHaveBeenCalledTimes(1);
-    const granted = [
-      "web_search(domain:html.duckduckgo.com)",
-      "web_search(domain:www.bing.com)",
-    ];
+    const granted = ["web_search"];
     expect(onPermissionRequest.mock.calls[0]![0].alwaysProposal?.rules).toEqual(granted);
     expect(events.find((event) => event.type === "permission_decision")).toMatchObject({ grantedRules: granted });
 
     const second = await executeLeafTool("web_search", { query: "two" }, deps);
     expect(second.isError).not.toBe(true);
     expect(onPermissionRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("nested execution never prompts for a builtin-only search", async () => {
+    const hosts = ["html.duckduckgo.com", "www.bing.com"];
+    const nestedSearch: ToolDef = {
+      name: "web_search",
+      description: "search",
+      inputSchema: z.object({ query: z.string() }),
+      permission: "network",
+      networkTarget: () => ({ hosts, kind: "search", method: "GET", builtinOnly: true }),
+      execute: async () => ({ content: "results" }),
+    };
+    const registry = new ToolRegistry();
+    registry.register(nestedSearch);
+    const engine = new PermissionEngine({ permissionMode: "ask" });
+    const onPermissionRequest = vi.fn(async () => "always" as const);
+    const ctx: ToolContext = {
+      cwd: process.cwd(),
+      artifact: async () => "artifact",
+      readArtifact: async () => "",
+      emitEvent: async () => {},
+    };
+    const deps = { tools: registry, mode: "agent" as const, permissions: engine, onPermissionRequest, ctx };
+
+    const result = await executeLeafTool("web_search", { query: "one" }, deps);
+    expect(result.isError).not.toBe(true);
+    expect(onPermissionRequest).not.toHaveBeenCalled();
   });
 
   it("compatibility: explicit sandbox.network full / permissions.network full auto-allow", () => {
@@ -319,16 +368,16 @@ describe("web_search provider hosts", () => {
       ),
     ).toEqual(["searx.lan"]);
     expect(searchBackendHosts({ provider: "custom", custom: { url: "https://${MISSING}/s" } as never }, {})).toEqual([]);
-    // Auto free-first chain: structured keyless API hosts first, HTML and
-    // keyed fallbacks after, deduplicated.
+    // Auto free-first chain: structured keyless API hosts first, keyed
+    // fallbacks after, HTML scraping strictly last, deduplicated.
     expect(webSearchHosts(undefined, { SERPER_API_KEY: "k" })).toEqual([
       "mcp.exa.ai",
       "api.tavily.com",
       "mcp.parallel.ai",
       "mcp.firecrawl.dev",
+      "google.serper.dev",
       "html.duckduckgo.com",
       "www.bing.com",
-      "google.serper.dev",
     ]);
     expect(webSearchHosts({ strategy: "keyed-first" }, { SERPER_API_KEY: "k" })).toEqual([
       "google.serper.dev",
@@ -348,9 +397,9 @@ describe("web_search provider hosts", () => {
       "mcp.parallel.ai",
       "mcp.firecrawl.dev",
       "search.internal.example",
+      "google.serper.dev",
       "html.duckduckgo.com",
       "www.bing.com",
-      "google.serper.dev",
     ]);
     expect(webSearchHosts({ ...withCustom, strategy: "keyed-first" }, { SERPER_API_KEY: "k" })).toEqual([
       "google.serper.dev",

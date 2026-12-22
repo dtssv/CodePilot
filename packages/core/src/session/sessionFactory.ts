@@ -2,14 +2,14 @@
 // Loads the concrete Session class lazily to avoid a session.ts cycle.
 
 import { existsSync } from "node:fs";
-import { mkdir, mkdir as mkdirIo, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdir as mkdirIo, readFile, stat, writeFile } from "node:fs/promises";
 import { registerSessionDeleteArtifactsGc } from "@codepilot/session-store/sessionIo.js";
 import { gcProjectArtifacts } from "@codepilot/workspace/artifactGc.js";
 import { registerPluginCatalogLoader } from "@codepilot/plugins/marketplace.js";
 import { registerMcpCatalogLoader } from "@codepilot/mcp/mcpRegistry.js";
 import { wireDetachedChildEntry } from "@codepilot/subagent/detachedSpawn.js";
 import { loadCatalogDocument } from "@codepilot/providers/remoteCatalog.js";
-import { join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
@@ -33,7 +33,13 @@ import {
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
 import { forkParentIdSync } from "@codepilot/session-store/forkChain.js";
 import { buildSingleProvider } from "@codepilot/providers/sessionProviders.js";
-import { SESSIONS_DIR, sameCwd, sessionPath, stateSidecarPath } from "@codepilot/session-store/paths.js";
+import {
+  SESSIONS_DIR,
+  sameCwd,
+  scanSessionsDir,
+  sessionPath,
+  stateSidecarPath,
+} from "@codepilot/session-store/paths.js";
 import { extractTitleAndMeta } from "@codepilot/context/sessionTitle.js";
 
 export type { RichSessionSummary } from "@codepilot/session-store/derivedIndex.js";
@@ -64,7 +70,9 @@ export function countMessages(events: ReadonlyArray<Event>): number {
 }
 
 async function writeSessionState(id: string, state: SessionState): Promise<void> {
-  await mkdirIo(SESSIONS_DIR, { recursive: true });
+  // The sidecar lives in the session's own directory — flat legacy or the
+  // date-tiered layout for new sessions — so create the family dir itself.
+  await mkdirIo(dirname(stateSidecarPath(id)), { recursive: true });
   const clean: SessionState = {};
   if (state.pinned) clean.pinned = true;
   if (state.archived) clean.archived = true;
@@ -162,10 +170,10 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   // merge flattens user/repo/managed permission arrays, which layer a rule
   // came from is unrecoverable, and the approval card's "scope of impact"
   // answer depends on it.
-  // NOTE: caller config stays OUT of the loader and merges after validation,
-  // exactly as before — passing it as the loader's `explicit` layer would
-  // newly subject embedder configs to file-schema validation, a semantic
-  // change this threading must not smuggle in.
+  // NOTE: caller config stays OUT of the loader and merges after validation:
+  // embedder-supplied config is not subject to file-schema validation, and
+  // passing it as the loader's `explicit` layer would silently subject it to
+  // file-schema rules it never opted into.
   const layered = await loadConfigWithSources(opts.cwd);
   const config = { ...layered.config, ...(opts.config ?? {}) };
   // Attribution extraction: file-backed layers only. Plugin-contributed or
@@ -387,26 +395,16 @@ async function listSessionsFullScan(
   cwd?: string
 ): Promise<RichSessionSummary[]> {
   await mkdir(SESSIONS_DIR, { recursive: true });
-  let entries: string[];
-  try {
-    entries = await readdir(SESSIONS_DIR);
-  } catch {
-    return [];
-  }
+  // Enumerate live (`.jsonl`) and cold (`.jsonl.br`) sessions alike, across
+  // both the flat legacy layout and the date-tiered one. A cold session's
+  // mtime (on the `.jsonl.br`) is its updatedAt; its content is read
+  // transparently by `extractTitleAndMeta`.
+  const entries = await scanSessionsDir(SESSIONS_DIR);
   const summaries: RichSessionSummary[] = [];
-  for (const name of entries) {
-    // Enumerate live (`.jsonl`) and cold (`.jsonl.br`) sessions alike. A cold
-    // session's mtime (on the `.jsonl.br`) is its updatedAt; its content is read
-    // transparently by `extractTitleAndMeta`.
-    const id = name.endsWith(".jsonl.br")
-      ? name.slice(0, -".jsonl.br".length)
-      : name.endsWith(".jsonl")
-        ? name.slice(0, -".jsonl".length)
-        : undefined;
-    if (!id) continue;
-    const path = join(SESSIONS_DIR, name);
+  for (const entry of entries) {
+    const id = entry.id;
     try {
-      const st = await stat(path);
+      const st = await stat(entry.path);
       const derived = await extractTitleAndMeta(sessionPath(id), id);
       const state = await loadSessionState(id);
       summaries.push({
@@ -468,18 +466,14 @@ export interface ReconcileSummary {
 async function suspendedSessionsFullScan(): Promise<
   Array<{ id: string; cwd: string }>
 > {
-  let entries: string[];
-  try {
-    entries = await readdir(SESSIONS_DIR);
-  } catch {
-    return [];
-  }
+  // Only live transcripts can carry an in-flight tail — a cold file was frozen
+  // at rest. Scans both layouts like the listing sweep.
+  const entries = (await scanSessionsDir(SESSIONS_DIR)).filter((e) => !e.cold);
   const out: Array<{ id: string; cwd: string }> = [];
-  for (const name of entries) {
-    if (!name.endsWith(".jsonl")) continue;
-    const id = name.slice(0, -6);
+  for (const entry of entries) {
+    const id = entry.id;
     try {
-      const text = await readFile(join(SESSIONS_DIR, name), "utf-8");
+      const text = await readFile(entry.path, "utf-8");
       let lastStatus: string | null = null;
       let cwd = "(unknown)";
       for (const line of text.split("\n")) {
@@ -504,13 +498,30 @@ async function suspendedSessionsFullScan(): Promise<
 
 /**
  * Boot-time crash-recovery sweep: finds sessions with an in-flight JSONL tail
- * and seals each to a clean idle. Seal-only — never auto-resumes (double-
- * execution risk). Uses the SQLite fast path with a full-scan fallback.
+ * and seals each to a clean idle. Seal-only by default — never auto-resumes
+ * (double-execution risk). Uses the SQLite fast path with a full-scan fallback.
+ *
+ * `onSealed` fires for each session the load actually sealed, before disposal.
+ * Returning "keep" transfers ownership to the callback — the sweep skips
+ * disposal and the caller becomes responsible for the session's lifecycle
+ * (the boot auto-resume path registers it process-wide and re-enters the
+ * loop; anything else must dispose it). Sessions the callback does not claim
+ * are disposed exactly as before.
  */
 export async function recoverSuspendedSessions(opts?: {
   /** Config applied to each recovered session's load (model resolution, etc.).
    * The recovery itself does not run the agent, so most config is irrelevant. */
   config?: CodepilotConfig;
+  /** Ownership transfer point for sealed sessions; see the docblock above. */
+  onSealed?: (entry: {
+    session: import("./session.js").Session;
+    id: string;
+    cwd: string;
+    recovery: import("@codepilot/contracts/events.js").InterruptedRunInfo;
+  }) => Promise<"keep" | void> | "keep" | void;
+  /** Chat provider override threaded into each recovery load — a test seam
+   * (the resumed turn otherwise samples the configured real provider). */
+  provider?: import("@codepilot/contracts/chatProvider.js").ChatProvider;
 }): Promise<ReconcileSummary> {
   await mkdir(SESSIONS_DIR, { recursive: true });
   let candidates: Array<{ id: string; cwd: string }>;
@@ -532,19 +543,36 @@ export async function recoverSuspendedSessions(opts?: {
       const session = await createSession({
         cwd: c.cwd && c.cwd !== "(unknown)" ? c.cwd : process.cwd(),
         sessionId: c.id,
-        config: opts?.config,
+        // Suppress the interactive auto-continue-on-load inside the sweep:
+        // session init fires it for ANY load, which would bypass the
+        // unattended-resume gate entirely (mode posture, crash-loop guard)
+        // whenever a user pair-enabled it. Unattended re-entry has exactly
+        // one decision point — the orchestration's onSealed — and interactive
+        // loads keep the mechanism untouched.
+        config: { ...opts?.config, resumeInterruptedTurns: false },
+        ...(opts?.provider ? { provider: opts.provider } : {}),
       });
+      let keep = false;
       try {
         const recovery = session.lifecycle.getInterruptedRecovery();
         // The index/scan can lag the on-disk truth (a session may have been
         // cleanly idled since). Only report sessions the load actually sealed.
         if (recovery) {
           recovered.push({ id: c.id, cwd: c.cwd, recovery });
+          if (opts?.onSealed) {
+            // A throwing callback must not strand the session undisposed nor
+            // abort the sweep: treat it as a non-claim and dispose as usual.
+            try {
+              keep = (await opts.onSealed({ session, id: c.id, cwd: c.cwd, recovery })) === "keep";
+            } catch {
+              keep = false;
+            }
+          }
         } else {
           skipped += 1; // already clean when loaded
         }
       } finally {
-        await session.lifecycle.dispose();
+        if (!keep) await session.lifecycle.dispose();
       }
     } catch {
       // Isolate per-session failure — keep sweeping the rest. A live writer's

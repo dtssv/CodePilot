@@ -13,13 +13,27 @@ import type { Event } from "../../src/types.js";
 const tempHome = process.env.HOME ?? tmpdir();
 
 function sessionFiles(): string[] {
+  // Recursive walk: transcripts live in date-tiered subdirectories, so a
+  // flat readdir of the root never sees them. Only files count — empty tier
+  // directories are structural noise, and the write-lease lock is exempted
+  // just as it was in the flat layout.
+  const out: string[] = [];
+  const walk = (dir: string, rel: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        walk(join(dir, entry.name), relPath);
+      } else if (!entry.name.startsWith("index.db") && !entry.name.endsWith(".lock")) {
+        out.push(relPath);
+      }
+    }
+  };
   try {
-    return readdirSync(getSessionsDir()).filter(
-      (f) => !f.startsWith("index.db") && !f.endsWith(".lock"),
-    );
+    walk(getSessionsDir(), "");
   } catch {
-    return [];
+    /* sessions dir missing */
   }
+  return out;
 }
 
 describe("lazy session materialization", () => {

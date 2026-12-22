@@ -140,7 +140,7 @@ export async function runDetachedSubagent(specPath: string, resultPath: string):
     const body =
       `${policy}\n\n` +
       `Respond with a single JSON object only.\n\n` +
-      `Call:\n${JSON.stringify(payload).slice(0, 8_000)}`;
+      `Call:\n${JSON.stringify(payload).slice(0, 48_000)}`;
     let out = "";
     for await (const ev of provider.stream({
       model,
@@ -159,7 +159,7 @@ export async function runDetachedSubagent(specPath: string, resultPath: string):
     const body =
       `${policy}\n\n` +
       `Respond with a single JSON object only.\n\n` +
-      `Call:\n${JSON.stringify(payload).slice(0, 8_000)}`;
+      `Call:\n${JSON.stringify(payload).slice(0, 48_000)}`;
     let out = "";
     for await (const ev of provider.stream({
       model,

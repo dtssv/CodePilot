@@ -27,6 +27,7 @@ import { emitTokenEstimateIfNeeded } from "../agent-tools.js";
 import type { ToolCallSnapshot, ToolScheduler } from "../toolScheduler.js";
 import { buildLiveContext } from "../agent-convergence.js";
 import { executeTurnTools, type TurnProgressState } from "./executeTurnTools.js";
+import { InputPrepermission } from "./inputPrepermission.js";
 import type { SealLadder } from "./sealLadder.js";
 import { runStreamAttempts } from "./streamAttempt.js";
 import type { ResumeLadder } from "./resumePolicy.js";
@@ -249,8 +250,18 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
   };
   if (!carry.execLedger) carry = patchCarry(carry, { execLedger: createExecLedger() });
   const execLedger = carry.execLedger;
+  // One registry per step: the stream feeds it path fragments as they close,
+  // and the post-seal batch preflight adopts whatever it resolved. Entries
+  // for calls a retry discarded simply go unclaimed.
+  const inputPrepermission = new InputPrepermission({
+    deps,
+    emit,
+    agentMode: cfg.agentMode,
+    reviewEvidence,
+  });
   const attemptOutcome = await runStreamAttempts({
     execLedger,
+    inputPrepermission,
     deps,
     emit,
     emitAux,
@@ -394,6 +405,7 @@ export async function runStep(ctx: StepContext): Promise<StepResult> {
 
   const execution = await executeTurnTools({
     execLedger,
+    inputPrepermission,
     deps,
     emit,
     emitAux,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { droppedFileArtifacts, droppedFilePaths, renderRestoredFiles } from "@codepilot/context/compactionRestore.js";
 import type { Event } from "../src/types.js";
 
@@ -10,10 +10,12 @@ const call = (name: string, path: string, id = path): Event =>
 
 describe("compactionRestore", () => {
   it("picks dropped file paths most-recent-first, skipping ones still visible", () => {
-    const cwd = "/w";
+    // Absolute paths stay platform-native in restored output — build the
+    // fixture root in platform form instead of hardcoding a posix one.
+    const cwd = join(resolve("/"), "w");
     const dropped = [call("read_file", "a.ts"), call("read_file", "b.ts"), call("edit_file", "a.ts", "2"), call("bash", "x"), call("read_file", "c.ts")];
-    const retained = [call("read_file", "/w/c.ts", "r")];
-    expect(droppedFilePaths(dropped, retained, cwd)).toEqual(["/w/a.ts", "/w/b.ts"]);
+    const retained = [call("read_file", join(cwd, "c.ts"), "r")];
+    expect(droppedFilePaths(dropped, retained, cwd)).toEqual([join(cwd, "a.ts"), join(cwd, "b.ts")]);
   });
 
   it("lists paths only — does not paste file bodies", async () => {

@@ -62,6 +62,9 @@ export type LifecycleHost = PersistHost & {
   netProxy: import("@codepilot/workspace/netProxy.js").RunningNetProxy | null;
   mitmCa: import("@codepilot/workspace/mitmCa.js").MitmCa | null;
   persistentShell: PersistentShell | null;
+  /** Development-time plugin file watcher — present only when the session
+   * opted in via `pluginWatch`. Close on dispose; never blocks teardown. */
+  pluginWatcher: { close(): Promise<void> } | null;
   artifacts: ArtifactStore;
   sandboxResolution: ResolvedSandbox;
   config: CodepilotConfig;

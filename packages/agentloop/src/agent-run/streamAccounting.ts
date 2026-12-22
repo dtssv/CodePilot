@@ -60,10 +60,14 @@ export function applyUsageSnapshot(
   state.totalUsage.cacheRead = (state.totalUsage.cacheRead || 0) + dCr;
   state.totalUsage.cacheWrite = (state.totalUsage.cacheWrite || 0) + dCw;
   if (dCost > 0) state.totalUsage.costUSD = (state.totalUsage.costUSD ?? 0) + dCost;
-  // Providers already include cached tokens in `input` (or report them
-  // separately without double-billing), so the latest input snapshot is the
-  // request-size measurement without adding cacheRead again.
-  if (snap.input > 0) state.lastInputTokens = snap.input;
+  // Request size is the WHOLE prompt, not the full-price lane: `input`
+  // excludes cache traffic by the UsageInfo invariant, so in a warm-cache
+  // session it collapses to the new-token delta while the cached bulk still
+  // occupies the window. The contract reserves `promptTokens` for exactly
+  // this measurement; the lane sum is the equivalent fallback (normalized
+  // lanes never overlap).
+  const promptTotal = usage.promptTokens ?? snap.input + snap.cacheRead + snap.cacheWrite;
+  if (promptTotal > 0) state.lastInputTokens = promptTotal;
   onUsage?.({ input: dIn, output: dOut, cacheRead: dCr, cacheWrite: dCw, ...(dCost > 0 ? { costUSD: dCost } : {}) });
   return snap;
 }

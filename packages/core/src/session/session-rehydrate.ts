@@ -98,6 +98,9 @@ export type PersistHost = {
   artifacts: ArtifactStore;
   sandboxResolution: ResolvedSandbox;
   permissionEngine: PermissionEngine;
+  /** Constructed during assembly before any prompt build; the system-prompt
+   * adjudication seam reads it so hook rewrites reach the first prompt too. */
+  hooks: import("@codepilot/hooks/hooks.js").HookEngine;
   deliveryRoots: string[];
   systemPromptExtra: string | undefined;
   discoveredSkills: Skill[];
@@ -107,7 +110,6 @@ export type PersistHost = {
   resumedFromInterrupt: boolean;
   /** Present after crash seal; used to enrich the volatile resume note. */
   interruptedRecovery?: InterruptedRunInfo;
-  _sandboxUnavailable: boolean;
   /** Live MCP manager (null when none / still starting). */
   mcp: McpManager | null;
   systemPromptCache: SystemPromptCache;

@@ -106,10 +106,11 @@ export function emitSystemNoticeImpl(host: NoticeHost, input: Omit<SystemNoticeE
   if (host.disposed || host.readOnly) return;
   if (visibleHistory(host.persisted).some((e) => e.type === "system_notice" && e.id === input.id)) return;
   const ev: Event = {
+    // Spread first: structured correlation fields (subagent lifecycle, media
+    // results) must survive into the persisted event — picking only
+    // id/kind/text here silently dropped them before the log ever saw them.
+    ...input,
     type: "system_notice",
-    id: input.id,
-    kind: input.kind,
-    text: input.text,
     ts: Date.now(),
   };
   host.events.push(ev);

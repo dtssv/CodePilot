@@ -70,6 +70,11 @@ export async function sessionDispose(host: LifecycleHost): Promise<void> {
     host.netProxy = null;
     void proxy.close().catch(() => undefined);
   }
+  if (host.pluginWatcher) {
+    const watcher = host.pluginWatcher;
+    host.pluginWatcher = null;
+    void watcher.close().catch(() => undefined);
+  }
   if (host.persistentShell) {
     host.persistentShell.close();
     host.persistentShell = null;

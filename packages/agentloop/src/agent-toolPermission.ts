@@ -36,6 +36,12 @@ export async function resolveToolPermission(args: {
    * remain approved unless policy now denies the call outright. */
   predecided?: ToolPermissionOutcome;
   reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence;
+  /** True when the resolution runs against a partial input still streaming
+   * (path closed, content pending). The approval card must not render a
+   * content preview — a diff computed from partial content would read as
+   * complete. The reason text tells the reviewer where the real content is:
+   * streaming live in the transcript. */
+  streamingPartial?: boolean;
 }): Promise<ToolPermissionOutcome> {
   const { tc, deps, tool, effectiveInput, emit, endToolSpan, tracer, reviewEvidence } = args;
   const toolSpan = args.toolSpan as { spanId: string } | undefined;
@@ -67,7 +73,73 @@ export async function resolveToolPermission(args: {
   let grantedRules: string[] | undefined;
   let handlerErrorReason: string | undefined;
   let interactiveRequestId: string | undefined;
+  /** Reviewer coverage record, captured when the classifier runs regardless
+   * of who makes the final decision — coverage measurement needs the uncertain
+   * episodes too, or the audit can only see verdicts that decided outcomes. */
+  let classifierAudit: Extract<Event, { type: "permission_decision" }>["classifier"];
+  /** A PermissionCheck chain allow that still owes the reviewer its say:
+   * settles the call only if the reviewer abstains. */
+  let hookChainAllow: { reason: string } | undefined;
   if (check.decision === "ask") {
+ // The PermissionCheck adjudication chain runs before every other ask
+ // processor: configured hooks are the outermost policy layer, so modes,
+ // the classifier, and the interactive prompt only ever see what the chain
+ // left at ask. Hard-floor asks never enter the chain — sensitive-path,
+ // escalation, and boundary floors are not hook-rewritable by design.
+    if (
+      deps.hooks?.hasHooks("PermissionCheck") &&
+      deps.permissions.askSeverity(tool, effectiveInput) === "soft"
+    ) {
+      const { primaryArgOf } = await import("@codepilot/permissions/permissions.js");
+      const chainResult = await deps.hooks
+        .runPermissionCheck({
+          event: "PermissionCheck",
+          tool: tc.name,
+          input: effectiveInput,
+          ...(primaryArgOf(tc.name, effectiveInput) !== undefined
+            ? { primaryArg: primaryArgOf(tc.name, effectiveInput) }
+            : {}),
+          cwd: deps.cwd,
+          internalDecision: "ask",
+          internalReason: check.reason,
+          provenanceKind: check.provenance.kind,
+        })
+        .catch(() => undefined);
+      if (chainResult && chainResult.decision !== "ask") {
+        const reviewerPending =
+          chainResult.decision === "allow" &&
+          deps.permissions.getMode() === "auto" &&
+          !!deps.permissionClassifier &&
+          !deps.permissions.classifierShouldDefer();
+        if (reviewerPending) {
+          // The reviewer is the chain's builtin-tier final element: a hook
+          // allow is a verdict it may tighten but never one that bypasses it —
+          // otherwise the allow would be a way to loosen the reviewer's deny,
+          // breaking tier monotonicity. Remember the hook verdict so an
+          // abstaining (uncertain) reviewer can still fall back on it.
+          hookChainAllow = {
+            reason:
+              chainResult.reason ??
+              (chainResult.decidedBy ? `PermissionCheck hook ${chainResult.decidedBy}` : "PermissionCheck hook"),
+          };
+        } else {
+          decision = chainResult.decision;
+          permSource = "hook";
+          permScope = "auto";
+          permReason =
+            chainResult.reason ??
+            (chainResult.decidedBy ? `PermissionCheck hook ${chainResult.decidedBy}` : "PermissionCheck hook");
+          resolvedWithoutPrompt = true;
+          if (chainResult.decision === "deny") {
+            denyFeedback =
+              `A configured PermissionCheck hook refused \`${tc.name}\`: ${permReason} ` +
+              `Adjust the approach instead of re-issuing the same call.`;
+            denyFeedbackIsSystem = true;
+          }
+        }
+      }
+    }
+    if (!resolvedWithoutPrompt) {
  // Non-interactive permission modes resolve a would-be prompt without the UI.
   // `dont-ask` denies every ask; `auto` routes SOFT asks to a background
   // classifier but HARD-floor asks still prompt.
@@ -106,18 +178,31 @@ export async function resolveToolPermission(args: {
       );
       const { buildClassificationInput } = await import("@codepilot/permissions/permissionClassifier.js");
       const { primaryArgOf } = await import("@codepilot/permissions/permissions.js");
+      const classifyInput = buildClassificationInput(
+        tool,
+        primaryArgOf(tc.name, effectiveInput),
+        deps.cwd,
+        req.reason,
+        reviewEvidence?.(),
+      );
       const verdict = await deps.permissionClassifier
-        .classify(
-          buildClassificationInput(
-            tool,
-            primaryArgOf(tc.name, effectiveInput),
-            deps.cwd,
-            req.reason,
-            reviewEvidence?.(),
-          ),
-          deps.signal,
-        )
+        .classify(classifyInput, deps.signal)
         .catch(() => ({ decision: "uncertain" as const }));
+      classifierAudit = {
+        verdict: verdict.decision,
+        ...("confidence" in verdict && verdict.confidence !== undefined
+          ? { confidence: verdict.confidence }
+          : {}),
+        ...("demotedFrom" in verdict && verdict.demotedFrom
+          ? { demotedFrom: verdict.demotedFrom }
+          : {}),
+        ...("evidenceCited" in verdict && verdict.evidenceCited
+          ? { evidenceCited: verdict.evidenceCited.slice(0, 500) }
+          : {}),
+        ...(classifyInput.transcriptTokens !== undefined
+          ? { evidenceTokens: classifyInput.transcriptTokens }
+          : {}),
+      };
       if (classifySpan) {
         classifySpan.attributes["codepilot.decision"] = verdict.decision;
         tracer.end(classifySpan);
@@ -127,7 +212,7 @@ export async function resolveToolPermission(args: {
         decision = "allow";
         permScope = "auto";
         permSource = "classifier";
-        permReason = "classifier allow";
+        permReason = verdict.reason ? `classifier allow: ${verdict.reason}` : "classifier allow";
         resolvedWithoutPrompt = true;
       } else if (verdict.decision === "deny") {
         deps.permissions.recordClassifierVerdict(true);
@@ -141,9 +226,20 @@ export async function resolveToolPermission(args: {
         denyFeedbackIsSystem = true;
         resolvedWithoutPrompt = true;
       } else {
-        // uncertain → reset the streak (not a denial) and fall through to a prompt.
+        // uncertain → reset the streak (not a denial). When the adjudication
+        // chain already produced an explicit allow, that configured verdict
+        // settles the call — the reviewer abstaining must not undo the user's
+        // own policy; otherwise the uncertain fallthrough prompts the user.
         deps.permissions.recordClassifierVerdict(false);
+        if (hookChainAllow) {
+          decision = "allow";
+          permScope = "auto";
+          permSource = "hook";
+          permReason = hookChainAllow.reason;
+          resolvedWithoutPrompt = true;
+        }
       }
+    }
     }
   }
   // When the user picks Always on suggest_mode, stamp rememberAuto on the
@@ -180,7 +276,12 @@ export async function resolveToolPermission(args: {
       const req = deps.permissions.buildRequest(reqId, tool, effectiveInput, check);
       // bash_kill / write_stdin only pass job_id — attach the real command
       // so the approval UI is not opaque JSON.
-      await deps.permissions.enrichForDisplay(req, deps.cwd).catch(() => undefined);
+      if (args.streamingPartial) {
+        req.reason +=
+          "\nThe content is still being generated — it streams live in the transcript.";
+      } else {
+        await deps.permissions.enrichForDisplay(req, deps.cwd).catch(() => undefined);
+      }
       if (deps.hooks?.hasHooks("PermissionRequest")) {
         await deps.hooks
           .runPermissionRequest({
@@ -362,6 +463,7 @@ export async function resolveToolPermission(args: {
     policyVersion: auditPolicyVersion,
     toolInput: effectiveInput,
     ...(grantedRules ? { grantedRules } : {}),
+    ...(classifierAudit ? { classifier: classifierAudit } : {}),
   }));
 
   if (deps.hooks?.hasHooks("PostPermissionDecision")) {

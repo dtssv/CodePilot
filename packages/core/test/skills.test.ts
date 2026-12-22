@@ -125,15 +125,28 @@ describe("parseSkillMd", () => {
 describe("discoverSkills", () => {
   let work: string;
   let home: string;
+  let prevHome: string | undefined;
+  let prevUserProfile: string | undefined;
+  let prevCodepilotHome: string | undefined;
 
   beforeEach(() => {
     work = mkdtempSync(join(tmpdir(), "skills-work-"));
     home = mkdtempSync(join(tmpdir(), "skills-home-"));
+    prevHome = process.env.HOME;
+    prevUserProfile = process.env.USERPROFILE;
+    prevCodepilotHome = process.env.CODEPILOT_HOME;
     process.env.HOME = home;
     process.env.USERPROFILE = home;
+    process.env.CODEPILOT_HOME = home;
   });
 
   afterEach(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    if (prevCodepilotHome === undefined) delete process.env.CODEPILOT_HOME;
+    else process.env.CODEPILOT_HOME = prevCodepilotHome;
     rmSync(work, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   });

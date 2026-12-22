@@ -28,6 +28,7 @@ import { decideAttemptFailureRecovery } from "./attemptRecovery.js";
 import { streamProviderTurn, type SealedReasoning } from "./streamTurn.js";
 import { executeSizeRecovery, type SizeRecoveryState } from "./sizeRecovery.js";
 import type { SealLadder } from "./sealLadder.js";
+import type { InputPrepermission } from "./inputPrepermission.js";
 import {
   discardAttemptScheduler,
   isDiscardedPartialEvent,
@@ -67,6 +68,7 @@ interface StreamAttemptParams {
    * timing row so only a successful provider request acknowledges delivery. */
   systemNoticeIds?: readonly string[];
   sealLadder: SealLadder;
+  inputPrepermission?: InputPrepermission;
   execLedger?: import("./execLedger.js").ExecLedger;
   interruptResumes: number;
   pendingProviderResume: string | null;
@@ -182,6 +184,7 @@ export async function runStreamAttempts(
         providerOnlyTrailingCount: params.providerOnlyTrailingCount,
         systemNoticeIds,
         toolScheduler,
+        ...(params.inputPrepermission ? { inputPrepermission: params.inputPrepermission } : {}),
         state: {
           assistantText,
           assistantReasoning,

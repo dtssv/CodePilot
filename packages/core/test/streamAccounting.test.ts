@@ -21,14 +21,35 @@ describe("stream usage accounting", () => {
     expect(first).toMatchObject({ input: 100, output: 7, cacheRead: 40, cacheWrite: 5 });
     expect(deltas).toEqual([{ input: 100, output: 7, cacheRead: 40, cacheWrite: 5 }]);
     expect(state.totalUsage).toEqual({ input: 100, output: 7, cacheRead: 40, cacheWrite: 5 });
-    expect(state.lastInputTokens).toBe(100);
+    // Request size is the whole prompt: lanes sum when no promptTokens is given.
+    expect(state.lastInputTokens).toBe(145);
 
     expect(applyUsageSnapshot(state, request, { input: 100, output: 7, cacheRead: 40, cacheWrite: 5 }, (d) => deltas.push(d))).toBeUndefined();
     const second = applyUsageSnapshot(state, request, { input: 130, output: 9, cacheRead: 50, cacheWrite: 5, cacheBreakpoints: 2 }, (d) => deltas.push(d));
     expect(second?.cacheBreakpoints).toBe(2);
     expect(deltas[1]).toEqual({ input: 30, output: 2, cacheRead: 10, cacheWrite: 0 });
     expect(state.totalUsage).toEqual({ input: 130, output: 9, cacheRead: 50, cacheWrite: 5 });
-    expect(state.lastInputTokens).toBe(130);
+    expect(state.lastInputTokens).toBe(185);
+  });
+
+  it("measures warm-cache prompt size by promptTokens, not the collapsed input lane", () => {
+    const state = {
+      totalUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      lastInputTokens: 0,
+    };
+    const request = emptyRequestUsage();
+    // Anthropic warm-cache shape: the bulk of the prompt is served from cache,
+    // so input_tokens collapses to the new-token delta. Window utilization
+    // must still measure the whole prompt or the gauge reads ~1% of a nearly
+    // full window.
+    applyUsageSnapshot(state, request, {
+      input: 1_200,
+      output: 50,
+      cacheRead: 98_000,
+      cacheWrite: 0,
+      promptTokens: 99_200,
+    });
+    expect(state.lastInputTokens).toBe(99_200);
   });
 
   it("preserves provider-reported cost as cumulative request evidence", () => {

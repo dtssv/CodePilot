@@ -32,6 +32,7 @@ import {
   ToolScheduler,
 } from "../toolScheduler.js";
 import { type ExecLedger, withExecLedger } from "./execLedger.js";
+import { InputPrepermission, sealedPathOf } from "./inputPrepermission.js";
 import { stubResultFor } from "./loop-algebra.js";
 
 /** Model-aware per-turn tool-result budget for this run's wire model. */
@@ -68,6 +69,7 @@ interface ExecuteTurnToolsParams {
   assistantText: string[];
   planSigBefore: string;
   progress: TurnProgressState;
+  inputPrepermission?: InputPrepermission;
 }
 
 export interface TurnProgressFacts {
@@ -98,11 +100,12 @@ function startBatchPermissionPreflight(args: {
   emit: (e: Event) => Promise<void>;
   agentMode: AgentMode;
   reviewEvidence: () => ReviewEvidence;
+  inputPrepermission?: InputPrepermission;
 }): {
   outcomes: Map<string, ToolPermissionOutcome>;
   wait(tc: ToolUseBlock): Promise<void>;
 } {
-  const { toolCalls, atSeal, deps, emit, agentMode, reviewEvidence } = args;
+  const { toolCalls, atSeal, deps, emit, agentMode, reviewEvidence, inputPrepermission } = args;
   const outcomes = new Map<string, ToolPermissionOutcome>();
   const pending = new Map<string, Promise<void>>();
   const tracer = getTracer();
@@ -122,6 +125,20 @@ function startBatchPermissionPreflight(args: {
       }
     }
     if (deps.permissions.preflightDetailed(tool, effectiveInput).decision !== "ask") continue;
+    // Adopt a mid-stream precheck when it adjudicated the exact target the
+    // sealed input carries. Any path mismatch discards it silently — the
+    // fresh resolution below is the authoritative fallback.
+    const precheck = inputPrepermission?.for(tc.id);
+    if (precheck && precheck.path === sealedPathOf(effectiveInput)) {
+      const adopted = precheck.promise.then(
+        (outcome) => {
+          if (outcome) outcomes.set(tc.id, outcome);
+        },
+        () => undefined,
+      );
+      pending.set(tc.id, adopted);
+      continue;
+    }
     const work = resolveToolPermission({
       tc,
       deps,
@@ -201,6 +218,7 @@ export async function executeTurnTools(
     emit,
     agentMode,
     reviewEvidence,
+    ...(params.inputPrepermission ? { inputPrepermission: params.inputPrepermission } : {}),
   });
   const runCall = (tc: ToolUseBlock, signal?: AbortSignal): Promise<ToolExecResult> =>
     hasUnparsedInput(tc)

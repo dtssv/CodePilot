@@ -55,7 +55,6 @@ export interface AssemblyHost {
   deliveryRoots: string[];
   events: Event[];
   autoAcceptModeSuggestions: boolean;
-  _sandboxUnavailable: boolean;
   fileObservations: import("@codepilot/workspace/fsObservation.js").FileObservationStore;
   compactedDroppedPaths: Set<string>;
   permissionRuleScopes?: import("@codepilot/contracts/session.js").SessionOptions["permissionRuleScopes"];
@@ -151,11 +150,25 @@ export function getPermissionClassifier(host: AssemblyHost): PermissionClassifie
   host.permissionClassifier = createPromptPermissionClassifier(
     async (policy, payload, signal) => {
       const provider = host.providerOverride ?? prepareCall(host.config, "small").adapter;
-      const model = host.config.smallModel ?? provider.smallModel ?? host.model;
+      // Review model tiering: high-blast-radius tools (configured by name)
+      // escalate to the session's main model — a weak reviewer's miss on a
+      // destructive bash/write adjudication costs more than the tokens.
+      const toolName = typeof payload.toolName === "string" ? payload.toolName : undefined;
+      const useMain =
+        host.config.permissionAuto?.reviewModel === "main" ||
+        (toolName !== undefined &&
+          (host.config.permissionAuto?.mainModelTools ?? []).includes(toolName));
+      const model = useMain
+        ? host.model
+        : host.config.smallModel ?? provider.smallModel ?? host.model;
       const body =
         `${policy}\n\n` +
         `Respond with a single JSON object only.\n\n` +
-        `Call:\n${JSON.stringify(payload).slice(0, 8_000)}`;
+        // The transcript evidence is budgeted at build time (~6k tokens); the
+        // slice is only a backstop against a misconfigured evidence builder —
+        // sizing it under the budget would silently amputate the evidence the
+        // verdict is supposed to be based on.
+        `Call:\n${JSON.stringify(payload).slice(0, 48_000)}`;
       let out = "";
       for await (const ev of provider.stream({
         model,
@@ -181,11 +194,18 @@ export function getEscalationClassifier(host: AssemblyHost): PermissionClassifie
   host.escalationClassifier = createPromptPermissionClassifier(
     async (policy, payload, signal) => {
       const provider = host.providerOverride ?? prepareCall(host.config, "small").adapter;
-      const model = host.config.smallModel ?? provider.smallModel ?? host.model;
+      const toolName = typeof payload.toolName === "string" ? payload.toolName : undefined;
+      const useMain =
+        host.config.permissionAuto?.reviewModel === "main" ||
+        (toolName !== undefined &&
+          (host.config.permissionAuto?.mainModelTools ?? []).includes(toolName));
+      const model = useMain
+        ? host.model
+        : host.config.smallModel ?? provider.smallModel ?? host.model;
       const body =
         `${policy}\n\n` +
         `Respond with a single JSON object only.\n\n` +
-        `Call:\n${JSON.stringify(payload).slice(0, 8_000)}`;
+        `Call:\n${JSON.stringify(payload).slice(0, 48_000)}`;
       let out = "";
       for await (const ev of provider.stream({
         model,
@@ -308,9 +328,6 @@ export function wireSessionPermissions(host: AssemblyHost): void {
   // treat it as sandbox-confined.
   const osEnforced =
     host.sandboxResolution.mode !== "off" && detectSandboxBackend() !== "none";
-  if (host.sandboxResolution.mode !== "off" && detectSandboxBackend() === "none" && host.sandboxResolution.fallback === "deny") {
-    host._sandboxUnavailable = true;
-  }
   // Auto-allow sandbox-confined actions (writable-root writes, ordinary bash)
   // since the OS jail already contains them; wire policy so out-of-root writes
   // can prompt to expand writablePaths. Bash auto-allow needs OS enforcement

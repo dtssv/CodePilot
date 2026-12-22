@@ -2,7 +2,9 @@
 
 import { randomUUID } from "node:crypto";
 import type { Event } from "@codepilot/contracts/events.js";
-import { summarizeToolActivityForReview } from "@codepilot/permissions/permissionClassifier.js";
+import { summarizeToolActivityForReview, type ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
+import { buildTranscriptEvidence } from "@codepilot/permissions/reviewEvidence.js";
+import { redactForTranscript } from "../redaction.js";
 import { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
 import {
   sleepUnlessAborted,
@@ -113,10 +115,7 @@ export async function runAgent(
  // Evidence for the auto-permission reviewer: the objective plus a rolling
  // summary of what the run has actually done. Computed lazily — most tool
  // calls never reach the classifier.
-  const reviewEvidence = (): {
-    goal?: string;
-    recentActivity?: string;
-  } => {
+  const reviewEvidence = (): ReviewEvidence => {
     let goal = carry.input.userText?.trim();
     if (!goal) {
       for (let i = carry.transcript.history.length - 1; i >= 0; i--) {
@@ -132,7 +131,27 @@ export async function runAgent(
         }
       }
     }
-    const recentActivity = summarizeToolActivityForReview([...carry.transcript.history, ...transcript.produced]);
+    // Shadow-transcript evidence: a bounded, pair-complete snapshot frozen at
+    // classification-call start — retries of the same adjudication reuse this
+    // capture even as the live transcript keeps moving. The snapshot is the
+    // primary evidence; the one-line activity summary only ships when the
+    // transcript yields nothing serializable. Redaction is defense in depth:
+    // tool results are already redacted at emission, but user/assistant text
+    // is not, and the reviewer must never receive raw sensitive values.
+    const events = [...carry.transcript.history, ...transcript.produced];
+    const snapshot = buildTranscriptEvidence(events);
+    if (snapshot) {
+      const transcriptText = redactForTranscript(deps, snapshot.text);
+      return {
+        ...(goal ? { goal } : {}),
+        transcript: transcriptText,
+        // Coverage accounting reflects what the reviewer actually receives:
+        // redaction can shift the length, so count post-redaction with the
+        // same chars/4 heuristic the builder uses.
+        transcriptTokens: Math.ceil(transcriptText.length / 4),
+      };
+    }
+    const recentActivity = summarizeToolActivityForReview(events);
     return {
       ...(goal ? { goal } : {}),
       ...(recentActivity ? { recentActivity } : {}),

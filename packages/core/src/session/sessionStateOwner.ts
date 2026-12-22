@@ -185,10 +185,6 @@ export class SessionStateOwner {
   * resumer can order runs. Starts at the count of user messages already in the
   * loaded transcript so a resumed session does not restart at 1. */
   turnCounter = 0;
- /** True when sandbox mode is active but no OS backend is available and
- * fallback is "deny". Bash commands will be refused; surfaced as a
- * system-prompt note and via getSandboxStatus. */
-  _sandboxUnavailable = false;
   hooks!: HookEngine;
   mcp: McpManager | null = null;
  /** Background MCP bring-up; session resume must not await this (npx is slow). */
@@ -329,6 +325,7 @@ export class SessionStateOwner {
   hostSurface: "cli" | "tui" | "vscode" | "idea" = "cli";
   /** The persistent shell shared across foreground bash calls. Lazily started. */
   persistentShell: PersistentShell | null = null;
+  pluginWatcher: { close(): Promise<void> } | null = null;
   /**
    * Where intentional project deliverables land for this task. Starts as
    * `[cwd]`; extended from path tokens in prompts and mid-turn approval of

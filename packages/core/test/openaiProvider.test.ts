@@ -654,6 +654,9 @@ describe("OpenAIProvider Responses dialect", () => {
     );
     const deltas = events.filter((e) => e.kind === "tool_input_delta");
     expect(deltas.length).toBe(2);
+    // The block name rides every input delta so consumers can shape previews
+    // before the seal.
+    expect(deltas.every((e) => (e as { toolName?: string }).toolName === "read_file")).toBe(true);
     const call = events.find((e) => e.kind === "tool_call") as
       | { toolCall: { id: string; name: string; input: unknown } }
       | undefined;

@@ -79,8 +79,13 @@ export class CacheAttributionTracker {
     }
 
     // A miss requires something worth reading: the previous turn must have
-    // written cache, and this turn's input must be large enough to hit it.
-    const expectedHit = prev.cacheWrite >= MIN_CACHEABLE_INPUT && s.usage.input >= MIN_CACHEABLE_INPUT;
+    // written cache, and this turn's prompt must be large enough to hit it.
+    // The floor measures the WHOLE prompt, not the full-price lane: on a
+    // genuine cache-miss turn the re-billed bulk lands in cacheWrite while
+    // `input` collapses to the uncached remainder, so an input-only floor
+    // would exempt exactly the misses worth attributing.
+    const promptTotal = s.usage.input + (s.usage.cacheRead ?? 0) + (s.usage.cacheWrite ?? 0);
+    const expectedHit = prev.cacheWrite >= MIN_CACHEABLE_INPUT && promptTotal >= MIN_CACHEABLE_INPUT;
     if (!expectedHit) {
       return { miss: false, detail: "below cacheable-input floor — hit expectation does not apply" };
     }

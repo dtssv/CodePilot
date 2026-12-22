@@ -2,8 +2,9 @@
 //   - default sandbox network: unset → "proxy" with an empty allowlist
 //     (sandbox/policy.ts normalizeNetworkPolicy; "full" only on Landlock, which
 //     cannot restrict egress — asserted host-independently below)
-//   - web_fetch / web_search: network tier is approved by domain
-//     (network-tier policy): a non-pre-approved host and every search ask
+//   - web_fetch / web_search: network tier — web_fetch is approved by domain
+//     (a non-pre-approved host asks); web_search over built-in providers is
+//     pre-approved as a capability
 //   - un-annotated MCP tool: asks (sessionBind destructive default; a bare
 //     network-tier ToolDef without a declared target also asks)
 //   - curl -d @~/.ssh/id_rsa: asks (sensitive `@file` + upload checks)
@@ -59,10 +60,13 @@ describe("P0 network egress defaults", () => {
     expect(decisionOf(r)).toBe("allow");
   });
 
-  it("web_search requires approval in default ask mode", () => {
+  it("web_search over built-in providers is pre-approved in default ask mode", () => {
+    // Deliberate posture (user-ratified): search is a product capability —
+    // the destinations are the closed built-in inventory, so approval is
+    // keyed on the tool, not the host. A custom endpoint still asks.
     const e = defaultEngine();
     const r = e.preflight(webSearchTool as ToolDef, { query: "SECRET" });
-    expect(decisionOf(r)).toBe("ask");
+    expect(decisionOf(r)).toBe("allow");
   });
 
   it("un-annotated (non-readOnly) MCP tool requires approval", () => {

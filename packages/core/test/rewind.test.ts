@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession, getSessionsDir } from "../src/session/session.js";
+import { sessionPath } from "@codepilot/session-store/paths.js";
 import { liveTranscript, visibleHistory } from "@codepilot/context/compaction.js";
 import type { Event } from "../src/types.js";
 
@@ -83,7 +84,7 @@ describe("rewindConversation", () => {
     expect(userTexts(s.history.getEvents())).toEqual(["first"]);
     expect(userTexts(s.history.getHistory())).toEqual(["first"]);
     // Nothing deleted from the log.
-    const raw = readFileSync(join(getSessionsDir(), `${sessionId}.jsonl`), "utf-8");
+    const raw = readFileSync(sessionPath(sessionId), "utf-8");
     expect(raw).toContain('"second"');
     expect(raw).toContain('"type":"rewind"');
 
@@ -97,7 +98,7 @@ describe("rewindConversation", () => {
     expect(r2.deleted).toEqual(["f1.txt"]);
     expect(existsSync(join(dir, "f1.txt"))).toBe(false);
     expect(reloaded.history.getEvents().some((e) => e.type === "message")).toBe(false);
-    const rewinds = readFileSync(join(getSessionsDir(), `${sessionId}.jsonl`), "utf-8")
+    const rewinds = readFileSync(sessionPath(sessionId), "utf-8")
       .split("\n")
       .filter((line) => line.trim().length > 0)
       .map((line) => JSON.parse(line) as { type?: string; treeParent?: string | null })
@@ -147,7 +148,7 @@ describe("rewindConversation", () => {
       expect(replacement?.parentId).toBe(markerNode!.id);
       expect(targetNode!.parentId).not.toBe(markerNode!.id);
 
-      const rows = readFileSync(join(getSessionsDir(), `${s.id}.jsonl`), "utf-8")
+      const rows = readFileSync(sessionPath(s.id), "utf-8")
         .split("\n")
         .filter((line) => line.trim().length > 0)
         .map((line) => JSON.parse(line) as Event);
@@ -174,7 +175,7 @@ describe("rewindConversation", () => {
         { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "second" }] },
       ];
       writeFileSync(
-        join(getSessionsDir(), `${sessionId}.jsonl`),
+        sessionPath(sessionId),
         legacyEvents.map((e) => JSON.stringify(e)).join("\n") + "\n",
         "utf-8",
       );

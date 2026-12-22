@@ -377,6 +377,7 @@ function serializeEventForEstimate(e: Event): string {
     case "tool_started":
     case "permission_decision":
     case "tool_invocation":
+    case "permission_mode":
     case "hook_execution":
     case "hook_rewrite":
     case "extension_audit":
@@ -403,12 +404,18 @@ function serializeEventForEstimate(e: Event): string {
 /** Whether a usage update should trigger compaction. Fires a bit before the
  * hard window so the next request does not overshoot.
  *
- * `window` is the model context window: `usage.input` already includes the
- * system prompt, so a system-subtracted budget fires ~2× early. */
+ * `window` is the model context window: the measured prompt already includes
+ * the system prompt, so a system-subtracted budget fires ~2× early. Pressure
+ * measures the WHOLE prompt, not the full-price lane — in a warm-cache
+ * session `input` collapses to the new-token delta while the cached bulk
+ * still occupies the window, so `promptTokens` (lane sum as fallback) is the
+ * only correct numerator. */
 export function usageSignalsCompact(usage: UsageInfo, window: number): boolean {
-  const input = usage.input ?? 0;
-  if (input <= 0 || window <= 0) return false;
-  return input >= Math.floor(window * PROVIDER_INPUT_COMPACTION_RATIO);
+  const promptTotal =
+    usage.promptTokens
+    ?? (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+  if (promptTotal <= 0 || window <= 0) return false;
+  return promptTotal >= Math.floor(window * PROVIDER_INPUT_COMPACTION_RATIO);
 }
 
 /** Mid-run auto-compact pressure, aligned with session `maybeCompact`:

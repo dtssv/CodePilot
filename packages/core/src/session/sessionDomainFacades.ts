@@ -1,3 +1,4 @@
+import type { Event } from "@codepilot/contracts/events.js";
 import { analyzeBudgetUsage } from "@codepilot/context/budgetStats.js";
 import { analyzeCacheWaste } from "@codepilot/context/cacheStats.js";
 import { cacheTtlMs } from "@codepilot/context/cacheWarmer.js";
@@ -97,6 +98,7 @@ import {
   sessionResumeLastTurn as sessionResumeLastTurnImpl,
 } from "./session-prompt-resume.js";
 import { sessionReloadFromDisk as sessionReloadFromDiskImpl } from "./session-rehydrate.js";
+import { bindPluginWatch } from "./pluginWatchBind.js";
 import {
   clearFollowUps as clearFollowUpsImpl,
   enqueueFollowUp as enqueueFollowUpImpl,
@@ -289,7 +291,16 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
       emitGoalProgress: (i) => emitGoalProgress(host, i),
     },
     lifecycle: {
-      init: () => sessionInitImpl(host),
+      init: async () => {
+        await sessionInitImpl(host);
+        // Plugin watch arms only after init completes: the trigger replays
+        // the full reload pipeline, so every surface reload swaps must
+        // already exist before the first file event can fire.
+        bindPluginWatch(host, {
+          reload: () => sessionReloadImpl(host),
+          waitUntilIdle: () => sessionWaitUntilIdleImpl(host),
+        });
+      },
       dispose: () => sessionDisposeImpl(host),
       cancel: () => sessionCancelImpl(host),
       isCancelling: () => host.cancelController?.signal.aborted === true,
@@ -313,13 +324,41 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
     permissions: {
       getPermissionMode: () => getPermissionModeImpl(host),
       getPermissionProfile: () => getPermissionProfileImpl(host),
-      setPermissionMode: (m) => setPermissionModeImpl(host, m),
+      setPermissionMode: (m) => {
+        const applied = setPermissionModeImpl(host, m);
+        // Persist the switch so crash-time recovery can reconstruct the
+        // effective approval posture — the live switch otherwise dies with
+        // the process, and unattended-resume gating would read the looser
+        // configured default. Mirrors the agent-mode precedent: push +
+        // persist + notify, fail-soft on the write.
+        void (async () => {
+          const mode = await applied;
+          const ev: Event = { type: "permission_mode", mode };
+          host.events.push(ev);
+          await host.persistEvent(ev).catch(() => undefined);
+          host.notify(ev);
+        })().catch(() => undefined);
+        return applied;
+      },
       getPermissionRules: () => getPermissionRulesImpl(host),
       isIgnoringPersistedAllows: () => isIgnoringPersistedAllowsImpl(host),
       listSavedPermissionRules: (sc) => listSavedPermissionRulesImpl(host, sc),
       addSavedPermissionRule: (r, e, sc) => addSavedPermissionRuleImpl(host, r, e, sc),
       removeSavedPermissionRule: (r, e, sc) => removeSavedPermissionRuleImpl(host, r, e, sc),
-      setPreset: (n) => setPresetImpl(host, n),
+      setPreset: (n) => {
+        const applied = setPresetImpl(host, n);
+        // Same persistence contract as the bare mode switch — a preset is a
+        // mode change plus a sandbox change, and recovery must see both
+        // halves of the posture it implies.
+        void (async () => {
+          const out = await applied;
+          const ev: Event = { type: "permission_mode", mode: out.permissionMode };
+          host.events.push(ev);
+          await host.persistEvent(ev).catch(() => undefined);
+          host.notify(ev);
+        })().catch(() => undefined);
+        return applied;
+      },
     },
     sandbox: {
       getSandbox: () => getSandboxImpl(host),

@@ -17,6 +17,7 @@ import { fingerprintProviderCalls } from "@codepilot/providers/requestFingerprin
 import { isAbortError } from "../agent-barrier.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 import type { ToolScheduler } from "../toolScheduler.js";
+import type { InputPrepermission } from "./inputPrepermission.js";
 import { persistRequestInputManifest } from "./requestInputManifest.js";
 import {
   applyUsageSnapshot,
@@ -50,6 +51,7 @@ interface StreamTurnParams {
   systemNoticeIds?: readonly string[];
   toolScheduler: ToolScheduler | null;
   state: StreamTurnState;
+  inputPrepermission?: InputPrepermission;
 }
 
 interface StreamTurnResult {
@@ -73,7 +75,7 @@ interface StreamTurnResult {
  * execution never consumes these — the sealed tool_call carries the final
  * input. */
 async function emitToolInputDelta(
-  ev: { toolCallId: string; partialJson: string },
+  ev: { toolCallId: string; partialJson: string; toolName?: string },
   id: string,
   emit: (e: Event) => Promise<void>,
 ): Promise<void> {
@@ -84,6 +86,7 @@ async function emitToolInputDelta(
       type: "tool_input_json",
       toolCallId: ev.toolCallId,
       partialJson: ev.partialJson,
+      ...(ev.toolName !== undefined ? { toolName: ev.toolName } : {}),
     },
   });
 }
@@ -237,6 +240,7 @@ export async function streamProviderTurn(
     systemNoticeIds,
     toolScheduler,
     state,
+    inputPrepermission,
   } = params;
   const callIds = new Set<string>();
   let error: string | null = null;
@@ -341,6 +345,7 @@ export async function streamProviderTurn(
         case "tool_input_delta":
           markFirstToken();
           await emitToolInputDelta(ev, id, emit);
+          inputPrepermission?.feed(ev.toolCallId, ev.toolName, ev.partialJson);
           break;
         case "tool_call": {
           state.toolCalls.push(ev.toolCall);

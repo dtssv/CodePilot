@@ -38,6 +38,10 @@ interface Notice {
   id: string;
   kind: string;
   text: string;
+  mediaKind?: "image" | "video";
+  mediaPaths?: string[];
+  mediaWidth?: number;
+  mediaHeight?: number;
 }
 
 function makeHost(persisted: unknown[] = []) {
@@ -165,6 +169,40 @@ describe("media completion notice branch matrix", () => {
     await wireJobCompletionNoticeRecovery(host);
     (imageListeners[0] as (m: unknown) => void)(meta({ status: "failed", id: "f2" }));
     expect(notices[0].text).toContain("unknown error");
+  });
+
+  it("done carries structured media fields for client previews", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(
+      meta({ width: 512, height: 256, resultPaths: ["generated-images/a-1.png", "generated-images/a-2.png"] }),
+    );
+    expect(notices[0].mediaKind).toBe("image");
+    expect(notices[0].mediaPaths).toEqual(["generated-images/a-1.png", "generated-images/a-2.png"]);
+    expect(notices[0].mediaWidth).toBe(512);
+    expect(notices[0].mediaHeight).toBe(256);
+    // The text enumerates every candidate so text-only clients lose nothing.
+    expect(notices[0].text).toContain("`generated-images/a-1.png`");
+    expect(notices[0].text).toContain("`generated-images/a-2.png`");
+  });
+
+  it("legacy single resultPath normalizes into the mediaPaths array", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(meta({ resultPath: "generated-images/solo.png" }));
+    expect(notices[0].mediaPaths).toEqual(["generated-images/solo.png"]);
+    expect(notices[0].text).toContain("saved to `generated-images/solo.png`");
+  });
+
+  it("failure carries no media fields and video reports its own kind", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(meta({ status: "failed", id: "f3" }));
+    (imageListeners[0] as (m: unknown) => void)(meta({ kind: "video", id: "v2", resultPaths: ["generated-videos/v.mp4"] }));
+    expect(notices[0].mediaKind).toBeUndefined();
+    expect(notices[0].mediaPaths).toBeUndefined();
+    expect(notices[1].mediaKind).toBe("video");
+    expect(notices[1].mediaPaths).toEqual(["generated-videos/v.mp4"]);
   });
 });
 

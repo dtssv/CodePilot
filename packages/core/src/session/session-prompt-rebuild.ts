@@ -13,9 +13,12 @@ import {
   buildSandboxUnavailable,
   detectSandboxEnforcement,
   formatSandboxPromptNote,
+  wslEnvironmentProbe,
 } from "@codepilot/sandbox/sandbox.js";
+import { sandboxUnavailableNow } from "@codepilot/sandbox/sessionBind.js";
 import { renderCustomAgentsBlock } from "@codepilot/skills/customAgents.js";
 import { buildSystemPrompt, refreshVolatileSystemPrompt } from "@codepilot/system-prompt/index.js";
+import { evaluatePluginPromptSections } from "@codepilot/plugins/promptSectionEval.js";
 import { capabilitiesForModel, lookupContextWindow } from "@codepilot/context/tokens.js";
 import { projectStatePath, scratchDir } from "@codepilot/paths/projectState.js";
 import { effectiveReplayPolicy } from "@codepilot/toolkernel/types.js";
@@ -118,6 +121,16 @@ export async function sessionRebuildSystemPrompt(
   });
   rememberAdvertisedToolNames(host.advertisedToolNames, toolNames);
   const sessionNotes = await buildSessionNotes(host);
+  // Plugin-contributed sections resolve here, once per full build: static
+  // text passes through, dynamicModule renders in-process under its budget.
+  // Evaluation failures omit the section — prompt assembly must not fail
+  // because a plugin did.
+  const additionalSections = host.config.promptSections
+    ? await evaluatePluginPromptSections(host.config.promptSections, {
+        cwd: host.cwd,
+        toolNames,
+      })
+    : undefined;
   host.systemPromptCache = await buildSystemPrompt({
     cwd: host.cwd,
     sessionId: host.id,
@@ -150,6 +163,20 @@ export async function sessionRebuildSystemPrompt(
     mode: host.mode,
     permissionMode: host.permissionEngine.getMode(),
     outputStyle: host.outputStyle,
+    ...(additionalSections !== undefined && additionalSections.length > 0 ? { additionalSections } : {}),
+    // SystemPromptSection adjudication: the hook chain rewrites or deletes
+    // materialized sections before they join the static prefix. Only the
+    // full build carries the seam — volatile refresh reuses the already-
+    // adjudicated prefix, which is what keeps it cache-stable.
+    sectionAdjudicator: (input) =>
+      host.hooks.runSystemPromptSection({
+        event: "SystemPromptSection",
+        section: input.section,
+        order: input.order,
+        text: input.text,
+        toolNames: input.toolNames,
+        cwd: input.cwd,
+      }),
   });
 }
 
@@ -160,6 +187,8 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
   // flips only rewrite the volatile tail, not the cached stableContext.
   const sb = host.sandboxResolution;
   const probed = detectSandboxEnforcement();
+  const unavailable = sandboxUnavailableNow(host);
+  const wslEnv = probed.backend === "wsl-bwrap" ? await wslEnvironmentProbe() : null;
   const sandboxNote =
     sb.mode === "off"
       ? `Sandbox: mode=off (no OS confinement).`
@@ -173,11 +202,12 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
           tmpWrite: sb.tmpWrite,
           privateTmpDir: sb.privateTmpDir,
           backend: probed.backend,
-          enforcement: host._sandboxUnavailable ? "unavailable" : probed.enforcement,
-          missing: host._sandboxUnavailable ? ["os-sandbox"] : probed.missing,
-          unavailableHint: host._sandboxUnavailable
+          enforcement: unavailable ? "unavailable" : probed.enforcement,
+          missing: unavailable ? ["os-sandbox"] : probed.missing,
+          unavailableHint: unavailable
             ? buildSandboxUnavailable().hint
             : undefined,
+          wsl: wslEnv,
         });
   const customAgentsBlock = renderCustomAgentsBlock(host.customAgents);
   const checkpoint = await readCheckpoint(host.cwd, host.id);

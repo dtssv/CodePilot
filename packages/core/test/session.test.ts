@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSession, exportSession, getSessionsDir, listSessions } from "../src/session/session.js";
+import { sessionPath } from "@codepilot/session-store/paths.js";
 import type { Event } from "../src/types.js";
 
 // HOME is redirected in test/setup.ts before this module is loaded, so
@@ -76,7 +77,7 @@ describe("Session", () => {
     const unsub = session.subscribe((e) => seen.push(e));
     unsub();
     const id = session.id;
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({
@@ -94,7 +95,7 @@ describe("Session", () => {
 
   it("derives usage totals and sub-agent attribution from persisted usage rows", async () => {
     const id = "usage-accounting-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     mkdirSync(getSessionsDir(), { recursive: true });
     writeFileSync(
       path,
@@ -144,7 +145,7 @@ describe("Session", () => {
 
   it("seeds the tree pool from prior sub-agent usage when a session resumes", async () => {
     const id = "treeseed-resume";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     mkdirSync(getSessionsDir(), { recursive: true });
     writeFileSync(
       path,
@@ -173,7 +174,7 @@ describe("Session", () => {
 
   it("a resumed session whose prior spend crossed the budget starts exhausted", async () => {
     const id = "treeseed-exhausted";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     mkdirSync(getSessionsDir(), { recursive: true });
     writeFileSync(
       path,
@@ -204,7 +205,7 @@ describe("Session", () => {
 
   it("replays events on subscribe", async () => {
     const id = "replay-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       [
@@ -255,7 +256,7 @@ describe("Session", () => {
       lines.push(JSON.stringify({ type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: para(i, 120) }] }));
       lines.push(JSON.stringify({ type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: para(i + 100, 120) }] }));
     }
-    writeFileSync(join(getSessionsDir(), `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+    writeFileSync(sessionPath(id), lines.join("\n") + "\n", "utf-8");
 
     // Size the window so the seeded history lands in the soft band
     // (0.85·hardTrigger ≤ tokens < hardTrigger). Derive it from the actual
@@ -330,7 +331,7 @@ describe("Session", () => {
       lines.push(JSON.stringify({ type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: para(i + 100, 120) }] }));
     }
     mkdirSync(getSessionsDir(), { recursive: true });
-    writeFileSync(join(getSessionsDir(), `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+    writeFileSync(sessionPath(id), lines.join("\n") + "\n", "utf-8");
 
     const { estimateEventTokens } = await import("@codepilot/context/compaction.js");
     const { estimateTokens } = await import("@codepilot/context/tokens.js");
@@ -394,7 +395,7 @@ describe("Session", () => {
     await store.init();
     const ref = await store.write(base64, "image/png");
     // Write a JSONL line with the image stored as a {mediaType, ref}, not base64.
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({
@@ -429,7 +430,7 @@ describe("Session", () => {
     await store.init();
     const ref = await store.write(base64, "image/png");
     // As written by persistEvent's offload: ref + displayOnly, no base64.
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({
@@ -451,7 +452,7 @@ describe("Session", () => {
 
   it("pins a message against compaction and reapplies the anchor on resume", async () => {
     const id = "pin-anchor";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({
@@ -482,7 +483,7 @@ describe("Session", () => {
   it("prefers a model remembered from same-cwd session history over the config default", async () => {
  // A prior session in this cwd recorded model "glm-5.3" on its assistant turn.
     const priorId = "prior-model-sess";
-    const priorPath = join(getSessionsDir(), `${priorId}.jsonl`);
+    const priorPath = sessionPath(priorId);
     writeFileSync(
       priorPath,
       [
@@ -509,7 +510,7 @@ describe("Session", () => {
     // the resume path no longer depends on a full-corpus listSessions() scan.
     const newerId = "newer-other-model";
     writeFileSync(
-      join(getSessionsDir(), `${newerId}.jsonl`),
+      sessionPath(newerId),
       [
         JSON.stringify({ type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] }),
         JSON.stringify({ type: "message", id: "a1", role: "assistant", model: "other-model", content: [{ type: "text", text: "ok" }] }),
@@ -520,7 +521,7 @@ describe("Session", () => {
 
     const resumeId = "resume-own-model";
     writeFileSync(
-      join(getSessionsDir(), `${resumeId}.jsonl`),
+      sessionPath(resumeId),
       [
         JSON.stringify({ type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] }),
         JSON.stringify({ type: "message", id: "a1", role: "assistant", model: "glm-5.7", content: [{ type: "text", text: "ok" }] }),
@@ -576,7 +577,7 @@ describe("Session", () => {
 
   it("reconciles a stale 'running' status to idle on resume", async () => {
     const id = "stale-running";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       [
@@ -601,7 +602,7 @@ describe("Session", () => {
   it("surfaces interrupt-recovery guidance in the system prompt after an interrupted resume", async () => {
     const id = "interrupted-with-ckpt";
     writeFileSync(
-      join(getSessionsDir(), `${id}.jsonl`),
+      sessionPath(id),
       [
         JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "do the thing" }] }),
         JSON.stringify({ type: "status", status: "running" }), // cut off mid-run
@@ -624,7 +625,7 @@ describe("Session", () => {
   it("does NOT add interrupt-recovery guidance to a cleanly-finished session", async () => {
     const id = "clean-finish";
     writeFileSync(
-      join(getSessionsDir(), `${id}.jsonl`),
+      sessionPath(id),
       [
         JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "hi" }] }),
         JSON.stringify({ type: "status", status: "idle" }), // finished cleanly
@@ -745,7 +746,7 @@ describe("Session", () => {
 
   it("fork creates an independent session with shared prefix", async () => {
     const id = "fork-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({ type: "message", id: "m1", role: "user", content: [{ type: "text", text: "first" }] }) +
@@ -770,7 +771,7 @@ describe("Session", () => {
     // complete trajectory. (Regression: a review claimed fork "corrupts event
     // metadata"; the real, intentional behavior is this live-vs-full choice.)
     const id = "fork-full-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     const lines = [
       { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "old question" }] },
       { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "old answer" }] },
@@ -817,7 +818,7 @@ describe("Session", () => {
     // to the parent's LIVE length, so every reload of the child silently
     // re-absorbed whatever the parent did after the fork.
     const id = "fork-freeze-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     const msg = (mid: string, role: string, text: string) =>
       JSON.stringify({ type: "message", id: mid, role, content: [{ type: "text", text }] });
     writeFileSync(path, msg("u1", "user", "before fork") + "\n" + msg("a1", "assistant", "reply") + "\n", "utf-8");
@@ -844,7 +845,7 @@ describe("Session", () => {
   it("fork stores only its own events and replays the parent prefix", async () => {
     const parentId = "fork-ref-parent";
     writeFileSync(
-      join(getSessionsDir(), `${parentId}.jsonl`),
+      sessionPath(parentId),
       JSON.stringify({ type: "message", id: "r1", role: "user", content: [{ type: "text", text: "first" }] }) +
         "\n" +
         JSON.stringify({ type: "message", id: "r2", role: "assistant", content: [{ type: "text", text: "ans" }] }) +
@@ -862,7 +863,7 @@ describe("Session", () => {
     await child.modes.setAgentMode("plan");
 
     // The child file is a header + its own new event, not a copy of the prefix.
-    const childLines = readFileSync(join(getSessionsDir(), `${child.id}.jsonl`), "utf-8")
+    const childLines = readFileSync(sessionPath(child.id), "utf-8")
       .split("\n")
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -891,7 +892,7 @@ describe("Session", () => {
 
   it("branches in one append-only file and projects only the leaf path", async () => {
     const id = "branch-tree-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     mkdirSync(getSessionsDir(), { recursive: true });
     const lines = [
       { type: "message", id: "b1", role: "user", content: [{ type: "text", text: "first" }] },
@@ -944,7 +945,7 @@ describe("Session", () => {
   it("nested forks resolve the ancestor chain", async () => {
     const parentId = "fork-nested-parent";
     writeFileSync(
-      join(getSessionsDir(), `${parentId}.jsonl`),
+      sessionPath(parentId),
       JSON.stringify({ type: "message", id: "n1", role: "user", content: [{ type: "text", text: "first" }] }) +
         "\n" +
         JSON.stringify({ type: "message", id: "n2", role: "assistant", content: [{ type: "text", text: "ans" }] }) +
@@ -968,7 +969,7 @@ describe("Session", () => {
   it("fork with a missing parent still loads its own events", async () => {
     const id = "fork-orphan";
     writeFileSync(
-      join(getSessionsDir(), `${id}.jsonl`),
+      sessionPath(id),
       JSON.stringify({ type: "format", version: 1, forkedFrom: { sessionId: "gone-parent" } }) +
         "\n" +
         JSON.stringify({ type: "message", id: "o1", role: "user", content: [{ type: "text", text: "only" }] }) +
@@ -985,7 +986,7 @@ describe("Session", () => {
 
   it("getEvents returns the transcript", async () => {
     const id = "ge-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({ type: "message", id: "x", role: "user", content: [{ type: "text", text: "abc" }] }) + "\n",
@@ -999,7 +1000,7 @@ describe("Session", () => {
 
   it("listSessions returns summaries with cwd filter", async () => {
     const id = "list-test";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(
       path,
       JSON.stringify({ type: "message", id: "x", role: "user", content: [{ type: "text", text: "hello world" }] }) + "\n",
@@ -1019,7 +1020,7 @@ describe("Session", () => {
 
   it("listSessions hides sessions with no messages yet", async () => {
     const id = "list-empty-draft";
-    const path = join(getSessionsDir(), `${id}.jsonl`);
+    const path = sessionPath(id);
     writeFileSync(path, "", "utf-8");
     writeFileSync(join(getSessionsDir(), `${id}.cwd`), workDir, "utf-8");
     const summaries = await listSessions(workDir);
@@ -1103,7 +1104,7 @@ describe("Session async checkpoint", () => {
       lines.push(JSON.stringify({ type: "message", id: `u${i}`, role: "user", content: [{ type: "text", text: para(i, 120) }] }));
       lines.push(JSON.stringify({ type: "message", id: `a${i}`, role: "assistant", content: [{ type: "text", text: para(i + 100, 120) }] }));
     }
-    writeFileSync(join(getSessionsDir(), `${id}.jsonl`), lines.join("\n") + "\n", "utf-8");
+    writeFileSync(sessionPath(id), lines.join("\n") + "\n", "utf-8");
 
     const session = await createSession({
       cwd: workDir,

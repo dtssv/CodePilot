@@ -341,6 +341,7 @@
     "@codepilot/context": "workspace:*",
     "@codepilot/contracts": "workspace:*",
     "@codepilot/hooks": "workspace:*",
+    "@codepilot/jsonstream": "workspace:*",
     "@codepilot/permissions": "workspace:*",
     "@codepilot/providers": "workspace:*",
     "@codepilot/telemetry": "workspace:*",

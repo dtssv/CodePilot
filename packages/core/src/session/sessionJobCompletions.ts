@@ -81,13 +81,19 @@ ${msg}
     // the error, both of which fit in the completion notice itself.
     const label = meta.kind === "video" ? "Video" : "Image";
     const state = meta.status === "done" ? "completed" : "failed";
+    // Canonical multi-candidate paths with legacy single-path read tolerance.
+    const paths = meta.resultPaths ?? (meta.resultPath ? [meta.resultPath] : []);
     const body = meta.status === "done"
       ? (() => {
           const dims = meta.width !== undefined ? ` (${meta.width}x${meta.height})` : "";
           const inspect = meta.kind === "video"
             ? "The user can play it in the workspace."
             : "The user can preview it in the workspace; read_image the file if you need to inspect it.";
-          return `${label} job ${meta.id} finished: saved to \`${meta.resultPath ?? meta.outputRel}\`${dims}. ` + inspect;
+          const saved =
+            paths.length > 1
+              ? `saved ${paths.length} candidates: ${paths.map((p) => `\`${p}\``).join(", ")}`
+              : `saved to \`${paths[0] ?? meta.outputRel}\``;
+          return `${label} job ${meta.id} finished: ${saved}${dims}. ` + inspect;
         })()
       : `${label} job ${meta.id} (${meta.promptExcerpt}) failed: ${meta.error ?? "unknown error"}. ` +
         "Tell the user and ask whether to retry — do not retry on your own.";
@@ -97,6 +103,14 @@ ${msg}
       text: `<background-result kind="${meta.kind}" id="${meta.id}" state="${state}">
 ${body}
 </background-result>`,
+      ...(meta.status === "done" && paths.length > 0
+        ? {
+            mediaKind: meta.kind,
+            mediaPaths: paths,
+            ...(meta.width !== undefined ? { mediaWidth: meta.width } : {}),
+            ...(meta.height !== undefined ? { mediaHeight: meta.height } : {}),
+          }
+        : {}),
     });
   };
   host.jobListeners.push(onImageJobCompletion(host.cwd, emitMediaJobCompletion));

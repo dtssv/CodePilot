@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession, getSessionsDir } from "../src/session/session.js";
+import { sessionPath } from "@codepilot/session-store/paths.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -105,7 +106,7 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
     expect(undoText.toLowerCase()).toMatch(/shell\/mcp\/network|not undone/);
 
     // The notice is persisted to the JSONL (survives resume), not live-only.
-    const persisted = readFileSync(join(getSessionsDir(), `${session.id}.jsonl`), "utf-8");
+    const persisted = readFileSync(sessionPath(session.id), "utf-8");
     expect(persisted).toContain("<undo_notice>");
 
     // Redo: file comes back AND a symmetric notice is appended.
@@ -150,7 +151,7 @@ describe("undo/redo append a model-visible reconciliation notice", () => {
       expect(session.history.undoDepth()).toBeGreaterThan(0);
 
       // A boundary was persisted to the JSONL.
-      const persisted = readFileSync(join(getSessionsDir(), `${sessionId}.jsonl`), "utf-8");
+      const persisted = readFileSync(sessionPath(sessionId), "utf-8");
       expect(persisted).toContain('"undo_boundary"');
 
       // Simulate "close the TUI and reopen": a fresh Session for the same id.
