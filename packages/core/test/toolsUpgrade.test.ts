@@ -141,20 +141,36 @@ describe("read_artifact byte budget", () => {
     expect(r.content).toMatch(/truncated at .* bytes/);
   });
 
-  it("clamps a single pathological line", async () => {
+  it("wraps a single pathological line into pageable visual lines", async () => {
     const huge = "中".repeat(40_000);
     const artifacts = new Map<string, string>([["art_line", huge]]);
-    const r = await readArtifactTool.execute(
-      { ref: "art_line" },
-      {
-        cwd: dir,
-        artifact: async () => "art_x",
-        readArtifact: async (ref) => artifacts.get(ref) ?? "",
-      },
-    );
-    expect(r.isError).toBeFalsy();
-    expect(r.content).toMatch(/chars truncated/);
-    expect(r.content.length).toBeLessThan(5000);
+    const run = (startLine?: number) =>
+      readArtifactTool.execute(
+        startLine === undefined ? { ref: "art_line" } : { ref: "art_line", startLine },
+        {
+          cwd: dir,
+          artifact: async () => "art_x",
+          readArtifact: async (ref) => artifacts.get(ref) ?? "",
+        },
+      );
+    const first = await run();
+    expect(first.isError).toBeFalsy();
+    // Wide lines wrap instead of truncating: the byte budget caps the page
+    // and the continuation marker names the next visual-line offset.
+    const m = first.content.match(/truncated at \d+ bytes; next startLine=(\d+)/);
+    expect(m).toBeTruthy();
+    // Paging far enough reaches every byte — the wrap boundary costs no content.
+    let seen = (first.content.match(/中/g) ?? []).length;
+    let next = Number(m![1]);
+    for (let pages = 0; pages < 8; pages++) {
+      const page = await run(next);
+      expect(page.isError).toBeFalsy();
+      seen += (page.content.match(/中/g) ?? []).length;
+      const cont = page.content.match(/next startLine=(\d+)/);
+      if (!cont) break;
+      next = Number(cont[1]);
+    }
+    expect(seen).toBe(40_000);
   });
 });
 

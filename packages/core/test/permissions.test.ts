@@ -392,16 +392,30 @@ describe("PermissionEngine with real built-in tools", () => {
     });
   });
 
-  it("web_fetch / web_search are approved by domain in ask mode (P0-2b)", () => {
+  it("web_fetch pre-approves documentation domains and built-in-chain search runs unprompted in ask mode", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     // A GET of a pre-approved documentation host runs without a prompt …
     expect(e.preflight(webFetchTool as ToolDef, { url: "https://docs.python.org/3/library/" })).toEqual({
       decision: "allow",
       reason: "pre-approved domain docs.python.org",
     });
-    // … any other host and every search query ask.
+    // … any other host asks.
     expect(e.preflight(webFetchTool as ToolDef, { url: "https://example.com" })).toBe("ask");
-    expect(e.preflight(webSearchTool as ToolDef, { query: "x" })).toBe("ask");
+    // A search whose entire provider chain resolves to built-in endpoints is
+    // pre-approved as a product capability — approval keys on the tool, not
+    // the host.
+    expect(e.preflight(webSearchTool as ToolDef, { query: "x" })).toEqual({
+      decision: "allow",
+      reason: "web search over built-in providers",
+    });
+    // A custom endpoint anywhere in the chain drops the built-in marker, so
+    // the search target no longer qualifies for capability pre-approval.
+    const customTarget = (webSearchTool as ToolDef).networkTarget?.(
+      { query: "x" } as never,
+      { webSearch: { custom: { url: "https://search.internal.example/search?q={query}" } } } as never,
+    );
+    expect(customTarget?.kind).toBe("search");
+    expect(customTarget?.builtinOnly).toBe(false);
     // A network tool that declares no target cannot be matched to a domain → ask.
     expect(e.preflight(makeTool("web_fetch", "network"), { url: "https://docs.python.org/3/" })).toBe("ask");
   });
