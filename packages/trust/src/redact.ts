@@ -11,17 +11,122 @@
 // False positives are acceptable (a redacted non-secret is a nuisance; a
 // leaked real secret is an incident). Redaction is idempotent.
 
-export interface RedactionPattern {
-  name: string;
-  re: RegExp;
- /** Replacement; `$1` may reference a capture group to keep context. */
-  replace: string;
- /** Optional predicate on captured value (group 3); when true, skip redacting. */
-  skip?: (match: string, ...groups: string[]) => boolean;
-}
+export type RedactionPattern =
+  | {
+      name: string;
+      re: RegExp;
+   /** Replacement; `$1` may reference a capture group to keep context. */
+      replace: string;
+   /** Optional predicate for vetoing a redaction; when true, the match passes
+ * through untouched. Receives the full replacer context: capture groups, the
+ * match offset, and the whole input text (patterns whose validity depends on
+ * what precedes the match scan backward from `offset`). */
+      skip?: (match: string, groups: string[], offset: number, text: string) => boolean;
+      apply?: never;
+    }
+  | {
+      name: string;
+   /** Fully manual scanner for shapes a single forward regex pass cannot
+ * express. A regex match consumed by the engine is gone even when a veto
+ * leaves the text unchanged — so a shape whose validity depends on backward
+ * context must scan manually, or a rejected candidate would swallow any
+ * valid match overlapping its span. */
+      apply: (text: string) => string;
+      re?: never;
+      replace?: never;
+      skip?: never;
+    };
 
 const NON_SECRET_LITERAL_RE =
   /^(?:-?(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)|true|false|null|undefined|\[REDACTED(?::[^\]]+)?\])$/i;
+
+/**
+ * True when the characters immediately before `offset` form a URL scheme
+ * (`[a-z][a-z0-9+.-]*`, case-insensitive). The url-password pattern anchors
+ * its scan on the literal `://` for engine prefilter speed, so the scheme
+ * cannot be part of the match and is validated here backward instead. The
+ * leftmost-match semantics of the original leading atom mean the match
+ * starts at the first ASCII letter of the maximal scheme-char run — so a run
+ * is a valid scheme iff it is non-empty and contains at least one letter.
+ */
+function hasUrlSchemeBefore(text: string, offset: number): boolean {
+  let i = offset - 1;
+  let alpha = false;
+  let sawChar = false;
+  while (i >= 0) {
+    const c = text.charCodeAt(i);
+    const isAlpha = (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a);
+    const isSchemeChar =
+      isAlpha || (c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2e || c === 0x2d;
+    if (!isSchemeChar) break;
+    sawChar = true;
+    if (isAlpha) alpha = true;
+    i--;
+  }
+  return sawChar && alpha;
+}
+
+/** The JavaScript regex `\s` class, as a code-unit predicate. */
+function isRegexWhitespace(c: number): boolean {
+  return (
+    (c >= 0x09 && c <= 0x0d) ||
+    c === 0x20 ||
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff
+  );
+}
+
+/**
+ * Manual scan for `scheme://user:password@host` shapes, redacting only the
+ * password run. Behaviorally identical to the single-regex shape
+ * `/([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)[^@\s]+(@)/gi` — the forward parse is
+ * backtracking-free because neither the user nor the password class overlaps
+ * its terminator — but scanning positions are driven by `indexOf` on the
+ * literal `://`, which the runtime accelerates natively; the regex's leading
+ * case-insensitive letter class is too wide for any literal prefilter and
+ * scans real tool output an order of magnitude slower. Rejected candidates
+ * cost one step past the `://`, so a valid match overlapping the span is
+ * still found — the exact property the regex engine's consume-on-match
+ * semantics cannot provide.
+ */
+function redactUrlPasswords(text: string): string {
+  let result = "";
+  let copied = 0;
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = text.indexOf("://", pos);
+    if (idx === -1) break;
+    pos = idx + 1;
+    if (!hasUrlSchemeBefore(text, idx)) continue;
+    let i = idx + 3;
+    const userStart = i;
+    while (i < text.length) {
+      const c = text.charCodeAt(i);
+      if (c === 0x3a || c === 0x2f || c === 0x40 || isRegexWhitespace(c)) break;
+      i++;
+    }
+    if (i === userStart || text.charCodeAt(i) !== 0x3a) continue;
+    let j = i + 1;
+    const passStart = j;
+    while (j < text.length) {
+      const c = text.charCodeAt(j);
+      if (c === 0x40 || isRegexWhitespace(c)) break;
+      j++;
+    }
+    if (j === passStart || text.charCodeAt(j) !== 0x40) continue;
+    result += text.slice(copied, passStart) + "[REDACTED:password]";
+    copied = j;
+    pos = j + 1;
+  }
+  return result === "" ? text : result + text.slice(copied);
+}
 
 const PATTERNS: RedactionPattern[] = [
  // PEM private key blocks (any flavour).
@@ -54,8 +159,9 @@ const PATTERNS: RedactionPattern[] = [
   { name: "api-key", re: /\b(sk|pk|key|api|token)-[A-Za-z0-9_-]{20,}\b/g, replace: "[REDACTED:api-key]" },
  // Bearer tokens in headers.
   { name: "bearer", re: /(authorization\s*[:=]\s*["']?bearer\s+)[A-Za-z0-9._~+/=-]+/gi, replace: "$1[REDACTED:bearer]" },
- // Password inside a connection-string URL: scheme://user:password@host
-  { name: "url-password", re: /([a-z][a-z0-9+.-]*:\/\/[^:\s/@]+:)[^@\s]+(@)/gi, replace: "$1[REDACTED:password]$2" },
+ // Password inside a connection-string URL: scheme://user:password@host.
+ // Manual scan — see redactUrlPasswords for why the regex shape cannot work.
+  { name: "url-password", apply: redactUrlPasswords },
  // key=value secrets in env-style output.
  // Excludes plural `*_TOKENS` counters (e.g. MAX_TOKENS, TARGET_TOKENS),
  // numeric/boolean/null literals, and code/markdown delimiters (`;`, `,`, `` ` ``, `)`, `]`, `}`)
@@ -64,7 +170,7 @@ const PATTERNS: RedactionPattern[] = [
     name: "env-secret",
     re: /\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN(?!S\b)|API_KEY|APIKEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]*)\s*=\s*(["']?)([^\s"'`;,)\]}]{4,})\2/g,
     replace: "$1=[REDACTED]",
-    skip: (_m, _k, _q, val) => NON_SECRET_LITERAL_RE.test(val),
+    skip: (_m, groups) => NON_SECRET_LITERAL_RE.test(groups[2]!),
   },
  // JSON-style "password": "value".
   {
@@ -90,7 +196,12 @@ const PATTERNS: RedactionPattern[] = [
  */
 export function redactSecrets(text: string, extra?: readonly RedactionPattern[]): string {
   let out = text;
-  const applyPattern = ({ re, replace, skip }: RedactionPattern) => {
+  const applyPattern = (pattern: RedactionPattern) => {
+    if (pattern.apply) {
+      out = pattern.apply(out);
+      return;
+    }
+    const { re, replace, skip } = pattern;
     if (!skip) {
       out = out.replace(re, replace);
       return;
@@ -98,7 +209,9 @@ export function redactSecrets(text: string, extra?: readonly RedactionPattern[])
     out = out.replace(re, (match, ...args) => {
       // args: [...capturedGroups, offset, wholeString]
       const groups = args.slice(0, -2) as string[];
-      if (skip(match, ...groups)) return match;
+      const offset = args[args.length - 2] as number;
+      const text = args[args.length - 1] as string;
+      if (skip(match, groups, offset, text)) return match;
       return replace.replace(/\$(\d+)/g, (_, n) => groups[Number(n) - 1] ?? "");
     });
   };

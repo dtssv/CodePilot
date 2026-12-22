@@ -31,14 +31,27 @@ import type { DedupCache } from "./doomLoop.js";
  * composition root into the tool pipeline. Any redaction implementation
  * whose pattern shape matches structurally satisfies this contract, so the
  * kernel does not import the implementing package for a passive data shape. */
-export interface RedactionPattern {
-  name: string;
-  re: RegExp;
-  /** Replacement; `$1` may reference a capture group to keep context. */
-  replace: string;
-  /** Optional predicate on captured value; when true, skip redacting. */
-  skip?: (match: string, ...groups: string[]) => boolean;
-}
+export type RedactionPattern =
+  | {
+      name: string;
+      re: RegExp;
+      /** Replacement; `$1` may reference a capture group to keep context. */
+      replace: string;
+      /** Optional predicate for vetoing a redaction; when true, the match
+       * passes through untouched. Receives the full replacer context: capture
+       * groups, the match offset, and the whole input text. */
+      skip?: (match: string, groups: string[], offset: number, text: string) => boolean;
+      apply?: never;
+    }
+  | {
+      name: string;
+      /** Fully manual scanner for shapes a single forward regex pass cannot
+       * express; see the implementing package for the rationale. */
+      apply: (text: string) => string;
+      re?: never;
+      replace?: never;
+      skip?: never;
+    };
 
 /** Content-addressed artifact spill/read surface the kernel hands to the
  * tool pipeline. Declared at the point of need: any store implementation
