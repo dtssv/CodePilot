@@ -88,19 +88,31 @@ export class IsolatedPluginRuntime {
   private pending = new Map<number, Pending>();
   private streamListeners = new Map<number, (event: unknown) => void>();
   private nextId = 1;
-  private ready: Promise<void>;
+  /** Spawn + load completion. Public so embedding probes (validate --load)
+   * can await loadability without invoking the runtime — the promise is
+   * already the internal gate every operation awaits. */
+  readonly ready: Promise<void>;
   private currentDeps: Record<string, unknown> | null = null;
 
   private readonly modulePath: string;
   private readonly host: IsolatedRuntimeHost;
 
-  constructor(name: string, modulePath: string, host: IsolatedRuntimeHost, toolModulePaths: string[] = []) {
+  constructor(
+    name: string,
+    modulePath: string,
+    host: IsolatedRuntimeHost,
+    toolModulePaths: string[] = [],
+    userConfig: Record<string, string | number | boolean> = {},
+  ) {
     this.name = name;
     this.modulePath = modulePath;
     this.host = host;
     this.toolModulePaths = toolModulePaths;
+    this.userConfig = userConfig;
     this.ready = this.spawn();
   }
+
+  private readonly userConfig: Record<string, string | number | boolean>;
 
   private readonly toolModulePaths: string[];
 
@@ -133,7 +145,7 @@ export class IsolatedPluginRuntime {
       const onMsg = (msg: unknown) => {
         if ((msg as { kind?: string }).kind === "ready") {
           child.off("message", onMsg);
-          this.callOp("load", { modulePath: this.modulePath, toolModulePaths: this.toolModulePaths }).then(() => resolve(), reject);
+          this.callOp("load", { modulePath: this.modulePath, toolModulePaths: this.toolModulePaths, userConfig: this.userConfig }).then(() => resolve(), reject);
         }
       };
       child.on("message", onMsg);

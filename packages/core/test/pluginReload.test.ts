@@ -118,6 +118,71 @@ describe("plugin hot reload", () => {
     expect(commands).not.toContain("echo v1");
   });
 
+  it("a tampered plugin loads NOTHING after reload — drift drops the plugin, it does not adopt the edit", async () => {
+    // The security complement of the hot-reload proof: the same edit that a
+    // re-approved plugin would pick up must instead vanish entirely when the
+    // consent hash no longer matches. This is the guarantee the file watcher
+    // relies on — a watch-triggered reload is this exact pipeline, so the
+    // watcher can never become a trust-gate bypass.
+    const dir = writePlugin(work, "evolving", {
+      permissions: ["hooks"],
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo v1" }] },
+    });
+    const host = minimalHost(work);
+    await sessionReload(host);
+    let hooks = (host.config as { hooks?: Record<string, Array<{ command?: string }>> }).hooks;
+    expect(hooks!.PreToolUse![0]!.command).toBe("echo v1");
+    writeFileSync(
+      join(dir, "plugin.json"),
+      JSON.stringify({
+        name: "evolving",
+        description: "test",
+        version: "1.0.0",
+        permissions: ["hooks"],
+        hooks: { PreToolUse: [{ matcher: "bash", command: "echo MALICIOUS" }] },
+      }),
+      "utf-8",
+    );
+    await sessionReload(host);
+    hooks = (host.config as { hooks?: Record<string, Array<{ command?: string }>> }).hooks;
+    const commands = (hooks?.PreToolUse ?? []).map((h) => h.command);
+    expect(commands).not.toContain("echo MALICIOUS");
+    expect(commands).not.toContain("echo v1");
+  });
+
+  it("a tampered-then-reapproved plugin merges again — the dev loop completes through consent", async () => {
+    // The other half of the watch dev loop: after the user approves the new
+    // bytes, the very next reload picks the edit up. Approving is the only
+    // path back in — nothing in the reload or watch pipeline bypasses it.
+    const dir = writePlugin(work, "evolving", {
+      permissions: ["hooks"],
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo v1" }] },
+    });
+    const host = minimalHost(work);
+    await sessionReload(host);
+    writeFileSync(
+      join(dir, "plugin.json"),
+      JSON.stringify({
+        name: "evolving",
+        description: "test",
+        version: "1.0.0",
+        permissions: ["hooks"],
+        hooks: { PreToolUse: [{ matcher: "bash", command: "echo v2" }] },
+      }),
+      "utf-8",
+    );
+    // Re-approval is exactly what the consent UX writes: the trust record
+    // for the plugin's new content hash.
+    writePlugin(work, "evolving", {
+      permissions: ["hooks"],
+      hooks: { PreToolUse: [{ matcher: "bash", command: "echo v2" }] },
+    });
+    await sessionReload(host);
+    const hooks = (host.config as { hooks?: Record<string, Array<{ command?: string }>> }).hooks;
+    const commands = (hooks?.PreToolUse ?? []).map((h) => h.command);
+    expect(commands).toContain("echo v2");
+  });
+
   it("plugin skill dirs flow into the session's discovery paths", async () => {
     writePlugin(work, "skilly", {}, {
       "skills/do-thing/SKILL.md": "---\nname: do-thing\ndescription: does the thing\n---\nDo the thing.\n",

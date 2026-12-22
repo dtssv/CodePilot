@@ -11,7 +11,7 @@ import type { ServerContext } from "../src/server/context.js";
 
 describe("plugins/uninstall broadcast", () => {
   it("triggers reload on every live session after removal", async () => {
-    const home = process.env.HOME!;
+    const home = process.env.CODEPILOT_HOME!;
     const dir = join(home, ".codepilot", "plugins", "victim");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "plugin.json"), JSON.stringify({ name: "victim", version: "1.0.0", description: "d" }));

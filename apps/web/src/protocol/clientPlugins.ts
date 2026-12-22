@@ -137,6 +137,14 @@ export async function listPluginMarket(host: ClientRpcHost, query?: string): Pro
   return host.wire.pluginsMarket( query ? { query } : {});
 }
 
+export interface PluginUserConfigField {
+  type: "string" | "number" | "boolean";
+  title?: string;
+  description?: string;
+  default?: string | number | boolean;
+  options?: string[];
+}
+
 export async function listInstalledPlugins(host: ClientRpcHost): Promise<{
   plugins: Array<{
     name: string;
@@ -146,9 +154,22 @@ export async function listInstalledPlugins(host: ClientRpcHost): Promise<{
     enabled: boolean;
     /** False when the plugin's hooks / MCP servers / runtime await approval. */
     trusted?: boolean;
+    /** Manifest-declared user configuration schema, when the plugin has one. */
+    userConfig?: Record<string, PluginUserConfigField>;
+    /** Effective values after resolution: user setting or declared default. */
+    userConfigValues?: Record<string, string | number | boolean>;
   }>;
 }> {
   return host.wire.pluginsList({});
+}
+
+export async function setPluginUserConfig(
+  host: ClientRpcHost,
+  plugin: string,
+  key: string,
+  value: string | number | boolean | null,
+): Promise<{ ok: true }> {
+  return host.wire.pluginsSetUserConfig({ plugin, key, value });
 }
 
 export async function trustPlugin(host: ClientRpcHost, name: string): Promise<{ trusted: boolean }> {

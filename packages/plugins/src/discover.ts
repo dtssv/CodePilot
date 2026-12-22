@@ -290,6 +290,48 @@ export function mergePluginConfig(
   }
   const pluginDefault = pluginDefaultRuntime(runtimeAllowed, merged.runtime as string | undefined);
   if (pluginDefault !== undefined) merged.runtime = pluginDefault;
+ // Merge prompt sections (gated by the "promptSections" permission). Sections
+ // are data until assembly: static text travels verbatim; dynamicModule is
+ // resolved to an absolute staged-independent path against the plugin tree
+ // and evaluated at prompt-build time. Plugins whose runtime contract is
+ // isolated keep their code out of the host process — their dynamicModule
+ // sections are skipped with a warning (static text is data and merges
+ // regardless). Provenance rides each entry so evaluation-time failures
+ // attribute to the contributing plugin.
+  const promptSections = Array.isArray(merged.promptSections)
+    ? [...(merged.promptSections as unknown[])]
+    : [];
+  let sectionsChanged = false;
+  for (const p of plugins.values()) {
+    const declared = p.manifest.contributes?.promptSections;
+    if (!declared || declared.length === 0) continue;
+    if (!contentTrusted(p)) continue;
+    if (!allowsCapability(p.manifest, "promptSections", strictPermissions)) {
+      deny(p.manifest.name, "promptSections");
+      continue;
+    }
+    const rt = p.manifest.runtime;
+    const isolatedRuntime = typeof rt === "object" && rt !== null && (rt as { isolated?: boolean }).isolated === true;
+    for (const section of declared) {
+      if (section.dynamicModule !== undefined && isolatedRuntime) {
+        onWarn(
+          `plugin "${p.manifest.name}" prompt section "${section.name}" uses dynamicModule but the plugin's runtime is isolated — ` +
+            `in-process evaluation would break the isolation contract; section skipped`,
+        );
+        continue;
+      }
+      promptSections.push({
+        name: section.name,
+        order: section.order,
+        ...(section.text !== undefined ? { text: section.text } : {}),
+        ...(section.dynamicModule !== undefined ? { dynamicModule: section.dynamicModule } : {}),
+        ...(section.requires !== undefined ? { requires: section.requires } : {}),
+        provenance: { kind: "plugin", name: p.manifest.name, path: p.path },
+      });
+      sectionsChanged = true;
+    }
+  }
+  if (sectionsChanged) merged.promptSections = promptSections;
   return merged;
 }
 

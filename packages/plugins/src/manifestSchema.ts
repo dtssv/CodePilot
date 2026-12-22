@@ -32,6 +32,59 @@ const PluginRuntimeSchema = z.union([
     .strict(),
 ]);
 
+/** A prompt section a plugin contributes into the static system-prompt tier.
+ * `text` is static content (hashed with the manifest — the trust instrument
+ * covers it verbatim); `dynamicModule` names a module (relative to the plugin
+ * root) whose exported render function is evaluated at assembly time. Exactly
+ * one of the two must be present. The order floor keeps plugin text inside
+ * the user zone: core policy sections occupy orders below 1000 and a plugin
+ * must not interleave with them. */
+export const PluginPromptSectionSchema = z
+  .strictObject({
+    name: z.string().min(1),
+    order: z
+      .number()
+      .int()
+      .min(1000, "plugin prompt sections must order at 1000 or above — orders below 1000 are the reserved core policy zone"),
+    text: z.string().optional(),
+    dynamicModule: z.string().min(1).optional(),
+    requires: z.array(z.string().min(1)).optional(),
+  })
+  .refine((s) => (s.text !== undefined) !== (s.dynamicModule !== undefined), {
+    message: "exactly one of text or dynamicModule is required",
+  });
+
+/** One user-facing configuration field a plugin declares. The settings UI
+ * renders a form from these declarations; the runtime reads the resolved
+ * values (user value or default) through its toolkit. `options` constrains a
+ * string field to an enum-like select. */
+export const PluginUserConfigFieldSchema = z
+  .strictObject({
+    type: z.enum(["string", "number", "boolean"]),
+    title: z.string().min(1).optional(),
+    description: z.string().optional(),
+    default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+    options: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .refine((f) => f.options === undefined || f.type === "string", {
+    message: "options are only valid for string fields",
+  })
+  .refine((f) => f.default === undefined || typeof f.default === f.type, {
+    message: "default must match the declared type",
+  })
+  .refine(
+    (f) =>
+      f.default === undefined ||
+      f.options === undefined ||
+      (typeof f.default === "string" && f.options.includes(f.default)),
+    { message: "default must be one of the declared options" },
+  );
+
+export const PluginUserConfigSchema = z.record(
+  z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/, "config keys must be identifiers"),
+  PluginUserConfigFieldSchema,
+);
+
 /** Strict plugin.json schema. `.strict()` at every object level: unknown keys
  * in a trust-sensitive manifest are far more likely typos than forward-compat
  * features, and a misspelled `permissions` must never silently drop the gate. */
@@ -61,12 +114,16 @@ const PluginManifestSchema = z
     contributes: z
       .strictObject({
         tools: z.array(z.string().min(1)).optional(),
+        promptSections: z.array(PluginPromptSectionSchema).optional(),
       })
       .strict()
       .optional(),
     permissions: z
       .array(z.enum(PLUGIN_PERMISSIONS as unknown as [import("./types.js").PluginPermission, ...import("./types.js").PluginPermission[]]))
       .optional(),
+    // User-facing configuration schema: key → field declaration. The runtime
+    // reads resolved values through its toolkit; users edit them in settings.
+    userConfig: PluginUserConfigSchema.optional(),
     enabled: z.boolean().optional(),
     runtime: PluginRuntimeSchema.optional(),
   })

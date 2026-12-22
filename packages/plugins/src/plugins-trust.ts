@@ -25,7 +25,7 @@ function defaultPluginTrustPath(): string {
  * keeping the fingerprint inside the tree. No entry cap: a truncated hash is
  * a bypassable hash.
  */
-function pluginTreeContentHash(pluginPath: string): string {
+export function pluginTreeContentHash(pluginPath: string): string {
   const hash = createHash("sha256");
   const entries: string[] = [];
   const walk = (dir: string): void => {
@@ -75,6 +75,17 @@ export function pluginContentHash(
     mcpServers: manifest.mcpServers ?? null,
     runtime: manifest.runtime ?? null,
   };
+  // Prompt sections are prompt-injection surface — static text is verbatim
+  // model-visible content, dynamicModule selects executable evaluation — so
+  // consent must cover the declaration exactly like hooks/mcpServers.
+  // Included only when present: an absent key keeps the hash input identical
+  // for plugins that never contributed sections, so this coverage does not
+  // invalidate their existing consent.
+  if (manifest.contributes !== undefined) sensitive.contributes = manifest.contributes;
+  // userConfig shapes what the plugin can ask the user for and what its
+  // runtime reads back — behavior surface, consent-covered verbatim. Same
+  // conditional inclusion as contributes: plugins without it keep their hash.
+  if (manifest.userConfig !== undefined) sensitive.userConfig = manifest.userConfig;
   // The trust decision covers the entire plugin tree — not just the runtime
   // entry module — because siblings, hook scripts and shipped executables are
   // all executable content reachable from the approved surfaces. Skipped when

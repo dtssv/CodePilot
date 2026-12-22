@@ -50,9 +50,14 @@ const localTools = new Map<string, (input: unknown, ctx: unknown) => Promise<unk
 let contextTransformImpl: ((view: unknown) => unknown) | null = null;
 let eventSinkImpl: { write: (line: unknown) => unknown } | null = null;
 
+// The plugin's resolved userConfig, captured from the load message and
+// frozen: the worker may read but never mutate the operator's settings.
+let userConfigValues: Readonly<Record<string, string | number | boolean>> = Object.freeze({});
+
 function makeToolkit() {
   return {
     version: 4 as const,
+    getUserConfig: () => userConfigValues,
     registerTool: (def: Record<string, unknown>) => {
       if (typeof def.execute === "function" && typeof def.name === "string") {
         localTools.set(def.name, def.execute as never);
@@ -113,6 +118,9 @@ function collectToolDefs(mod: Record<string, unknown>): unknown[] {
 async function handle(req: RpcRequest): Promise<void> {
   try {
     if (req.op === "load") {
+      if (req.userConfig && typeof req.userConfig === "object") {
+        userConfigValues = Object.freeze({ ...(req.userConfig as Record<string, string | number | boolean>) });
+      }
       const mod = (await import(pathToFileURL(req.modulePath as string).href)) as Record<string, unknown>;
       const factory = (mod.default ?? mod.factory ?? mod.runtimeFactory) as {
         name?: string;

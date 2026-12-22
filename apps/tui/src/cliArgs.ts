@@ -33,6 +33,7 @@ export const CLI_COMMANDS = new Set([
   "goal",
   "agent",
   "config",
+  "plugin",
   "export",
   "update",
   "connect",

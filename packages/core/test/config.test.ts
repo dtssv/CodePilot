@@ -493,13 +493,12 @@ describe("loadConfigWithSources layered merge", () => {
     }
   });
 
-  it("reads user-level config when HOME points at a temp dir", async () => {
- // setup.ts redirected HOME to a temp dir at module load. We can't
- // easily change HOME mid-test, so we exercise the loader with a
- // freshly-created user file under that HOME.
+  it("reads user-level config from the temporary CODEPILOT_HOME", async () => {
+ // setup.ts redirected CODEPILOT_HOME to a temp dir at module load.
+ // Exercise the loader with a user file under that temporary home.
     const fs = await import("node:fs/promises");
     const path = await import("node:path");
-    const userPath = path.join(process.env.HOME!, ".codepilot", "config.json");
+    const userPath = path.join(process.env.CODEPILOT_HOME!, ".codepilot", "config.json");
     await fs.mkdir(path.dirname(userPath), { recursive: true });
     const original = await fs
       .readFile(userPath, "utf-8")

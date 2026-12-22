@@ -685,6 +685,8 @@ export class CodepilotClient {
       enabled: boolean;
       /** False when the plugin's hooks / MCP servers / runtime await approval. */
       trusted?: boolean;
+      userConfig?: Record<string, clientPlugins.PluginUserConfigField>;
+      userConfigValues?: Record<string, string | number | boolean>;
     }>;
   }> {
     return clientPlugins.listInstalledPlugins(this.rpcHost());
@@ -704,6 +706,14 @@ export class CodepilotClient {
 
   async uninstallPlugin(name: string): Promise<{ removed: boolean }> {
     return clientPlugins.uninstallPlugin(this.rpcHost(), name);
+  }
+
+  async setPluginUserConfig(
+    plugin: string,
+    key: string,
+    value: string | number | boolean | null,
+  ): Promise<{ ok: true }> {
+    return clientPlugins.setPluginUserConfig(this.rpcHost(), plugin, key, value);
   }
 
   async revokeAllRemote(): Promise<{ revoked: boolean }> {

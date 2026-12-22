@@ -31,6 +31,7 @@ export type PluginPermission =
   | "mcp"
   | "runtime"
   | "tools"
+  | "promptSections"
   | "network"
   | "fileWrite"
   | "bash";
@@ -46,6 +47,7 @@ export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   "mcp",
   "runtime",
   "tools",
+  "promptSections",
   "network",
   "fileWrite",
   "bash",
@@ -113,6 +115,22 @@ export interface PluginManifest {
  /** Whether the plugin is enabled (default true). */
   enabled?: boolean;
  /**
+  * Declarative contributions. `tools`: module paths (relative to the plugin
+  * root) exporting ToolDef shapes. `promptSections`: sections merged into the
+  * static system-prompt tier — static `text` verbatim or a `dynamicModule`
+  * evaluated at assembly time; order must stay in the user zone (>= 1000).
+  */
+  contributes?: {
+    tools?: string[];
+    promptSections?: Array<{
+      name: string;
+      order: number;
+      text?: string;
+      dynamicModule?: string;
+      requires?: string[];
+    }>;
+  };
+ /**
   * Custom agent runtime: a JS module exporting a `RuntimeFactory` (default
   * export, or named `factory`/`runtimeFactory`). String = relative module path;
   * object form adds `name`/`default`/`isolated`. Execution is in-host unless
@@ -121,6 +139,18 @@ export interface PluginManifest {
   * the module. The trust store gates sensitive content either way.
   */
   runtime?: string | { module: string; name?: string; default?: boolean; isolated?: boolean };
+ /** User-facing configuration the plugin declares: key → field schema.
+  * Resolved values (user setting or declared default) are readable by the
+  * plugin runtime through its toolkit; users edit them in the settings UI.
+  * Part of the trust-hashed surface: the schema shapes what the plugin can
+  * ask the user for. */
+  userConfig?: Record<string, {
+    type: "string" | "number" | "boolean";
+    title?: string;
+    description?: string;
+    default?: string | number | boolean;
+    options?: string[];
+  }>;
 }
 
 /** A discovered plugin with its manifest and filesystem path. */

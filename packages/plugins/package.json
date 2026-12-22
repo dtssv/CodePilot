@@ -68,6 +68,11 @@
       "source": "./src/pluginsSeed.ts",
       "default": "./dist/pluginsSeed.js"
     },
+    "./promptSectionEval.js": {
+      "source": "./src/promptSectionEval.ts",
+      "types": "./dist/promptSectionEval.d.ts",
+      "import": "./dist/promptSectionEval.js"
+    },
     "./runtime.js": {
       "types": "./dist/runtime.d.ts",
       "source": "./src/runtime.ts",
@@ -103,6 +108,21 @@
       "types": "./dist/types.d.ts",
       "import": "./dist/types.js"
     },
+    "./userConfig.js": {
+      "source": "./src/userConfig.ts",
+      "types": "./dist/userConfig.d.ts",
+      "import": "./dist/userConfig.js"
+    },
+    "./watch.js": {
+      "source": "./src/watch.ts",
+      "types": "./dist/watch.d.ts",
+      "import": "./dist/watch.js"
+    },
+    "./validate.js": {
+      "source": "./src/validate.ts",
+      "types": "./dist/validate.d.ts",
+      "import": "./dist/validate.js"
+    },
     "./workerEmbed.js": {
       "source": "./src/workerEmbed.ts",
       "types": "./dist/workerEmbed.d.ts",
@@ -122,6 +142,7 @@
     "@codepilot/session-store": "workspace:*",
     "@codepilot/toolkernel": "workspace:*",
     "@codepilot/trust": "workspace:*",
+    "chokidar": "^4.0.3",
     "zod": "^3.23.8"
   },
   "license": "Apache-2.0"

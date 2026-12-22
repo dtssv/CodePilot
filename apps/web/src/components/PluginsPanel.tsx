@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Codepilot } from "../state/useCodepilot.js";
 import { describeError } from "../protocol/client.js";
 import type { PluginCapabilityReport } from "@codepilot/core";
+import type { PluginUserConfigField } from "../protocol/clientPlugins.js";
 import { t } from "../i18n.js";
 
 type MarketPlugin = {
@@ -68,7 +69,116 @@ type InstalledPlugin = {
   source: string;
   enabled: boolean;
   trusted?: boolean;
+  userConfig?: Record<string, PluginUserConfigField>;
+  userConfigValues?: Record<string, string | number | boolean>;
 };
+
+/**
+ * Schema-driven settings form for one plugin's declared userConfig. Values
+ * write through on commit (blur for text/number inputs, change for boolean /
+ * select); the initial value of each field is the resolved value reported by
+ * the server, so manifest defaults already appear pre-filled.
+ */
+function PluginUserConfigForm({
+  plugin,
+  schema,
+  values,
+  disabled,
+  onWrite,
+  onReset,
+}: {
+  plugin: string;
+  schema: Record<string, PluginUserConfigField>;
+  values: Record<string, string | number | boolean>;
+  disabled: boolean;
+  onWrite: (key: string, value: string | number | boolean) => void;
+  onReset: (key: string) => void;
+}): React.ReactElement {
+  const keys = Object.keys(schema).sort();
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-2.5 py-2" data-plugin-config={plugin}>
+      {keys.map((key) => {
+        const field = schema[key];
+        const current = values[key];
+        const label = field.title ?? key;
+        return (
+          <div key={key} className="flex items-start gap-2">
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11.5px] font-medium text-[var(--color-ink)]">{label}</span>
+              {field.description && (
+                <span className="block text-[10.5px] leading-3.5 text-[var(--color-ink-faint)]">{field.description}</span>
+              )}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {field.type === "boolean" ? (
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+                  disabled={disabled}
+                  checked={current === true}
+                  onChange={(e) => onWrite(key, e.target.checked)}
+                />
+              ) : field.type === "string" && field.options && field.options.length > 0 ? (
+                <select
+                  className="cp-input py-0.5 text-[11.5px]"
+                  disabled={disabled}
+                  value={typeof current === "string" ? current : ""}
+                  onChange={(e) => onWrite(key, e.target.value)}
+                >
+                  {!field.options.includes(typeof current === "string" ? current : "") && (
+                    <option value="">{t("(unset)")}</option>
+                  )}
+                  {field.options.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              ) : field.type === "number" ? (
+                <input
+                  type="number"
+                  className="cp-input w-24 py-0.5 text-right text-[11.5px]"
+                  disabled={disabled}
+                  defaultValue={typeof current === "number" ? current : ""}
+                  onBlur={(e) => {
+                    const raw = e.target.value.trim();
+                    if (raw === "") return;
+                    const num = Number(raw);
+                    if (!Number.isNaN(num) && num !== current) onWrite(key, num);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                />
+              ) : (
+                <input
+                  type="text"
+                  className="cp-input w-44 py-0.5 text-[11.5px]"
+                  disabled={disabled}
+                  defaultValue={typeof current === "string" ? current : ""}
+                  spellCheck={false}
+                  onBlur={(e) => {
+                    if (e.target.value !== current) onWrite(key, e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                className="cp-btn-ghost px-1 py-0.5 text-[10px]"
+                disabled={disabled}
+                title={t("Reset to the declared default")}
+                onClick={() => onReset(key)}
+              >
+                {t("Reset")}
+              </button>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
   const { client, state } = cp;
@@ -91,6 +201,8 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
   const [report, setReport] = useState<PluginCapabilityReport | null>(null);
   const [reportError, setReportError] = useState<string | undefined>();
   const [inspecting, setInspecting] = useState<string | null>(null);
+  // Which installed plugin's userConfig form is expanded (by name).
+  const [configOpen, setConfigOpen] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     if (state.connection !== "connected") return;
@@ -212,6 +324,16 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
       setError(describeError(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const doWriteConfig = async (plugin: string, key: string, value: string | number | boolean | null): Promise<void> => {
+    setError(undefined);
+    try {
+      await client.setPluginUserConfig(plugin, key, value);
+      await reload();
+    } catch (err) {
+      setError(describeError(err));
     }
   };
 
@@ -352,49 +474,73 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
 
           {tab === "installed" ? (
             <div className="space-y-1.5">
-              {filteredInstalled.map((p) => (
-                <div
-                  key={p.name}
-                  className="flex items-center gap-2.5 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
-                >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      p.enabled ? "bg-[var(--color-add)]" : "bg-[var(--color-ink-faint)]"
-                    }`}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-1.5">
-                      <span className="truncate text-[13px] font-medium text-[var(--color-ink)]">{p.name}</span>
-                      {p.version && (
-                        <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">v{p.version}</span>
-                      )}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-[var(--color-ink-faint)]">
-                      {p.trusted === false
-                        ? t("Hooks / MCP / runtime disabled until you approve this plugin.")
-                        : p.description}
-                    </span>
-                  </span>
-                  {p.trusted === false && (
-                    <button
-                      type="button"
-                      className="cp-btn-ghost shrink-0 py-1 text-[11px]"
-                      disabled={busy}
-                      onClick={() => void doTrust(p.name)}
-                    >
-                      {t("Approve")}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="cp-btn-ghost shrink-0 py-1 text-[11px]"
-                    disabled={busy}
-                    onClick={() => void doUninstall(p.name)}
+              {filteredInstalled.map((p) => {
+                const hasConfig = p.userConfig && Object.keys(p.userConfig).length > 0;
+                return (
+                  <div
+                    key={p.name}
+                    className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
                   >
-                    {t("Uninstall")}
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          p.enabled ? "bg-[var(--color-add)]" : "bg-[var(--color-ink-faint)]"
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline gap-1.5">
+                          <span className="truncate text-[13px] font-medium text-[var(--color-ink)]">{p.name}</span>
+                          {p.version && (
+                            <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">v{p.version}</span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-[var(--color-ink-faint)]">
+                          {p.trusted === false
+                            ? t("Hooks / MCP / runtime disabled until you approve this plugin.")
+                            : p.description}
+                        </span>
+                      </span>
+                      {hasConfig && (
+                        <button
+                          type="button"
+                          className="cp-btn-ghost shrink-0 py-1 text-[11px]"
+                          onClick={() => setConfigOpen(configOpen === p.name ? null : p.name)}
+                        >
+                          {t("Configure")}
+                        </button>
+                      )}
+                      {p.trusted === false && (
+                        <button
+                          type="button"
+                          className="cp-btn-ghost shrink-0 py-1 text-[11px]"
+                          disabled={busy}
+                          onClick={() => void doTrust(p.name)}
+                        >
+                          {t("Approve")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="cp-btn-ghost shrink-0 py-1 text-[11px]"
+                        disabled={busy}
+                        onClick={() => void doUninstall(p.name)}
+                      >
+                        {t("Uninstall")}
+                      </button>
+                    </div>
+                    {hasConfig && configOpen === p.name && (
+                      <PluginUserConfigForm
+                        plugin={p.name}
+                        schema={p.userConfig ?? {}}
+                        values={p.userConfigValues ?? {}}
+                        disabled={busy}
+                        onWrite={(key, value) => void doWriteConfig(p.name, key, value)}
+                        onReset={(key) => void doWriteConfig(p.name, key, null)}
+                      />
+                    )}
+                  </div>
+                );
+              })}
               {filteredInstalled.length === 0 && (
                 <p className="py-6 text-center text-[12px] text-[var(--color-ink-faint)]">
                   {installed.length === 0 ? t("No plugins installed.") : t("No matching plugins.")}

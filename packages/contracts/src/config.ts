@@ -116,6 +116,12 @@ export interface CodepilotConfig {
   shellCommandPrefix?: string;
  /** Tuning for the `auto` permission mode's background classifier (see
   * {@link PermissionMode}). Only consulted when the mode is `auto`. */
+ /** Per-plugin user configuration values: plugin name → key → value. Keys and
+  * types are declared by the plugin's manifest userConfig schema; values here
+  * are user settings edited in the settings UI. A value that does not match
+  * its declared type is ignored at resolution time (the declared default
+  * applies) — stale config must never crash a plugin runtime. */
+  pluginConfig?: Record<string, Record<string, string | number | boolean>>;
   permissionAuto?: {
    /** Consecutive classifier denials before the engine stops trusting the
     * classifier and falls back to an interactive prompt for the current ask.
@@ -126,6 +132,13 @@ export interface CodepilotConfig {
     * falls back to an interactive prompt (regardless of the consecutive
     * streak). 0 disables the total cap. Default 10. */
    maxTotalDenials?: number;
+   /** Model tier adjudicating reviews: "small" (default) keeps cost bounded;
+    * "main" buys judgment at the session's primary-model price. */
+   reviewModel?: "small" | "main";
+   /** Tool names whose reviews always use the main model even when
+    * reviewModel is small — high-blast-radius adjudications (bash, write
+    * tools) where a weak reviewer's miss costs more than the tokens. */
+   mainModelTools?: string[];
   };
  /**
   * When true, a mid-tools user steer skips not-yet-started tool calls (the
@@ -196,6 +209,19 @@ export interface CodepilotConfig {
   * `~/.codepilot/audit/`; an object may set a custom `dir`. Default off. */
   audit?: boolean | { dir?: string };
   mcpServers?: Record<string, McpServerConfig>;
+ /** Prompt sections contributed by plugins at session-merge time (see
+  * mergePluginConfig). Not a user-facing config key — user config files are
+  * strict-validated and reject it; the merge annotates provenance per entry.
+  * Static `text` travels verbatim; `dynamicModule` (relative to the plugin
+  * root) is evaluated at prompt-assembly time with a bounded timeout. */
+  promptSections?: Array<{
+    name: string;
+    order: number;
+    text?: string;
+    dynamicModule?: string;
+    requires?: string[];
+    provenance?: { kind: string; name?: string; path?: string };
+  }>;
  /** Allowlist of MCP server names permitted to start. Empty/omitted = no
   * restriction (every configured, non-disabled server starts). When non-empty,
   * a server whose name is not listed is refused start and a note is logged.
@@ -256,6 +282,15 @@ export interface CodepilotConfig {
   * tools). Set false only as a migration window for legacy plugins — the
   * fail-closed default matches mcpTrust/hooks-trust. */
   pluginStrictPermissions?: boolean;
+ /** Watch installed plugins for file changes and hot-reload sessions when the
+  * bytes drift. Default OFF — opt-in because watching extends the supply-chain
+  * exposure window: every save re-enters the load pipeline. The trust gate is
+  * re-walked on every trigger, so an edit never loads unapproved bytes; the
+  * risk the flag accepts is frequency, not bypass. */
+  pluginWatch?: boolean;
+ /** chokidar usePolling for the plugin watcher — the escape hatch for network
+  * drives and filesystems with unreliable change events. Off by default. */
+  pluginWatchPolling?: boolean;
  /** Tool-count threshold for plugin `auto` to switch to lazy. Default 8. */
   pluginLazyThreshold?: number;
  /** Context-gauge precision. "off" (default) uses the local estimate for
@@ -575,6 +610,15 @@ interface SessionsConfig {
   * before anyone reopens it. Seal-and-idle only — never re-enters the agent
   * loop (a prior run's side effects may already have executed). */
   reconcileOnBoot?: boolean;
+ /** When true, daemon boot not only seals crash-interrupted sessions but
+  * re-enters their agent loops unattended (opt-in, default false). Only
+  * sessions whose effective permission mode never waits on a human
+  * (`auto`/`dont-ask`/`yolo`) are eligible — `ask`/`auto-edit` sessions stay
+  * sealed for manual Continue. In `yolo` this means unattended full-authority
+  * execution: every write-capable command the model issues runs without any
+  * human in the loop. The crash-loop guard
+  * ({@link CodepilotConfig.resumeInterruptedRestartLimit}) still applies. */
+  resumeOnRestart?: boolean;
  /** Delete non-pinned sessions whose transcript is older than this many days
   * (by mtime). 0 (default) never deletes. Pinned sessions are always exempt.
   * Swept fail-soft at daemon startup. */

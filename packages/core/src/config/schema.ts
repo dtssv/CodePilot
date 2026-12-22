@@ -137,6 +137,9 @@ const SessionsConfigSchema = z
     // Default true; false defers sealing until next open. Seal-and-idle only —
     // never re-enters the agent loop, to avoid double execution of side effects.
     reconcileOnBoot: z.boolean().optional(),
+    // Opt-in unattended auto-resume of crash-sealed sessions at daemon boot.
+    // Default false — unattended write execution changes the trust posture.
+    resumeOnRestart: z.boolean().optional(),
     // Delete non-pinned sessions older than this many days by mtime. 0 (default)
     // never deletes; pinned sessions are always exempt. Swept at daemon startup.
     retentionDays: z.number().int().nonnegative().optional(),
@@ -250,10 +253,18 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     shellCommandPrefix: z.string().optional(),
     // `auto` permission mode classifier tuning: denial caps past which it
     // falls back to an interactive prompt.
+    // `pluginConfig`: per-plugin user settings, plugin name → key → value.
+    pluginConfig: z
+      .record(z.string().min(1), z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean()])))
+      .optional(),
     permissionAuto: z
       .object({
         maxConsecutiveDenials: z.number().int().min(1).max(100).optional(),
         maxTotalDenials: z.number().int().min(0).max(10_000).optional(),
+        // `reviewModel`: tier adjudicating reviews (default small).
+        // `mainModelTools`: tool names that always review with the main model.
+        reviewModel: z.enum(["small", "main"]).optional(),
+        mainModelTools: z.array(z.string().min(1)).max(200).optional(),
       })
       .strict()
       .optional(),
@@ -363,6 +374,10 @@ export const CodepilotConfigSchema: z.ZodType<unknown> = z
     // legacy passthrough for manifests that omit `permissions`. Plugins that
     // DO declare `permissions` are always enforced regardless of this flag.
     pluginStrictPermissions: z.boolean().optional(),
+    // Plugin file watching for hot reload — default off (opt-in dev
+    // experience); polling is the network-drive escape hatch.
+    pluginWatch: z.boolean().optional(),
+    pluginWatchPolling: z.boolean().optional(),
     // Context gauge precision. "off" (default) uses the local estimate;
     // "on-demand" calls the provider token-count API once for an exact count via
     // `/context --precise`, never automatically and never feeding the compaction

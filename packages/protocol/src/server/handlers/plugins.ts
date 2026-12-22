@@ -1,6 +1,11 @@
 import {
+  applyPluginUserConfigWrite,
   describeMarketplaceEntry,
   discoverPlugins,
+  readUserConfigFile,
+  writeUserConfigFile,
+  resolvePluginUserConfig,
+  validatePluginUserConfigValue,
   inspectPluginSource,
   installPlugin,
   listPluginMarket,
@@ -32,14 +37,21 @@ export async function handlePluginsList(ctx: ServerContext): Promise<{
     source: string;
     enabled: boolean;
     trusted: boolean;
+    /** Manifest-declared user configuration schema, when the plugin has one. */
+    userConfig?: Record<string, { type: "string" | "number" | "boolean"; title?: string; description?: string; default?: string | number | boolean; options?: string[] }>;
+    /** Effective values after resolution: user setting or declared default. */
+    userConfigValues?: Record<string, string | number | boolean>;
   }>;
 }> {
   const discovered = await discoverPlugins(ctx.defaultCwd);
   const trust = new PluginTrustStore();
   await trust.load();
+  const { raw } = await readUserConfigFile().catch(() => ({ raw: {} as Record<string, unknown> }));
+  const stored = (raw as { pluginConfig?: Record<string, Record<string, string | number | boolean>> }).pluginConfig ?? {};
   return {
     plugins: [...discovered.values()].map((pl) => {
       const sensitive = !!(pl.manifest.hooks || pl.manifest.mcpServers || pl.manifest.runtime);
+      const schema = pl.manifest.userConfig;
       return {
         name: pl.manifest.name,
         description: pl.manifest.description,
@@ -47,9 +59,38 @@ export async function handlePluginsList(ctx: ServerContext): Promise<{
         source: pl.source,
         enabled: pl.manifest.enabled !== false,
         trusted: !sensitive || pluginSensitiveTrusted(pl, trust),
+        ...(schema ? { userConfig: schema, userConfigValues: resolvePluginUserConfig(pl.manifest, stored[pl.manifest.name]) } : {}),
       };
     }),
   };
+}
+
+/** Write one plugin userConfig value into the user config file. The write is
+ * validated against the plugin's own declared schema — the RPC boundary is
+ * untrusted input exactly like a hand-edited config file, so type and options
+ * enforcement happens here, not just in the form. `value: null` resets the
+ * key to the declared default. */
+export async function handlePluginSetUserConfig(p: {
+  plugin: string;
+  key: string;
+  value: string | number | boolean | null;
+  cwd?: string;
+}): Promise<{ ok: true }> {
+  const discovered = await discoverPlugins(p.cwd ?? process.cwd());
+  const plugin = [...discovered.values()].find((pl) => pl.manifest.name === p.plugin);
+  if (!plugin) throw new RpcError(ErrorCode.InvalidParams, `unknown plugin: ${p.plugin}`);
+  const field = plugin.manifest.userConfig?.[p.key];
+  if (!field) {
+    throw new RpcError(ErrorCode.InvalidParams, `plugin "${p.plugin}" declares no userConfig key "${p.key}"`);
+  }
+  if (p.value !== null) {
+    const invalid = validatePluginUserConfigValue(field, p.key, p.value);
+    if (invalid) throw new RpcError(ErrorCode.InvalidParams, invalid);
+  }
+  const { raw } = await readUserConfigFile();
+  applyPluginUserConfigWrite(raw as Record<string, unknown>, p.plugin, p.key, p.value);
+  await writeUserConfigFile(raw);
+  return { ok: true };
 }
 
 export async function handlePluginsInspect(p: {
@@ -96,5 +137,16 @@ export async function handlePluginsTrust(
   p: { name?: string },
 ): Promise<{ trusted: boolean }> {
   if (!p?.name?.trim()) throw new RpcError(ErrorCode.InvalidParams, "name required");
-  return { trusted: await trustPlugin(ctx.defaultCwd, p.name.trim()) };
+  const trusted = await trustPlugin(ctx.defaultCwd, p.name.trim());
+  if (trusted) {
+    // Approval completes the watch dev loop: the edit invalidated consent,
+    // the user re-approved, and the reload now picks the bytes up — without
+    // this, approval would wait for the next file change or a manual reload.
+    // Same fire-and-forget shape as uninstall: busy sessions refuse, and a
+    // stuck reload must never hold the RPC hostage.
+    for (const session of ctx.sessions.values()) {
+      void Promise.resolve(session.lifecycle.reload()).catch(() => undefined);
+    }
+  }
+  return { trusted };
 }

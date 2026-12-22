@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import type { RuntimeFactory } from "@codepilot/agentkernel/runtimeContract.js";
 import type { PluginRuntimeRegistry } from "./types.js";
 import { IsolatedPluginRuntime, isolatedRuntimeAvailable } from "./isolatedRuntime.js";
+import { resolvePluginUserConfig, type PluginUserConfigValues } from "./userConfig.js";
 import { PluginTrustStore } from "./plugins-trust.js";
 import { pluginSensitiveTrusted } from "./capabilities.js";
 import { discoverPlugins, pluginDefaultRuntime } from "./discover.js";
@@ -240,6 +241,12 @@ export async function loadPluginRuntimes(
         registry.register({
           name: fname,
           create: (deps) => {
+            // userConfig resolution is per-session and static: user values
+            // live in the host config; the schema always wins over stale or
+            // hand-edited values. The worker receives a frozen copy over IPC —
+            // read-only by construction.
+            const cfg = (deps as { config?: { pluginConfig?: Record<string, Record<string, string | number | boolean>> } }).config;
+            const pluginUserConfig = resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabelIso]);
             const rt0 = new IsolatedPluginRuntime(fname, stagedModule, {
               runDefault: (input, d) => deps.toolkit.runDefault(input as never, d as never),
               runTool: (call, d, _mode) =>
@@ -256,7 +263,7 @@ export async function loadPluginRuntimes(
               },
               setContextTransform: (t) => deps.toolkit.setContextTransform(t as never),
               registerEventSink: (s) => deps.toolkit.registerEventSink(s as never),
-            }, stagedToolPaths) as never;
+            }, stagedToolPaths, pluginUserConfig) as never;
             return rt0;
           },
         });
@@ -298,23 +305,27 @@ export async function loadPluginRuntimes(
                 deps.toolkit.registerTool(def as never);
               }
             };
-            if (declaredTools) {
-              const rt = boundCreate(deps);
-              registerDeclarative();
-              return rt;
-            }
-            // Capability enforcement: a plugin that never declared the
-            // "tools" permission must not register tools — silently allowing
-            // it would make the permission advisory-only. The toolkit is
-            // wrapped so registerTool throws; the failure aborts create(),
+            // Plugin-facing additions to the shared toolkit: the userConfig
+            // values are per-plugin, so they cannot live on the shared object
+            // — every plugin gets a facade carrying its own resolved config.
+            // When the plugin never declared the "tools" permission the same
+            // facade also intercepts registerTool: silently allowing it would
+            // make the permission advisory-only, and the throw aborts create(),
             // surfacing as a runtime-creation error rather than a silent skip.
             const toolkit = deps.toolkit;
             if (typeof toolkit?.registerTool !== "function") return boundCreate(deps);
+            const cfg = (deps as { config?: { pluginConfig?: Record<string, Record<string, string | number | boolean>> } }).config;
+            const userConfigValues = Object.freeze(
+              resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabel]),
+            );
             // Proxy delegation preserves the toolkit's prototype methods;
-            // only registerTool is intercepted.
+            // only the intercepted members are replaced.
             const wrapped = new Proxy(toolkit, {
               get(target, prop, receiver) {
-                if (prop === "registerTool") {
+                if (prop === "getUserConfig") {
+                  return () => userConfigValues;
+                }
+                if (prop === "registerTool" && !declaredTools) {
                   return () => {
                     throw new Error(
                       `plugin "${pluginLabel}" registered a tool without declaring the "tools" permission in its manifest — refused (capability enforcement)`,
