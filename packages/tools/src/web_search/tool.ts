@@ -1,10 +1,13 @@
+import type { WebSearchProvider } from "@codepilot/contracts/config.js";
 import { sanitizeUntrustedMcpText } from "@codepilot/mcp/mcpResultSanitize.js";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import { z } from "zod";
 import {
+  isBuiltinSearchHost,
   listAutoSearchBackends,
   type ResolvedSearchBackend,
   resolveSearchLocale,
+  searchCredentialHint,
   searchProviderMetadata,
   webSearchHosts,
 } from "./backend.js";
@@ -91,7 +94,7 @@ const outputSchema = z.object({
     .optional(),
 });
 
-type SearchDecision = { provider: string; reason: SearchErrorKind };
+type SearchDecision = { provider: WebSearchProvider; reason: SearchErrorKind };
 type CooldownSkip = { provider: string; kind: SearchErrorKind; until: number };
 type SearchAttempt = {
   provider: string;
@@ -133,12 +136,14 @@ export const webSearchTool: ToolDef<typeof schema> = {
   // fallback chain multiplies that in the worst case. 120s bounds the chain
   // with margin while a healthy path answers in one attempt.
   timeoutMs: 120_000,
-  // The query leaves the machine for the configured provider(s): never
-  // pre-approved; a grant is keyed on the primary provider host.
+  // The query leaves the machine for the configured provider(s). When the
+  // whole chain resolves to built-in provider endpoints the target is
+  // pre-approved as a product capability; a custom template or endpoint
+  // override drops the marker and the tool-level grant answers the ask.
   networkTarget(_input, cfg) {
     const hosts = webSearchHosts(cfg?.webSearch);
     if (hosts.length === 0) return undefined;
-    return { hosts, kind: "search", method: "GET" };
+    return { hosts, kind: "search", method: "GET", builtinOnly: hosts.every(isBuiltinSearchHost) };
   },
   async execute(input, ctx) {
     ctx.signal?.throwIfAborted();
@@ -299,7 +304,10 @@ export const webSearchTool: ToolDef<typeof schema> = {
         const lines = [
           `Search provider: ${backend.engineId ?? backend.provider} (cost: ${meta.costModel}; query sent to ${meta.privacyHosts.join(", ") || "unresolved host"})`,
         ];
-        for (const failure of failures) lines.push(`fallback ${failure.provider}: ${failure.reason}`);
+        for (const failure of failures) {
+          const hint = failure.reason === "auth" ? searchCredentialHint(failure.provider) : undefined;
+          lines.push(`fallback ${failure.provider}: ${failure.reason}${hint ? ` — credential rejected; check ${hint}` : ""}`);
+        }
         for (const skip of cooldownSkips) {
           lines.push(`skipped ${skip.provider}: ${skip.kind} cooldown until ${new Date(skip.until).toISOString()}`);
         }

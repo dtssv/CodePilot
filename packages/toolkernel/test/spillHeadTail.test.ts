@@ -85,6 +85,23 @@ describe("spillHeadTail", () => {
     expect(headLines + omittedLines + tailLines).toBe(900);
   });
 
+  it("reports total lines in visual units — long lines wrap into the navigable count", async () => {
+    const { ctx } = captureCtx();
+    // One 10,000-char logical line wraps into 5 visual lines in read_artifact's
+    // addressing space; the marker's total must match or a startLine planned
+    // from it lands outside the array the retrieval API windows over.
+    const body = `intro\n${"q".repeat(10_000)}\noutro\n` + "pad\n".repeat(2_500);
+    expect(body.length).toBeGreaterThan(ARTIFACT_THRESHOLD);
+    const r = await spillHeadTail(ctx, body, "hint");
+    expect(r.artifactRef).toBeTruthy();
+    const m = r.content.match(/\(([\d,]+) lines total\)/);
+    expect(m).toBeTruthy();
+    const totalLines = Number(m![1].replace(/,/g, ""));
+    // intro(1) + wrapped mega-line(5) + outro(1) + 2500 pad lines + trailing
+    // empty split element(1).
+    expect(totalLines).toBe(1 + 5 + 1 + 2_500 + 1);
+  });
+
   it("default head+tail just over threshold is shorter than the original", async () => {
     const { ctx } = captureCtx();
     // Regression: when threshold == head+tail, a tiny overflow produced a

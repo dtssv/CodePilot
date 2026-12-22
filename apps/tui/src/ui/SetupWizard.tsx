@@ -52,7 +52,7 @@ const BASE_SEARCH_CHOICES: readonly SearchChoice[] = [
   {
     provider: "duckduckgo",
     label: "Automatic keyless pool (default)",
-    description: "structured keyless APIs first, DuckDuckGo/Bing HTML fallback",
+    description: "structured keyless APIs first, keyed providers when configured, DuckDuckGo/Bing HTML last",
     needsKey: false,
   },
   {

@@ -50,6 +50,20 @@ export function resolveSearchBackend(
 
 export type ResolvedSearchBackend = ReturnType<typeof resolveSearchBackend>;
 
+/** Where the user checks or fixes the credential when a keyed backend reports
+ * an auth failure in auto mode: the conventional env var, or the custom
+ * template's env bindings for `custom`. Auto mode only reads credentials from
+ * the environment — the one exception is a bare `webSearch.apiKey`, which is
+ * legacy shorthand for Brave when no custom template owns it. Returns
+ * undefined for keyless-only providers, which carry no credential. */
+export function searchCredentialHint(provider: WebSearchProvider): string | undefined {
+  if (provider === "duckduckgo") return undefined;
+  if (provider === "custom") return "webSearch.env / webSearch.apiKey";
+  const envVar = ENV_KEY[provider];
+  const suffix = provider === "google" ? " + GOOGLE_CSE_ID" : "";
+  return provider === "brave" ? `${envVar} or webSearch.apiKey` : `${envVar}${suffix}`;
+}
+
 /** Display-safe projection of the resolved backend for session headers:
  * which backend answers, whether resolution was explicit or the auto
  * fallback chain (whose head is a starting point, not a guarantee), whether
@@ -132,9 +146,11 @@ function keylessApiSearchBackends(env: NodeJS.ProcessEnv): ResolvedSearchBackend
 /**
  * Auto-mode fallback chain (explicit `webSearch.provider` skips this).
  * `free-first` is the default: structured keyless search APIs → custom (when
- * configured) → DuckDuckGo/Bing HTML → keyed providers. `keyed-first`
- * preserves the legacy keyed order before the configured custom endpoint and
- * keyless fallbacks.
+ * configured) → keyed providers → DuckDuckGo/Bing HTML. `keyed-first` tries
+ * credential-backed providers first, then the custom endpoint and the keyless
+ * APIs. HTML scraping is unstructured, frequently blocked, and carries no
+ * machine-readable evidence, so both strategies keep it strictly last: every
+ * structured lane is preferred, and scraping only runs when nothing else can.
  */
 export function listAutoSearchBackends(
   cfg: WebSearchConfig | undefined,
@@ -144,12 +160,11 @@ export function listAutoSearchBackends(
   const keyed = keyedSearchBackends(cfg, env);
   const keylessApis = keylessApiSearchBackends(env);
   const htmlFallback: ResolvedSearchBackend = { provider: "duckduckgo" };
-  const keyless = [...keylessApis, htmlFallback];
   const custom = configuredCustomSearchBackend(cfg);
   const customLayer = custom ? [custom] : [];
   const ordered = cfg?.strategy === "keyed-first"
-    ? [...keyed, ...customLayer, ...keyless]
-    : [...keylessApis, ...customLayer, htmlFallback, ...keyed];
+    ? [...keyed, ...customLayer, ...keylessApis, htmlFallback]
+    : [...keylessApis, ...customLayer, ...keyed, htmlFallback];
   const out: ResolvedSearchBackend[] = [];
   const seen = new Set<string>();
   for (const backend of ordered) {
@@ -179,6 +194,18 @@ const PROVIDER_HOSTS: Record<Exclude<WebSearchProvider, "custom">, readonly stri
   parallel: ["mcp.parallel.ai"],
   firecrawl: ["mcp.firecrawl.dev"],
 };
+
+/** The closed inventory of built-in provider endpoint hosts, flattened. */
+const BUILTIN_SEARCH_HOSTS: ReadonlySet<string> = new Set(
+  Object.values(PROVIDER_HOSTS).flat(),
+);
+
+/** True when `host` is a built-in provider endpoint shipped with the binary —
+ * never a custom template or endpoint override (those resolve to their own
+ * authority and fail this test even when they front a built-in provider). */
+export function isBuiltinSearchHost(host: string): boolean {
+  return BUILTIN_SEARCH_HOSTS.has(host.trim().toLowerCase());
+}
 
 function httpHost(url: string | undefined): string | undefined {
   if (!url) return undefined;

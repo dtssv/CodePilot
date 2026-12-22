@@ -8,12 +8,16 @@ import { dirname } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
-import { classifySearchError, type SearchErrorKind } from "./types.js";
+import { classifySearchError, SearchProviderError, type SearchErrorKind } from "./types.js";
 import { searchBackendHosts, type ResolvedSearchBackend } from "./backend.js";
 
 /** Classify a failure in the context of the backend that produced it. A
  * keyless endpoint cannot have a credential fault: auth-looking blocks
- * and unparseable aggregate scraper failures are free-path exhaustion. */
+ * and unparseable aggregate scraper failures are free-path exhaustion. An
+ * MCP tool-level error means the endpoint answered but declined the search
+ * — exhausted free allowance without a key, most often exhausted credits
+ * with one — so it cools down as exhaustion/quota instead of looping back
+ * onto the same lane at the 5xx backoff cadence. */
 export function classifyBackendSearchError(
   backend: ResolvedSearchBackend,
   err: unknown,
@@ -25,6 +29,13 @@ export function classifyBackendSearchError(
       (backend.provider === "duckduckgo" && classified.kind === "unknown"))
   ) {
     return { ...classified, kind: "keyless-exhaustion" };
+  }
+  if (
+    err instanceof SearchProviderError &&
+    err.mcpToolError === true &&
+    (classified.kind === "server" || classified.kind === "unknown")
+  ) {
+    return { ...classified, kind: backend.apiKey ? "quota" : "keyless-exhaustion" };
   }
   return classified;
 }

@@ -15,15 +15,20 @@ export interface SearchHit {
 export type SearchErrorKind = "auth" | "quota" | "keyless-exhaustion" | "rate-limit" | "server" | "network" | "config" | "unknown";
 
 /** HTTP/network failure with machine-readable status class. `status` is kept
- * off the message shape so older string matching still works. */
+ * off the message shape so older string matching still works. `mcpToolError`
+ * marks a syntactically successful MCP response whose tool payload reported
+ * `isError` — the endpoint itself was reachable, but the service declined the
+ * search (most often exhausted keyless quota or account credits). */
 export class SearchProviderError extends Error {
   status?: number;
   retryAfterMs?: number;
-  constructor(message: string, opts?: { status?: number; retryAfterMs?: number }) {
+  mcpToolError?: boolean;
+  constructor(message: string, opts?: { status?: number; retryAfterMs?: number; mcpToolError?: boolean }) {
     super(message);
     this.name = "SearchProviderError";
     this.status = opts?.status;
     this.retryAfterMs = opts?.retryAfterMs;
+    this.mcpToolError = opts?.mcpToolError;
   }
 }
 

@@ -19,6 +19,44 @@ export const ARTIFACT_THRESHOLD = 8_000;
 const DEFAULT_SPILL_HEAD = 2_000;
 const DEFAULT_SPILL_TAIL = 2_000;
 
+/** Width of one visual line in the artifact navigation space. Lines wider
+ * than this wrap onto consecutive visual lines in {@link chunkVisualLines},
+ * so a single minified/JSON megabyte line stays pageable end-to-end instead
+ * of truncating away past the first chunk (line-granular paging cannot seek
+ * within a line). Matches read_file's inline per-line cap. */
+export const ARTIFACT_LINE_WRAP_CHARS = 2_000;
+
+/** Visual-line decomposition of artifact text: split on newlines, then chunk
+ * each logical line into segments of at most {@link ARTIFACT_LINE_WRAP_CHARS}.
+ * Every byte is reachable by paging — nothing is ever truncated away — at the
+ * cost that wrap boundaries are indistinguishable from real newlines in the
+ * output (documented on read_artifact). An empty logical line is one visual
+ * line; a line of exactly N×WRAP chars is exactly N visual lines. */
+export function chunkVisualLines(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (line.length <= ARTIFACT_LINE_WRAP_CHARS) {
+      out.push(line);
+      continue;
+    }
+    for (let i = 0; i < line.length; i += ARTIFACT_LINE_WRAP_CHARS) {
+      out.push(line.slice(i, i + ARTIFACT_LINE_WRAP_CHARS));
+    }
+  }
+  return out;
+}
+
+/** Size of the visual-line space {@link chunkVisualLines} produces, without
+ * materialising the lines. The spill marker's total line count MUST equal
+ * this so a startLine planned from the marker lands in the same space. */
+export function countVisualLines(text: string): number {
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    n += Math.max(1, Math.ceil(line.length / ARTIFACT_LINE_WRAP_CHARS));
+  }
+  return n;
+}
+
 /**
  * Spill `content` to an artifact and return a bounded head+tail inline view
  * with a gap marker. Use when both ends carry signal (e.g. a command's first
@@ -56,10 +94,15 @@ export async function spillHeadTail(
   if (tailStart <= headEnd) return { content, artifactRef };
   const omittedChars = tailStart - headEnd;
   // Line provenance in the same units read_artifact navigates: totalLines is
-  // the split-length the retrieval API windows over, so the model can plan
-  // startLine slices instead of guessing the artifact's scale from chars.
-  const totalLines = newlineCount(content) + 1;
-  const omittedLines = visualLineCount(content.slice(headEnd, tailStart));
+  // the visual-line count the retrieval API windows over (newline-split plus
+  // long-line wrap), so the model can plan startLine slices instead of
+  // guessing the artifact's scale from chars.
+  const totalLines = countVisualLines(content);
+  // The gap spans whole logical lines in the common case; a trailing newline
+  // belongs to the last omitted line itself, so strip it before counting or
+  // the empty segment after it would inflate the scale hint by one.
+  const gapText = content.slice(headEnd, tailStart);
+  const omittedLines = countVisualLines(gapText.endsWith("\n") ? gapText.slice(0, -1) : gapText);
   const marker = artifactRef
     ? `full output in artifact ${artifactRef} (${totalLines.toLocaleString()} lines total) — use read_artifact with startLine/maxLines for any slice`
     : `artifact write failed (${spillError}); no full copy was saved — narrow the command's output instead`;
@@ -68,21 +111,6 @@ export async function spillHeadTail(
     `\n\n[... ${omittedChars.toLocaleString()} chars omitted (${omittedLines.toLocaleString()} lines); ${marker} ...]\n\n` +
     content.slice(tailStart);
   return { content: view, artifactRef };
-}
-
-function newlineCount(text: string): number {
-  let n = 0;
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
-  return n;
-}
-
-/** Lines a span visually occupies: each completed newline plus a trailing
- * partial line. Line-snapped spans end on a newline, so this is exact for
- * them; mid-line cuts (no newline in budget) count the fragment as one. */
-function visualLineCount(text: string): number {
-  if (text.length === 0) return 0;
-  const n = newlineCount(text);
-  return text.endsWith("\n") ? n : n + 1;
 }
 
 /** Largest index ≤ budget that ends on a newline (or budget if none). */

@@ -98,7 +98,7 @@ export async function callMcpTool(
   }
   const result = extracted.result as { isError?: unknown; content?: unknown } | undefined;
   if (result?.isError === true) {
-    throw new SearchProviderError(mcpTextContent(result) ?? `${tool} returned an error`, { status: 502 });
+    throw new SearchProviderError(mcpTextContent(result) ?? `${tool} returned an error`, { status: 502, mcpToolError: true });
   }
   if (result === undefined) throw badResponse(tool);
   return result;

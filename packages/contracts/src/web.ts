@@ -78,10 +78,11 @@ export interface WebSearchConfig {
   * with health cooldowns. Explicitly setting a provider disables fallback. */
   provider?: WebSearchProvider;
  /** Auto-mode provider ordering. `free-first` (default) tries structured keyless
-  * search APIs, then a configured custom endpoint and the DuckDuckGo/Bing HTML
-  * fallback, before spending keyed quota;
+  * search APIs, then a configured custom endpoint, then keyed providers;
   * `keyed-first` tries credential-backed providers first, then a configured
-  * custom endpoint, before the keyless lanes.
+  * custom endpoint, then the keyless lanes. Both strategies keep the
+  * DuckDuckGo/Bing HTML fallback strictly last: scraping is unstructured and
+  * frequently blocked, so it only runs when every structured lane is exhausted.
   * Explicit `provider` ignores this setting because fallback is disabled. */
   strategy?: "free-first" | "keyed-first";
  /** API key for the chosen backend. Supports `${ENV}` interpolation.

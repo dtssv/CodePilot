@@ -5,6 +5,7 @@ import { z } from "zod";
 import { spawn } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import { toPosixPath } from "@codepilot/paths/posixPath.js";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import {
   shouldSkipWalkDir,
@@ -191,7 +192,7 @@ async function runRgFiles(
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         if (line.length === 0) continue;
-        hits.push(line);
+        hits.push(toPosixPath(line));
         if (hits.length >= cap) {
           try {
             child.kill("SIGTERM");
@@ -213,7 +214,7 @@ async function runRgFiles(
     child.on("close", () => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      if (buf.trim()) hits.push(buf.trim());
+      if (buf.trim()) hits.push(toPosixPath(buf.trim()));
       finish(hits);
     });
   });
@@ -285,7 +286,7 @@ async function walk(
   for (const ent of entries) {
     if (out.length >= cap) return;
     const abs = join(dir, ent.name);
-    const rel = abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs;
+    const rel = abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs;
     if (ent.isDirectory()) {
       if (shouldSkipWalkDir(rel || ent.name, ent.name, includeIgnored)) continue;
       await walk(root, abs, matcher, out, cap, includeIgnored);

@@ -4,7 +4,8 @@
 
 import { spawn } from "node:child_process";
 import { expandBraces, rgDefaultDirExcludeArgs, rgRuntimeExcludeArgs, rgVcsExcludeArgs } from "./_shared.js";
-import { relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
+import { toPosixPath } from "@codepilot/paths/posixPath.js";
 import type { GrepHit, GrepOutputMode } from "./grep.js";
 import { MAX_GREP_LINE_CHARS } from "./grepWindow.js";
 import { windowGrepLine, clampGrepLine, byteColumnToCharIndex } from "./grepWindow.js";
@@ -89,11 +90,25 @@ function finalizeGroup(
 
 /** rg may print absolute or base-relative paths; normalize to base-relative. */
 export function relativeToBase(file: string, base: string): string {
-  if (file.startsWith(base + sep)) return file.slice(base.length + 1);
+  // Target "." output (`./x` posix, `.\x` windows) is already base-relative.
+  // Never resolve it through `relative()` — that anchors at the process cwd,
+  // and cross-drive resolution fabricates absolute paths to files that were
+  // never searched.
+  // A leading "/" is absolute on every platform rg runs on; win32 isAbsolute
+  // alone misses it (drive-relative root), and rg never emits drive-relative
+  // paths in practice.
+  if (!isAbsolute(file) && !file.startsWith("/") && !file.startsWith("\\")) {
+    const posix = toPosixPath(file);
+    return posix.startsWith("./") ? posix.slice(2) : posix;
+  }
+  if (file.startsWith(base + sep) || file.startsWith(base + "/")) {
+    return toPosixPath(file.slice(base.length + 1));
+  }
   const r = relative(base, file);
-  let out = r && !r.startsWith("..") ? r : file;
-  if (out.startsWith("./")) out = out.slice(2);
-  return out;
+  // Cross-drive `relative` yields an absolute path — that is not base-relative
+  // either, so fall back to the echoed path rather than pretend it is relative.
+  const out = r && !r.startsWith("..") && !isAbsolute(r) ? r : file;
+  return toPosixPath(out);
 }
 
 // Process side of the backend: binary resolution + spawned search.

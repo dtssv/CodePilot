@@ -7,6 +7,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import type { GrepHit } from "./grep.js";
 import { shouldSkipWalkDir } from "./_shared.js";
+import { toPosixPath } from "@codepilot/paths/posixPath.js";
 import { clampGrepLine, windowGrepLine } from "./grepWindow.js";
 
 const WALKER_MAX_DEPTH = 16;
@@ -128,11 +129,11 @@ export async function walkFiles(
     const abs = join(dir, ent.name);
     if (ent.isDirectory()) {
       const rel =
-        abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs === root ? "" : abs;
+        abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs === root ? "" : abs;
       if (shouldSkipWalkDir(rel || ent.name, ent.name, includeIgnored)) continue;
       await walkFiles(root, abs, re, include, out, cap, depth + 1, includeIgnored, notes);
     } else if (ent.isFile()) {
-      const rel = abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs;
+      const rel = abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs;
       await matchWholeFile(abs, rel, re, include, out, cap, notes);
     }
   }
@@ -171,11 +172,11 @@ export async function walkCounts(
     const abs = join(dir, ent.name);
     if (ent.isDirectory()) {
       const rel =
-        abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs === root ? "" : abs;
+        abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs === root ? "" : abs;
       if (shouldSkipWalkDir(rel || ent.name, ent.name, includeIgnored)) continue;
       await walkCounts(root, abs, re, include, out, cap, depth + 1, includeIgnored, notes);
     } else if (ent.isFile()) {
-      const rel = abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs;
+      const rel = abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs;
       await countFile(abs, rel, re, include, out, cap, notes);
     }
   }
@@ -251,11 +252,11 @@ export async function walk(
     const abs = join(dir, ent.name);
     if (ent.isDirectory()) {
       const rel =
-        abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs === root ? "" : abs;
+        abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs === root ? "" : abs;
       if (shouldSkipWalkDir(rel || ent.name, ent.name, includeIgnored)) continue;
       await walk(root, abs, re, include, ctxLines, out, cap, depth + 1, includeIgnored, notes);
     } else if (ent.isFile()) {
-      const rel = abs.startsWith(root + sep) ? abs.slice(root.length + 1) : abs;
+      const rel = abs.startsWith(root + sep) ? toPosixPath(abs.slice(root.length + 1)) : abs;
       if (include && !include(rel)) continue;
       await searchFile(abs, rel, re, ctxLines, out, cap, notes);
     }
