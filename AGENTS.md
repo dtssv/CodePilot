@@ -12,6 +12,7 @@ over JSON-RPC.
 |------|------|
 | `packages/contracts` | Dependency-free wire/domain contracts shared across the kernel |
 | `packages/paths` | Workspace/project-state path primitives |
+| `packages/jsonstream` | Incremental, tolerant parsing of streamed JSON (tool-input previews) |
 | `packages/session-store` | Append-only JSONL session storage, branch reads, compression, derived index |
 | `packages/trust` | Project trust decisions, permission resolution, sensitive-value redaction |
 | `packages/sandbox` | OS sandbox backend, policy resolution, command wrapping |
@@ -31,7 +32,7 @@ over JSON-RPC.
 | `packages/environment` | Process/environment detection primitives |
 | `packages/evals` | Evaluation harness, docker runners, CLI |
 | `packages/gitops` | Git machinery and worktree management |
-| `packages/hooks` | Hook engine, event context, fail-closed audit |
+| `packages/hooks` | Hook engine, event context, adjudication chains (PermissionCheck / SystemPromptSection), fail-closed audit |
 | `packages/mcp` | MCP client transports (stdio/http/sse/jsonrpc) and server management |
 | `packages/memory` | Memory subsystem: store, consolidation, recall |
 | `packages/plugins` | Plugin capabilities, install, gating, trust |
@@ -105,16 +106,49 @@ plainly says.
 - **Session source of truth is append-only JSONL** (one file per session), not a
   database. A derived, fail-soft SQLite index for list/search is allowed and
   must remain rebuildable / deletable; JSONL stays authoritative.
+- **Session files are date-tiered** under `~/.codepilot/sessions/YYYY/MM/DD/`
+  (derived from the ISO timestamp embedded in generated ids); pre-tiering flat
+  files stay where they are and are never migrated. Never construct session
+  paths by joining a sessions dir with `<id>.jsonl` or scan it with a flat
+  readdir — use the resolution-aware helpers in `session-store/paths.ts`
+  (`sessionPath` & co. per family file, `resolveSessionDir`,
+  `scanSessionsDir`/`scanSessionsDirSync` for enumeration, both of which cover
+  the flat legacy layout and the tiered one).
+- **Workspace-relative path references use posix separators on every
+  platform** (`toPosixPath` in `packages/paths/posixPath.ts`). Anything the
+  model, a session log, or a client payload consumes as a relative reference
+  — grep/glob hits, generated-media result paths, artifact refs — is minted
+  with forward slashes: Windows file APIs accept them universally, while
+  backslashes inside the shell dialects the model actually uses (git-bash,
+  the WSL sandbox) are mangled as escape sequences. Absolute paths are the
+  opposite: they stay platform-native because they name a real location on
+  this machine, and posix-ifying them would be wrong. Tests for either class
+  must build fixtures accordingly (posix for relative references,
+  platform-aware `join`/`resolve` for absolute ones).
 - **Native addons** (e.g. `better-sqlite3`) must stay compatible with
   `engines.node` (`>=20`). A higher native ABI can crash the process before
   fail-soft paths run.
-- **OS sandbox:** seatbelt (macOS), bwrap (Linux), wsl-bwrap (Windows).
+- **OS sandbox:** seatbelt (macOS), bwrap (Linux), wsl-bwrap or win32-acl (Windows).
+  win32-acl is the native Windows backend: restricted-token write confinement
+  (capability-SID ACLs + low integrity level, two independent barriers) through
+  the Go jobobject helper (packages/sandbox/helpers/jobobject). Reads are NOT
+  confined on it — WRITE_RESTRICTED is load-bearing because a fully restricted
+  token cannot initialize a process; the capability matrix must stay honest
+  about that. wsl-bwrap outranks it in detection because it also confines
+  network; win32-jobobject (lifecycle-only) is the last-resort fallback.
 - **Sub-agent tool sets are a curated registry** (explore = read + research;
   worker = that plus write/execute) — not an open plugin free-for-all.
 - **Prompt cache:** keep a stable prefix for providers with implicit caching;
   Anthropic uses explicit cache-control breakpoints. Do not rewrite already-sent
   tool_result bodies mid-run by default (truncate/spill before first send);
   mid-history prune/fold is opt-in because it busts the cached prefix.
+- **Usage lanes are billing lanes, not prompt size.** `UsageInfo.input` is the
+  full-price uncached delta only; anything measuring CONTEXT SIZE (window
+  utilization, compaction pressure, calibration, cache-warm cost baselines)
+  must use `promptTokens` or the `input + cacheRead + cacheWrite` lane sum.
+  In a warm-cache session `input` collapses to a few percent of the real
+  prompt — consumers that read it alone under-measure by an order of
+  magnitude. Cost accounting is the exception: it wants the lanes separate.
 - **Daemon hosting converges to the newest build by build-time voting,** not
   first-come-first-served: packaged artifacts embed `buildTime`/`buildSha` via
   bundler define (scripts/package/*), the daemon advertises them in serve.json,
@@ -145,6 +179,11 @@ the release ships `SHA256SUMS.txt` covering every asset.
 corepack pnpm --filter @codepilot/core build
 corepack pnpm --filter @codepilot/core test
 corepack pnpm -r typecheck
+
+# Hot-path benchmarks (synthetic corpus, never touches real user state)
+node scripts/bench/bench.mjs   # --json for machine output, --only=<group> to filter
+# Before/after verdicts MUST be interleaved same-process measurements: this
+# machine's cross-run noise swings untouched benchmarks by up to 2x.
 
 # Dev
 corepack pnpm --filter @codepilot/tui dev
@@ -187,7 +226,22 @@ node-free binary with a minimal `PATH` that still includes `~/.codepilot/bin`.
   `unset ELECTRON_RUN_AS_NODE` first (or `env -u ELECTRON_RUN_AS_NODE open -n ...`).
   The Devin process exports it, and the inherited var makes Electron run as plain
   Node — the app exits instantly with code 0 and no output, looking exactly like
-  a broken build.
+  a broken build. On Windows the same applies when launching `CodePilot Agent.exe`
+  — the var must be removed from the launching process environment.
+- On hosts running a **transparent-encryption driver** (enterprise DLP
+  products), files under `dist/` can end up as `%TSD-Header` ciphertext on disk
+  (sizes padded to 8192 multiples) depending on which process wrote them, while
+  trusted reads return plaintext. Symptom: typecheck/build fails on `.d.ts`
+  files whose content is binary. Remedy: delete the ciphertext files and
+  rebuild; scan with a raw-bytes reader (`%TSD-Header` magic in the first 32
+  bytes). The desktop pack already defends the asar path against this
+  (`asar-pack.mjs` plaintext resealing) — do not bypass its probe.
+- `scripts/package/cli.mjs` spawns `corepack` as a child process; on Windows
+  hosts where node no longer bundles corepack, a `corepack.cmd` shim must exist
+  in a PATH directory visible to cmd-style spawns (a bash-only shim is
+  invisible). The same applies to `bun`: `findBun` probes without a shell, so
+  npm-installed `.cmd` shims do not resolve — place the real `bun.exe` at
+  `~/.bun/bin/bun.exe` (the script's canonical fallback).
 
 ## Style
 

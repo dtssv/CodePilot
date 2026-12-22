@@ -5,8 +5,9 @@
  * macOS builds may only succeed on a Mac host.
  */
 
-import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   RELEASE_ROOT,
   REPO_ROOT,
@@ -19,19 +20,171 @@ import {
   resolveTargets,
   run,
 } from "./_util.mjs";
+import { restoreDroppedLinks, sealPackedApp } from "./asar-pack.mjs";
 
 const appDir = join(REPO_ROOT, "apps", "desktop");
 const outDir = join(RELEASE_ROOT, "desktop");
+/** The deploy tree has no .bin shims, so invoke the builder CLI directly. */
+const builderCli = join(appDir, "node_modules", "electron-builder", "cli.js");
+
+/** Copy a pnpm node_modules tree as real files, visiting each real directory once. */
+function copyDereferenced(src, dest) {
+  // pnpm points many packages at one real directory. Node still resolves each
+  // dependency from the path beside its importer, so a repeated real directory
+  // has to exist at every destination. Copying the first materialized tree
+  // avoids walking the link cycle again.
+  const copied = new Map();
+  const stack = new Set();
+  const copyEntry = (from, to) => {
+    const st = lstatSync(from);
+    if (st.isSymbolicLink()) {
+      copyEntry(realpathSync(from), to);
+      return;
+    }
+    if (st.isDirectory()) {
+      const real = realpathSync(from);
+      if (stack.has(real)) return;
+      if (copied.has(real)) {
+        mkdirSync(dirname(to), { recursive: true });
+        symlinkSync(copied.get(real), to, process.platform === "win32" ? "junction" : "dir");
+        return;
+      }
+      copied.set(real, to);
+      stack.add(real);
+      mkdirSync(to, { recursive: true });
+      for (const name of readdirSync(from)) {
+        if (name === ".bin") continue;
+        copyEntry(join(from, name), join(to, name));
+      }
+      stack.delete(real);
+      return;
+    }
+    mkdirSync(dirname(to), { recursive: true });
+    cpSync(from, to);
+  };
+  copyEntry(src, dest);
+}
 
 function builderArgsForFamily(family) {
-  // Build every arch declared in package.json's build config for this OS.
-  if (family === "win") return ["--win", "nsis", "--x64", "--arm64"];
-  if (family === "mac") return ["--mac", "dmg", "--x64", "--arm64"];
-  return ["--linux", "AppImage", "--x64", "--arm64"];
+  // Directory output only. The installer is built after the asar is rewritten
+  // from plaintext reads, so the distributable does not embed a bad archive.
+  if (family === "win") return ["--dir", "--win", "--x64", "--arm64"];
+  if (family === "mac") return ["--dir", "--mac", "--x64", "--arm64"];
+  return ["--dir", "--linux", "--x64", "--arm64"];
+}
+
+function unpackedApps(family) {
+  if (!existsSync(outDir)) return [];
+  const apps = [];
+  for (const name of readdirSync(outDir)) {
+    const root = join(outDir, name);
+    if (family === "win" && name.startsWith("win") && name.endsWith("-unpacked")) {
+      const arch = name.includes("arm64") ? "arm64" : "x64";
+      apps.push({
+        arch,
+        root,
+        resources: join(root, "resources"),
+        executable: join(root, "CodePilot Agent.exe"),
+      });
+    } else if (family === "linux" && name.startsWith("linux") && name.endsWith("-unpacked")) {
+      const arch = name.includes("arm64") ? "arm64" : "x64";
+      apps.push({
+        arch,
+        root,
+        resources: join(root, "resources"),
+        executable: join(root, "codepilot-agent"),
+      });
+    } else if (family === "mac" && name.startsWith("mac")) {
+      const arch = name.includes("arm64") ? "arm64" : "x64";
+      const bundle = join(root, "CodePilot Agent.app");
+      if (!existsSync(bundle)) continue;
+      apps.push({
+        arch,
+        root: bundle,
+        resources: join(bundle, "Contents", "Resources"),
+        executable: join(bundle, "Contents", "MacOS", "CodePilot Agent"),
+      });
+    }
+  }
+  return apps;
+}
+
+function installerArgs(family, app) {
+  const prepackaged = [
+    "--prepackaged",
+    app.root,
+    "--publish",
+    "never",
+    `-c.directories.output=${outDir}`,
+    `-c.artifactName=CodePilot-Agent-Setup-\${version}-\${arch}.\${ext}`,
+  ];
+  if (family === "win") return [...prepackaged, "--win", "nsis", `--${app.arch}`];
+  if (family === "mac") return [...prepackaged, "--mac", "dmg", `--${app.arch}`];
+  return [...prepackaged, "--linux", "AppImage", `--${app.arch}`];
+}
+
+/** Ask the packaged Electron binary to read the asar the same way the app will. */
+function probePackedApp(app, probe) {
+  if (!existsSync(app.executable)) fail(`packed executable missing: ${app.executable}`);
+  const hostArch = process.arch === "arm64" ? "arm64" : "x64";
+  if (app.arch !== hostArch) {
+    log(`skip launch probe for ${app.arch} on ${hostArch}`);
+    return;
+  }
+  writeFileSync(
+    probe,
+    `const fs = require("fs");
+const path = require("path");
+const resources = process.argv[2];
+const pkg = JSON.parse(fs.readFileSync(path.join(resources, "app.asar", "package.json"), "utf8"));
+const main = fs.readFileSync(path.join(resources, "app.asar", pkg.main));
+const text = main.toString("utf8");
+if (text.startsWith("%TSD-Header") || text.includes("\\u0000")) {
+  console.error("main payload is not source");
+  process.exit(2);
+}
+if (!pkg.main || main.length < 20) {
+  console.error("main payload is empty");
+  process.exit(3);
+}
+for (const rel of ["node_modules/zod-to-json-schema/package.json", "node_modules/@codepilot/session-store/package.json"]) {
+  JSON.parse(fs.readFileSync(path.join(resources, "app.asar", rel), "utf8"));
+}
+console.log("asar-ok", pkg.main, main.length);
+`,
+  );
+  const result = spawnSync(app.executable, [probe, app.resources], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (result.status !== 0 || !String(result.stdout).includes("asar-ok")) {
+    fail(
+      `packed Electron could not read app.asar (${result.status}): ${result.stderr || result.stdout || result.error || ""}`,
+    );
+  }
+  log(String(result.stdout).trim());
 }
 
 async function main() {
   ensureDir(outDir);
+  const deployDir = join(RELEASE_ROOT, "desktop-app");
+  const probe = join(outDir, "probe-asar.cjs");
+  const cleanup = () => {
+    rmSync(deployDir, { recursive: true, force: true });
+    rmSync(probe, { force: true });
+  };
+  // fail() exits the process, which skips finally. The exit hook still
+  // removes the deploy tree and probe script after a failed pack.
+  process.on("exit", cleanup);
+  try {
+    await packageDesktop(deployDir, probe);
+  } finally {
+    cleanup();
+  }
+}
+
+async function packageDesktop(deployDir, probe) {
   // Build the workspace deps whose dist/ is bundled into the app BEFORE web/
   // desktop. Omitting these shipped stale core/protocol dist (e.g. a daemon
   // missing newly-added RPCs), so the packaged app silently lacked features
@@ -51,6 +204,21 @@ async function main() {
   rmSync(staged, { recursive: true, force: true });
   copyTree(webDist, staged);
 
+  // pnpm workspace links realpath outside apps/desktop. Packing those paths
+  // into an asar makes electron-builder reject them ("must be under
+  // apps/desktop"). Deploy a real directory tree first so every packed file
+  // lives under the app directory. The asar itself is what keeps an
+  // untrusted Electron process from opening loose .js files.
+  rmSync(deployDir, { recursive: true, force: true });
+  ensureDir(deployDir);
+  copyTree(join(appDir, "dist"), join(deployDir, "dist"));
+  copyTree(staged, join(deployDir, "resources", "web"));
+  copyFileSync(join(appDir, "package.json"), join(deployDir, "package.json"));
+  // pnpm links point at packages/*, and asar packing rejects a real path that
+  // is neither under the app dir nor inside node_modules. Copy the real files.
+  // A plain dereference copy can recurse forever through workspace links.
+  copyDereferenced(join(appDir, "node_modules"), join(deployDir, "node_modules"));
+
  // Trim local build residue from the workspace deps electron-builder will
  // collect (coverage reports, packed .tgz, tsbuildinfo). These are not in
  // each package's npm `files` allowlist but still sit on disk under pnpm.
@@ -68,25 +236,48 @@ async function main() {
   const MAX_ATTEMPTS = 3;
   for (const family of families) {
     const args = [
-      "electron-builder",
       ...builderArgsForFamily(family),
       "--publish",
       "never",
+      "-c.asar=false",
       `-c.directories.output=${outDir}`,
     ];
- // Run inside apps/desktop so local electron-builder + config resolve.
+ // Run inside the deployed app directory so packed paths stay under that tree.
  // Per-arch targets come from the `build.<platform>.target[].arch` config.
  // electron-builder downloads ~100 MB electron binaries via app-builder-bin,
  // which has no retry; a transient 504/502 aborts the whole packaging run.
  // Retry the full command — successful artifacts are idempotent.
     let code = 0;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      code = run("corepack", ["pnpm", "exec", ...args], { allowFail: true, cwd: appDir });
+      code = run("node", [builderCli, ...args], { allowFail: true, cwd: deployDir });
       if (code === 0) break;
       if (attempt < MAX_ATTEMPTS) log(`desktop ${family} attempt ${attempt} failed (exit ${code}); retrying…`);
     }
     if (code !== 0) {
       fail(`desktop ${family} failed (exit ${code}) after ${MAX_ATTEMPTS} attempts. See electron-builder log above.`);
+    }
+    const platform = family === "win" ? "win32" : family === "mac" ? "darwin" : "linux";
+    const apps = unpackedApps(family);
+    if (apps.length === 0) fail(`desktop ${family} produced no unpacked app`);
+    for (const app of apps) {
+      restoreDroppedLinks(deployDir, join(app.resources, "app"));
+      const packed = await sealPackedApp(app.resources, app.executable, platform);
+      log(`sealed ${app.arch} asar (${packed.files} files, ${packed.bytes} bytes)`);
+      if (family === "win" || family === "linux" || process.platform === "darwin") {
+        probePackedApp(app, probe);
+      }
+      const installer = installerArgs(family, app);
+      let installerCode = 0;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        installerCode = run("node", [builderCli, ...installer], { allowFail: true, cwd: deployDir });
+        if (installerCode === 0) break;
+        if (attempt < MAX_ATTEMPTS) {
+          log(`desktop ${family} ${app.arch} installer attempt ${attempt} failed (exit ${installerCode}); retrying…`);
+        }
+      }
+      if (installerCode !== 0) {
+        fail(`desktop ${family} ${app.arch} installer failed (exit ${installerCode}) after ${MAX_ATTEMPTS} attempts.`);
+      }
     }
   }
   // electron-builder signs the mac bundles, but the seal can end up stale by

@@ -521,7 +521,7 @@ export const ZH_BASE: Record<string, string> = {
   "triggered by": "触发命令",
   "always grants": "始终允许将生效于",
   "exact line only": "仅限完全相同的命令行",
-  " NETWORK DOMAIN: the search query is sent to ": " 网络域名：搜索词将发送到 ",
+  " NETWORK: the search query goes to one of these providers — a fallback is contacted only when the earlier provider fails: ": " 网络：搜索词将发往以下服务商之一——仅当靠前的服务商失败时才会联系备选：",
   " NETWORK DOMAIN: ": " 网络域名：",
   Deny: "拒绝",
   "The agent is asking": "CodePilot 想确认",

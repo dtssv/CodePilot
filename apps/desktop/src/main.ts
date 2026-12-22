@@ -39,19 +39,20 @@ app.setName("CodePilot Agent");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
-/** The built web UI: bundled next to the app when packaged, else the workspace build. */
+/** The built web UI: inside the packaged asar, else the workspace build. */
 function resolveWebRoot(): string | null {
   return findWebRoot([
+    join(process.resourcesPath ?? "", "app.asar", "resources", "web"),
     join(process.resourcesPath ?? "", "web"),
+    resolve(here, "..", "resources", "web"),
     resolve(here, "..", "..", "web", "dist"),
   ]);
 }
 
 /**
- * The protocol CLI bundled with this app. The desktop package is not an asar:
- * pnpm workspace links point outside apps/desktop, and asarUnpack realpath's
- * those links into an electron-builder "must be under apps/desktop" error.
- * Electron-as-node also cannot read an asar, so the engine has to be a real file.
+ * The protocol CLI bundled with this app. It stays inside app.asar: Electron
+ * reads the archive, not the loose .js files, and Electron-as-node can load a
+ * script from the archive. Unpacked copies are only a fallback.
  */
 function bundledEngineScript(): string | null {
   let cli: string;
@@ -67,6 +68,13 @@ function bundledEngineScript(): string | null {
     if (existsSync(unpacked)) return unpacked;
   }
   return existsSync(cli) ? cli : null;
+}
+
+/** Sandboxed preloads cannot be loaded from inside an asar. */
+function preloadPath(): string {
+  const packed = join(here, "preload.cjs");
+  const unpacked = packed.replace(`${sep}app.asar${sep}`, `${sep}app.asar.unpacked${sep}`);
+  return existsSync(unpacked) ? unpacked : packed;
 }
 
 /**
@@ -472,7 +480,7 @@ async function createWindow(folder: string | null): Promise<void> {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0d12" : "#f5f6f9",
     ...(mac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 18 } } : {}),
     webPreferences: {
-      preload: join(here, "preload.cjs"),
+      preload: preloadPath(),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,

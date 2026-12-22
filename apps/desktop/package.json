@@ -31,16 +31,15 @@
     "appId": "com.codepilot.agent",
     "productName": "CodePilot Agent",
     "copyright": "CodePilot",
-    "asar": false,
+    "asar": true,
+    "asarUnpack": [
+      "dist/preload.cjs"
+    ],
     "files": [
       "dist/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "resources/web",
-        "to": "web"
-      }
+      "!dist/**/*.map",
+      "package.json",
+      "resources/web/**/*"
     ],
     "directories": {
       "buildResources": "build",

@@ -631,7 +631,14 @@ export function FilePreview({
         </div>
         <div ref={contentRef} className="min-h-40 flex-1 overflow-auto p-4">
           {error ? (
-            <div className="text-[12.5px] text-[var(--color-remove)]">{error}</div>
+            /ENOENT|no such file/i.test(error) ? (
+              <div className="flex flex-col gap-1 text-[12.5px]">
+                <span className="text-[var(--color-ink-dim)]">{t("File not found — it may have been moved or deleted since it was referenced.")}</span>
+                <span className="font-mono text-[11px] text-[var(--color-ink-faint)]">{resolvedPath}</span>
+              </div>
+            ) : (
+              <div className="text-[12.5px] text-[var(--color-remove)]">{error}</div>
+            )
           ) : payload === null ? (
             <SpinnerIcon className="h-4 w-4 text-[var(--color-accent)]" />
           ) : payload.kind === "directory" ? (

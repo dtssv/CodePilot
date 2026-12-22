@@ -9,6 +9,11 @@ import { ZH_BASE } from "./zhBase.js";
 export const ZH: Record<string, string> = {
   ...ZH_BASE,
   Permissions: "权限规则",
+  Configure: "配置",
+  "(unset)": "（未设置）",
+  "Reset to the declared default": "重置为声明的默认值",
+
+  "generating input": "正在生成输入",
 
   // Browser settings panel
   "Browser": "浏览器",
@@ -310,6 +315,9 @@ export const ZH: Record<string, string> = {
   Listed: "列出",
   "Called": "调用",
   tokens: "tokens",
+  "1 image": "1 张图片",
+  "File not found — it may have been moved or deleted since it was referenced.": "文件不存在——可能在被引用之后已被移动或删除。",
+  "{n} images": "{n} 张图片",
   Wrote: "写入",
   "Explain the architecture of this project": "讲解这个项目的整体架构",
   "Find potential bugs in the recent changes": "检查最近改动中的潜在 bug",
