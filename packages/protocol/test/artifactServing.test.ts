@@ -10,10 +10,12 @@ import { startWebSocketServer, type WebSocketServerHandle } from "../src/ws.js";
 
 const servers: WebSocketServerHandle[] = [];
 const dirs: string[] = [];
+const suiteHome = process.env.CODEPILOT_HOME;
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close().catch(() => {});
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
-  delete process.env.CODEPILOT_HOME;
+  if (suiteHome === undefined) delete process.env.CODEPILOT_HOME;
+  else process.env.CODEPILOT_HOME = suiteHome;
 });
 
 async function serve(): Promise<WebSocketServerHandle> {

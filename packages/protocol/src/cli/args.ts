@@ -69,6 +69,7 @@ Usage:
                                          — the agent app: task-oriented UI for
                                            working in DIR (default: cwd), opened
                                            in a Chrome/Edge app window
+  codepilot plugin validate <path> [--json]   — offline static scan of a plugin directory
   codepilot config show|providers|add|remove|use|templates
                                          — manage ~/.codepilot/config.json providers
   codepilot export [session-id] [--format md|jsonl|invocations] [-o PATH]

@@ -3,7 +3,8 @@ import { relative, resolve, sep } from "node:path";
 import type { FSWatcher } from "node:fs";
 import type { AgentMode, PermissionMode, RemoteGrant, Session } from "@codepilot/core";
 import { normalizeCwd } from "@codepilot/core";
-import { parseReference } from "../paths.js";
+import { normalizeInputPath, parseReference } from "../paths.js";
+import { homedir } from "node:os";
 import { ErrorCode, Peer, RpcError } from "../rpc.js";
 import type { TerminalHost } from "../terminalHost.js";
 
@@ -109,8 +110,10 @@ export function workspacePath(
   opts?: { allowOutside?: boolean },
 ): { abs: string; rel: string } {
   // Strip trailing `:line[:col]` (grep / model cites) so open/read never treat
-  // `foo.ts:79` as a literal filename.
-  const rel = input ? parseReference(input).path : ".";
+  // `foo.ts:79` as a literal filename, then repair platform forms the OS
+  // resolver cannot interpret (git-bash `/d/…` drive paths on Windows, a
+  // leading `~`) — both are shapes shell output teaches the model to copy.
+  const rel = input ? normalizeInputPath(parseReference(input).path, { platform: process.platform, homedir: homedir() }) : ".";
   // A remote grant may only read/list against an authorized workspace root.
   assertCwdInGrantScope(ctx, cwd);
   // Prefer an explicit workspace root (the folder the client has open) over

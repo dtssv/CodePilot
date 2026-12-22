@@ -360,7 +360,7 @@ export type PermissionsRemoveResult = z.infer<typeof PermissionsRemoveResultSche
 export const PermissionProfileWireSchema = z.object({
   permissionMode: PermissionModeSchema,
   sandboxMode: z.enum(["off", "workspace-write", "read-only"]),
-  backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-jobobject", "none"]),
+  backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
   enforcement: z.enum(["full", "partial", "unavailable"]),
   missing: z.array(z.enum(["os-sandbox", "network-namespace", "network-proxy-os-enforcement", "filesystem-write", "filesystem-write-unverified", "sensitive-read-floor-unverified"])),
   network: z.object({

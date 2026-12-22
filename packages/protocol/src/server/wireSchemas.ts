@@ -411,6 +411,12 @@ export const METHOD_PARAM_SCHEMAS = {
   "mcp/list": z.object({}).strict().optional(),
   "mcp/markets": z.object({}).strict().optional(),
   "plugins/list": z.object({}).strict().optional(),
+  "plugins/setUserConfig": z.object({
+    plugin: z.string().min(1),
+    key: z.string().min(1),
+    value: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+    cwd: z.string().optional(),
+  }).strict(),
   "provider/copilotAuth-cancel": z.object({}).strict().optional(),
   "provider/copilotAuth-status": z.object({}).strict().optional(),
   "remote/revoke-all": z.object({}).strict().optional(),

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cmdConfig } from "../src/cli/config.js";
 
 const originalHome = process.env.HOME;
+const originalUserProfile = process.env.USERPROFILE;
 const originalCpHome = process.env.CODEPILOT_HOME;
 const originalManaged = process.env.CODEPILOT_MANAGED_CONFIG;
 const roots: string[] = [];
@@ -17,6 +18,7 @@ function fixture() {
   mkdirSync(join(home, ".codepilot"), { recursive: true });
   mkdirSync(cwd, { recursive: true });
   process.env.HOME = home;
+  process.env.USERPROFILE = home;
   process.env.CODEPILOT_HOME = home;
   process.env.CODEPILOT_MANAGED_CONFIG = join(root, "managed.json");
   return { root, home, cwd };
@@ -40,6 +42,8 @@ async function capture(fn: () => Promise<number>) {
 
 afterEach(() => {
   process.env.HOME = originalHome;
+  if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = originalUserProfile;
   if (originalCpHome === undefined) delete process.env.CODEPILOT_HOME;
   else process.env.CODEPILOT_HOME = originalCpHome;
   if (originalManaged === undefined) delete process.env.CODEPILOT_MANAGED_CONFIG;

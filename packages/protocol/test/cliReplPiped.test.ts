@@ -37,7 +37,7 @@ function runPipedRepl(input: string, home: string): { status: number | null; std
   })`;
   const r = spawnSync(process.execPath, [tsxCli, "--conditions=source", "--input-type=module", "-e", driver], {
     input,
-    env: { ...process.env, HOME: home },
+    env: { ...process.env, HOME: home, USERPROFILE: home, CODEPILOT_HOME: home },
     timeout: 25_000,
     encoding: "utf8",
   });

@@ -11,12 +11,18 @@ import { describe, expect, it } from "vitest";
 import { handleConfigUpsertProvider } from "../src/server/handlers/config.js";
 import { listProviderTemplates } from "@codepilot/core";
 
+function testHome(): string {
+  const home = process.env.CODEPILOT_HOME?.trim();
+  if (!home) throw new Error("CODEPILOT_HOME must point at the test temporary directory");
+  return home;
+}
+
 function configPath(): string {
-  return join(process.env.HOME ?? "", ".codepilot", "config.json");
+  return join(testHome(), ".codepilot", "config.json");
 }
 
 function seedConfig(providers: Record<string, unknown>): void {
-  const dir = join(process.env.HOME ?? "", ".codepilot");
+  const dir = join(testHome(), ".codepilot");
   mkdirSync(dir, { recursive: true });
   writeFileSync(configPath(), JSON.stringify({ providers }, null, 2));
 }
@@ -25,7 +31,7 @@ function readProviders(): Record<string, Record<string, unknown>> {
   return (JSON.parse(readFileSync(configPath(), "utf-8")) as { providers: Record<string, Record<string, unknown>> }).providers;
 }
 
-const ctx = { initialized: true, defaultCwd: process.env.HOME } as never;
+const ctx = { initialized: true, defaultCwd: process.env.CODEPILOT_HOME } as never;
 
 describe("handleConfigUpsertProvider preservation", () => {
   it("keeps unknown keys, custom baseURL, and apiKey when the wizard posts template defaults", async () => {

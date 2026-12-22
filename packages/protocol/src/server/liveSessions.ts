@@ -57,6 +57,10 @@ export interface LiveSession {
   backlog: Array<{ seq: number; event: import("@codepilot/core").Event }>;
   /** Unsubscribe of the single shared relay subscription, when started. */
   relay?: () => void;
+  /** Registered by the daemon itself with zero holders (unattended crash
+   * auto-resume). While the flag is set and no holder is attached, reaching
+   * idle disposes the session — nothing else reaps a holder-less entry. */
+  unattended?: boolean;
 }
 
 export const liveSessions = new Map<string, LiveSession>();
@@ -204,8 +208,14 @@ function maybeStartGoalLoop(ctx: ServerContext, session: Session): void {
  * a long disconnect mid-turn without unbounded memory per idle-live session. */
 const EVENT_BACKLOG_CAP = 2000;
 
-function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscribe: () => void } {
- // One shared subscription per live session, fanning out to every holder.
+/** One shared relay subscription per live session: cursor numbering, bounded
+ * backlog, wire-prompt retirement, fan-out to every current holder. `onIdle`
+ * runs on each terminal idle status — connection-registered sessions drive
+ * pending goal rounds there; unattended registrations reap themselves. */
+function attachSharedRelay(
+  session: Session,
+  onIdle?: (entry: LiveSession) => void,
+): { unsubscribe: () => void } {
  // Numbering events at this single point is what makes the reconnect cursor
  // meaningful: a per-connection counter could never align with what another
  // connection (or a reconnection of the same client) has seen.
@@ -249,17 +259,74 @@ function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscrib
           .catch(() => {});
       }
     }
-  // When a turn settles (idle) and the model requested a goal loop this
-  // session (via `start_goal`), take over driving rounds now. We wait for the
-  // triggering turn to finish: goal rounds explicitly use next-turn queue
-  // admission, so driving here lets the loop's own prompts run cleanly.
     if (e.type === "status" && e.status === "idle") {
-      maybeStartGoalLoop(ctx, session);
+      onIdle?.(entry);
     }
   });
   replaying = false;
   if (live) live.relay = unsubscribe;
   return { unsubscribe };
+}
+
+function attachSessionEvents(ctx: ServerContext, session: Session): { unsubscribe: () => void } {
+  // When a turn settles (idle) and the model requested a goal loop this
+  // session (via `start_goal`), take over driving rounds now. We wait for the
+  // triggering turn to finish: goal rounds explicitly use next-turn queue
+  // admission, so driving here lets the loop's own prompts run cleanly.
+  return attachSharedRelay(session, () => maybeStartGoalLoop(ctx, session));
+}
+
+/**
+ * Register a session owned by the daemon itself rather than any connection —
+ * the unattended crash auto-resume host. The entry starts holder-less, which
+ * the refcounting already tolerates (a busy run outliving its last client is
+ * the same shape); attaching clients later reuse it through the normal
+ * process-wide lookup, which is what keeps the session single-copy. With no
+ * connection there is nobody to answer escalations, so none are wired — the
+ * core fail-closed default turns any stray ask into a deny, matching the
+ * unattended approval semantics the gate admitted the session under.
+ *
+ * Reaping: once the run settles idle and still nobody holds the session, it
+ * is disposed and dropped from the registry — a transcript on disk is the
+ * correct rest state, and a later open reloads it like any closed session.
+ */
+/** Remove a holder-less daemon-owned entry and dispose its session. The
+ * unattended reaping primitive: caller decides the trigger (terminal idle,
+ * or a continuation that never started). */
+function reapUnattendedEntry(sessionId: string, entry: LiveSession): void {
+  if (!entry.unattended || entry.holders.size > 0) return;
+  if (!liveSessions.delete(sessionId)) return;
+  if (entry.relay) {
+    try { entry.relay(); } catch { /* ignore */ }
+    entry.relay = undefined;
+  }
+  void entry.session.lifecycle.dispose().catch(() => {});
+}
+
+export function registerUnattendedSession(session: Session): void {
+  if (liveSessions.has(session.id)) return;
+  liveSessions.set(session.id, {
+    session,
+    holders: new Set(),
+    prompts: new Map(),
+    seq: 0,
+    backlog: [],
+    unattended: true,
+  });
+  attachSharedRelay(session, (entry) => reapUnattendedEntry(session.id, entry));
+}
+
+/**
+ * Drop a holder-less unattended registration whose continuation never started
+ * (admission failure or a noop resume): no turn means no terminal idle event,
+ * so the relay's own reaping never fires. No-op when the entry is missing,
+ * held by a client, or not daemon-owned — those shapes all have their own
+ * lifecycle owner.
+ */
+export function dropUnattendedSession(sessionId: string): void {
+  const entry = liveSessions.get(sessionId);
+  if (!entry) return;
+  reapUnattendedEntry(sessionId, entry);
 }
 
 /**

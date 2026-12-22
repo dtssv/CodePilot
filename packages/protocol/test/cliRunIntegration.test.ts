@@ -122,7 +122,7 @@ function tmpCwdWithConfig(url: string, extra?: Record<string, unknown>): string 
   dirs.push(dir);
   // Project-local config is behind the trust gate by design; the global user
   // config (isolated HOME in tests) is the layer that loads without trust.
-  const home = process.env.HOME!;
+  const home = process.env.CODEPILOT_HOME!;
   mkdirSync(join(home, ".codepilot"), { recursive: true });
   writeFileSync(
     join(home, ".codepilot", "config.json"),

@@ -652,6 +652,7 @@ describe("startWebSocketServer", () => {
     // markup; the CSP must confine it to an opaque origin so its scripts can
     // never act with the control-plane origin's reach.
     const home = mkdtempSync(join(tmpdir(), "cp-ws-art-"));
+    const prevHome = process.env.CODEPILOT_HOME;
     process.env.CODEPILOT_HOME = home;
     try {
       const { PublishStore } = await import("@codepilot/core");
@@ -670,7 +671,8 @@ describe("startWebSocketServer", () => {
       expect(csp).not.toContain("allow-same-origin");
       expect(await res.text()).toContain("report");
     } finally {
-      delete process.env.CODEPILOT_HOME;
+      if (prevHome === undefined) delete process.env.CODEPILOT_HOME;
+      else process.env.CODEPILOT_HOME = prevHome;
       rmSync(home, { recursive: true, force: true });
     }
   });

@@ -2657,6 +2657,7 @@
                 "bwrap",
                 "landlock",
                 "wsl-bwrap",
+                "win32-acl",
                 "win32-jobobject",
                 "none"
               ]
@@ -2892,6 +2893,8 @@
             "bwrap",
             "landlock",
             "wsl-bwrap",
+            "win32-acl",
+            "win32-jobobject",
             "none"
           ]
         },
@@ -2952,6 +2955,8 @@
                 "bwrap",
                 "landlock",
                 "wsl-bwrap",
+                "win32-acl",
+                "win32-jobobject",
                 "none"
               ]
             },
@@ -3007,6 +3012,7 @@
             "bwrap",
             "landlock",
             "wsl-bwrap",
+            "win32-acl",
             "win32-jobobject",
             "none"
           ]
@@ -3171,6 +3177,7 @@
                 "bwrap",
                 "landlock",
                 "wsl-bwrap",
+                "win32-acl",
                 "win32-jobobject",
                 "none"
               ]
@@ -3334,6 +3341,8 @@
                 "bwrap",
                 "landlock",
                 "wsl-bwrap",
+                "win32-acl",
+                "win32-jobobject",
                 "none"
               ]
             },
@@ -3394,6 +3403,8 @@
                     "bwrap",
                     "landlock",
                     "wsl-bwrap",
+                    "win32-acl",
+                    "win32-jobobject",
                     "none"
                   ]
                 },
@@ -3507,6 +3518,7 @@
                 "bwrap",
                 "landlock",
                 "wsl-bwrap",
+                "win32-acl",
                 "win32-jobobject",
                 "none"
               ]

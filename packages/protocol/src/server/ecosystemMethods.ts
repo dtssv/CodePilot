@@ -11,7 +11,7 @@ import { type McpOauthState } from "./mcpOpenAuth.js";
 import { type McpRuntimeWireResult } from "./wireTypes.js";
 import { handleConnectorsInstall, handleConnectorsList, handleConnectorsSetEnabled, handleConnectorsUpdate, handleSkillsCreatorPrompt, handleSkillsGet, handleSkillsGetFile, handleSkillsInstall, handleSkillsInstallArchive, handleSkillsInstallSource, handleSkillsList, handleSkillsSave, handleSkillsSaveFile, handleSkillsSetEnabled } from "./handlers/connectors.js";
 import { handleMcpApproveProject, handleMcpExposureLive, handleMcpInspect, handleMcpInstallJson, handleMcpList, handleMcpListProject, handleMcpMarkets, handleMcpOauthCancel, handleMcpOauthStart, handleMcpOauthStatus, handleMcpReconnect, handleMcpRuntime, handleMcpSetEnabled, handleMcpSignoutLive, handleMcpToggleLive, handleMcpToolExposureLive } from "./handlers/mcp.js";
-import { handlePluginsInspect, handlePluginsInstall, handlePluginsList, handlePluginsMarket, handlePluginsTrust, handlePluginsUninstall } from "./handlers/plugins.js";
+import { handlePluginsInspect, handlePluginsInstall, handlePluginsList, handlePluginsMarket, handlePluginSetUserConfig, handlePluginsTrust, handlePluginsUninstall } from "./handlers/plugins.js";
 
 export function registerEcosystemMethods(peer: Peer, ctx: ServerContext): void {
   registerMethod<Record<string, never>, { markets: McpMarketLink[]; }>(peer,
@@ -92,8 +92,13 @@ export function registerEcosystemMethods(peer: Peer, ctx: ServerContext): void {
 
   registerMethod<
     Record<string, never>,
-    { plugins: { name: string; description: string; version: string; source: string; enabled: boolean; trusted: boolean; }[]; }
+    { plugins: { name: string; description: string; version: string; source: string; enabled: boolean; trusted: boolean; userConfig?: Record<string, { type: "string" | "number" | "boolean"; title?: string; description?: string; default?: string | number | boolean; options?: string[] }>; userConfigValues?: Record<string, string | number | boolean>; }[]; }
   >(peer,"plugins/list", () => handlePluginsList(ctx));
+
+  registerMethod<{ plugin: string; key: string; value: string | number | boolean | null; cwd?: string }, { ok: true }>(peer,
+    "plugins/setUserConfig",
+    (p) => handlePluginSetUserConfig(p),
+  );
 
   registerMethod<{ source: string }, PluginCapabilityReport>(peer,
     "plugins/inspect",

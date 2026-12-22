@@ -12,7 +12,7 @@ export const KNOWN_EVENT_TAGS: ReadonlySet<string> = new Set([
   "edit_delta", "error", "extension_audit", "file_ledger", "followup", "goal_progress",
   "goal_request", "goal_status", "hook_execution", "hook_rewrite",
   "interrupted_run", "label", "message", "message_delta", "mode",
-  "mode_request", "model", "net_proxy", "permission_decision", "pin", "plan", "policy_verdict",
+  "mode_request", "model", "net_proxy", "permission_decision", "permission_mode", "pin", "plan", "policy_verdict",
   "provider_capability_degraded", "provider_failover", "request", "request_input", "retry", "rewind", "status",
   "stop_continue", "subagent", "system_notice", "team_message", "tool_call",
   "tool_invocation", "tool_result", "tool_started", "tool_surface",

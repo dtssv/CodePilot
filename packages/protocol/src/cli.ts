@@ -75,6 +75,10 @@ export async function runProtocolCli(rawArgv?: readonly string[]): Promise<numbe
       return cmdAgent(positional.slice(1), flags);
     case "config":
       return cmdConfig(positional.slice(1), flags);
+    case "plugin": {
+      const { cmdPlugin } = await import("./cli/plugin.js");
+      return cmdPlugin(positional.slice(1), flags);
+    }
     case "export":
       return cmdExport(positional.slice(1), flags);
     case "replay":

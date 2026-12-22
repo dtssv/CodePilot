@@ -379,12 +379,16 @@ export class WireClient {
     return this.peer.request("plugins/install", params);
   }
 
-  pluginsList(params: Record<string, never>): Promise<{plugins:{name:string;  description:string;  version:string;  source:string;  enabled:boolean;  trusted:boolean;}[];}> {
+  pluginsList(params: Record<string, never>): Promise<{plugins:{name:string;  description:string;  version:string;  source:string;  enabled:boolean;  trusted:boolean;  userConfig?:Record<string, {type:"string"|"number"|"boolean";  title?:string;  description?:string;  default?:string|number|boolean;  options?:string[]}>;  userConfigValues?:Record<string, string|number|boolean>;}[];}> {
     return this.peer.request("plugins/list", params);
   }
 
   pluginsMarket(params: {query?:string}): Promise<{plugins:MarketplaceEntry[];  describe:Record<string, string>;}> {
     return this.peer.request("plugins/market", params);
+  }
+
+  pluginsSetUserConfig(params: {plugin:string;  key:string;  value:string|number|boolean|null;  cwd?:string}): Promise<{ok:true}> {
+    return this.peer.request("plugins/setUserConfig", params);
   }
 
   pluginsTrust(params: {name:string}): Promise<{trusted:boolean;}> {

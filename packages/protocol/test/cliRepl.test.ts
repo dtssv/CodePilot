@@ -50,7 +50,7 @@ async function fakeOpenAiText(text: string): Promise<string> {
 function setupHome(url: string): string {
   const dir = mkdtempSync(join(tmpdir(), "cp-cmdrepl-"));
   dirs.push(dir);
-  const home = process.env.HOME!;
+  const home = process.env.CODEPILOT_HOME!;
   mkdirSync(join(home, ".codepilot"), { recursive: true });
   writeFileSync(
     join(home, ".codepilot", "config.json"),

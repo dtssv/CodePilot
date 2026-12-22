@@ -12,6 +12,8 @@ it("probe", async () => {
   mkdirSync(join(home, ".codepilot"), { recursive: true });
   mkdirSync(cwd, { recursive: true });
   process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.env.CODEPILOT_HOME = home;
   process.env.CODEPILOT_MANAGED_CONFIG = join(root, "managed.json");
   writeFileSync(join(home, ".codepilot", "config.json"), JSON.stringify({ provider: "openai", model: "gpt-5", apiKey: "sk" }));
   console.log("homedir():", homedir());

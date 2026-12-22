@@ -73,7 +73,7 @@ async function fakeOpenAiNavigate(url: string): Promise<string> {
 }
 
 function writeHomeConfig(extra: Record<string, unknown>): void {
-  const home = process.env.HOME!;
+  const home = process.env.CODEPILOT_HOME!;
   mkdirSync(join(home, ".codepilot"), { recursive: true });
   writeFileSync(join(home, ".codepilot", "config.json"), JSON.stringify(extra));
 }

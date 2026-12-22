@@ -362,7 +362,7 @@ export type WorkspaceChangedParams = z.infer<typeof WorkspaceChangedParamsSchema
 export const SandboxStatusWireSchema = z.object({
   mode: z.enum(["off", "workspace-write", "read-only"]),
   unavailable: z.boolean(),
-  backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "none"]),
+  backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
   enforcement: z.enum(["full", "partial", "unavailable"]),
   missing: z.array(z.string()),
   network: z
@@ -375,7 +375,7 @@ export const SandboxStatusWireSchema = z.object({
     .optional(),
   reason: z
     .object({
-      backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "none"]),
+      backend: z.enum(["seatbelt", "bwrap", "landlock", "wsl-bwrap", "win32-acl", "win32-jobobject", "none"]),
       platform: z.string(),
       hint: z.string(),
     })
