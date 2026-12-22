@@ -58,6 +58,32 @@ describe("tasks command parsing", () => {
   });
 });
 
+
+describe("plugins command parsing", () => {
+  it("lists without arguments", () => {
+    expect(runCommand("/plugins", ctx)).toEqual({ kind: "show-plugins" });
+  });
+
+  it("parses a userConfig set with a multi-word value", () => {
+    expect(runCommand("/plugins set my-plugin region us east", ctx)).toEqual({
+      kind: "show-plugins",
+      configOp: { action: "set", plugin: "my-plugin", key: "region", value: "us east" },
+    });
+  });
+
+  it("parses a userConfig reset", () => {
+    expect(runCommand("/plugins reset my-plugin region", ctx)).toEqual({
+      kind: "show-plugins",
+      configOp: { action: "reset", plugin: "my-plugin", key: "region" },
+    });
+  });
+
+  it("incomplete config operations fall back to listing", () => {
+    expect(runCommand("/plugins set only-name", ctx)).toEqual({ kind: "show-plugins" });
+    expect(runCommand("/plugins reset", ctx)).toEqual({ kind: "show-plugins" });
+  });
+});
+
 describe("bang shell escape parsing", () => {
   it("parses !cmd as shared shell execution", () => {
     expect(runCommand("!ls -la", ctx)).toEqual({

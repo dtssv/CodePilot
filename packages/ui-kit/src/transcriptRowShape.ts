@@ -99,6 +99,7 @@ function toolFromShape(tool: TranscriptRowShape["tool"]): ToolSkeleton | undefin
     startedAt: tool.startedAt,
     finishedAt: tool.finishedAt,
     permission: tool.permission,
+    inputStream: tool.inputStream,
   };
 }
 

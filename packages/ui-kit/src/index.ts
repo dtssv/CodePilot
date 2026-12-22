@@ -18,3 +18,6 @@ export * from "./subagentProjection.js";
 export * from "./transcriptRowShape.js";
 export * from "./transcriptRowMaterialization.js";
 export * from "./transcriptAdapterFactory.js";
+
+export * from "./toolInputStream.js";
+export * from "./eventCoalescer.js";

@@ -43,7 +43,7 @@ import { Spinner } from "../Spinner.js";
 import { StatusBar } from "../StatusBar.js";
 import { Text } from "../safeText.js";
 
-import { initialState, nextAgentMode, reducer, rowKeys, settledCount } from "../state.js";
+import { batchEndsIdle, initialState, nextAgentMode, reducer, rowKeys, settledCount } from "../state.js";
 import { ToolViewer } from "../ToolViewer.js";
 import { WelcomeBanner } from "../TranscriptView.js";
 import { entryAtScreenY, mergeMeasurements, TranscriptViewport, viewportLayout } from "../TranscriptViewport.js";
@@ -61,7 +61,7 @@ import { useModeAppliers } from "./useModeAppliers.js";
 import { useSessionPicker } from "./useSessionPicker.js";
 import { useStartupLifecycle } from "./useStartupLifecycle.js";
 import { countImageTokens, useTurnControl } from "./useTurnControl.js";
-import { environmentHeaderLine } from "@codepilot/ui-kit";
+import { createEventCoalescer, environmentHeaderLine } from "@codepilot/ui-kit";
 
 export type { AppProps, ConnectionInfo } from "./types.js";
 
@@ -252,15 +252,34 @@ export function App(props: AppProps): React.ReactElement {
     dispatch,
   });
 
+ // Streaming traffic arrives per token; committing each one would multiply
+ // render work by the token count for no perceptible benefit. The coalescer
+ // flushes sparse events immediately and compresses bursts into one commit
+ // per frame. Control dispatches flush first (see the permission/question
+ // bridges) so a prompt can never overtake the events that preceded it.
+  const eventCoalescerRef = React.useRef<{ flushNow(): void } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: historyEpoch is a deliberate re-run trigger — re-subscribing replays the visible history after /rewind trims it
   React.useEffect(() => {
-    return session.subscribe((ev: Event) => {
-      dispatch({ type: "event", event: ev });
-      if (ev.type === "status" && ev.status === "idle") {
+    const coalescer = createEventCoalescer<Event>((events) => {
+      dispatch({ type: "events", events });
+      if (batchEndsIdle(events)) {
         dispatch({ type: "set-busy", busy: false });
         maybeStartGoalLoop(session);
       }
     });
+    eventCoalescerRef.current = coalescer;
+    const unsubscribe = session.subscribe((ev: Event) => {
+      coalescer.push(ev);
+    });
+    return () => {
+      unsubscribe();
+ // Discard, not flush: the re-run of this effect replays the history from
+ // scratch, so flushing the remainder here would fold pre-teardown events
+ // into a state the replay then rebuilds — after /rewind that resurrects
+ // rows the user just trimmed away.
+      coalescer.discard();
+      eventCoalescerRef.current = null;
+    };
   }, [session, maybeStartGoalLoop, historyEpoch]);
 
   const refreshTranscript = React.useCallback(() => {
@@ -273,6 +292,7 @@ export function App(props: AppProps): React.ReactElement {
  // to the bridge's "pending" emitter by setting state.permission.
   React.useEffect(() => {
     return permissionBridge.onPending((req) => {
+      eventCoalescerRef.current?.flushNow();
       dispatch({
         type: "permission-pending",
         req: {
@@ -295,6 +315,7 @@ export function App(props: AppProps): React.ReactElement {
  // resolves the waiter once every question has an answer.
   React.useEffect(() => {
     return questionBridge.onPending((req) => {
+      eventCoalescerRef.current?.flushNow();
       dispatch({ type: "question-pending", req });
     });
   }, [questionBridge]);

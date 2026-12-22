@@ -456,14 +456,15 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
     ? "info"
     : tool.status === "error"
       ? "error"
-      : tool.status === "running"
+      : tool.status === "running" || tool.status === "streaming"
         ? "running"
         : "ok";
   // Errors / interrupts always show their message; success stays behind a toggle.
   const resultOpen = tool.status === "error" || showResult;
   // formatInput appends timeout/cwd/path meta when present — prefer it over a bare target.
   const inputView = tool.input !== undefined ? formatInput(tool.input) : undefined;
-  const primary = inputView || target || "—";
+  const streamingPath = tool.status === "streaming" ? tool.inputStream?.path : undefined;
+  const primary = inputView || target || streamingPath || "—";
   const showingFormatted = Boolean(inputView);
 
   return (
@@ -488,6 +489,25 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
             {formatInput(tool.input)}
           </pre>
         </details>
+      )}
+      {tool.status === "streaming" && tool.inputStream && (
+        // Pre-seal generation: the input is still arriving and nothing has
+        // executed. The growing content is the progress — char/line counts
+        // plus the tail of the largest string member.
+        <div className="mt-1">
+          <div className="text-[10.5px] text-[var(--color-ink-faint)]">
+            {t("generating input")}
+            {" — "}
+            {(tool.inputStream.content?.chars ?? tool.inputStream.bytes).toLocaleString()}
+            {" chars"}
+            {tool.inputStream.content ? ` · ${tool.inputStream.content.lines} lines` : ""}
+          </div>
+          {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && (
+            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] p-1.5 font-mono text-[10.5px] text-[var(--color-ink-dim)]">
+              {tool.inputStream.content.tail}
+            </pre>
+          )}
+        </div>
       )}
       {tool.status === "running" && tool.liveOutput && tool.liveOutput.tail.trim().length > 0 && (
         // Live output streamed from the running foreground bash call —

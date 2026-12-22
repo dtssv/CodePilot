@@ -251,7 +251,7 @@ export function ToolItem({
 /** Tools whose body is worth folding: anything with output, a diff, or children. */
 export function isCollapsible(tool: ToolRow): boolean {
   if ((tool.subagents?.length ?? 0) > 0) return true;
-  if (tool.status === "running") return false;
+  if (tool.status === "running" || tool.status === "streaming") return false;
   if (tool.category === "edit" || tool.category === "write") return true;
   const lines = (tool.resultText ?? "").split("\n").length;
   return lines > 4;
@@ -272,6 +272,28 @@ function ToolBody({
     // Nested rows already print every run below this header; repeating them here
     // is what made one delegation read as three identical objectives.
     return runsNested ? null : <SubagentBody tool={tool} live={live} open={open} />;
+  }
+  if (tool.status === "streaming") {
+    // Pre-seal generation: the input is still arriving and nothing has run.
+    // Show the growing content instead of a silent spinner — the structured
+    // preview (path landed in the header target) plus the tail of the
+    // largest string member, so a minutes-long write is visible progress.
+    const stream = tool.inputStream;
+    if (!stream) return null;
+    const size = stream.content
+      ? `${stream.content.chars.toLocaleString()} chars · ${stream.content.lines} lines`
+      : `${stream.bytes.toLocaleString()} chars`;
+    const tailLines = stream.content?.tail.split("\n").filter((l) => l.length > 0) ?? [];
+    return (
+      <Result>
+        <Text color={color.faint}>generating input — {size}</Text>
+        {tailLines.map((line, i) => (
+          <Text key={i} color={color.textMuted} wrap="truncate-end">
+            {line}
+          </Text>
+        ))}
+      </Result>
+    );
   }
   if (tool.status === "running") {
     if (!live) return null;

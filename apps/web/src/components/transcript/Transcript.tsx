@@ -1,10 +1,10 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n.js";
-import { type Block, endsInError, formatTokens, groupRows, type TurnPart } from "../../state/selectors.js";
+import { type Block, endsInError, formatTokens, groupRows, reconcileBlocks, type TurnPart } from "../../state/selectors.js";
 import { stripThinking } from "../../state/stripThinking.js";
 import { LogoMark } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
-import { InsertCodeContext, OpenDiffContext, OpenPathContext, SubagentContext } from "./contexts.js";
+import { InsertCodeContext, OpenDiffContext, MediaImageFetchContext, OpenPathContext, ResolvePathContext, SubagentContext } from "./contexts.js";
 import { SubagentStateIcon } from "./icons.js";
 import {
   ActivityRow,
@@ -79,11 +79,15 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
     return (
       <OpenPathContext.Provider value={props.onOpenPath}>
         <OpenDiffContext.Provider value={props.onOpenDiff}>
+          <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
+          <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
           <InsertCodeContext.Provider value={props.onInsertCode}>
             <SubagentContext.Provider value={nav}>
               <MainTranscript {...props} />
             </SubagentContext.Provider>
           </InsertCodeContext.Provider>
+          </ResolvePathContext.Provider>
+          </MediaImageFetchContext.Provider>
         </OpenDiffContext.Provider>
       </OpenPathContext.Provider>
     );
@@ -91,6 +95,8 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
   return (
     <OpenPathContext.Provider value={props.onOpenPath}>
       <OpenDiffContext.Provider value={props.onOpenDiff}>
+      <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
+      <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
       <div className="flex flex-col gap-3">
         <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
           <button
@@ -119,6 +125,8 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
           planInline
         />
       </div>
+      </ResolvePathContext.Provider>
+      </MediaImageFetchContext.Provider>
       </OpenDiffContext.Provider>
     </OpenPathContext.Provider>
   );
@@ -141,7 +149,16 @@ function MainTranscript({
 }: TranscriptProps): React.ReactElement {
   // Grouping is O(rows); memoize so it only recomputes when the rows array
   // identity changes, not on every status/activity re-render during streaming.
-  const blocks = useMemo(() => groupRows(rows), [rows]);
+  // The reconciliation pass then preserves block object identity for every
+  // block whose inputs are unchanged — during streaming that is everything
+  // except the live tail — so memoized block renderers skip the stable prefix
+  // instead of re-rendering the whole transcript per commit.
+  const blocksRef = useRef<{ rows: Parameters<typeof groupRows>[0]; blocks: Block[] } | null>(null);
+  const blocks = useMemo(() => {
+    const grouped = reconcileBlocks(blocksRef.current?.blocks, groupRows(rows));
+    blocksRef.current = { rows, blocks: grouped };
+    return grouped;
+  }, [rows]);
   const rootRef = useRef<HTMLDivElement>(null);
   const busy = status !== "idle";
   const last = blocks[blocks.length - 1];
@@ -158,6 +175,12 @@ function MainTranscript({
     !retrying &&
     (!toolsRunning || activity?.phase === "tools");
   const canRetry = !busy && endsInError(rows);
+ // Layouts pass onRetry as an inline arrow — a fresh identity per commit,
+ // which would defeat the memoized block renderers below. Forwarding through
+ // a ref keeps the identity stable across renders.
+  const onRetryRef = useRef(onRetry);
+  onRetryRef.current = onRetry;
+  const stableRetry = useMemo(() => () => onRetryRef.current(), []);
 
   return (
     <div ref={rootRef} className={`relative flex flex-col ${density === "compact" ? "gap-3" : "gap-4"}`}>
@@ -170,7 +193,7 @@ function MainTranscript({
           isLast={i === blocks.length - 1}
           busy={busy}
           canRetry={canRetry && i === blocks.length - 1}
-          onRetry={onRetry}
+          onRetry={stableRetry}
         />
       ))}
       {showThinking && <ActivityRow activity={activity} plan={plan} />}
@@ -199,7 +222,11 @@ function MainTranscript({
   );
 }
 
-function BlockView({
+// Memoized: with identity-stable blocks, every settled row skips re-rendering
+// during streaming — per-commit work tracks the mutating tail instead of the
+// whole transcript. All props are primitives, identity-stable blocks, or the
+// ref-stabilized retry callback, so the default shallow compare is sound.
+const BlockView = memo(function BlockView({
   block,
   density,
   planInline,
@@ -233,7 +260,7 @@ function BlockView({
         />
       );
   }
-}
+});
 
 /** One left avatar for the whole post-user turn (tools + all assistant texts). */
 function AssistantTurnView({

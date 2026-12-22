@@ -28,6 +28,12 @@ export interface TranscriptProps {
    * `line` is honored by the IDE-host path (embedded); the in-app preview
    * ignores it. */
   onOpenPath?: (path: string, line?: number) => void;
+  /** Fetch a workspace-relative image as a data URL — powers inline media
+   * completion cards. Absent in hosts without workspace file access. */
+  fetchWorkspaceImage?: (path: string) => Promise<{ mediaType: string; base64: string } | null>;
+  /** Prove a referenced path resolves to an existing file — gates the
+   * clickable affordance so links cannot lead to ENOENT. */
+  resolveWorkspacePath?: (path: string) => Promise<{ exists: boolean; path: string; absolute: string } | null>;
   /** Open a host native before↔after diff for an edit/write tool step (IDE). */
   onOpenDiff?: (toolCallId: string) => void;
   /** Insert a code block into the IDE editor (embedded only). When set, code

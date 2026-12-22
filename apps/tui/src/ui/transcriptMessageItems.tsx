@@ -182,7 +182,8 @@ export function useTick(active: boolean, ms: number): number {
 }
 
 export function StatusDot({ status, live }: { status: ToolRow["status"]; live: boolean }): React.ReactElement {
-  const tick = useTick(live && status === "running", 500);
+  const tick = useTick(live && (status === "running" || status === "streaming"), 500);
+  if (status === "streaming") return <Text color={color.info}>{BLINK[tick % 2]}</Text>
   if (status === "running") return <Text color={color.accent}>{BLINK[tick % 2]}</Text>;
   // ✓/✗ read at a glance in a dense transcript where three dot shapes do not.
   if (status === "error") return <Text color={color.remove}>{glyph.fail}</Text>;

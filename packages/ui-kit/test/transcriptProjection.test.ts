@@ -270,6 +270,31 @@ describe("transcript projection durable rows and control-plane effects", () => {
     expect(project([], notice, dom).rows).toEqual([]);
   });
 
+  it("carries structured media fields on system notices into the row skeleton", () => {
+    const notice = {
+      type: "system_notice",
+      id: "n-media",
+      kind: "background_job_completion",
+      text: "done",
+      mediaKind: "image",
+      mediaPaths: ["generated-images/a-1.png", "generated-images/a-2.png"],
+      mediaWidth: 640,
+      mediaHeight: 480,
+    } as Event;
+    const rows = project([], notice, terminal).rows;
+    const row = skeletons(rows).find((r) => r.kind === "system_notice");
+    expect(row).toMatchObject({
+      mediaKind: "image",
+      mediaPaths: ["generated-images/a-1.png", "generated-images/a-2.png"],
+      mediaWidth: 640,
+      mediaHeight: 480,
+    });
+    // Absent media fields stay absent rather than materializing as undefined keys.
+    const plain = project([], { type: "system_notice", id: "n-plain", kind: "k", text: "t" } as Event, terminal).rows;
+    const plainRow = skeletons(plain).find((r) => r.kind === "system_notice") as Record<string, unknown>;
+    expect("mediaKind" in plainRow).toBe(false);
+  });
+
   it("updates a running goal row only for terminal policy", () => {
     const running = { type: "goal_progress", round: 1, maxRounds: 4, status: "running" } as Event;
     const done = { type: "goal_progress", round: 2, maxRounds: 4, status: "completed", reason: "done" } as Event;

@@ -121,6 +121,10 @@ export type Action =
       historyTruncated: boolean;
     }
   | { type: "event"; event: Event }
+ /** Batched wire events from the coalescer: one commit for a frame's worth
+  * of streaming traffic instead of one per token. Order is preserved —
+  * events apply in sequence exactly as they arrived. */
+  | { type: "events"; events: Event[] }
   | { type: "sending" }
   | { type: "permission"; req: PendingPermission }
   | { type: "permission-resolved"; requestId?: string }
@@ -314,6 +318,11 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case "event":
       return applyEvent(state, action.event);
+    case "events": {
+      let next = state;
+      for (const event of action.events) next = applyEvent(next, event);
+      return next;
+    }
   }
 }
 

@@ -51,7 +51,9 @@ export interface ToolSkeleton {
   id: string;
   name: string;
   input: unknown;
-  status: "running" | "ok" | "error";
+  /** "streaming" is the pre-seal generation phase: input is still arriving
+   * and nothing has executed. It becomes "running" when the call seals. */
+  status: "streaming" | "running" | "ok" | "error";
   result?: string;
   artifactRef?: string;
   images?: ImageAttachment[];
@@ -64,6 +66,9 @@ export interface ToolSkeleton {
     scope: string;
     reason?: string;
   };
+  /** Pre-seal input preview plus its parse machinery, present only while the
+   * input still streams. Dropped when the sealed input becomes authoritative. */
+  inputStream?: import("./toolInputStream.js").ToolInputStreamState;
 }
 
 export interface RetrySkeleton {
@@ -105,7 +110,16 @@ export type TranscriptRowSkeleton =
   | { kind: "error"; message: string; recoverable: boolean; recoveryHint?: string }
   | { kind: "mode"; mode: string }
   | { kind: "system"; text: string }
-  | { kind: "system_notice"; id: string; noticeKind: string; text: string }
+  | {
+      kind: "system_notice";
+      id: string;
+      noticeKind: string;
+      text: string;
+      mediaKind?: "image" | "video";
+      mediaPaths?: string[];
+      mediaWidth?: number;
+      mediaHeight?: number;
+    }
   | { kind: "browser_direct"; id?: string; command: string; output: string; ok: boolean }
   | { kind: "team"; team: TeamSkeleton }
   | { kind: "retry"; retry: RetrySkeleton }

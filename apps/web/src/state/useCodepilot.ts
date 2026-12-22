@@ -3,16 +3,15 @@
 // `state` and calls the same actions, so behaviour cannot drift between them.
 
 
-import type {
-  AgentMode,
+import type { Event, AgentMode,
   ImageAttachment,
   PermissionResolution,
   PromptFile,
   QuestionAnswers,
-  ReasoningEffort,
-} from "@codepilot/core";
+  ReasoningEffort, } from "@codepilot/core";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { forkNoticeCopy, resumeNoticeCopy } from "@codepilot/ui-kit";
+import { createEventCoalescer, forkNoticeCopy, resumeNoticeCopy } from "@codepilot/ui-kit";
+import { eventsForLiveSession, type TaggedEvent } from "./liveEventGuard.js";
 import { t } from "../i18n.js";
 import {
   addWorkspace,
@@ -147,6 +146,19 @@ export function useCodepilot(): Codepilot {
 
   const clientRef = useRef<CodepilotClient | null>(null);
   if (clientRef.current === null) {
+ // Streaming traffic arrives per token; committing each one to React would
+ // multiply render work by the token count for no perceptible benefit. The
+ // coalescer flushes sparse events immediately and compresses bursts into
+ // one commit per frame. Control callbacks flush first so a permission or
+ // disconnect can never overtake the events that preceded it.
+ // Events carry their session id through the batching window: the live
+ // guard must be re-applied at flush time, since the user may have left the
+ // session while events sat in the queue — otherwise a stale batch would
+ // paint onto whatever session is now on screen.
+    const coalescer = createEventCoalescer<TaggedEvent>((tagged) => {
+      const events = eventsForLiveSession(tagged, live.current.sessionId ?? "");
+      if (events.length > 0) dispatch({ type: "events", events });
+    });
     clientRef.current = new CodepilotClient({
       onEvent: (sessionId, event) => {
  // Only the session currently on screen receives events. When the user
@@ -154,7 +166,7 @@ export function useCodepilot(): Codepilot {
  // cleared — without this guard, the old run's transcript would paint
  // onto the empty / new-workspace view.
         if (!live.current.sessionId || sessionId !== live.current.sessionId) return;
-        dispatch({ type: "event", event });
+        coalescer.push({ sessionId, event });
         // A new session is a "draft" until its first user message is
         // persisted, so refresh the sidebar once when that message arrives.
         if (
@@ -167,18 +179,28 @@ export function useCodepilot(): Codepilot {
       },
       onPermission: (req: PendingPermission) => {
         if (!live.current.sessionId || req.sessionId !== live.current.sessionId) return;
+        coalescer.flushNow();
         dispatch({ type: "permission", req });
       },
       onQuestion: (req: PendingQuestion) => {
         if (!live.current.sessionId || req.sessionId !== live.current.sessionId) return;
+        coalescer.flushNow();
         dispatch({ type: "question", req });
       },
-      onPromptResolved: (kind: "permission" | "question", requestId: string) =>
-        dispatch({ type: kind === "permission" ? "permission-resolved" : "question-resolved", requestId }),
-      onClose: (reason) =>
-        dispatch({ type: "disconnected", error: reason ?? "connection closed by the server" }),
-      onReconnecting: (attempt) => dispatch({ type: "reconnecting", attempt }),
+      onPromptResolved: (kind: "permission" | "question", requestId: string) => {
+        coalescer.flushNow();
+        dispatch({ type: kind === "permission" ? "permission-resolved" : "question-resolved", requestId });
+      },
+      onClose: (reason) => {
+        coalescer.flushNow();
+        dispatch({ type: "disconnected", error: reason ?? "connection closed by the server" });
+      },
+      onReconnecting: (attempt) => {
+        coalescer.flushNow();
+        dispatch({ type: "reconnecting", attempt });
+      },
       onReconnected: () => {
+        coalescer.flushNow();
         dispatch({ type: "reconnected" });
         void resumeCurrent();
       },

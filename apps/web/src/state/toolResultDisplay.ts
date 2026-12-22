@@ -603,7 +603,7 @@ const SUBAGENT_REPORT_TOOLS = new Set(["task", "team"]);
 export function formatToolResultForDisplay(
   content: string | undefined,
   opts: {
-    status?: "ok" | "error" | "running";
+    status?: "ok" | "error" | "running" | "streaming";
     translate: (key: string) => string;
     /** Tool name, so a `task` report can be summarised rather than dumped. */
     toolName?: string;

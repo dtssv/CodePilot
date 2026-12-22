@@ -12,10 +12,10 @@ import type { Row, SubagentRun, ToolRow } from "./stateCore.js";
 
 function closeFinishedSubagents(
   subagents: SubagentRun[] | undefined,
-  status: "running" | "ok" | "error",
+  status: "streaming" | "running" | "ok" | "error",
   finishedAt: number | undefined,
 ): SubagentRun[] | undefined {
-  if (status === "running" || subagents === undefined) return subagents;
+  if (status === "running" || status === "streaming" || subagents === undefined) return subagents;
   return subagents.map((run) =>
     run.state === "running"
       ? { ...run, state: status === "error" ? "failed" : "ok", finishedAt }
@@ -71,7 +71,10 @@ function materializeTool(
     inputSummary:
       input !== undefined ? summarizeInput(tool.name, input) : previous?.inputSummary ?? "",
     category: toolCategory(tool.name),
-    target: input !== undefined ? toolTarget(input) : previous?.target ?? "",
+    target:
+      input !== undefined
+        ? toolTarget(input)
+        : tool.inputStream?.path ?? previous?.target ?? "",
     added: counts?.added ?? previous?.added,
     removed: counts?.removed ?? previous?.removed,
     startedAt: tool.startedAt ?? previous?.startedAt,
@@ -82,6 +85,7 @@ function materializeTool(
     permission: tool.permission,
     status: tool.status,
     liveOutput: tool.liveOutput,
+    inputStream: tool.inputStream,
     input,
     subagents: closeFinishedSubagents(previous?.subagents, tool.status, tool.finishedAt),
   };

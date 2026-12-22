@@ -225,7 +225,9 @@ function StepItem({
   const onOpenPath = useContext(OpenPathContext);
   const onOpenDiff = useContext(OpenDiffContext);
   const paths = toolFilePaths(tool.input);
-  const target = toolTarget(tool.input, tool.name);
+  const target =
+    toolTarget(tool.input, tool.name) ||
+    (tool.status === "streaming" ? tool.inputStream?.path ?? "" : "");
   const verb = toolVerb(tool.name, tool.input);
   const duration =
     tool.startedAt && tool.finishedAt ? formatDuration(tool.finishedAt - tool.startedAt) : undefined;
@@ -259,12 +261,12 @@ function StepItem({
               ? "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
               : tool.status === "error"
                 ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
-                : tool.status === "running"
+                : tool.status === "running" || tool.status === "streaming"
                   ? "bg-[var(--color-accent-dim)] text-[var(--color-accent)]"
                   : "bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]"
           }`}
         >
-          {tool.status === "running" ? (
+          {tool.status === "running" || tool.status === "streaming" ? (
             <SpinnerIcon className="h-3 w-3" />
           ) : (
             <CategoryIcon name={tool.name} className="h-3 w-3" />
@@ -317,17 +319,33 @@ ${tool.permission.reason}` : "")
         </span>
       </button>
       {showSubagents && tool.name === "task" && <SubagentChips toolCallId={tool.id} />}
+      {tool.status === "streaming" && tool.inputStream && (
+        <div className="px-3 pb-1.5 pl-10">
+          <div className="text-[10.5px] text-[var(--color-ink-faint)]">
+            {t("generating input")}
+            {" — "}
+            {(tool.inputStream.content?.chars ?? tool.inputStream.bytes).toLocaleString()}
+            {" chars"}
+            {tool.inputStream.content ? ` · ${tool.inputStream.content.lines} lines` : ""}
+          </div>
+          {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && (
+            <pre className="mt-1 max-h-28 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
+              {tool.inputStream.content.tail}
+            </pre>
+          )}
+        </div>
+      )}
       {open && (
         <div className="space-y-2 px-3 pt-1 pb-2.5 pl-10">
           {tool.change ? (
             <DiffBlock change={tool.change} onOpenPath={onOpenPath} />
-          ) : (
+          ) : tool.input !== undefined ? (
             <Labelled label={t("input")}>
               <pre className="max-h-48 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-2 text-[11px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
                 {formatInput(tool.input)}
               </pre>
             </Labelled>
-          )}
+          ) : null}
           {tool.result !== undefined && (
             <Labelled label={resultLabel}>
               <pre

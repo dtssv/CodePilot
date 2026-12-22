@@ -126,11 +126,15 @@ export function projectTranscriptEvent<R, P>(
         // A rejected/degraded invocation can publish its result before the
         // call row. The late call is still authoritative for input/display
         // metadata, but must not reopen the already-finished lifecycle state.
+        // A streaming row, though, is still pre-execution: the seal moves it
+        // into running and retires the input preview machinery.
         const enriched: ToolSkeleton = {
           ...existing.tool,
           name: event.name,
           input: event.input,
           startedAt: existing.tool.startedAt ?? at,
+          inputStream: undefined,
+          ...(existing.tool.status === "streaming" ? { status: "running" as const } : {}),
         };
         return result(
           writeSkeleton(rows, existingIndex, { kind: "tool", tool: enriched }, adapter, context),
@@ -359,7 +363,16 @@ export function projectTranscriptEvent<R, P>(
       return result(
         appendSkeleton(
           rows,
-          { kind: "system_notice", id: event.id, noticeKind: event.kind, text: event.text },
+          {
+            kind: "system_notice",
+            id: event.id,
+            noticeKind: event.kind,
+            text: event.text,
+            ...(event.mediaKind !== undefined ? { mediaKind: event.mediaKind } : {}),
+            ...(event.mediaPaths !== undefined ? { mediaPaths: event.mediaPaths } : {}),
+            ...(event.mediaWidth !== undefined ? { mediaWidth: event.mediaWidth } : {}),
+            ...(event.mediaHeight !== undefined ? { mediaHeight: event.mediaHeight } : {}),
+          },
           adapter,
           context,
         ),

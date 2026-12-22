@@ -17,6 +17,44 @@ import type {
   ToolSkeleton,
   TranscriptProjectionAdapter,
 } from "./transcriptProjectionTypes.js";
+import { createToolInputStream, feedToolInputStream } from "./toolInputStream.js";
+
+/** Fold one partial-input fragment into the tool row it belongs to, creating
+ * a pre-seal streaming row when the first fragment arrives. Rows already
+ * carrying the sealed input ignore late fragments: the seal is authoritative. */
+export function projectToolInputDelta<R, P>(
+  rows: R[],
+  event: Extract<Event, { type: "message_delta" }>,
+  adapter: TranscriptProjectionAdapter<R, P>,
+  context: SkeletonRowContext<P, R>,
+): R[] {
+  if (event.delta.type !== "tool_input_json") return rows;
+  const delta = event.delta;
+  const index = findLastToolIndex(rows, delta.toolCallId, adapter);
+  if (index >= 0) {
+    const skeleton = skeletonAt(rows, index, adapter);
+    if (skeleton?.kind !== "tool") return rows;
+    const existing = skeleton.tool;
+    if (existing.input !== undefined || existing.status !== "streaming") return rows;
+    const stream = existing.inputStream ?? createToolInputStream();
+    const tool: ToolSkeleton = {
+      ...existing,
+      ...(existing.name === "" && delta.toolName !== undefined ? { name: delta.toolName } : {}),
+      inputStream: feedToolInputStream(stream, delta.partialJson),
+    };
+    return writeSkeleton(rows, index, { kind: "tool", tool }, adapter, context);
+  }
+  const stream = feedToolInputStream(createToolInputStream(), delta.partialJson);
+  const tool: ToolSkeleton = {
+    id: delta.toolCallId,
+    name: delta.toolName ?? "",
+    input: undefined,
+    status: "streaming",
+    startedAt: context.at,
+    inputStream: stream,
+  };
+  return appendSkeleton(prepareRows(rows, adapter, context.replay), { kind: "tool", tool }, adapter, context);
+}
 
 export function projectMessageDelta<R, P>(
   rows: R[],
@@ -24,6 +62,7 @@ export function projectMessageDelta<R, P>(
   adapter: TranscriptProjectionAdapter<R, P>,
   context: SkeletonRowContext<P, R>,
 ): R[] {
+  if (event.delta.type === "tool_input_json") return projectToolInputDelta(rows, event, adapter, context);
   if (event.delta.type !== "text" && event.delta.type !== "reasoning") return rows;
   let next = prepareRows(rows, adapter, context.replay);
   const index = findLastMessageIndex(next, event.messageId, adapter);

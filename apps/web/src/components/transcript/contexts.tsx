@@ -7,3 +7,10 @@ export const OpenPathContext = createContext<((path: string, line?: number) => v
 /** Open a host native diff for an edit/write tool call (IDE embedded only). */
 export const OpenDiffContext = createContext<((toolCallId: string) => void) | undefined>(undefined);
 export const InsertCodeContext = createContext<((text: string) => boolean) | undefined>(undefined);
+/** Fetch a workspace image's bytes for inline transcript previews.
+ * Undefined when the host cannot read workspace files — cards then fall
+ * back to their text form. */
+export const MediaImageFetchContext = createContext<((path: string) => Promise<{ mediaType: string; base64: string } | null>) | undefined>(undefined);/** Prove a referenced path resolves to an existing workspace file. Undefined
+ * when the host cannot resolve — path references then render as plain code
+ * rather than as links that may lead nowhere. */
+export const ResolvePathContext = createContext<((path: string) => Promise<{ exists: boolean; path: string; absolute: string } | null>) | undefined>(undefined);

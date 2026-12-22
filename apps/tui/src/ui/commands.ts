@@ -74,7 +74,7 @@ export type CommandResult =
   | { kind: "branch"; index?: number }
   | { kind: "label"; index?: number; text?: string }
   | { kind: "trust"; revoke?: boolean }
-  | { kind: "show-plugins" }
+  | { kind: "show-plugins"; configOp?: { action: "set" | "reset"; plugin: string; key: string; value?: string } }
   | { kind: "show-invocations"; args?: string }
   | { kind: "show-tasks" }
   | { kind: "export"; format: "markdown" | "jsonl" | "invocations" | "html"; outPath?: string }
@@ -405,8 +405,21 @@ export function runCommand(raw: string, _ctx: CommandContext): CommandResult {
       const w = rest.trim().toLowerCase();
       return { kind: "trust", ...(w === "off" || w === "no" || w === "revoke" ? { revoke: true } : {}) };
     }
-    case "plugins":
+    case "plugins": {
+      // `/plugins` lists; `/plugins set <name> <key> <value>` writes one
+      // userConfig key; `/plugins reset <name> <key>` returns it to the
+      // declared default. Values arrive as raw text — type coercion against
+      // the plugin's declared schema happens in the handler, where the
+      // manifest is known.
+      const words = rest.trim().split(/\s+/).filter(Boolean);
+      if (words[0] === "set" && words.length >= 4) {
+        return { kind: "show-plugins", configOp: { action: "set", plugin: words[1], key: words[2], value: words.slice(3).join(" ") } };
+      }
+      if (words[0] === "reset" && words.length === 3) {
+        return { kind: "show-plugins", configOp: { action: "reset", plugin: words[1], key: words[2] } };
+      }
       return { kind: "show-plugins" };
+    }
     case "invocations":
     case "invocation-ledger":
       return { kind: "show-invocations", ...(rest ? { args: rest } : {}) };

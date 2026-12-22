@@ -4,7 +4,7 @@
 
 import type { CommandResult } from "../commands.js";
 import type { SlashCommandHost, SlashCommandOutcome } from "./slashTypes.js";
-import { describeAgents, describeHooks, describeMcp, describeSkills, disabledServerNames, discoverPlugins, formatAgents, formatContext, formatHooks, formatMcp, formatSkills, setMcpServerEnabledInConfig, setMcpServerExposureInConfig, setMcpToolExposureInConfig } from "@codepilot/core";
+import { applyPluginUserConfigWrite, describeAgents, describeHooks, describeMcp, describeSkills, disabledServerNames, discoverPlugins, formatAgents, formatContext, formatHooks, formatMcp, formatSkills, readUserConfigFile, resolvePluginUserConfig, setMcpServerEnabledInConfig, setMcpServerExposureInConfig, setMcpToolExposureInConfig, validatePluginUserConfigValue, writeUserConfigFile } from "@codepilot/core";
 
 export async function handleShowMcp(
   result: Extract<CommandResult, { kind: "show-mcp" }>,
@@ -661,6 +661,10 @@ export async function handleShowTree(
   return { kind: "done" };
 }
 
+function formatPluginConfigValue(v: string | number | boolean | undefined): string {
+  return v === undefined ? "(unset)" : JSON.stringify(v);
+}
+
 export async function handleShowPlugins(
   result: Extract<CommandResult, { kind: "show-plugins" }>,
   host: SlashCommandHost,
@@ -669,14 +673,78 @@ export async function handleShowPlugins(
     const plugins = await discoverPlugins(host.session.getCwd());
     if (plugins.size === 0) {
       host.dispatch({ type: "set-notice", text: "No plugins installed. Install with: codepilot plugin install <git-url>. Plugins live in ~/.codepilot/plugins/." });
-    } else {
-      const lines: string[] = [`Plugins (${plugins.size}):`];
-      for (const p of plugins.values()) {
-        lines.push(`  ${p.manifest.name} v${p.manifest.version} [${p.source}]`);
-        lines.push(`    ${p.manifest.description}`);
-      }
-      host.dispatch({ type: "set-notice", text: lines.join("\n") });
+      return { kind: "done" };
     }
+
+    if (result.configOp) {
+      const op = result.configOp;
+      const plugin = [...plugins.values()].find((pl) => pl.manifest.name === op.plugin);
+      if (!plugin) {
+        host.dispatch({ type: "set-notice", text: `Unknown plugin: ${op.plugin}` });
+        return { kind: "done" };
+      }
+      const field = plugin.manifest.userConfig?.[op.key];
+      if (!field) {
+        host.dispatch({ type: "set-notice", text: `Plugin "${op.plugin}" declares no userConfig key "${op.key}".` });
+        return { kind: "done" };
+      }
+      let value: string | number | boolean | null = null;
+      if (op.action === "set") {
+        const rawText = op.value ?? "";
+        if (field.type === "boolean") {
+          if (rawText !== "true" && rawText !== "false") {
+            host.dispatch({ type: "set-notice", text: `"${op.key}" is boolean — value must be true or false.` });
+            return { kind: "done" };
+          }
+          value = rawText === "true";
+        } else if (field.type === "number") {
+          const num = Number(rawText);
+          if (rawText.trim() === "" || Number.isNaN(num)) {
+            host.dispatch({ type: "set-notice", text: `"${op.key}" is number — value must be numeric.` });
+            return { kind: "done" };
+          }
+          value = num;
+        } else {
+          value = rawText;
+        }
+        const invalid = validatePluginUserConfigValue(field, op.key, value);
+        if (invalid) {
+          host.dispatch({ type: "set-notice", text: invalid });
+          return { kind: "done" };
+        }
+      }
+      const { raw } = await readUserConfigFile();
+      applyPluginUserConfigWrite(raw as Record<string, unknown>, op.plugin, op.key, value);
+      await writeUserConfigFile(raw);
+      host.dispatch({
+        type: "set-notice",
+        text: op.action === "reset"
+          ? `${op.plugin}.${op.key} reset to default — takes effect when the session reloads plugins.`
+          : `${op.plugin}.${op.key} = ${formatPluginConfigValue(value ?? undefined)} — takes effect when the session reloads plugins.`,
+      });
+      return { kind: "done" };
+    }
+
+    const { raw } = await readUserConfigFile().catch(() => ({ raw: {} as Record<string, unknown> }));
+    const stored = (raw as { pluginConfig?: Record<string, Record<string, string | number | boolean>> }).pluginConfig ?? {};
+    const lines: string[] = [`Plugins (${plugins.size}):`];
+    for (const p of plugins.values()) {
+      lines.push(`  ${p.manifest.name} v${p.manifest.version} [${p.source}]`);
+      lines.push(`    ${p.manifest.description}`);
+      const schema = p.manifest.userConfig;
+      if (schema && Object.keys(schema).length > 0) {
+        const resolved = resolvePluginUserConfig(p.manifest, stored[p.manifest.name]);
+        lines.push("    userConfig:");
+        for (const key of Object.keys(schema).sort()) {
+          const f = schema[key];
+          const label = f.title ?? key;
+          const defaultNote = f.default !== undefined ? `, default ${formatPluginConfigValue(f.default)}` : "";
+          lines.push(`      ${key} (${f.type}${defaultNote}) — ${label}: ${formatPluginConfigValue(resolved[key])}`);
+        }
+        lines.push(`    edit: /plugins set ${p.manifest.name} <key> <value> · reset: /plugins reset ${p.manifest.name} <key>`);
+      }
+    }
+    host.dispatch({ type: "set-notice", text: lines.join("\n") });
   } catch (err: unknown) {
     host.dispatch({ type: "set-notice", text: `Failed to query plugins: ${err instanceof Error ? err.message : String(err)}` });
   }

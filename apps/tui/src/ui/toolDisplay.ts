@@ -8,6 +8,8 @@ import { oneLine, toolTarget } from "./theme.js";
 
 export function toolLabel(tool: Pick<ToolRow, "name" | "category" | "input">): string {
   const n = tool.name;
+  // A pre-seal streaming row can exist before the wire carries the name.
+  if (!n) return "Tool";
   // apply_patch: label by what the patch does, not the tool name.
   if (n === "apply_patch" && tool.input && typeof tool.input === "object") {
     const patch = (tool.input as Record<string, unknown>).patch;

@@ -305,6 +305,11 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return state;
     case "event":
       return applyWireEvent(state, action.event);
+    case "events": {
+      let next = state;
+      for (const event of action.events) next = applyWireEvent(next, event);
+      return next;
+    }
     default:
       return state;
   }

@@ -9,6 +9,7 @@ export {
 export {
   AGENT_MODE_CYCLE,
   addUsage,
+  batchEndsIdle,
   initialState,
   nextAgentMode,
   reclaimablePrompt,

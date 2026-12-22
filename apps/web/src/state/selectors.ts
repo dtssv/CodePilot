@@ -169,6 +169,71 @@ export function groupRows(rows: Row[]): Block[] {
   return blocks;
 }
 
+/** Input-identity comparison for reuse: a block may be swapped for an older
+ * object only when everything it renders from is unchanged. */
+function sameTurnParts(a: TurnPart[], b: TurnPart[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.kind !== y.kind) return false;
+    switch (x.kind) {
+      case "message":
+      case "steer":
+        if (x.msg !== (y as Extract<TurnPart, { kind: "message" }>).msg) return false;
+        break;
+      case "steps": {
+        const yt = (y as Extract<TurnPart, { kind: "steps" }>).tools;
+        if (x.tools.length !== yt.length) return false;
+        for (let t = 0; t < x.tools.length; t++) {
+          if (x.tools[t] !== yt[t]) return false;
+        }
+        break;
+      }
+      case "plan": {
+        const yp = y as Extract<TurnPart, { kind: "plan" }>;
+        if (x.steps !== yp.steps || x.latest !== yp.latest) return false;
+        break;
+      }
+      case "row":
+        if (x.row !== (y as Extract<TurnPart, { kind: "row" }>).row) return false;
+        break;
+    }
+  }
+  return true;
+}
+
+/**
+ * Reuse previous block objects when their inputs are unchanged, so memoized
+ * renderers can skip every block except the one actually mutating. Reuse is
+ * sound by construction: a block renders only from the inputs compared here,
+ * so identical inputs make the old object observationally equivalent.
+ */
+export function reconcileBlocks(prev: readonly Block[] | undefined, next: Block[]): Block[] {
+  if (!prev || prev.length === 0) return next;
+  const byKey = new Map<string, Block>();
+  for (const b of prev) byKey.set(b.key, b);
+  let reused = 0;
+  const out = next.map((block) => {
+    const old = byKey.get(block.key);
+    if (!old || old.kind !== block.kind) return block;
+    switch (block.kind) {
+      case "message":
+        if ((old as Extract<Block, { kind: "message" }>).msg !== block.msg) return block;
+        break;
+      case "row":
+        if ((old as Extract<Block, { kind: "row" }>).row !== block.row) return block;
+        break;
+      case "assistant_turn":
+        if (!sameTurnParts((old as Extract<Block, { kind: "assistant_turn" }>).parts, block.parts)) return block;
+        break;
+    }
+    reused++;
+    return old;
+  });
+  return reused === 0 ? next : out;
+}
+
 export interface PlanProgress {
   done: number;
   total: number;

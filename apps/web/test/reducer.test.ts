@@ -92,15 +92,41 @@ describe("streaming messages", () => {
     expect(state.notice).toBeUndefined();
   });
 
-  it("ignores tool-input JSON deltas, which are internal", () => {
+  it("projects tool-input JSON deltas into a pre-seal streaming row", () => {
+    const pad = "x".repeat(100);
     const state = drive([
       {
         type: "message_delta",
         messageId: "m1",
-        delta: { type: "tool_input_json", toolCallId: "t1", partialJson: '{"a":' },
+        delta: {
+          type: "tool_input_json",
+          toolCallId: "t1",
+          partialJson: `{"path":"src/f.ts","content":"${pad}`,
+          toolName: "write_file",
+        },
       },
     ]);
-    expect(state.rows).toHaveLength(0);
+    expect(tools(state)).toHaveLength(1);
+    const tool = tools(state)[0]!.tool;
+    expect(tool.status).toBe("streaming");
+    expect(tool.name).toBe("write_file");
+    expect(tool.inputStream?.path).toBe("src/f.ts");
+    expect(tool.inputStream?.content?.chars).toBe(100);
+  });
+
+  it("the seal retires the streaming preview and exposes authoritative input", () => {
+    const state = drive([
+      {
+        type: "message_delta",
+        messageId: "m1",
+        delta: { type: "tool_input_json", toolCallId: "t1", partialJson: '{"path":"f', toolName: "write_file" },
+      },
+      { type: "tool_call", id: "t1", name: "write_file", input: { path: "f.ts" } } as Event,
+    ]);
+    const tool = tools(state)[0]!.tool;
+    expect(tool.status).toBe("running");
+    expect(tool.input).toEqual({ path: "f.ts" });
+    expect(tool.inputStream).toBeUndefined();
   });
 
   it("accumulates reasoning deltas into the message row and keeps text separate", () => {

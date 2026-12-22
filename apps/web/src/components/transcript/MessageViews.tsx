@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel } from "@codepilot/ui-kit";
 
 import type { ImageAttachment, PlanStep, SavedUpload } from "@codepilot/core";
@@ -19,9 +19,12 @@ import {
   LayersIcon,
   RefreshIcon,
   SparkIcon,
+  SpinnerIcon,
   UsersIcon,
 } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
+import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
+import { MediaImageFetchContext } from "./contexts.js";
 import type { Density } from "./types.js";
 
 /** Thumbnails; click opens the full image in a new tab. */
@@ -220,11 +223,127 @@ export function ThinkingRow({ label, sub }: { label: string; sub?: string }): Re
   );
 }
 
-function SystemNotice({ noticeKind, text }: { noticeKind: string; text: string }): React.ReactElement {
+/** Inline preview card for completed image-generation jobs: one thumbnail per
+ * candidate, click enlarges into the lightbox. Bytes come through the
+ * workspace file channel (the transcript event carries only paths), so a host
+ * without file access degrades to the plain notice text. */
+function MediaImageCard({
+  paths,
+  width,
+  height,
+  label,
+}: {
+  paths: string[];
+  width?: number;
+  height?: number;
+  label: string;
+}): React.ReactElement {
+  const fetchImage = useContext(MediaImageFetchContext);
+  /** null = still loading; array = fetch settled (entries missing when their
+   * file is unreadable — the notice text below still lists every path). */
+  const [images, setImages] = useState<Array<{ path: string; mediaType: string; base64: string }> | null>(fetchImage ? null : []);
+  const [preview, setPreview] = useState<PreviewImage | null>(null);
+  const pathsKey = paths.join("\n");
+
+  useEffect(() => {
+    if (!fetchImage) return;
+    let live = true;
+    setImages(null);
+    void (async () => {
+      const out: Array<{ path: string; mediaType: string; base64: string }> = [];
+      for (const p of pathsKey.split("\n")) {
+        const r = await fetchImage(p).catch(() => null);
+        if (r) out.push({ path: p, mediaType: r.mediaType, base64: r.base64 });
+      }
+      if (live) setImages(out);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [fetchImage, pathsKey]);
+
+  const dims = width !== undefined && height !== undefined ? `${width}x${height}` : undefined;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap gap-2">
+        {images === null &&
+          paths.map((p) => (
+            <div
+              key={p}
+              className="flex h-32 w-32 items-center justify-center rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]"
+            >
+              <SpinnerIcon className="h-4 w-4 text-[var(--color-accent)]" />
+            </div>
+          ))}
+        {(images ?? []).map((img) => (
+          <button
+            key={img.path}
+            type="button"
+            title={img.path}
+            onClick={() => setPreview({ name: img.path.split("/").pop() ?? img.path, mediaType: img.mediaType, base64: img.base64 })}
+            className="overflow-hidden rounded-lg border border-[var(--color-edge)] transition-colors hover:border-[var(--color-accent)]"
+          >
+            <img
+              src={`data:${img.mediaType};base64,${img.base64}`}
+              alt={img.path}
+              className="h-32 w-32 object-cover sm:h-36 sm:w-36"
+            />
+          </button>
+        ))}
+      </div>
+      <div className="text-[11px] text-[var(--color-ink-faint)]">
+        {label} · {paths.length === 1 ? t("1 image") : t("{n} images").replace("{n}", String(paths.length))}
+        {dims ? ` · ${dims}` : ""}
+      </div>
+      {preview && <ImageLightbox image={preview} onClose={() => setPreview(null)} />}
+    </div>
+  );
+}
+
+function SystemNotice({
+  noticeKind,
+  text,
+  mediaKind,
+  mediaPaths,
+  mediaWidth,
+  mediaHeight,
+}: {
+  noticeKind: string;
+  text: string;
+  mediaKind?: "image" | "video";
+  mediaPaths?: string[];
+  mediaWidth?: number;
+  mediaHeight?: number;
+}): React.ReactElement {
   const [open, setOpen] = useState(false);
   const lines = text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
   const head = lines[0] ?? t("System notice");
   const label = noticeKindLabel(noticeKind);
+  const media = mediaKind === "image" && mediaPaths !== undefined && mediaPaths.length > 0
+    ? { paths: mediaPaths, width: mediaWidth, height: mediaHeight }
+    : undefined;
+  if (media) {
+    return (
+      <div>
+        <MediaImageCard paths={media.paths} width={media.width} height={media.height} label={label} />
+        <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
+          <Divider icon={<CheckIcon className="h-3 w-3" />}>
+            <span className="truncate">
+              <span className="font-medium text-[var(--color-ink-dim)]">{label}</span>
+              <span className="mx-1.5">·</span>
+              {head}
+            </span>
+            <ChevronIcon open={open} className="h-3 w-3" />
+          </Divider>
+        </button>
+        {open && (
+          <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-3 font-sans text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--color-ink-dim)]">
+            {text}
+          </pre>
+        )}
+      </div>
+    );
+  }
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full" aria-expanded={open}>
@@ -321,7 +440,16 @@ export function MiscRow({
     case "mode":
       return <Divider icon={<SparkIcon className="h-3 w-3" />}>{t("Mode switched to")} {row.mode}</Divider>;
     case "system_notice":
-      return <SystemNotice noticeKind={row.noticeKind} text={row.text} />;
+      return (
+        <SystemNotice
+          noticeKind={row.noticeKind}
+          text={row.text}
+          mediaKind={row.mediaKind}
+          mediaPaths={row.mediaPaths}
+          mediaWidth={row.mediaWidth}
+          mediaHeight={row.mediaHeight}
+        />
+      );
     case "browser_direct":
       return <BrowserDirectNote command={row.command} output={row.output} ok={row.ok} />;
 

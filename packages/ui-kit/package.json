@@ -13,7 +13,8 @@
     }
   },
   "dependencies": {
-    "@codepilot/contracts": "workspace:*"
+    "@codepilot/contracts": "workspace:*",
+    "@codepilot/jsonstream": "workspace:*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

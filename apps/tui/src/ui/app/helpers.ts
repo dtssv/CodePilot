@@ -38,12 +38,38 @@ export function clipNotice(text: string, maxLines: number): string {
   return lines.length <= maxLines ? text : `${lines.slice(0, maxLines - 1).join("\n")}\n… ${lines.length - maxLines + 1} more lines`;
 }
 
+/** Height results keyed by row identity. Rows are immutable — a changed row
+ * is a new object — so identity plus the view inputs is a complete cache key.
+ * Without this, every render re-scans every row's text (width-aware wrapping
+ * is O(text length)), which costs a full frame budget on long transcripts.
+ * The streaming tail row misses by design — it is a fresh object per token —
+ * and that is exactly the one row whose height must be recomputed. */
+const rowHeightCache = new WeakMap<Row, Map<string, number>>();
+
 /** Generous row estimate, so the viewport never undercounts and clips content.
  *
  * `view` describes whether the row is expanded and focused: an open tool card
  * grows by its body (output preview or diff), and the collapsed header always
  * costs at least two lines so the caret has somewhere to sit. */
 export function rowHeight(
+  row: Row,
+  cols: number,
+  view?: { open?: boolean; focused?: boolean },
+): number {
+  const cacheKey = `${cols}:${view?.open === true ? 1 : 0}:${view?.open === false ? 2 : 0}:${view?.focused ? 1 : 0}`;
+  let perRow = rowHeightCache.get(row);
+  if (perRow === undefined) {
+    perRow = new Map();
+    rowHeightCache.set(row, perRow);
+  }
+  const hit = perRow.get(cacheKey);
+  if (hit !== undefined) return hit;
+  const computed = computeRowHeight(row, cols, view);
+  perRow.set(cacheKey, computed);
+  return computed;
+}
+
+function computeRowHeight(
   row: Row,
   cols: number,
   view?: { open?: boolean; focused?: boolean },

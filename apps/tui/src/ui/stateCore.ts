@@ -49,11 +49,15 @@ export interface ToolRow {
     scope: string;
     reason?: string;
   };
-  status: "running" | "ok" | "error";
+  /** "streaming" is the pre-seal generation phase: input still arriving,
+  * nothing executed. It becomes "running" when the call seals. */
+  status: "streaming" | "running" | "ok" | "error";
  /** Live output preview streamed by `bash_output` events while the tool runs
   * (foreground bash only). Replaced wholesale per emission; cleared when the
   * authoritative tool_result lands. */
   liveOutput?: { tail: string; truncated: boolean };
+ /** Pre-seal input preview plus parse machinery; dropped at the seal. */
+  inputStream?: import("@codepilot/ui-kit").ToolInputStreamState;
  /** Raw tool input, for the detail viewer. */
   input?: unknown;
  /** Sub-agents dispatched by this call (task / spawn_agent), by fan-out index. */
@@ -185,6 +189,9 @@ export type TuiAction =
       reasoningEffort?: ReasoningEffort;
     }
   | { type: "event"; event: Event }
+ /** Batched wire events from the coalescer: one commit for a frame's worth
+  * of streaming traffic instead of one per token; order preserved. */
+  | { type: "events"; events: Event[] }
   | { type: "set-input"; value: string }
   | { type: "permission-pending"; req: PendingPermission }
   | { type: "permission-resolve"; requestId?: string }
@@ -312,6 +319,19 @@ export function reclaimablePrompt(rows: readonly Row[]): { id: string; text: str
   if (produced) return undefined;
   const row = rows[lastUser] as Extract<Row, { kind: "user" }>;
   return { id: row.id, text: row.text };
+}
+
+/** Whether a batch of wire events leaves the session idle: the LAST status
+ * event in the batch decides, because an idle marker followed by more work
+ * means the session is busy again. Non-status events carry no information
+ * either way. Busy is only ever cleared here — it is set by user actions —
+ * so a batch without any status event must report not-idle regardless. */
+export function batchEndsIdle(events: readonly Event[]): boolean {
+  let idle = false;
+  for (const ev of events) {
+    if (ev.type === "status") idle = ev.status === "idle";
+  }
+  return idle;
 }
 
 export function rowKeys(rows: readonly Row[]): string[] {
