@@ -180,6 +180,13 @@ export type { InspectMcpServerResult, InstallMcpJsonResult } from "@codepilot/mc
 export type { SaveSkillResult, SkillContent, SkillFileContent, SkillListPage } from "@codepilot/skills/skillManage.js";
 export type { InstallSkillArchiveResult } from "@codepilot/skills/skillInstall.js";
 export { recoverSuspendedSessions } from "./session/sessionFactory.js";
+export {
+  AUTO_RESUME_COPY,
+  UNATTENDED_SAFE_PERMISSION_MODES,
+  autoResumeVerdict,
+  effectivePermissionModeFromEvents,
+} from "./session/autoResume.js";
+export type { AutoResumeGateInput, AutoResumeVerdict } from "./session/autoResume.js";
 export { ProviderPresetSchema } from "@codepilot/providers/schemaModels.js";
 export type {
   ProviderPreset, GatewayConfig, GatewayToken, GatewayProtocol, ResolvedCodepilotConfig
@@ -411,6 +418,9 @@ export {
 export type {
   PluginCapabilityReport
 } from "@codepilot/plugins/plugins.js";
+export { resolvePluginUserConfig, validatePluginUserConfigValue, applyPluginUserConfigWrite } from "@codepilot/plugins/userConfig.js";
+export { validatePlugin, validatePluginLoad, formatValidationReport } from "@codepilot/plugins/validate.js";
+export { parsePluginManifest } from "@codepilot/plugins/manifestSchema.js";
 
 export { ArtifactStore as PublishStore } from "@codepilot/workspace/publishables.js";
 
