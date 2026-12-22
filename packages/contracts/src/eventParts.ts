@@ -123,6 +123,16 @@ export interface SystemNoticeEvent {
   subagentSessionId?: string;
   subagentRunSeq?: number;
   subagentStatus?: "running" | "ok" | "failed" | "interrupted";
+  /** Structured correlation for background_job_completion notices carrying
+   * generated media: workspace-relative result paths (one per candidate)
+   * plus shared pixel dimensions. Input-free lifecycle metadata; the
+   * human-readable body stays in text. Clients use these to render inline
+   * previews — the bytes are fetched through the workspace file channel,
+   * never embedded in the transcript. */
+  mediaKind?: "image" | "video";
+  mediaPaths?: string[];
+  mediaWidth?: number;
+  mediaHeight?: number;
 }
 
 /** Durable disposition of one provider sampling attempt. Diagnostic control
@@ -154,6 +164,7 @@ export type PermissionDecisionAuditSource =
   | "mode"
   | "headless"
   | "handler-error"
+  | "hook"
   | "abort";
 
 export type PermissionDecisionAuditScope = "once" | "session" | "project" | "auto" | "rule" | "policy";

@@ -460,6 +460,7 @@ export class AnthropicProvider implements ChatProvider {
                 messageId,
                 toolCallId: tcId,
                 partialJson: delta.partial_json,
+                ...(b.name !== undefined ? { toolName: b.name } : {}),
               };
             }
             break;

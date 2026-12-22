@@ -214,7 +214,13 @@ export async function* streamResponses(
         const acc = tools.get(itemId);
         if (acc && typeof delta === "string") {
           acc.args += delta;
-          yield { kind: "tool_input_delta", messageId, toolCallId: acc.callId, partialJson: delta };
+          yield {
+            kind: "tool_input_delta",
+            messageId,
+            toolCallId: acc.callId,
+            partialJson: delta,
+            ...(acc.name !== "" ? { toolName: acc.name } : {}),
+          };
         }
       } else if (event === "response.output_item.done") {
         const item = data.item as Record<string, unknown> | undefined;

@@ -118,7 +118,14 @@ export interface UsageInfo {
 
 type TextDelta = { type: "text"; text: string };
 type ReasoningDelta = { type: "reasoning"; text: string };
-type ToolInputJsonDelta = { type: "tool_input_json"; toolCallId: string; partialJson: string };
+type ToolInputJsonDelta = {
+  type: "tool_input_json";
+  toolCallId: string;
+  partialJson: string;
+  /** Tool name as announced at block open, when the provider adapter knows
+   * it — consumers shape per-tool input previews before the call seals. */
+  toolName?: string;
+};
 export type MessageDelta = TextDelta | ReasoningDelta | ToolInputJsonDelta;
 
 export interface ImageAttachment {

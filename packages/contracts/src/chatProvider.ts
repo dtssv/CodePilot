@@ -186,6 +186,9 @@ export type StreamEvent =
       messageId: string;
       toolCallId: string;
       partialJson: string;
+      /** Block name as announced when the block opened — present whenever the
+       * adapter knows it, so consumers can shape previews before the seal. */
+      toolName?: string;
     }
   | {
       kind: "tool_call";

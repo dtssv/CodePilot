@@ -352,6 +352,7 @@ export class OpenAIProvider implements ChatProvider {
                     messageId,
                     toolCallId: acc.id,
                     partialJson: fn.arguments,
+                    ...(acc.name !== "" ? { toolName: acc.name } : {}),
                   };
                 }
               }
