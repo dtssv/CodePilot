@@ -7,6 +7,7 @@ export default defineConfig({
     deps: { inline: [/@codepilot/] },
     include: ["test/**/*.test.ts", "test/**/*.test.tsx"],
     environment: "node",
+    setupFiles: ["./test/setup.ts"],
     testTimeout: 20_000,
     coverage: {
       provider: "v8",

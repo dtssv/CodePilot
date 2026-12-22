@@ -2,6 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 .corepack/
+.vite/
 .DS_Store
 apps/idea/build/
 apps/idea/.gradle/

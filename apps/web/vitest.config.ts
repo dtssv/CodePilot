@@ -14,6 +14,7 @@ export default defineConfig({
     // so macOS CI runners with Chrome installed don't fail the default suite.
     exclude: ["test/e2e/**"],
     environment: "node",
+    setupFiles: ["./test/setup.ts"],
     testTimeout: 20_000,
     coverage: {
       provider: "v8",

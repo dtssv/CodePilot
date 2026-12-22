@@ -2,14 +2,9 @@
 // imported — user-config writes (provider presets, credentials) must never
 // touch the developer's real ~/.codepilot during tests.
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isolateTestHome } from "../../../scripts/isolate-test-home.mjs";
 
-const tempHome = mkdtempSync(join(tmpdir(), "codepilot-proto-home-"));
-process.env.HOME = tempHome;
-process.env.CODEPILOT_HOME = tempHome;
-process.env.USERPROFILE = tempHome;
+isolateTestHome("codepilot-proto-home-");
 process.env.ANTHROPIC_API_KEY = "";
 process.env.OPENAI_API_KEY = "";
 process.env.GITHUB_TOKEN = "";

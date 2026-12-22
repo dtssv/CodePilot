@@ -1,13 +1,9 @@
 // vitest setup: redirect HOME to a temp dir before session.ts is imported.
 // This ensures SESSIONS_DIR lives under our temp dir, not the real ~/.codepilot.
 
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isolateTestHome } from "../../../scripts/isolate-test-home.mjs";
 
-const tempHome = mkdtempSync(join(tmpdir(), "codepilot-home-"));
-process.env.HOME = tempHome;
-process.env.USERPROFILE = tempHome;
+isolateTestHome("codepilot-home-");
 // Ensure no provider tries to call out to a real API during tests.
 process.env.ANTHROPIC_API_KEY = "";
 process.env.OPENAI_API_KEY = "";

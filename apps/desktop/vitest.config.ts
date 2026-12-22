@@ -7,6 +7,7 @@ export default defineConfig({
     deps: { inline: [/@codepilot/] },
     include: ["test/**/*.test.ts", "src/**/*.test.ts"],
     environment: "node",
+    setupFiles: ["./test/setup.ts"],
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov", "html", "json-summary"],
