@@ -6,7 +6,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { loadSessionEventsSync } from "@codepilot/session-store/forkChain.js";
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
-import { SESSIONS_DIR, titleSidecarPath } from "@codepilot/session-store/paths.js";
+import { titleSidecarPath } from "@codepilot/session-store/paths.js";
 
 /** Strip any XML/HTML-ish tags (and stray half-tags). Small models fed a
  * prompt that contains tool-call markup sometimes echo fragments like
@@ -181,7 +181,7 @@ export async function extractTitleAndMeta(
  * never touched. */
 export async function renameSession(id: string, name: string): Promise<void> {
   const trimmed = name.trim();
-  await mkdir(SESSIONS_DIR, { recursive: true });
+  await mkdir(dirname(titleSidecarPath(id)), { recursive: true });
   if (!trimmed) {
     await rm(titleSidecarPath(id), { force: true });
     return;
@@ -211,7 +211,7 @@ export async function sessionSetTitleImpl(host: TitleHost, title: string): Promi
   // Title is stored as a tiny sidecar so listSessions doesn't have to
   // re-parse the JSONL. Failures are non-fatal.
      try {
-       await mkdir(SESSIONS_DIR, { recursive: true });
+       await mkdir(dirname(titleSidecarPath(host.id)), { recursive: true });
        await writeFile(titleSidecarPath(host.id), title, "utf-8");
      } catch {
   /* ignore */

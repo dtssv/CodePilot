@@ -7,7 +7,8 @@ import { appendFile, mkdir, open, stat, writeFile } from "node:fs/promises";
 import { linkIdForEvent, readGitBranch, stampEventMeta } from "./eventMeta.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import { formatSessionHeaderLine } from "./format.js";
-import { cwdSidecarPath, normalizeCwd, SESSIONS_DIR, sessionPath } from "./paths.js";
+import { dirname } from "node:path";
+import { cwdSidecarPath, normalizeCwd, sessionPath } from "./paths.js";
 import { offloadEventImages, recordContentReplacements } from "./images.js";
 import type { StoreWriteHost } from "./hostTypes.js";
 
@@ -19,7 +20,7 @@ export async function ensureSessionFormatHeader(host: StoreWriteHost): Promise<v
     .then((s) => s.size)
     .catch(() => 0);
   if (existingSize > 0) return;
-  await mkdir(SESSIONS_DIR, { recursive: true });
+  await mkdir(dirname(path), { recursive: true });
   await writeFile(path, formatSessionHeaderLine(host.forkedFrom) + "\n", { mode: 0o600 });
 }
 
@@ -121,7 +122,7 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
   // before resolving so an acked event survives a power loss. Mode 0600:
   // the JSONL can hold pasted secrets.
   const write = (host._persistQueue ?? Promise.resolve()).then(async () => {
-    await mkdir(SESSIONS_DIR, { recursive: true });
+    await mkdir(dirname(path), { recursive: true });
     // Write a format-version header as the first line of brand-new session files.
     let prefix = "";
     if (needHeaderCheck) {
@@ -145,7 +146,7 @@ export async function sessionPersistEvent(host: StoreWriteHost, e: Event): Promi
     } finally {
       await fh.close();
     }
-    if (prefix) await syncDirectoryEntry(SESSIONS_DIR);
+    if (prefix) await syncDirectoryEntry(dirname(path));
     // The workspace sidecar materializes with the session file so an
     // unprompted draft leaves no on-disk trace of any kind.
     if (materializeNow) {

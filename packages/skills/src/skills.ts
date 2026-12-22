@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join, dirname, isAbsolute, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import { openTrustStore, resolveProjectTrust } from "@codepilot/trust/projectTrust.js";
 import { parseSkillMd, stripFrontmatter } from "./skillParse.js";
@@ -276,7 +277,7 @@ export async function discoverSkills(
 /** Names listed in `~/.codepilot/config.json` → `skills.disabled`. */
 export async function readDisabledSkillNames(): Promise<string[]> {
   try {
-    const raw = await readFile(join(homedir(), ".codepilot", "config.json"), "utf-8");
+    const raw = await readFile(getUserConfigPath(), "utf-8");
     const cfg = JSON.parse(raw) as { skills?: { disabled?: unknown } };
     const list = cfg.skills?.disabled;
     if (!Array.isArray(list)) return [];

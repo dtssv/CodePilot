@@ -11,12 +11,15 @@ import {
   compressedSessionPath,
   cwdSidecarPath,
   historyArchivePath,
-  inboxSidecarPath,leafSidecarPath,
+  inboxSidecarPath,
+  leafSidecarPath,
   normalizeCwd,
+  pruneEmptyTierDirs,
   SESSIONS_DIR,
   sessionPath,
   stateSidecarPath,
-  titleSidecarPath,} from "./paths.js";
+  titleSidecarPath,
+} from "./paths.js";
 import { loadCwdFromDisk } from "./cwdSidecar.js";
 import { readSessionEventsWithFork } from "./readEvents.js";
 
@@ -220,6 +223,7 @@ export async function deleteSession(
   const { sessionLockPath } = await import("./sessionLock.js");
   for (const p of [
     sessionPath(id),
+    compressedSessionPath(id),
     titleSidecarPath(id),
     cwdSidecarPath(id),
     stateSidecarPath(id),
@@ -234,6 +238,9 @@ export async function deleteSession(
  /* ignore */
     }
   }
+  // Drop the now-empty tiered day chain when the session was the last one in
+  // it — a deleted session leaves no directory garbage behind.
+  pruneEmptyTierDirs(id);
   // Reclaim artifacts this session referenced that no sibling session in the
   // project still points at. Fail-soft and off the critical path — a GC failure
   // never fails the delete. Skipped when the cwd is unknown (we cannot resolve

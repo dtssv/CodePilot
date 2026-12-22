@@ -3,14 +3,14 @@
 // Search runs over the derived SQLite FTS index; reading parses the JSONL
 // source of truth directly, so results are never stale-index artifacts.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
 import { getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
 import { readSessionEventsWithFork } from "@codepilot/session-store/readEvents.js";
 import { forkParentIdSync } from "@codepilot/session-store/forkChain.js";
-import { getSessionsDir, sameCwd } from "@codepilot/session-store/paths.js";
+import { getSessionsDir, resolveSessionDir, sameCwd, scanSessionsDirSync } from "@codepilot/session-store/paths.js";
 import type { Event } from "@codepilot/contracts/events.js";
 
 const MAX_SNIPPET_CHARS = 200;
@@ -101,7 +101,7 @@ interface ScanRow {
 
 function scanSidecar(dir: string, id: string, ext: string): string | undefined {
   try {
-    const v = readFileSync(join(dir, `${id}${ext}`), "utf-8").trim();
+    const v = readFileSync(join(resolveSessionDir(id, dir), `${id}${ext}`), "utf-8").trim();
     return v || undefined;
   } catch {
     return undefined;
@@ -110,22 +110,10 @@ function scanSidecar(dir: string, id: string, ext: string): string | undefined {
 
 /** Enumerate session ids (live + cold) newest-first, bounded by SCAN_SESSION_CAP. */
 function scanSessionIds(dir: string): { id: string; updatedAt: number }[] {
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return [];
-  }
   const out: { id: string; updatedAt: number }[] = [];
-  for (const name of names) {
-    const id = name.endsWith(".jsonl.br")
-      ? name.slice(0, -".jsonl.br".length)
-      : name.endsWith(".jsonl")
-        ? name.slice(0, -".jsonl".length)
-        : undefined;
-    if (!id) continue;
+  for (const entry of scanSessionsDirSync(dir)) {
     try {
-      out.push({ id, updatedAt: statSync(join(dir, name)).mtimeMs });
+      out.push({ id: entry.id, updatedAt: statSync(entry.path).mtimeMs });
     } catch {
       /* raced deletion — skip */
     }

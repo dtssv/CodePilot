@@ -5,8 +5,8 @@
 // discovery info for attach redirect; stale locks reclaimed once the pid is dead.
 
 import { openSync, writeSync, closeSync, readFileSync, unlinkSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
-import { join } from "node:path";
-import { SESSIONS_DIR } from "./paths.js";
+import { dirname, join } from "node:path";
+import { pruneEmptyTierDirs, resolveSessionDir } from "./paths.js";
 import { assertValidSessionId } from "./paths.js";
 
 /** Identity recorded in a session lock file. */
@@ -59,7 +59,7 @@ export class SessionLockedError extends Error {
 
 export function sessionLockPath(id: string): string {
   assertValidSessionId(id);
-  return join(SESSIONS_DIR, `${id}.lock`);
+  return join(resolveSessionDir(id), `${id}.lock`);
 }
 
 /** Whether a pid is a live process. Mirrors the serve-discovery liveness check
@@ -192,6 +192,9 @@ function releaseInProcess(id: string, path: string, leaseId: string, released: {
   if (current.leaseId && current.leaseId !== leaseId) return;
   try {
     unlinkSync(path);
+    // An opened-then-abandoned session's lock is the only file in its tiered
+    // day chain — prune the empties so it leaves no trace.
+    pruneEmptyTierDirs(id);
   } catch {
     /* already gone */
   }
@@ -207,7 +210,7 @@ export function acquireSessionLock(
   identity: Omit<SessionLockOwner, "pid" | "acquiredAt"> & { pid?: number } = {},
 ): SessionLease {
   const path = sessionLockPath(id);
-  mkdirSync(SESSIONS_DIR, { recursive: true });
+  mkdirSync(dirname(path), { recursive: true });
 
   const shared = inProcessHolders.get(id);
   if (shared) {

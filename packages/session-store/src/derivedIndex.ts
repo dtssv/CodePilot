@@ -4,19 +4,19 @@ import type { SessionSummary } from "@codepilot/contracts/session.js";
 // Cross-process safe (WAL + busy_timeout); fail-soft (errors → null → full
 // scan). Metadata-only search.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type Database from "better-sqlite3";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { forkChainStampSync, forkParentIdSync, loadSessionEventsSync } from "./forkChain.js";
-import { getSessionsDir, sameCwd } from "./paths.js";
+import { getSessionsDir, resolveSessionDir, sameCwd, scanSessionsDirSync } from "./paths.js";
 
 
 
 function readSidecar(dir: string, id: string, ext: string): string | null {
   try {
-    const v = readFileSync(join(dir, `${id}${ext}`), "utf-8").trim();
+    const v = readFileSync(join(resolveSessionDir(id, dir), `${id}${ext}`), "utf-8").trim();
     return v || null;
   } catch {
     return null;
@@ -241,31 +241,24 @@ class SqliteSessionIndex implements SessionIndex {
   /** Bring the index in line with the sessions directory. Only re-parses files
    * whose mtime/size changed since they were last indexed. */
   private reconcile(): void {
-    let names: string[];
-    try {
-      names = readdirSync(this.dir);
-    } catch {
-      return; // dir missing — nothing to index
-    }
+    const entries = scanSessionsDirSync(this.dir);
     // `updatedAt` = the .jsonl mtime (session recency, drives list order).
     // `stamp` = max(.jsonl, .title, .cwd) mtime — the staleness key, so a
     // sidecar edit (title/cwd written after the turn) also triggers re-parse.
     const onDisk = new Map<string, { updatedAt: number; stamp: number; size: number }>();
-    for (const name of names) {
+    for (const entry of entries) {
       // Index live (`.jsonl`) and cold (`.jsonl.br`) sessions alike so a
       // compressed session stays listable; the staleness key is its own mtime.
-      const id = name.endsWith(".jsonl.br")
-        ? name.slice(0, -".jsonl.br".length)
-        : name.endsWith(".jsonl")
-          ? name.slice(0, -".jsonl".length)
-          : undefined;
-      if (!id) continue;
+      const id = entry.id;
       try {
-        const st = statSync(join(this.dir, name));
+        const st = statSync(entry.path);
         let stamp = st.mtimeMs;
+        // Sidecars live in the transcript's own directory — flat legacy or
+        // date-tiered alike — so the scan entry's path pins the family dir.
+        const familyDir = dirname(entry.path);
         for (const ext of [".title", ".cwd", ".state"]) {
           try {
-            stamp = Math.max(stamp, statSync(join(this.dir, `${id}${ext}`)).mtimeMs);
+            stamp = Math.max(stamp, statSync(join(familyDir, `${id}${ext}`)).mtimeMs);
           } catch {
             /* sidecar absent */
           }

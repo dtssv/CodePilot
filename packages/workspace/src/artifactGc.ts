@@ -8,7 +8,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ArtifactStore } from "./artifacts.js";
 import { projectStatePath, projectHash, projectsStateRoot } from "@codepilot/paths/projectState.js";
-import { SESSIONS_DIR, sessionPath, historyArchivePath } from "@codepilot/session-store/paths.js";
+import { SESSIONS_DIR, scanSessionsDir, sessionPath, historyArchivePath } from "@codepilot/session-store/paths.js";
 import { loadCwdFromDisk } from "@codepilot/session-store/cwdSidecar.js";
 import { readColdSessionText } from "@codepilot/session-store/compression.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
@@ -87,19 +87,8 @@ export async function collectSessionArtifactRefs(
  * project and we must not delete artifacts it might reference). */
 export async function sessionIdsInProject(cwd: string): Promise<string[]> {
   const target = projectHash(cwd);
-  let entries: string[];
-  try {
-    entries = await readdir(SESSIONS_DIR);
-  } catch {
-    return [];
-  }
-  const ids = [
-    ...new Set(
-      entries
-        .filter((n) => n.endsWith(".jsonl") || n.endsWith(".jsonl.br"))
-        .map((n) => (n.endsWith(".jsonl.br") ? n.slice(0, -9) : n.slice(0, -6))),
-    ),
-  ];
+  // Both layouts: flat legacy files in the root plus date-tiered transcripts.
+  const ids = [...new Set((await scanSessionsDir(SESSIONS_DIR)).map((e) => e.id))];
   const out: string[] = [];
   for (const id of ids) {
     const sessionCwd = await loadCwdFromDisk(id);

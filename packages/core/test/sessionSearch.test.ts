@@ -11,6 +11,7 @@ import {
   getSessionsDir,
   resetSessionIndex,
 } from "../src/session/session.js";
+import { titleSidecarPath } from "@codepilot/session-store/paths.js";
 import type { Event } from "../src/types.js";
 
 const tempHome = process.env.HOME ?? tmpdir();
@@ -210,7 +211,7 @@ describe("session search & export", () => {
     const session = await createSession({ cwd: workDir });
     await session.meta.setTitle("My Custom Title");
     expect(session.meta.getTitle()).toBe("My Custom Title");
-    const sidecar = join(getSessionsDir(), `${session.id}.title`);
+    const sidecar = titleSidecarPath(session.id);
     expect(existsSync(sidecar)).toBe(true);
     expect(readFileSync(sidecar, "utf-8")).toBe("My Custom Title");
     await session.lifecycle.dispose();

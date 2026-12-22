@@ -32,6 +32,11 @@
       "types": "./dist/patchPaths.d.ts",
       "import": "./dist/patchPaths.js"
     },
+    "./posixPath.js": {
+      "source": "./src/posixPath.ts",
+      "types": "./dist/posixPath.d.ts",
+      "import": "./dist/posixPath.js"
+    },
     "./projectState.js": {
       "source": "./src/projectState.ts",
       "types": "./dist/projectState.d.ts",

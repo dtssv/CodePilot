@@ -4,47 +4,36 @@
 // knowledge lives in the session layer, so the sweeps sit here while the
 // per-file codec and freeze/thaw primitives stay in the store.
 
-import { readdir, stat, unlink } from "node:fs/promises";
+import { stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import { referencedSessionIdsSync } from "./forkChain.js";
 import { freezeSession, isSessionCold } from "./compression.js";
-import { compressedSessionPath, getSessionsDir, sessionPath } from "./paths.js";
+import {
+  compressedSessionPath,
+  getSessionsDir,
+  resolveSessionDir,
+  scanSessionsDir,
+  sessionPath,
+} from "./paths.js";
 import { deleteSession, loadSessionState } from "./sessionIo.js";
 import { liveSessionLockOwner } from "./sessionLock.js";
 
 const log = createLogger("session-compress");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const COLD_SUFFIX = ".jsonl.br";
-const LIVE_SUFFIX = ".jsonl";
 
 /** The session ids with a JSONL (live or cold) on disk, and the mtime of that
  * file. Pure enumeration; does not read contents. */
 async function enumerateSessionFiles(
   dir: string,
 ): Promise<Array<{ id: string; mtimeMs: number; cold: boolean }>> {
-  let names: string[];
-  try {
-    names = await readdir(dir);
-  } catch {
-    return [];
-  }
   const out: Array<{ id: string; mtimeMs: number; cold: boolean }> = [];
-  for (const name of names) {
-    let id: string | undefined;
-    let cold = false;
-    if (name.endsWith(COLD_SUFFIX)) {
-      id = name.slice(0, -COLD_SUFFIX.length);
-      cold = true;
-    } else if (name.endsWith(LIVE_SUFFIX)) {
-      id = name.slice(0, -LIVE_SUFFIX.length);
-    }
-    if (!id) continue;
+  for (const entry of await scanSessionsDir(dir)) {
     try {
-      const st = await stat(join(dir, name));
-      out.push({ id, mtimeMs: st.mtimeMs, cold });
+      const st = await stat(entry.path);
+      out.push({ id: entry.id, mtimeMs: st.mtimeMs, cold: entry.cold });
     } catch {
       /* vanished between readdir and stat */
     }
@@ -153,7 +142,7 @@ export async function compressColdSessions(opts: {
     }
     // Skip a session with a live writer lock (it may be appending).
     try {
-      await stat(join(dir, `${f.id}.lock`));
+      await stat(join(resolveSessionDir(f.id, dir), `${f.id}.lock`));
       result.skipped++;
       continue;
     } catch {

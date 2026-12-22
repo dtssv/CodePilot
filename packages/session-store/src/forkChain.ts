@@ -6,24 +6,32 @@
 // the two readers. IO here is synchronous because its callers are batch
 // index/housekeeping scans built on the synchronous SQLite API.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import type { Event } from "@codepilot/contracts/events.js";
 import { parseSessionForkOrigin, parseSessionFormatHeader } from "./format.js";
 import { buildBranchPath } from "./treePath.js";
 import { assembleForkChain, parseSessionLines, type ChainLink } from "./forkMerge.js";
-import { getSessionsDir } from "./paths.js";
+import { getSessionsDir, resolveSessionDir, scanSessionsDirSync } from "./paths.js";
+
+/** Transcript paths of a session inside the store root `dir`, honouring
+ * whichever layout (flat legacy / date-tiered) the family lives in. */
+function sessionFilePaths(dir: string, id: string): { live: string; cold: string } {
+  const base = resolveSessionDir(id, dir);
+  return { live: join(base, `${id}.jsonl`), cold: join(base, `${id}.jsonl.br`) };
+}
 
 /** Read a session's JSONL whether live (`.jsonl`) or cold (`.jsonl.br`). */
 export function readSessionTextSync(dir: string, id: string): string {
+  const paths = sessionFilePaths(dir, id);
   try {
-    return readFileSync(join(dir, `${id}.jsonl`), "utf-8");
+    return readFileSync(paths.live, "utf-8");
   } catch {
     /* try cold */
   }
   try {
-    return brotliDecompressSync(readFileSync(join(dir, `${id}.jsonl.br`))).toString("utf-8");
+    return brotliDecompressSync(readFileSync(paths.cold)).toString("utf-8");
   } catch {
     return "";
   }
@@ -36,7 +44,7 @@ function readChainLinksSync(dir: string, id: string): ChainLink[] {
   const ownParsed = parseSessionLines(readSessionTextSync(dir, id));
   const readLeaf = (linkId: string): string => {
     try {
-      return readFileSync(join(dir, `${linkId}.leaf`), "utf-8").trim();
+      return readFileSync(join(resolveSessionDir(linkId, dir), `${linkId}.leaf`), "utf-8").trim();
     } catch {
       return "";
     }
@@ -89,13 +97,14 @@ export function forkChainStampSync(
   seen.add(id);
   let stamp = 0;
   let text = "";
+  const paths = sessionFilePaths(dir, id);
   try {
-    const st = statSync(join(dir, `${id}.jsonl`));
+    const st = statSync(paths.live);
     stamp = st.mtimeMs;
-    text = readFileSync(join(dir, `${id}.jsonl`), "utf-8");
+    text = readFileSync(paths.live, "utf-8");
   } catch {
     try {
-      const st = statSync(join(dir, `${id}.jsonl.br`));
+      const st = statSync(paths.cold);
       stamp = st.mtimeMs;
       text = readSessionTextSync(dir, id);
     } catch {
@@ -123,20 +132,8 @@ export function forkChainStampSync(
  * deleted. Scans headers only. */
 export function forkChildrenIdsSync(parentId: string, dir: string = getSessionsDir()): string[] {
   const children: string[] = [];
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return children;
-  }
-  for (const name of names) {
-    const id = name.endsWith(".jsonl.br")
-      ? name.slice(0, -".jsonl.br".length)
-      : name.endsWith(".jsonl")
-        ? name.slice(0, -".jsonl".length)
-        : undefined;
-    if (!id) continue;
-    if (forkParentIdSync(dir, id) === parentId) children.push(id);
+  for (const entry of scanSessionsDirSync(dir)) {
+    if (forkParentIdSync(dir, entry.id) === parentId) children.push(entry.id);
   }
   return children;
 }
@@ -145,20 +142,8 @@ export function forkChildrenIdsSync(parentId: string, dir: string = getSessionsD
  * these even when they look stale, or children lose their inherited prefix. */
 export function referencedSessionIdsSync(dir: string = getSessionsDir()): Set<string> {
   const referenced = new Set<string>();
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return referenced;
-  }
-  for (const name of names) {
-    const id = name.endsWith(".jsonl.br")
-      ? name.slice(0, -".jsonl.br".length)
-      : name.endsWith(".jsonl")
-        ? name.slice(0, -".jsonl".length)
-        : undefined;
-    if (!id) continue;
-    for (const line of readSessionTextSync(dir, id).split("\n")) {
+  for (const entry of scanSessionsDirSync(dir)) {
+    for (const line of readSessionTextSync(dir, entry.id).split("\n")) {
       if (!line.trim()) continue;
       try {
         const parentId = parseSessionForkOrigin(JSON.parse(line));

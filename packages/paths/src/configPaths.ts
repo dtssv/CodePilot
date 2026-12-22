@@ -1,8 +1,28 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+function samePath(a: string, b: string): boolean {
+  const left = resolve(a);
+  const right = resolve(b);
+  return process.platform === "win32"
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right;
+}
 
 export function getUserConfigPath(): string {
-  const home = process.env.CODEPILOT_HOME?.trim() || homedir();
+  const override = process.env.CODEPILOT_HOME?.trim();
+  // Vitest sets VITEST. Config reads and writes must stay inside the temp
+  // home prepared by the suite setup, never the developer's real directory.
+  if (process.env.VITEST) {
+    if (!override) {
+      throw new Error("tests must set CODEPILOT_HOME to a temporary directory");
+    }
+    const realHome = process.env.CODEPILOT_REAL_HOME?.trim();
+    if (realHome && samePath(override, realHome)) {
+      throw new Error("tests must not use the real user directory for config");
+    }
+  }
+  const home = override || homedir();
   return join(home, ".codepilot", "config.json");
 }
 
