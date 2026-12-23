@@ -1,10 +1,7 @@
-// Models settings section: endpoint list/chooser, per-endpoint editor
-// (auth, headers, model catalog with capabilities), and the engine-update
-// footer. Extracted from SettingsPanel as one concept — the shell keeps
-// only tab navigation and delegates general/gateway/plugins to
-// SettingsExtras. The hook owns all state; the component is a pure
-// render of the hook object plus layout props, so the JSX moved
-// verbatim and behavior is unchanged by construction.
+// Models settings section: endpoint list/chooser, per-endpoint editor (auth,
+// headers, model catalog with capabilities), and the engine-update footer.
+// The hook owns all state; the component is a pure render of the hook object
+// plus layout props.
 
 import type {
   ConfigProviderPreset,

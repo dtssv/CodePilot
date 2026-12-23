@@ -5,12 +5,9 @@ import { touchedFiles } from "../state/selectors.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 
 /**
- * Files the agent created or edited, as one collapsible summary card.
- *
- * This used to be a flat row of chips: every touched file added another chip,
- * so a run that edited a dozen files pushed the transcript and the composer
- * off screen. The list now folds behind a one-line header (count + total
- * diffstat) and opens on demand, staying bounded by a max height.
+ * Files the agent created or edited, as one collapsible summary card: a
+ * one-line header (count + total diffstat) that opens on demand, bounded by a
+ * max height so large edits never push the transcript off screen.
  */
 const AUTO_OPEN_MAX = 3;
 

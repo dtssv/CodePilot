@@ -1,4 +1,4 @@
-// Mid-run steering and follow-up queue. Extracted from Session (move-only split).
+// Mid-run steering and follow-up queue.
 
 import { randomUUID } from "node:crypto";
 import type { ImageAttachment, PromptFile, SavedUpload } from "@codepilot/contracts/blocks.js";

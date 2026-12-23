@@ -1,7 +1,6 @@
-// Sub-agent run cost ceiling: cumulative usage → dollars → enforcement.
-// Extracted from the runner factory so the enforcement rules live in one
-// testable place: budget resolution, unpriced-model degraded surfacing, and
-// the single abort trip when spend crosses the ceiling.
+// Sub-agent run cost ceiling: cumulative usage → dollars → enforcement
+// (budget resolution, unpriced-model degraded surfacing, and the single abort
+// trip when spend crosses the ceiling).
 
 import { estimateCostUSD } from "@codepilot/context/tokens.js";
 

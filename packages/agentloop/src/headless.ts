@@ -105,12 +105,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   const num_turns = countAssistantTurns(events);
   // Provider death does not throw: the loop treats it as recoverable error
   // events and the run "completes" with nothing produced. Defining success as
-  // "prompt did not throw" alone reports that catastrophe as subtype:success
-  // with an empty result — and because the CLI maps subtype to the exit code,
-  // CI chaining on exit 0 would deploy on a dead provider. A run that produced
-  // no assistant text while error events explain why is a failed run. Mid-run
-  // recoverable errors with real output still count as success, per the
-  // documented errors-field contract.
+  // "prompt did not throw" alone would report that as subtype:success with an
+  // empty result, and the CLI maps subtype to exit code. A run that produced
+  // no assistant text with error events is a failed run. Mid-run recoverable
+  // errors with real output still count as success.
   const producedNothing = finalText.trim() === "" && errors.length > 0;
   const success = lastError === null && !producedNothing;
 

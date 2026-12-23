@@ -42,6 +42,7 @@ const createSchema = z.object({
 
 export const artifactCreateTool: ToolDef<typeof createSchema> = {
   name: "artifact_create",
+  exposure: "deferred",
   description:
     "Publish a self-contained multi-file artifact (HTML page, report, small app) the user opens " +
     "in a browser. Served by the local daemon at a stable URL — anyone who can reach this machine's " +
@@ -59,6 +60,7 @@ export const artifactCreateTool: ToolDef<typeof createSchema> = {
   // Write tier: publishing creates world-visible content (to anyone reaching
   // the daemon), not just internal state.
   permission: "write",
+  permissionDomain: { kind: "multi-target" },
   interrupt: { behavior: "block" },
   replay: "never",
   async execute(input, ctx) {
@@ -95,6 +97,7 @@ const updateSchema = z.object({
 
 export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
   name: "artifact_update",
+  exposure: "deferred",
   description:
     "Replace a published artifact's files at the same id and URL. The whole bundle is replaced " +
     "atomically — include every file the new version needs, not just changed ones.",
@@ -107,6 +110,7 @@ export const artifactUpdateTool: ToolDef<typeof updateSchema> = {
     })
     .strict(),
   permission: "write",
+  permissionDomain: { kind: "multi-target" },
   interrupt: { behavior: "block" },
   replay: "never",
   async execute(input, ctx) {
@@ -151,10 +155,12 @@ const listOutputSchema = z.object({
 
 export const artifactListTool: ToolDef<typeof listSchema> = {
   name: "artifact_list",
+  exposure: "deferred",
   description: "List published artifacts — newest first — with ids, titles, entries, and URLs.",
   inputSchema: listSchema,
   outputSchema: listOutputSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input, ctx) {
     const store = new ArtifactStore();
     const items = await store.list(input.all_projects ? {} : { cwd: ctx.cwd });
@@ -185,9 +191,11 @@ const deleteSchema = z.object({
 
 export const artifactDeleteTool: ToolDef<typeof deleteSchema> = {
   name: "artifact_delete",
+  exposure: "deferred",
   description: "Delete a published artifact. Its URL stops serving immediately.",
   inputSchema: deleteSchema,
   permission: "write",
+  permissionDomain: { kind: "content" },
   outputSchema: z
     .object({
       id: z.string(),

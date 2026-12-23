@@ -197,6 +197,10 @@ export class SessionStateOwner {
    * shrink the tools prefix mid-session; execute-time mode deny still applies.
    */
   advertisedToolNames: Set<string> = new Set();
+  /** Deferred tools activated by discovery for direct-wire exposure. The set
+   * is overlay state: static ToolDef exposure remains unchanged, while this
+   * session admits the activated subset when later wires are built. */
+  readonly activatedToolNames: Set<string> = new Set();
   readonly persistedToolSurface: Set<string> = new Set();
  /** Current Collaboration mode (default "agent"). */
   mode: AgentMode = "agent";
@@ -358,6 +362,15 @@ export class SessionStateOwner {
   readonly agentFactory: AgentFactory;
   pluginTrust: import("@codepilot/plugins/types.js").PluginTrustGate | undefined;
   readonly pluginRuntimeOwners: Record<string, string> | undefined;
+ /** Plugin-UI capability snapshot, keyed by plugin name: whether the plugin
+  * declared the `ui` permission under the session's strict-permissions
+  * posture at construction. Read live by the UI mediation gate — a reload
+  * that re-evaluates manifests can replace the record. Absent entries deny
+  * (fail-closed). */
+  pluginUiAllowed: Record<string, boolean> | undefined;
+ /** Lazily constructed plugin-UI mediation host — built on first use so
+  * sessions without UI-capable plugins never pay for it. */
+  pluginUiHost: import("@codepilot/plugins/uiHost.js").PluginUiHost | undefined;
  /** Plugin-installed context transform (via the runtime toolkit). Applied to
   * a copy of the provider view before each request, validated + fail-soft.
   * Undefined when no plugin set one. */
@@ -416,6 +429,7 @@ export class SessionStateOwner {
     this.runtimeName = opts.runtime ?? opts.config?.runtime;
     this.agentFactory = opts.agentFactory ?? defaultAgentFactory;
     this.pluginRuntimeOwners = opts.pluginRuntimeOwners;
+    this.pluginUiAllowed = opts.pluginUiAllowed;
     this.pluginSkillDirs = opts.pluginSkillDirs ?? [];
     // Construction and reload evaluate plugins against one consent source —
     // an embedder-supplied gate must not revert to the file store mid-session.

@@ -1,5 +1,5 @@
-// read_artifact: load the full content of an artifact previously written via
-// the artifact spill mechanism (referenced by `art_<hash>`).
+// read_artifact: load the full content of an artifact written via the artifact
+// spill mechanism (referenced by `art_<hash>`).
 
 import { z } from "zod";
 import type { ToolDef } from "@codepilot/toolkernel/types.js";
@@ -39,6 +39,7 @@ export const readArtifactTool: ToolDef<typeof schema> = {
     "Session-scoped — re-run the producer if the ref is gone.",
   inputSchema: schema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input, ctx) {
     try {
       const text = await ctx.readArtifact(input.ref);

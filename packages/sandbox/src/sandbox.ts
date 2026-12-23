@@ -5,13 +5,18 @@ export {
   buildSandboxUnavailable,
   detectSandboxBackend,
   detectSandboxEnforcement,
+  jobObjectLauncherPath,
   landlockLauncherCapabilities,
   landlockLauncherPath,
   parseWslEnvironmentProbe,
   proxyNetworkEnforcement,
   resetSandboxBackendCache,
+  resetWinAclNetProvisionedCache,
+  setWinAclNetProvisionedForTests,
+  sandboxProxyPortRange,
   sandboxUnavailableHint,
   slirp4netnsPath,
+  winAclNetProvisioned,
   wslEnvironmentProbe,
 } from "./backend.js";
 export type { NetworkUploadCheck } from "./policy.js";

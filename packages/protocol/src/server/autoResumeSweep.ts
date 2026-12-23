@@ -1,10 +1,8 @@
-// Unattended crash auto-resume: the daemon-boot orchestration that re-enters
-// sealed sessions without a human present. Pure composition of three pieces —
-// the core gate (opt-in + crash-time permission posture + crash-loop guard),
-// the process-wide live registry (single-copy enforcement), and the existing
-// interrupted-resume machinery (checkpoint-aware continuation with no
-// fabricated user bubble). Extracted from the serve boot path so the wiring
-// is testable without a daemon.
+// Unattended crash auto-resume: daemon-boot orchestration that re-enters
+// sealed sessions without a human present. Composes the core gate (opt-in +
+// crash-time permission posture + crash-loop guard), the process-wide live
+// registry (single-copy enforcement), and the interrupted-resume machinery
+// (checkpoint-aware continuation with no fabricated user bubble).
 
 import {
   AUTO_RESUME_COPY,

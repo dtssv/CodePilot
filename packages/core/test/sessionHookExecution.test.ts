@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
 import { projectStatePath, projectStateRoot } from "@codepilot/paths/projectState.js";
 import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 describe("session hook execution audit", () => {
   let dir = "";
@@ -25,12 +26,10 @@ describe("session hook execution audit", () => {
 
   it("persists hook execution outcomes without copying the raw hook command", async () => {
     dir = mkdtempSync(join(tmpdir(), "session-hook-exec-"));
-    const script = join(dir, "prompt-hook.sh");
-    writeFileSync(script, "#!/bin/sh\nexit 0\n", "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "prompt-hook.sh", "#!/bin/sh\nexit 0\n").command;
     const trustFile = projectStatePath(dir, "hook_trust.json");
     mkdirSync(dirname(trustFile), { recursive: true });
-    writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script))] }), "utf8");
+    writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script, dir))] }), "utf8");
 
     session = new Session(`test_hook_exec_${randomUUID().slice(0, 8)}`, {
       cwd: dir,
@@ -67,7 +66,7 @@ describe("session hook execution audit", () => {
       exitCode: 0,
       provenance: { kind: "config", layer: "repo" },
     });
-    expect(audit?.type === "hook_execution" ? audit.subjectHash : undefined).toBe(hashCommand(bindScriptContent(script)));
+    expect(audit?.type === "hook_execution" ? audit.subjectHash : undefined).toBe(hashCommand(bindScriptContent(script, dir)));
     expect(JSON.stringify(audit)).not.toContain(script);
   });
 });

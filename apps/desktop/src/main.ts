@@ -592,13 +592,12 @@ ipcMain.handle("codepilot:cdp-command", async (_ev, id: unknown, method: unknown
   }
 });
 
-// --- Browser download capture: the controlled channel for the agent partition ---
-// Electron-native by design: will-download is the session-level hook, no CDP
-// needed. Scoping is the security boundary — only the agent browser's own
-// isolated partition is hooked, so a user's ordinary downloads elsewhere are
-// never redirected, never observed. Semantics mirror the playwright backend:
-// randomized controlled-dir names, a 100MB cap enforced mid-stream, and
-// completed-entry summaries keyed by the initiating webcontents.
+// --- Browser download capture: controlled channel for the agent partition ---
+// Electron-native: will-download is the session-level hook, no CDP needed.
+// Only the agent browser's isolated partition is hooked — ordinary user
+// downloads elsewhere are never redirected or observed. Controlled-dir names
+// are randomized, the 100MB cap is enforced mid-stream, and completed-entry
+// summaries are keyed by the initiating webcontents.
 const DOWNLOAD_CAP_BYTES = 100 * 1024 * 1024;
 const agentDownloads: { dir: string | null; sender: Electron.WebContents | null; hooked: boolean } = {
   dir: null,

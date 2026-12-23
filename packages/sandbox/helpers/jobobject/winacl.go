@@ -42,11 +42,18 @@ import (
 
 // Access masks and inheritance flags — the Win32 contract values.
 const (
-	fileGenericWrite               = 0x00120116
-	standardRightsWrite            = 0x00020000
-	accessDelete                   = 0x00010000
-	fileDeleteChild                = 0x0040
-	grantMask                      = (fileGenericWrite | accessDelete | fileDeleteChild) &^ standardRightsWrite
+	fileGenericWrite    = 0x00120116
+	standardRightsWrite = 0x00020000
+	accessDelete        = 0x00010000
+	fileDeleteChild     = 0x0040
+	grantMask           = (fileGenericWrite | accessDelete | fileDeleteChild) &^ standardRightsWrite
+	// The carve denies the whole write family INCLUDING standardRightsWrite:
+	// the grant withholds it, and the deny must not leave a channel open if
+	// that ever changes — a writable DACL on protected metadata would let the
+	// jail strip the deny itself. Execute/traverse stay granted: the POSIX
+	// carve denies writes only (seatbelt file-write*, bwrap --ro-bind), and a
+	// traverse deny would break reads the backend deliberately leaves open.
+	carveMask                      = fileGenericWrite | accessDelete | fileDeleteChild | standardRightsWrite
 	daclSecurityInformation        = 0x00000004
 	labelSecurityInformation       = 0x00000010
 	systemMandatoryLabelNoWriteUp  = 0x00000001
@@ -62,6 +69,7 @@ const (
 // SetEntriesInAclW access modes (winnt.h).
 const (
 	grantAccess  = 1
+	setAccess    = 2
 	denyAccess   = 3
 	revokeAccess = 4
 )
@@ -391,6 +399,80 @@ func revokeWrite(path string, capabilitySid *windows.SID) error {
 	})
 }
 
+// carveWrite denies the capability SID the write family on a protected
+// subpath (`.git/hooks` and kin). Inside a writable root every object
+// inherits the root's grant, so without this deny a confined process plants
+// hooks the host's later git run executes outside the jail — a supply-chain
+// backdoor outliving the session. The deny names only the capability SID:
+// the host user writes the same path unaffected because they never carry
+// that identity. Windows evaluates ACEs in canonical order — deny entries
+// first — and inherited entries order near ancestors before far ones, so on
+// every object in the subtree this deny is evaluated before the root's
+// inherited allow. Standing like the grant: the ACE is host-visible but
+// inert for any unrestricted process.
+func carveWrite(path string, capabilitySid *windows.SID) error {
+	return withPathLock(path, func() error {
+		dacl, _, descriptor, err := readNamedSecurity(path)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if descriptor != 0 {
+				windows.LocalFree(descriptor)
+			}
+		}()
+		if dacl != nil && hasExactEntry(dacl, accessDeniedAceType, subContainersAndObjectsInherit, carveMask, capabilitySid) {
+			return nil
+		}
+		entries := []windows.EXPLICIT_ACCESS{
+			explicitEntry(capabilitySid, denyAccess, carveMask, subContainersAndObjectsInherit),
+		}
+		// The mandatory label is untouched: carve and grant are independent
+		// edits, and the Low label must survive either one's revocation.
+		return applyMerge(path, entries, dacl, labelEdit{kind: "keep"})
+	})
+}
+
+// uncarveWrite strips every ACE naming the capability SID on the path.
+// Test cleanup only. REVOKE_ACCESS cannot remove the deny: it is documented
+// to drop only ACCESS_ALLOWED/SYSTEM_AUDIT entries, so a carve revoked that
+// way would silently keep denying. A zero-mask SET_ACCESS is the merge that
+// drops every ACE of the trustee, deny included. Dropping the inherited
+// grant copies alongside is correct here — the capability SID is synthetic
+// and only ever names this mechanism's own entries, never a user ACE.
+func uncarveWrite(path string, capabilitySid *windows.SID) error {
+	return withPathLock(path, func() error {
+		dacl, _, descriptor, err := readNamedSecurity(path)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if descriptor != 0 {
+				windows.LocalFree(descriptor)
+			}
+		}()
+		entries := []windows.EXPLICIT_ACCESS{
+			explicitEntry(capabilitySid, setAccess, 0, subContainersAndObjectsInherit),
+		}
+		return applyMerge(path, entries, dacl, labelEdit{kind: "keep"})
+	})
+}
+
+// verifyCarve reports whether the exact deny entry stands.
+func verifyCarve(path string, capabilitySid *windows.SID) (bool, error) {
+	dacl, _, descriptor, err := readNamedSecurity(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if descriptor != 0 {
+			windows.LocalFree(descriptor)
+		}
+	}()
+	return dacl != nil &&
+		hasExactEntry(dacl, accessDeniedAceType, subContainersAndObjectsInherit, carveMask, capabilitySid), nil
+}
+
 // verifyGrant reports whether the exact grant, deny, and label all stand.
 func verifyGrant(path string, capabilitySid *windows.SID) (bool, error) {
 	dacl, sacl, descriptor, err := readNamedSecurity(path)
@@ -421,7 +503,7 @@ func verifyGrant(path string, capabilitySid *windows.SID) (bool, error) {
 // 1 error, 2 usage, 3 verify-absent.
 func runAcl(args []string) int {
 	if len(args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: codepilot-jobobject.exe acl <grant|revoke|verify> <path> <capability-sid-sddl>")
+		fmt.Fprintln(os.Stderr, "usage: codepilot-jobobject.exe acl <grant|revoke|verify|carve|uncarve|carveverify> <path> <capability-sid-sddl>")
 		return 2
 	}
 	op, path, sddl := args[0], args[1], args[2]
@@ -447,6 +529,28 @@ func runAcl(args []string) int {
 		ok, err := verifyGrant(path, sid)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "acl verify: %v\n", err)
+			return 1
+		}
+		if !ok {
+			return 3
+		}
+		return 0
+	case "carve":
+		if err := carveWrite(path, sid); err != nil {
+			fmt.Fprintf(os.Stderr, "acl carve: %v\n", err)
+			return 1
+		}
+		return 0
+	case "uncarve":
+		if err := uncarveWrite(path, sid); err != nil {
+			fmt.Fprintf(os.Stderr, "acl uncarve: %v\n", err)
+			return 1
+		}
+		return 0
+	case "carveverify":
+		ok, err := verifyCarve(path, sid)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "acl carveverify: %v\n", err)
 			return 1
 		}
 		if !ok {

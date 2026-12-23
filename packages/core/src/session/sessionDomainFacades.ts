@@ -327,10 +327,8 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
       setPermissionMode: (m) => {
         const applied = setPermissionModeImpl(host, m);
         // Persist the switch so crash-time recovery can reconstruct the
-        // effective approval posture — the live switch otherwise dies with
-        // the process, and unattended-resume gating would read the looser
-        // configured default. Mirrors the agent-mode precedent: push +
-        // persist + notify, fail-soft on the write.
+        // effective approval posture — the live switch dies with the process,
+        // and unattended-resume gating would read the looser configured default.
         void (async () => {
           const mode = await applied;
           const ev: Event = { type: "permission_mode", mode };

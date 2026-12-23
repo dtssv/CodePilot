@@ -50,7 +50,7 @@ afterEach(() => {
 
 function decisionHook(file: string, json: string): string {
   writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 function harness(opts: {

@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
+import { seedActivatedToolNames, seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
 import { Session } from "../src/session/session.js";
 import { projectStateRoot } from "@codepilot/paths/projectState.js";
-import { readPersistedEvents, textTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
+import { readPersistedEvents, textTurn, toolCallTurn, ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 
 describe("seedAdvertisedToolNames", () => {
   it("unions names across tool_surface events and ignores everything else", () => {
@@ -18,6 +18,17 @@ describe("seedAdvertisedToolNames", () => {
       { type: "tool_surface" } as never,
     ]);
     expect([...set].sort()).toEqual(["bash", "preexisting", "read_file", "write_file"]);
+  });
+
+  it("unions every tool_activation event and ignores malformed or unrelated events", () => {
+    const set = new Set<string>(["preexisting"]);
+    seedActivatedToolNames(set, [
+      { type: "tool_activation", names: ["web_fetch"] },
+      { type: "tool_surface", names: ["bash"] },
+      { type: "tool_activation", names: ["mcp__srv__doc", "web_fetch"] },
+      { type: "tool_activation" } as never,
+    ]);
+    expect([...set].sort()).toEqual(["mcp__srv__doc", "preexisting", "web_fetch"]);
   });
 });
 
@@ -105,4 +116,40 @@ describe("tool_surface durable control event", () => {
     for (const n of names) expect(reseeded.has(n)).toBe(true);
     expect(reseeded.size).toBe(names.length);
   }, 20000);
+
+  it("discovery activation persists durably, promotes the next wire, and reseeds on reload", async () => {
+    dir = mkdtempSync(join(tmpdir(), "tool-surface-"));
+    const provider = new ScriptedChatProvider([
+      toolCallTurn({
+        type: "tool_use",
+        id: "call_search",
+        name: "code_mode",
+        input: { code: 'return await tools.search("web_fetch");' },
+      }),
+      textTurn("done"),
+    ]);
+    session = makeSession("test_activation_e2e", provider);
+    await session.lifecycle.init();
+    await promptAndWait(session, "search");
+
+    const events = readPersistedEvents(session.id);
+    const activations = events.filter((e) => e.type === "tool_activation");
+    expect(activations.length).toBe(1);
+    expect((activations[0] as { names: string[] }).names).toContain("web_fetch");
+
+    // The in-turn continuation wire already carries the activated tool.
+    const wireNames = (provider.calls[1]?.tools ?? []).map((t) => t.name);
+    expect(wireNames).toContain("web_fetch");
+
+    const live = (session as unknown as { activatedToolNames: Set<string> }).activatedToolNames;
+    expect(live.has("web_fetch")).toBe(true);
+    await session.lifecycle.dispose();
+    session = undefined;
+
+    const reopened = makeSession("test_activation_e2e", new ScriptedChatProvider([textTurn("x")]));
+    await reopened.lifecycle.init();
+    session = reopened;
+    const reseeded = (reopened as unknown as { activatedToolNames: Set<string> }).activatedToolNames;
+    expect(reseeded.has("web_fetch")).toBe(true);
+  }, 30000);
 });

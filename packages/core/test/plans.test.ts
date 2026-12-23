@@ -1,8 +1,6 @@
 // Plan-file persistence: write/read round trip, slug derivation, listing, and
-// the in-place status rewrite. The status rewrite previously used a broken
-// capture-group `replace` that clobbered the session id, emitted a literal
-// `$2` for the created date, and dropped the closing `_` of the markdown
-// italic — these tests lock in the corrected line-scoped rewrite.
+// the in-place status rewrite (line-scoped, preserving session id and markdown
+// italic markers).
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";

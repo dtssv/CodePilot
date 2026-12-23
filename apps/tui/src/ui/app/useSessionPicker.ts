@@ -1,9 +1,6 @@
-// Session picker overlay logic extracted from App.tsx: the /resume session
-// picker (search corpus, tree grouping, pin/archive/rename/delete actions),
-// the /tree branch navigator, and the resume/load plumbing they share. One
-// concept: picking and adopting sessions. Moved verbatim — useCallback
-// dependency arrays are preserved exactly as they were, including any
-// historical laxness, so closure semantics are unchanged by construction.
+// Session picker overlay logic: the /resume session picker (search corpus,
+// tree grouping, pin/archive/rename/delete actions), the /tree branch
+// navigator, and the shared resume/load plumbing.
 
 import React from "react";
 import { resumeNoticeCopy } from "@codepilot/ui-kit";

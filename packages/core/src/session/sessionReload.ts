@@ -1,20 +1,20 @@
-// Mid-session resource reload. Editing MCP server files, skills, or custom
-// agents outside the session used to require a restart; reload re-reads the
-// file-backed configuration and reconciles the live session:
+// Mid-session resource reload: re-reads file-backed configuration and
+// reconciles the live session.
 //
 // - skills and custom agents re-discover against the fresh config (dirs and
-//   disabled lists may themselves have changed), the skill tool's store swaps
+//   disabled lists may have changed), the skill tool's store swaps
 //   atomically, and the system prompt rebuilds so the model sees the new
 //   surface on the next turn;
 // - MCP servers reconcile by diff: added entries start, removed entries
-//   stop, changed entries restart (which re-registers their tools under the
-//   current exposure), and entries freshly marked `disabled` stop in place.
+//   stop, changed entries restart, and entries marked `disabled` stop in
+//   place.
 //
 // Refused while a turn is busy — swapping the tool surface mid-turn would
 // invalidate tool declarations the model is actively using.
 
 import { loadConfig } from "../config/load.js";
 import { discoverPlugins, mergePluginConfig, pluginResourcePaths } from "@codepilot/plugins/plugins.js";
+import { allowsCapability } from "@codepilot/plugins/gating.js";
 import { PluginTrustStore } from "@codepilot/plugins/plugins-trust.js";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { loadPluginRuntimes } from "@codepilot/plugins/runtime.js";
@@ -46,6 +46,9 @@ export interface ReloadHost {
   skillToolHandle: SkillToolHandle | null;
   pluginSkillDirs: string[];
   pluginAgentDirs: string[];
+  /** Live plugin-UI capability snapshot — re-evaluated during reload because
+   * an edited manifest can grant or withdraw the permission mid-session. */
+  pluginUiAllowed?: Record<string, boolean>;
   rebuildSystemPrompt(): Promise<void>;
   /** Late-boot assignment targets (same structural host-cast fields the
    * lifecycle init path writes). */
@@ -157,12 +160,10 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     throw new Error("wait for the current turn to finish before reloading");
   }
   const fileConfig = await loadConfig(host.cwd);
-  // Plugin contributions re-resolve on every reload — editing a plugin's
-  // hooks, MCP servers or skill/agent resources used to require a restart.
-  // Discovery, trust gating and the merge mirror session construction exactly;
-  // content-hash drift fails closed (the plugin drops out until re-approved).
-  // Fault-isolated per construction semantics: a broken plugin must never
-  // abort the reload, and the session keeps its previous plugin state then.
+  // Plugin contributions re-resolve on every reload. Discovery, trust gating
+  // and merge mirror session construction; content-hash drift fails closed
+  // (the plugin drops out until re-approved). Fault-isolated: a broken plugin
+  // never aborts the reload, and the session keeps its previous plugin state.
   let fresh = fileConfig;
   let runtimeNote = "";
   try {
@@ -215,6 +216,12 @@ export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
     // transform and sink; a failed or untrusted edit keeps the in-memory
     // instance running (it was consented when loaded); a removed plugin
     // degrades the session to the default loop.
+    // The UI capability snapshot re-evaluates with discovery: an edited
+    // manifest can grant or withdraw `ui`, and the mediation gate must read
+    // the current truth rather than the construction-time one.
+    host.pluginUiAllowed = Object.fromEntries(
+      [...plugins].map(([name, p]) => [name, allowsCapability(p.manifest, "ui", strictPermissions)]),
+    );
     const loaded = await loadPluginRuntimes(plugins, runtimeRegistry, trust, strictPermissions);
     for (const [plugin, message] of loaded.errors) {
       emitReloadAudit(host, {

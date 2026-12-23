@@ -253,6 +253,34 @@ describe("derived views", () => {
     });
   });
 
+  it("touchedFiles expands a code_mode manifest into per-file entries", () => {
+    const manifestResult: Event = {
+      type: "tool_result",
+      toolCallId: "cm1",
+      name: "code_mode",
+      content: "ok",
+      structuredContent: {
+        stdout: [],
+        stderr: [],
+        filesWritten: [
+          { tool: "write_file", input: { path: "docs/a.md", content: "x\ny" } },
+          { tool: "edit_file", input: { path: "src/b.ts", search: "o", replace: "p\nq" } },
+        ],
+      },
+    } as unknown as Event;
+    const s = play([
+      call("cm1", "code_mode", { code: "await writeFile(); await editFile();" }),
+      manifestResult,
+    ]);
+    const files = touchedFiles(s.rows);
+    // per-file attribution, never the joined composite display path
+    expect(files.map((f) => f.path).sort()).toEqual(["docs/a.md", "src/b.ts"]);
+    const a = files.find((f) => f.path === "docs/a.md");
+    const b = files.find((f) => f.path === "src/b.ts");
+    expect(a).toMatchObject({ kind: "written", added: 2 });
+    expect(b).toMatchObject({ kind: "edited", added: 2, removed: 1 });
+  });
+
   it("lastUserPrompt, currentActivity and endsInError read the tail", () => {
     const s = play([
       user("u1", "first"),

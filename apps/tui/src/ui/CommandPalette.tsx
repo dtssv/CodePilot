@@ -64,12 +64,8 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement {
   const windowed = filtered.slice(windowStart, windowEnd);
   const hiddenAbove = windowStart;
   const hiddenBelow = filtered.length - windowEnd;
-  // The box keeps a constant row count. The "n more" rows used to appear and
-  // disappear as the selection crossed the window edge, which changed the box
-  // height by a line mid-list; Ink repaints only what moved, so a step left a
-  // stale blank row and the next appeared to skip an entry. The counts live in
-  // the title row instead and the body is padded, so the height never changes
-  // while the selection moves.
+  // The box keeps a constant row count: counts live in the title row and the
+  // body is padded, so the height never changes while selection moves.
   const bodyRows = Math.min(maxRows, Math.max(filtered.length, 1));
   const padRows = Math.max(0, bodyRows - windowed.length);
   const overflow = hiddenAbove + hiddenBelow > 0 ? `${sel + 1}/${filtered.length}` : "";

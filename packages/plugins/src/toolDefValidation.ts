@@ -69,5 +69,31 @@ export function validatePluginToolDef(def: PluginToolDef, pluginName?: string): 
       message: `tool "${name}" registered by ${by} declares unknown permission tier "${String(def.permission)}"`,
     });
   }
+  const domain = def.permissionDomain;
+  if (domain !== undefined) {
+    const shape = typeof domain === "object" && domain !== null && !Array.isArray(domain)
+      ? domain as Record<string, unknown>
+      : undefined;
+    const kind = shape?.kind;
+    if (!shape || (kind !== "path" && kind !== "content" && kind !== "multi-target")) {
+      problems.push({
+        severity: "error",
+        message: `tool "${name}" registered by ${by} declares an unknown permissionDomain kind`,
+      });
+    } else if (kind === "path") {
+      if (typeof shape.inputField !== "string" || shape.inputField.trim() === "") {
+        problems.push({
+          severity: "error",
+          message: `tool "${name}" registered by ${by} declares a path permissionDomain without a non-empty inputField`,
+        });
+      }
+      if (shape.streamingPrecheck !== undefined && shape.streamingPrecheck !== true) {
+        problems.push({
+          severity: "error",
+          message: `tool "${name}" registered by ${by} declares a permissionDomain streamingPrecheck value other than true`,
+        });
+      }
+    }
+  }
   return problems;
 }

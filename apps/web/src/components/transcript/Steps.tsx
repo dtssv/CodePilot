@@ -1,6 +1,7 @@
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 
 import type { ToolRow } from "../../state/rows.js";
+import { toolMatchesQuery } from "../../state/toolSearch.js";
 import {
   deriveUsageMetrics,
   formatDuration,
@@ -24,7 +25,7 @@ import {
   SpinnerIcon,
   XIcon,
 } from "../Icons.js";
-import { SubagentContext, OpenDiffContext, OpenPathContext } from "./contexts.js";
+import { SubagentContext, OpenDiffContext, OpenPathContext, TranscriptSearchContext } from "./contexts.js";
 import { CATEGORY_ICON, CategoryIcon, SubagentStateIcon } from "./icons.js";
 import { ImageStrip } from "./MessageViews.js";
 
@@ -38,10 +39,19 @@ export function StepGroup({ tools, live }: { tools: ToolRow[]; live: boolean }):
   const failed = tools.filter((x) => x.status === "error" && !isInterruptedTool(x)).length;
   const taskTools = tools.filter((x) => x.name === "task");
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const search = useContext(TranscriptSearchContext);
+ // While the in-conversation find bar carries a query, a group whose tools
+ // match anywhere (input, result, name) opens so the DOM find pass can reach
+ // the hit. This is an overlay on top of the fold's own state — the user's
+ // open/closed choice is preserved untouched and resumes when the bar closes.
+  const searchOpen = useMemo(
+    () => search !== undefined && tools.some((x) => toolMatchesQuery(x, search.query, search.caseSensitive)),
+    [tools, search],
+  );
  // Live groups stay open so progress is visible; finished ones fold to a
  // one-line summary unless the user opened them — keep open when the group
  // delegated to sub-agents so their transcripts stay one click away.
-  const open = userOpen ?? (running || live || tools.length <= 2 || taskTools.length > 0);
+  const open = searchOpen || (userOpen ?? (running || live || tools.length <= 2 || taskTools.length > 0));
 
   const categories = [...new Set(tools.map((x) => toolCategory(x.name)))].slice(0, 5);
   const startedAt = tools[0]?.startedAt;
@@ -221,7 +231,12 @@ function StepItem({
   // Failed steps open by default so the error text is one click away (or
   // already visible) — a buried "input" JSON alone does not explain a failure.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const open = userOpen ?? tool.status === "error";
+  const search = useContext(TranscriptSearchContext);
+ // Same search-driven expansion as the group level: a hit inside this step's
+ // detail forces it open while the find bar is active, then the fold's own
+ // state resumes untouched.
+  const searchOpen = search !== undefined && toolMatchesQuery(tool, search.query, search.caseSensitive);
+  const open = searchOpen || (userOpen ?? tool.status === "error");
   const onOpenPath = useContext(OpenPathContext);
   const onOpenDiff = useContext(OpenDiffContext);
   const paths = toolFilePaths(tool.input);

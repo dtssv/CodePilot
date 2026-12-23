@@ -5,7 +5,33 @@
  */
 
 import { createTranscriptProjectionAdapter, domTranscriptProjectionPolicy, materializeDomPlainTranscriptRow } from "@codepilot/ui-kit";
-import { fileChangeFromToolCall, isFileMutation } from "./diff.js";
+import { fileChangeFromManifest, fileChangeFromToolCall, isFileMutation } from "./diff.js";
+import { readFilesWrittenManifest } from "@codepilot/contracts/fileWrites.js";
+import type { ToolSkeleton } from "@codepilot/ui-kit";
+import type { Event } from "@codepilot/contracts/events.js";
+
+/**
+ * Change-card input for one tool row. Direct mutations derive from the call
+ * input; writes nested inside a code_mode execution only become knowable when
+ * its result lands, so those derive from the result event's filesWritten
+ * manifest instead — the same `{tool, input}` shape either way.
+ */
+function changeForTool(
+  tool: ToolSkeleton,
+  event: Event,
+): ReturnType<typeof fileChangeFromToolCall> {
+  if (isFileMutation(tool.name)) {
+    return fileChangeFromToolCall(tool.name, tool.input);
+  }
+  if (
+    tool.name === "code_mode" &&
+    event.type === "tool_result" &&
+    event.toolCallId === tool.id
+  ) {
+    return fileChangeFromManifest(readFilesWrittenManifest(event.structuredContent));
+  }
+  return null;
+}
 import type { MessageRow, Row, ToolRow } from "./rows.js";
 
 export interface WebTranscriptPlatform {
@@ -39,11 +65,10 @@ export const webTranscriptProjection = createTranscriptProjectionAdapter<Row, We
 
   materializeTool(skeleton, context): Row | undefined {
     const prev = context.previous?.kind === "tool" ? context.previous.tool : undefined;
-    const change = prev
-      ? prev.change
-      : isFileMutation(skeleton.tool.name)
-        ? fileChangeFromToolCall(skeleton.tool.name, skeleton.tool.input)
-        : null;
+    // `prev.change` wins once computed so rewrites never lose the card; when
+    // it is still absent (code_mode results land after the input-time pass)
+    // the current event gets another chance to yield it.
+    const change = prev?.change ?? changeForTool(skeleton.tool, context.event);
     const tool: ToolRow = { ...skeleton.tool, change };
     return { kind: "tool", at: context.at, tool };
   },

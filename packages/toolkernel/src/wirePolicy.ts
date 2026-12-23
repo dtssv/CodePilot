@@ -35,6 +35,17 @@ export function isCodeModeCallableTool(tool: ToolDef): boolean {
   return exposure === "direct" || exposure === "deferred" || exposure === "codeModeOnly";
 }
 
+/** True when discovery may activate the tool onto a later provider wire.
+ * Plugins are excluded even though their effective exposure is deferred:
+ * third-party schemas never cross into the provider tools array without the
+ * host's explicit trust posture changing. `codeModeOnly` is a strict terminal
+ * reachability class, not a deferred state waiting for promotion. */
+export function isSearchActivatableTool(tool: ToolDef): boolean {
+  if (tool.source === "plugin") return false;
+  const exposure = toolExposure(tool);
+  return exposure === "deferred" || exposure === "deferredModelOnly";
+}
+
 /**
  * Whether to shrink the wire set to the tools self-declared `direct`.
  * Default on when code_mode is enabled; `deferredWire: false` or

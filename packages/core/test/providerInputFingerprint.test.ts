@@ -1,6 +1,5 @@
-// The input-side oracle is only worth its golden if it actually detects drift:
-// a fingerprint insensitive to composition changes would pass trivially. These
-// mutations mirror the regression classes the oracle exists to catch.
+// The input-side oracle is only worth its golden if it detects drift: these
+// mutations cover the composition changes the fingerprint must catch.
 
 import { describe, expect, it } from "vitest";
 import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";

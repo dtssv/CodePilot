@@ -513,8 +513,8 @@ export class DoomLoopDetector {
     if (pk) {
       // Distinguish a fold-induced spiral (re-reading ground already read)
       // from legitimate paging (advancing through a large file). Only a window
-      // that highly OVERLAPS a previously-read window counts toward the budget;
-      // a fresh region is progress and RESETS the count (plus records itself).
+      // that overlaps an already-read window counts toward the budget; a fresh
+      // region is progress and resets the count.
       const req = readWindow(input);
       const prior = this.pathWindows.get(pk) ?? [];
       const overlapping =

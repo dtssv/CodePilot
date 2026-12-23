@@ -296,10 +296,13 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
       const entries = historyRef.current ?? [];
       const matches = searchHistory(entries, m.query, 50);
       const hit = matches[Math.min(m.selected, matches.length - 1)];
-      if (hit) onChange(hit.text);
+      // The refill is an edit, not a navigation: route it through apply so the
+      // pre-refill content lands on the undo stack as one atomic snapshot —
+      // a single undo after accepting returns to whatever was typed before.
+      if (hit) apply({ value: hit.text, cursor: hit.text.length });
       setMenu(null);
     },
-    [onChange],
+    [apply],
   );
 
   const acceptFile = React.useCallback(
@@ -571,6 +574,16 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
         }
         setVim(v);
         apply(cur);
+        return;
+      }
+
+      // Esc in plain insert mode opens the queryless history browser — the
+      // same newest-first popup Ctrl+R raises, entered without a search chord.
+      // The composer draft is stashed in priorValue and restored untouched if
+      // the browser is Esc-cancelled, so the round trip is non-destructive.
+      // Vim insert mode never reaches here: its Esc leaves insert mode above.
+      if (isEscape(input, key)) {
+        setMenu({ kind: "history", query: "", selected: 0, priorValue: value });
         return;
       }
 

@@ -156,6 +156,7 @@ export function contextReport(host: CompactHost): {
     toolExposure: host.config.toolExposure,
     editTool: host.config.editTool,
     previouslyAdvertised: host.advertisedToolNames,
+    activatedToolNames: host.activatedToolNames,
     deferredWire,
   });
   const wireNames = new Set(wireTools.map((t) => t.name));
@@ -290,6 +291,7 @@ export async function preciseContextCount(
       toolExposure: host.config.toolExposure,
       editTool: host.config.editTool,
       previouslyAdvertised: host.advertisedToolNames,
+      activatedToolNames: host.activatedToolNames,
       deferredWire: resolveDeferredWire(host.config),
     });
     const res = await provider.countTokens({

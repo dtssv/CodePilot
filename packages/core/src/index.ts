@@ -128,7 +128,7 @@ export type { SessionUsageSummary, SubagentUsageRow, UsageTotals } from "@codepi
 export { abortUserBash } from "./session/userBash.js";
 export type { BranchNodeSummary } from "@codepilot/session-store/branchTreeView.js";
 export {
-  createSession, listSessions, setSessionPinned, setSessionArchived, renameSession, 
+  createSession, listSessions, searchSessions, setSessionPinned, setSessionArchived, renameSession, 
   SESSIONS_DIR, normalizeCwd, sameCwd, loadCwdFromDisk, readSessionEventsWithFork, 
   buildSingleProvider, SESSION_ID_PATTERN
 } from "./session/session-utils.js";

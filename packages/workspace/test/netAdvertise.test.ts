@@ -22,8 +22,8 @@ describe("advertiseUrl", () => {
   });
 
   it("rejects a file:// serve URL (desktop SPA origin) with a clear warning", () => {
-    // Regression: the desktop app's page origin is file://; it must never
-    // become the QR payload. advertiseUrl refuses non-http(s) schemes.
+    // The desktop page origin is file://; it must never become the QR payload.
+    // advertiseUrl refuses non-http(s) schemes.
     const r = advertiseUrl("file:///Applications/CodePilot%20Agent.app/index.html");
     expect(r.rewritten).toBe(false);
     expect(r.warning).toMatch(/http\(s\)/i);

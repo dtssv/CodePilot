@@ -123,6 +123,11 @@ export interface McpManagerOptions {
   startupTimeoutMs?: number;
   /** Advertise sampling/elicitation when the host can handle reverse requests. */
   clientReverseRequests?: boolean;
+  /** How long a replaced connection generation may keep serving its in-flight
+   * calls before it is force-stopped (ms). Calls carry their own request
+   * timeouts, so the default is generous; every forced stop fails the calls
+   * still pending on the retired connection. */
+  drainTimeoutMs?: number;
 }
 
 /**
@@ -138,6 +143,11 @@ const MCP_HEARTBEAT_INTERVAL_MS = 30_000;
  * respawn per probe tick. */
 const MCP_HEARTBEAT_MAX_BACKOFF_MS = 60_000;
 
+/** Default drain deadline for a retired connection generation: long enough
+ * that any call within its own request timeout finishes first, short enough
+ * that a dead server's process does not linger for the life of the session. */
+const MCP_DRAIN_TIMEOUT_MS = 60_000;
+
 interface HeartbeatState {
   consecutiveFailures: number;
   /** Earliest time the next probe/reconnect may run (backoff gate). */
@@ -148,6 +158,20 @@ interface HeartbeatState {
 
 export class McpManager {
   private readonly clients = new Map<string, McpClient>();
+  /** In-flight call counts keyed by client OBJECT, not server name: a call is
+   * bound at dispatch time to the connection generation that serves it, and
+   * the binding survives the generation's replacement. Retired generations
+   * drain on this count. */
+  private readonly inFlight = new Map<McpClient, number>();
+  /** Waiters resolving when a client's in-flight count next reaches zero. */
+  private readonly inFlightEmpty = new Map<McpClient, Array<() => void>>();
+  /** Replaced generations awaiting drain: still connected so their in-flight
+   * calls complete, but no longer serving new ones. */
+  private readonly draining = new Set<McpClient>();
+  /** Per-server serialization of generation replacement so two concurrent
+   * reconnects of the same server commit in order instead of racing the
+   * build phase. */
+  private readonly replacementQueue = new Map<string, Promise<void>>();
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private readonly heartbeat = new Map<string, HeartbeatState>();
   private heartbeatIntervalMs = MCP_HEARTBEAT_INTERVAL_MS;
@@ -269,56 +293,152 @@ export class McpManager {
       this.requestTimeoutMs = opts.requestTimeoutMs;
       this.startupTimeoutMs = opts.startupTimeoutMs;
       this.clientReverseRequests = opts.clientReverseRequests === true;
+      this.drainTimeoutMs = opts.drainTimeoutMs;
     }
   }
 
   private readonly requestTimeoutMs?: number;
   private readonly startupTimeoutMs?: number;
   private readonly clientReverseRequests: boolean = false;
+  private readonly drainTimeoutMs?: number;
+
+ /** Build a client for one server and run its startup handshake WITHOUT
+ * touching the live generation map. Throwing here means no generation was
+ * committed — the caller decides whether a previous generation stays in
+ * place (replacement) or the slot stays empty (first start). */
+  private async buildAndStartClient(name: string, cfg: McpServerConfigEntry): Promise<McpClient> {
+    const c = buildClient(name, cfg, this.ctx);
+    // Per-server tool timeout overrides the global tool timeout.
+    const perServer =
+      cfg && typeof cfg === "object" && "timeoutMs" in cfg
+        ? (cfg as { timeoutMs?: number }).timeoutMs
+        : undefined;
+    const toolMs =
+      typeof perServer === "number" && Number.isFinite(perServer)
+        ? perServer
+        : this.requestTimeoutMs;
+    if (toolMs !== undefined) c.setRequestTimeoutMs?.(toolMs);
+    if (this.startupTimeoutMs !== undefined) {
+      c.setStartupTimeoutMs?.(this.startupTimeoutMs);
+    }
+    if (this.clientReverseRequests) {
+      c.setClientReverseRequests?.(true);
+    }
+    try {
+      await c.start();
+    } catch (err) {
+      const tail = c.getStderrTail?.().trim() ?? "";
+      if (tail) {
+        const message = (err as Error).message ?? String(err);
+        throw Object.assign(new Error(`${message}\n--- stderr (tail) ---\n${tail}`), { cause: err });
+      }
+      throw err;
+    }
+    return c;
+  }
+
+ /** Collect (never throw) a startup failure the way startup always has:
+ * start-errors list, listener fan-out, stderr line. */
+  private recordStartError(name: string, err: unknown): void {
+    const message = (err as Error).message ?? String(err);
+    const se: McpStartError = { server: name, message };
+    this.startErrs.push(se);
+    for (const l of this.errorListeners) {
+      try {
+        l(se);
+      } catch {
+ /* ignore */
+      }
+    }
+    process.stderr.write(
+      `[mcp] failed to start ${name}: ${message}\n`
+    );
+  }
+
+ /** The commit point of a generation swap: one synchronous map replacement,
+ * so no observer of `listAllTools()`/`invoke()` ever sees the server without
+ * a generation. The retired connection keeps serving the calls already in
+ * flight on it — they are bound to their generation at dispatch — and is
+ * force-stopped only when they finish or the drain deadline passes. */
+  private commitGeneration(name: string, client: McpClient): void {
+    const previous = this.clients.get(name);
+    this.wireHandler(client);
+    this.clients.set(name, client);
+    if (previous && previous !== client) this.retireGeneration(previous);
+    // A committed generation IS a tool-surface event for every listener:
+    // the replacement may advertise a different surface than its predecessor
+    // (binary update, changed config, first enable), and sessions re-register
+    // per generation. First start fires too — a server enabled mid-session
+    // must reach registries that only ever re-register on this signal. At
+    // boot the handler set is empty and the fan-out is a no-op; sessions read
+    // the settled surface directly.
+    this.toolsChangedDispatch(name);
+  }
+
+ /** Retire a replaced connection generation: in-flight calls on it complete
+ * against the real server they were sent to; once the count reaches zero —
+ * or the drain deadline passes, whichever comes first — the connection is
+ * stopped. Force-stop at the deadline fails whatever is still pending, an
+ * honest transport error rather than a silent abandonment. Detached: callers
+ * never await the drain. */
+  private retireGeneration(client: McpClient): void {
+    if (this.draining.has(client)) return;
+    this.draining.add(client);
+    const deadline = Date.now() + (this.drainTimeoutMs ?? MCP_DRAIN_TIMEOUT_MS);
+    void (async () => {
+      try {
+        while ((this.inFlight.get(client) ?? 0) > 0) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          await new Promise<void>((resolve) => {
+            const waiters = this.inFlightEmpty.get(client) ?? [];
+            waiters.push(resolve);
+            this.inFlightEmpty.set(client, waiters);
+            setTimeout(resolve, remaining);
+          });
+        }
+      } finally {
+        await client.stop().catch(() => undefined);
+        this.draining.delete(client);
+        this.inFlight.delete(client);
+        this.inFlightEmpty.delete(client);
+      }
+    })();
+  }
+
+ /** Serialized generation replacement: the new generation is built and
+ * started while the old one keeps serving — the fetch-before-swap discipline
+ * means a failed replacement leaves the previous generation entirely
+ * untouched, surface and calls alike. Only a fully-started generation ever
+ * reaches the commit point. Concurrent replacements of the same server chain
+ * instead of racing their build phases. */
+  private replaceGeneration(name: string, cfg: McpServerConfigEntry): Promise<void> {
+    const run = (this.replacementQueue.get(name) ?? Promise.resolve()).then(async () => {
+      let client: McpClient;
+      try {
+        client = await this.buildAndStartClient(name, cfg);
+      } catch (err) {
+        this.recordStartError(name, err);
+        return;
+      }
+      this.commitGeneration(name, client);
+    });
+    // A commit-time listener throwing must not wedge the queue: the swap is
+    // already the truth at that point, and future replacements still chain.
+    const chained = run.catch(() => undefined);
+    this.replacementQueue.set(name, chained);
+    return run;
+  }
 
  /** Start one configured server, collecting (not throwing) failures. On
  * success the client is wired and registered; on failure the error lands in
  * the same start-errors list startup uses. */
   private async startOne(name: string, cfg: McpServerConfigEntry): Promise<void> {
-    let c: McpClient | null = null;
     try {
-      c = buildClient(name, cfg, this.ctx);
-      const tunable = c;
-      // Per-server tool timeout overrides the global tool timeout.
-      const perServer =
-        cfg && typeof cfg === "object" && "timeoutMs" in cfg
-          ? (cfg as { timeoutMs?: number }).timeoutMs
-          : undefined;
-      const toolMs =
-        typeof perServer === "number" && Number.isFinite(perServer)
-          ? perServer
-          : this.requestTimeoutMs;
-      if (toolMs !== undefined) tunable.setRequestTimeoutMs?.(toolMs);
-      if (this.startupTimeoutMs !== undefined) {
-        tunable.setStartupTimeoutMs?.(this.startupTimeoutMs);
-      }
-      if (this.clientReverseRequests) {
-        tunable.setClientReverseRequests?.(true);
-      }
-      await c.start();
-      this.wireHandler(c);
-      this.clients.set(name, c);
+      const client = await this.buildAndStartClient(name, cfg);
+      this.commitGeneration(name, client);
     } catch (err) {
-      let message = (err as Error).message ?? String(err);
-      const tail = c?.getStderrTail?.().trim() ?? "";
-      if (tail) message = `${message}\n--- stderr (tail) ---\n${tail}`;
-      const se: McpStartError = { server: name, message };
-      this.startErrs.push(se);
-      for (const l of this.errorListeners) {
-        try {
-          l(se);
-        } catch {
- /* ignore */
-        }
-      }
-      process.stderr.write(
-        `[mcp] failed to start ${name}: ${message}\n`
-      );
+      this.recordStartError(name, err);
     }
   }
 
@@ -414,13 +534,12 @@ export class McpManager {
   async reconnectServer(name: string): Promise<void> {
     const cfg = this.configs[name];
     if (!cfg) throw new Error(`unknown MCP server: ${name}`);
-    const existing = this.clients.get(name);
-    if (existing) {
-      this.clients.delete(name);
-      await existing.stop().catch(() => undefined);
-    }
     this.startErrs = this.startErrs.filter((e) => e.server !== name);
-    await this.startOne(name, cfg as McpServerConfigEntry);
+    // The current generation keeps serving while its replacement starts:
+    // reconnecting is exactly the moment a stop-then-start swap would drop
+    // the surface, and a failed replacement must not take the working
+    // surface down with it.
+    await this.replaceGeneration(name, cfg as McpServerConfigEntry);
   }
 
  /** Update the runtime config for one server. Passing a config starts the
@@ -445,18 +564,33 @@ export class McpManager {
     name: string,
     cfg: McpServerConfigEntry | null,
   ): Promise<void> {
-    const existing = this.clients.get(name);
-    if (existing) {
-      this.clients.delete(name);
-      await existing.stop().catch(() => undefined);
-    }
     this.startErrs = this.startErrs.filter((e) => e.server !== name);
     if (cfg === null) {
+      // Deliberate withdrawal: the surface drops now, but calls already in
+      // flight on the retired connection still drain rather than dying with
+      // the config edit.
+      const existing = this.clients.get(name);
+      this.clients.delete(name);
       delete this.configs[name];
-      return;
+      if (existing) this.retireGeneration(existing);
+      // A replacement already in its build phase commits later — without
+      // this guard the withdrawal would be resurrected by a generation that
+      // started before it but committed after. A fresher write re-adding the
+      // server wins instead: the guard no-ops when the config is back.
+      const guard = (this.replacementQueue.get(name) ?? Promise.resolve()).then(() => {
+        if (this.configs[name]) return;
+        const late = this.clients.get(name);
+        if (late) {
+          this.clients.delete(name);
+          this.retireGeneration(late);
+        }
+      });
+      const chained = guard.catch(() => undefined);
+      this.replacementQueue.set(name, chained);
+      return guard;
     }
     this.configs[name] = cfg;
-    await this.startOne(name, cfg);
+    await this.replaceGeneration(name, cfg);
   }
 
  /** Add a listener for per-server startup errors. */
@@ -518,14 +652,49 @@ export class McpManager {
     affinityHandler?: McpServerRequestHandler | null,
   ): Promise<McpInvokeResult> {
     const c = this.clients.get(server);
-    if (!c) throw new Error(`unknown MCP server: ${server}`);
-    if (!affinityHandler) return c.invokeTool({ name, arguments: args });
-    this.enterAffinity(server, affinityHandler);
+    if (!c) throw this.unavailableError(server);
+    // The call binds to this generation at dispatch: replacement of the
+    // server slot does not move it, and the retired connection is drained —
+    // not killed — underneath it.
+    this.inFlight.set(c, (this.inFlight.get(c) ?? 0) + 1);
+    const run = () => c.invokeTool({ name, arguments: args });
     try {
-      return await c.invokeTool({ name, arguments: args });
+      if (!affinityHandler) return await run();
+      this.enterAffinity(server, affinityHandler);
+      try {
+        return await run();
+      } finally {
+        this.exitAffinity(server, affinityHandler);
+      }
     } finally {
-      this.exitAffinity(server, affinityHandler);
+      const left = (this.inFlight.get(c) ?? 1) - 1;
+      if (left <= 0) {
+        this.inFlight.delete(c);
+        const waiters = this.inFlightEmpty.get(c);
+        if (waiters) for (const resolve of waiters.splice(0)) resolve();
+      } else {
+        this.inFlight.set(c, left);
+      }
     }
+  }
+
+ /** Dispatch-time failure taxonomy. A configured server with no live
+ * generation (startup failed, first start still running) rejects calls it
+ * never saw: the error says so explicitly — nothing executed, no side
+ * effects happened, retrying once the server is back is safe for any tool,
+ * idempotent or not. What never happens here is an automatic resend: the
+ * decision belongs to the caller, who alone knows whether the call is safe
+ * to repeat. Mid-flight failures are a different truth — the call may or
+ * may not have executed — and surface as their own transport errors. */
+  private unavailableError(server: string): Error {
+    if (this.configs[server]) {
+      return new Error(
+        `MCP_SERVER_UNAVAILABLE: server "${server}" is configured but not running ` +
+          `(startup failed or is still in progress) — the call was never sent, ` +
+          `so nothing executed; it is safe to retry once the server is back`,
+      );
+    }
+    return new Error(`unknown MCP server: ${server}`);
   }
 
   /** Record a session's handler as the active reverse-request target for a
@@ -560,7 +729,7 @@ export class McpManager {
     uri: string
   ): Promise<McpResourceReadResult> {
     const c = this.clients.get(server);
-    if (!c) throw new Error(`unknown MCP server: ${server}`);
+    if (!c) throw this.unavailableError(server);
     return c.readResource(uri);
   }
 
@@ -570,15 +739,19 @@ export class McpManager {
     args?: Record<string, string>
   ): Promise<unknown> {
     const c = this.clients.get(server);
-    if (!c) throw new Error(`unknown MCP server: ${server}`);
+    if (!c) throw this.unavailableError(server);
     return c.getPrompt(name, args);
   }
 
   async stopAll(): Promise<void> {
     this.stopHeartbeat();
     this.heartbeat.clear();
-    await Promise.all([...this.clients.values()].map((c) => c.stop()));
+    const all = new Set<McpClient>([...this.clients.values(), ...this.draining]);
+    await Promise.all([...all].map((c) => c.stop()));
     this.clients.clear();
+    this.draining.clear();
+    this.inFlight.clear();
+    this.inFlightEmpty.clear();
   }
 
  /** Register a reverse-request handler; returns an unregister function the

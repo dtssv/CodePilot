@@ -1,5 +1,4 @@
 // Plugin runtime toolkit: context transform, event sink, and contributed tools.
-// Extracted from Session (move-only split).
 
 import type { PluginToolDef } from "@codepilot/agentkernel/runtimeContract.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
@@ -93,6 +92,11 @@ export function registerPluginTool(host: PluginHost, def: PluginToolDef, opts: {
     description: typeof def.description === "string" ? def.description : "",
     inputSchema: jsonSchemaToZod(schema as Record<string, unknown>),
     permission: def.permission ?? "execute",
+    // Host-assigned trust posture: plugin schemas never self-authorize direct
+    // wire exposure, and omitted target metadata is opaque content rather than
+    // a claimed filesystem domain.
+    exposure: "deferred",
+    permissionDomain: def.permissionDomain ?? { kind: "content" },
     source: "plugin",
     ...(opts.pluginName ? { pluginMeta: { pluginName: opts.pluginName } } : {}),
     execute: async (input, ctx) => {

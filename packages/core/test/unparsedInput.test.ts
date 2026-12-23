@@ -21,8 +21,8 @@ describe("unparsed tool input typed representation", () => {
   });
 
   it("detects multi-key legacy variants — the pre-typed detector's evasion hole", () => {
-    // Regression: the shape-guessing detector required exactly one key, so
-    // {__raw, extra} evaded the malformed-call guard and executed as input.
+    // Regression: the shape-guessing detector must not let {__raw, extra}
+    // evade the malformed-call guard.
     expect(hasUnparsedInput(tc({ __raw: "raw", extra: 1 }))).toBe(true);
   });
 

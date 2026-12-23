@@ -391,7 +391,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
             value={sourceInput}
             onChange={(e) => {
               setSourceInput(e.target.value);
-              // Any edit invalidates a previously-fetched report.
+              // Any edit invalidates the cached report.
               if (confirming === "__url__") {
                 setConfirming(null);
                 setReport(null);

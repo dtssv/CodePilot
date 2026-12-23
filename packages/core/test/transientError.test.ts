@@ -83,8 +83,8 @@ describe("isTransientError (shared classifier)", () => {
 
   it("is the single source of truth: agent + stopVerify delegate to it", () => {
     expect(fromAgent).toBe(isTransientError);
-    // stopVerify's judge classifier now agrees on the previously-divergent cases
-    // (it used to miss network/timeout).
+    // stopVerify's judge classifier agrees with the shared transient
+    // classifier on network/timeout cases.
     expect(isTransientJudgeFailure("fetch failed")).toBe(true);
     expect(isTransientJudgeFailure("request timed out")).toBe(true);
     expect(isTransientJudgeFailure('tokens limit (访问限制)')).toBe(true);

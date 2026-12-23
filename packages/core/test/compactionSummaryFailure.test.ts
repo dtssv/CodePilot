@@ -1,7 +1,7 @@
-// Summary-failure attribution end to end: a small-model failure must never be
-// the silent hard-trim degradation it used to be. Proactive compactions abort
-// retryably; forced compactions degrade visibly. Either way the operator and
-// the transcript carry the evidence.
+// Summary-failure attribution end to end: a small-model failure is never a
+// silent hard-trim. Proactive compactions abort retryably; forced
+// compactions degrade visibly. Either way the operator and the transcript
+// carry the evidence.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";

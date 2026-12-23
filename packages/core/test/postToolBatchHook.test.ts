@@ -3,7 +3,7 @@
 // counts — and never gates anything (the tools already ran).
 
 import { describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -16,6 +16,7 @@ import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 class BatchProvider implements ChatProvider {
   readonly name = "mock";
@@ -44,9 +45,7 @@ describe("PostToolBatch wiring", () => {
     const dir = mkdtempSync(join(tmpdir(), "batch-hook-"));
     try {
       const log = join(dir, "batch.log");
-      const script = join(dir, "batch.sh");
-      writeFileSync(script, `#!/bin/sh\ncat >> "${log}"\necho '' >> "${log}"\nexit 0\n`, "utf8");
-      chmodSync(script, 0o755);
+      const script = writeHookScript(dir, "batch.sh", `#!/bin/sh\ncat >> "${log}"\necho '' >> "${log}"\nexit 0\n`).command;
       const hooks = new HookEngine(
         { PostToolBatch: [{ matcher: "*", command: script }] },
         dir,
@@ -101,9 +100,7 @@ describe("PostToolBatch wiring", () => {
     const dir = mkdtempSync(join(tmpdir(), "batch-hook-empty-"));
     try {
       const log = join(dir, "batch.log");
-      const script = join(dir, "batch.sh");
-      writeFileSync(script, `#!/bin/sh\ncat >> "${log}"\nexit 0\n`, "utf8");
-      chmodSync(script, 0o755);
+      const script = writeHookScript(dir, "batch.sh", `#!/bin/sh\ncat >> "${log}"\nexit 0\n`).command;
       const hooks = new HookEngine(
         { PostToolBatch: [{ matcher: "*", command: script }] },
         dir,

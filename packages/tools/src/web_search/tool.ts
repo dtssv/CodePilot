@@ -120,6 +120,7 @@ function fallbackAllowed(kind: SearchErrorKind): boolean {
 
 export const webSearchTool: ToolDef<typeof schema> = {
   name: "web_search",
+  exposure: "deferred",
   description:
     "Web search → markdown-linked titles/URLs/snippets; follow up with `web_fetch` for page body. " +
     "Prefer for current docs/errors over training data. Default backend is a keyless structured-search pool with HTML fallback. " +
@@ -132,6 +133,7 @@ export const webSearchTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   outputSchema,
   permission: "network",
+  permissionDomain: { kind: "content" },
   // Each provider attempt carries its own 20s budget; the deterministic
   // fallback chain multiplies that in the worst case. 120s bounds the chain
   // with margin while a healthy path answers in one attempt.

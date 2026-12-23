@@ -49,3 +49,18 @@ describe("session/history/forkPoints RPC", () => {
     expect(() => handleSessionForkPoints(ctx, { sessionId: "nope" })).toThrow(/session not found/);
   });
 });
+
+describe("fork point identity", () => {
+  const ctx = { initialized: true, sessions: new Map() } as unknown as ServerContext;
+
+  afterEach(() => {
+    liveSessions.delete("stub-live");
+  });
+
+  it("carries the message event id so clients can match a rendered row exactly", () => {
+    const withId = { type: "message", role: "user", id: "msg-42", content: [{ type: "text", text: "hello" }], ts: 1 } as Event;
+    liveSessions.set("stub-live", { session: { id: "stub", history: { getEvents: () => [withId] } }, holders: new Set(), prompts: new Map() } as never);
+    const res = handleSessionForkPoints(ctx, { sessionId: "stub-live" });
+    expect(res.points[0]).toMatchObject({ index: 0, id: "msg-42", text: "hello" });
+  });
+});

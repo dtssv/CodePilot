@@ -59,6 +59,7 @@ export type PromptHost = {
   toolResultReplay?: import("@codepilot/agentkernel/toolResultReplay.js").ToolResultReplay;
   persistedToolSurface: Set<string>;
   advertisedToolNames: Set<string>;
+  activatedToolNames: Set<string>;
   artifacts: ArtifactStore;
   permissionEngine: PermissionEngine;
   sandboxResolution: ResolvedSandbox;

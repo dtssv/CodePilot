@@ -26,7 +26,7 @@ function emittingHook(file: string, json: string): string {
     `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`,
     { mode: 0o755 },
   );
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 /** Hook echoing the text it RECEIVED — proves what each chain position sees. */
@@ -36,7 +36,7 @@ function echoHook(file: string): string {
     `#!/bin/sh\npayload=$(cat)\necho "$payload"`,
     { mode: 0o755 },
   );
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 const INPUT: SystemPromptSectionHookInput = {
@@ -151,7 +151,7 @@ describe("SystemPromptSection adjudication chain", () => {
   it("a crashing hook is skipped with a warning and the chain continues", async () => {
     writeFileSync(join(dir, "crash.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
     const e = engine([
-      { matcher: "*", command: `sh ${join(dir, "crash.sh")}` },
+      { matcher: "*", command: `sh crash.sh` },
       { matcher: "*", command: emittingHook("ok.sh", '{"text":"after crash"}') },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
@@ -163,7 +163,7 @@ describe("SystemPromptSection adjudication chain", () => {
     writeFileSync(join(dir, "crash.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
     const e = engine([
       { matcher: "*", command: emittingHook("first.sh", '{"text":"rewrite in progress"}') },
-      { matcher: "*", command: `sh ${join(dir, "crash.sh")}`, failClosed: true },
+      { matcher: "*", command: `sh crash.sh`, failClosed: true },
     ]);
     const r = await e.runSystemPromptSection(INPUT);
     expect(r?.text).toBe("original policy text");

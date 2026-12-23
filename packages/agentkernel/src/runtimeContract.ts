@@ -7,6 +7,7 @@ import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { ProviderMessage } from "@codepilot/contracts/chatProvider.js";
+import type { ToolPermissionDomain } from "@codepilot/contracts/toolDescriptor.js";
 
 /** Lifecycle state of a runtime instance. */
 export type AgentRuntimeState = "idle" | "running" | "waiting_permission";
@@ -27,6 +28,13 @@ export interface PluginToolDef {
    * "execute" when omitted (the safe, prompt-by-default tier).
    */
   permission?: "read" | "write" | "execute" | "network";
+  /**
+   * Optional permission-target domain declaration. The host treats an omitted
+   * domain as content-scoped: plugin input is opaque third-party data unless
+   * the plugin explicitly describes it. Even a declared domain only steers
+   * adjudication; it cannot grant authority by itself.
+   */
+  permissionDomain?: ToolPermissionDomain;
   /** Run the tool. Returns plain text content (+ optional error flag). */
   execute(
     input: unknown,
@@ -104,8 +112,10 @@ export interface AgentRuntime {
  * needs from the core.
  */
 export interface RuntimeToolkit {
- /** ABI version, bumped when a member changes shape. */
-  readonly version: 4;
+ /** ABI version, bumped when a member changes shape. Version 5 adds the
+  * optional plugin-UI surface (`ui` plugin-facing, `pluginUiBridge`
+  * host-facing). */
+  readonly version: 5;
  /**
   * Register a tool the model can call. Executed through the same pipeline
   * as built-in tools (permission check, hooks, Zod validation, telemetry).
@@ -140,6 +150,48 @@ export interface RuntimeToolkit {
   visibleTools(deps: AgentDeps, mode: AgentMode): string[];
  /** Strip credentials from text before it reaches the transcript. */
   redactToolOutput(text: string): string;
+ /**
+  * Plugin-facing UI surface. Undefined on the shared base toolkit: panel
+  * ownership is per-plugin, so the host installs this member on the
+  * per-plugin facade with the caller's identity already bound. Also absent
+  * when the session has no UI host (a surface without a renderer must say so
+  * honestly rather than accept frames into the void). Methods resolve with a
+  * refusal reason or null on acceptance — never reject for validation or
+  * trust refusals, since frame pushes are typically fire-and-forget.
+  */
+  ui?: {
+    /** Create or replace a panel wholesale. `frame` must satisfy the
+     * declarative component-tree contract; `opts.onEvent` stays on the
+     * plugin side of the boundary and receives that panel's interaction
+     * events (the host never sees the function). */
+    render(frame: unknown, opts?: { onEvent?: (event: unknown) => void }): Promise<string | null>;
+    /** Replace the tree of an existing panel. */
+    update(panelId: string, root: unknown): Promise<string | null>;
+    /** Remove a panel. */
+    unrender(panelId: string): Promise<void>;
+  };
+ /**
+  * Host-facing bridge for plugin-UI frames. NOT for plugin consumption —
+  * plugin-facing access is the per-plugin `ui` facade member, which binds
+  * the caller's identity; this bridge takes the plugin name explicitly so
+  * the mediation layer can attribute ownership. Undefined when the session
+  * has no UI host. The sink argument is the reverse interaction channel:
+  * the host calls it with declarative events addressed to the plugin's
+  * panels, and each transport (in-process facade, isolated worker stub)
+  * supplies its own dispatch.
+  */
+  pluginUiBridge?: {
+    render(
+      plugin: string,
+      frame: unknown,
+      sink: (panelId: string, event: unknown) => void,
+    ): string | null;
+    update(plugin: string, panelId: string, root: unknown): string | null;
+    unrender(plugin: string, panelId: string): void;
+    /** Drop every panel and event sink the plugin owns (worker death,
+     * runtime teardown). */
+    detach(plugin: string): void;
+  };
 }
 
 /**
@@ -161,6 +213,10 @@ export interface RuntimeToolkitOptions {
    * Required in real composition; a bare toolkit refuses rather than pretending
    * unredacted text is safe. */
   redactToolOutput?: (text: string) => string;
+  /** Session plugin-UI host bridge, bound to the session's frame registry.
+   * Absent on hosts without a UI surface — panels then stay unavailable
+   * rather than pretending to render. */
+  pluginUiBridge?: RuntimeToolkit["pluginUiBridge"];
 }
 
 
@@ -192,6 +248,9 @@ export interface RuntimeResolveOptions {
   /** Host secret-redaction implementation used to build the default toolkit
    * when `toolkit` is omitted. */
   redactToolOutput?: (text: string) => string;
+  /** Session plugin-UI host bridge, forwarded onto the default toolkit when
+   * `toolkit` is omitted. */
+  pluginUiBridge?: RuntimeToolkit["pluginUiBridge"];
 }
 
 /** A named constructor for runtimes. Registered in the RuntimeRegistry. */

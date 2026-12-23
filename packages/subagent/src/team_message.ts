@@ -24,6 +24,8 @@ export const teamMessageTool: ToolDef<typeof schema> = {
   // Messaging mutates no files but does affect a peer's behavior; write tier
   // matches the other coordination surface (task_board).
   permission: "write",
+  permissionDomain: { kind: "content" },
+  exposure: "deferred",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
     if (!ctx.sessionId) {

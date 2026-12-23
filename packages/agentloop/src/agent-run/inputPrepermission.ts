@@ -1,12 +1,13 @@
-// Permission pre-adjudication for single-path write tools: while the model is
-// still streaming a large write_file / edit_file input, the `path` member is
-// the first root field to close. Permission evaluation for these tools is
-// path-domain (rules, sandbox containment, workspace boundary), so the full
-// resolution — including the interactive prompt — can start as soon as the
-// path is final instead of waiting for the whole content payload to generate.
-// The human review surface is preserved twice over: the input content streams
-// live in the transcript while the approval card is open, and the seal-time
-// verification below re-checks the decision against the complete input.
+// Permission pre-adjudication for tools whose declarative permission domain
+// marks one root path member as stream-precheckable: while the model is still
+// streaming a large input, that target member is commonly the first root field
+// to close. Permission evaluation for such a tool is path-domain (rules,
+// sandbox containment, workspace boundary), so the full resolution — including
+// the interactive prompt — can start as soon as the target is final instead of
+// waiting for the whole content payload to generate. The human review surface
+// is preserved twice over: the input content streams live in the transcript
+// while the approval card is open, and the seal-time verification below
+// re-checks the decision against the complete input.
 //
 // Safety contract:
 // - Execution still waits for the sealed call; only the decision moves earlier.
@@ -26,25 +27,22 @@ import type { AgentMode } from "@codepilot/contracts/modes.js";
 import type { ReviewEvidence } from "@codepilot/permissions/permissionClassifier.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
 import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
+import { streamingPermissionPrecheckField } from "@codepilot/toolkernel/permissionDomain.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";
 import { resolveToolPermission, type ToolPermissionOutcome } from "../agent-toolPermission.js";
-
-/** Tools whose permission domain is a single root `path` string. Multi-path
- * tools (apply_patch) are excluded deliberately — no single field closes early
- * enough to adjudicate the whole call. */
-const PRECHECK_TOOLS = new Set(["write_file", "edit_file"]);
 
 interface PrecheckState {
   parser: StreamingJsonParser;
   tracker: RootStringTracker;
+  field: string;
   fired: boolean;
 }
 
 export interface AdoptablePrecheck {
   /** Resolves once the early resolution settles (approved, denied, or shaped). */
   promise: Promise<ToolPermissionOutcome | undefined>;
-  /** The path string the precheck adjudicated, for seal-time verification. */
-  path: string;
+  /** The target string the precheck adjudicated, for seal-time verification. */
+  target: string;
 }
 
 /**
@@ -79,10 +77,17 @@ export class InputPrepermission {
       this.unnamed.set(toolCallId, pending);
       return;
     }
-    if (!PRECHECK_TOOLS.has(toolName)) return;
+    const declaredTool = this.args.deps.tools.get(toolName);
+    const precheckField = declaredTool ? streamingPermissionPrecheckField(declaredTool) : undefined;
+    if (!precheckField) return;
     let st = this.states.get(toolCallId);
     if (!st) {
-      st = { parser: new StreamingJsonParser(), tracker: new RootStringTracker(), fired: false };
+      st = {
+        parser: new StreamingJsonParser(),
+        tracker: new RootStringTracker(),
+        field: precheckField,
+        fired: false,
+      };
       this.states.set(toolCallId, st);
       const buffered = this.unnamed.get(toolCallId);
       if (buffered) {
@@ -101,10 +106,10 @@ export class InputPrepermission {
       return;
     }
     st.tracker.apply(events);
-    const pathMember = st.tracker.get("path");
-    if (!pathMember?.closed || pathMember.text.trim() === "") return;
+    const targetMember = st.tracker.get(st.field);
+    if (!targetMember?.closed || targetMember.text.trim() === "") return;
     st.fired = true;
-    this.fire(toolCallId, toolName, pathMember.text);
+    this.fire(toolCallId, toolName, st.field, targetMember.text);
   }
 
   /** The in-flight or settled precheck for one call, if one fired. */
@@ -112,17 +117,17 @@ export class InputPrepermission {
     return this.adoptable.get(callId);
   }
 
-  private fire(callId: string, toolName: string, path: string): void {
+  private fire(callId: string, toolName: string, field: string, target: string): void {
     const { deps, emit, agentMode, reviewEvidence } = this.args;
     const tool = deps.tools.get(toolName);
     if (!tool || filterToolsByMode([tool], agentMode).length === 0) return;
-    let effectiveInput: unknown = { path };
+    let effectiveInput: unknown = { [field]: target };
     if (tool.prepareArguments) {
       try {
         const prepared = tool.prepareArguments(effectiveInput);
         if (prepared !== undefined) effectiveInput = prepared;
       } catch {
-        effectiveInput = { path };
+        effectiveInput = { [field]: target };
       }
     }
     // Only asks carry latency worth hiding. Allow/deny decisions are instant
@@ -150,16 +155,6 @@ export class InputPrepermission {
         return undefined;
       },
     );
-    this.adoptable.set(callId, { promise, path });
+    this.adoptable.set(callId, { promise, target });
   }
-}
-
-/** The exact path string a sealed input carries, or undefined when the shape
- * is not a single-path object. Compared with strict equality — the byte
- * stream is append-only, so any difference means the precheck adjudicated a
- * different target and must be discarded. */
-export function sealedPathOf(input: unknown): string | undefined {
-  if (!input || typeof input !== "object") return undefined;
-  const p = (input as Record<string, unknown>).path;
-  return typeof p === "string" ? p : undefined;
 }

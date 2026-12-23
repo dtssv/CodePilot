@@ -117,6 +117,7 @@ export async function sessionRebuildSystemPrompt(
     toolExposure: host.config.toolExposure,
     editTool: host.config.editTool,
     previouslyAdvertised: host.advertisedToolNames,
+    activatedToolNames: host.activatedToolNames,
     deferredWire: resolveDeferredWire(host.config),
   });
   rememberAdvertisedToolNames(host.advertisedToolNames, toolNames);

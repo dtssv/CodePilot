@@ -1,9 +1,7 @@
 /**
- * Slash-command dispatch: parse → registry lookup → invoke. The 70 handler
- * implementations live in the handlers*.ts domain modules wired through
- * commandRegistry.ts (data-driven dispatch — the giant switch
- * this file used to hold was split in the grandfathered-file decomposition).
- * Types are re-exported from slashTypes.ts so consumer imports stay stable.
+ * Slash-command dispatch: parse → registry lookup → invoke. Handler
+ * implementations live in handlers*.ts domain modules wired through
+ * commandRegistry.ts.
  */
 
 import { isCommand, runCommandWithCustom } from "../commands.js";

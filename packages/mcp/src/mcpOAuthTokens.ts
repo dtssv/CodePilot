@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile, chmod, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
 
-/** Tokens persisted for a server. Mirrors the OAuth token response. */
+/** Tokens persisted for a server: the OAuth token response. */
 export interface McpTokenBundle {
   accessToken: string;
   tokenType: string; // usually "Bearer"

@@ -298,6 +298,7 @@ function runHarnessCommand(
 
 export const harnessBridgeTool: ToolDef<typeof schema> = {
   name: "harness_bridge",
+  exposure: "deferred",
   description:
     "One-shot sandboxed subprocess to an external harness (`claude-code`, `codex`, or `custom`). " +
     "Use for a self-contained second opinion / in-house CLI — not for work you can do with built-in tools, " +
@@ -307,6 +308,7 @@ export const harnessBridgeTool: ToolDef<typeof schema> = {
     "Optional `backend:\"protocol\"` with `harness:\"codex\"` when enabled in config; otherwise CLI scrape.",
   inputSchema: schema,
   permission: "execute",
+  permissionDomain: { kind: "content" },
   interrupt: { behavior: "cancel", termination: "terminating", graceMs: 10_000 },
   async execute(input, ctx) {
     // Invoking an external harness is still delegation, and that harness may
@@ -384,8 +386,8 @@ async function runCliHarness(
       return { content: built.error, isError: true };
     }
 
- // Sandbox parity with bash: wrap the harness command in the session's
- // OS sandbox policy (no persistent shell — one-shot subprocess).
+  // Wrap the harness command in the session's OS sandbox policy (no persistent
+  // shell — one-shot subprocess).
     const policy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
     const wrapped = wrapCommand(built.command, policy);
 

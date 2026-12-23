@@ -68,6 +68,11 @@ export interface AppState {
   turnBudget?: TurnBudgetSnapshot;
  /** Sub-agents spawned by `task` calls, keyed by the parent tool call id. */
   subagents?: Record<string, SubagentRun[]>;
+ /** Live plugin-UI panels, keyed by `${plugin}/${panelId}`. Frames arrive
+  * through the transient session channel and the late-joiner mirror; they
+  * are rendering facts, not transcript facts, so nothing here replays from
+  * history — a fresh open re-seeds from the host's mirror instead. */
+  pluginUi?: Record<string, { plugin: string; panelId: string; frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame }>;
  /** Every unanswered prompt, across sessions, oldest first. `permission`
  * and `question` are the head of the queue for the session on screen —
  * parallel tool calls raise several at once, and other sessions' prompts
@@ -121,6 +126,10 @@ export type Action =
       historyTruncated: boolean;
     }
   | { type: "event"; event: Event }
+ /** Late-joiner seeding: the host's current plugin-UI frame mirror, fetched
+  * once per session open (and per reconnect) because frames never persist
+  * into the replayable transcript. */
+  | { type: "plugin-ui-state"; frames: Array<{ plugin: string; panelId: string; frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame }> }
  /** Batched wire events from the coalescer: one commit for a frame's worth
   * of streaming traffic instead of one per token. Order is preserved —
   * events apply in sequence exactly as they arrived. */
@@ -202,6 +211,7 @@ export function reducer(state: AppState, action: Action): AppState {
         pendingRequest: undefined,
         permission: undefined,
         question: undefined,
+        pluginUi: undefined,
         historyBefore: action.historyBefore,
         readOnly: action.readOnly === true,
       };
@@ -312,9 +322,17 @@ export function reducer(state: AppState, action: Action): AppState {
         pendingRequest: undefined,
         permission: undefined,
         question: undefined,
+        pluginUi: undefined,
         historyBefore: undefined,
         pending,
       };
+    }
+    case "plugin-ui-state": {
+      const pluginUi: NonNullable<AppState["pluginUi"]> = {};
+      for (const { plugin, panelId, frame } of action.frames) {
+        pluginUi[`${plugin}/${panelId}`] = { plugin, panelId, frame };
+      }
+      return { ...state, pluginUi };
     }
     case "event":
       return applyEvent(state, action.event);

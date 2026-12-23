@@ -36,6 +36,7 @@ export const writeFileTool: ToolDef<typeof schema> = {
     mode: z.enum(["create", "overwrite", "append"]),
   }),
   permission: "write",
+  permissionDomain: { kind: "path", inputField: "path", streamingPrecheck: true },
   replay: "never",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {

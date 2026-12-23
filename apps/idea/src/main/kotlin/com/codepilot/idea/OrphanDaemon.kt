@@ -6,9 +6,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Launch `codepilot serve --daemon` so it is not a long-lived child of the IDE.
  *
- * Direct [ProcessBuilder.start] keeps the daemon's PPID as the IDEA process and
- * triggers "background processes still running" on quit. Mirror the Node
- * `spawnOrphanDaemon` helper: Unix `/bin/sh -c '… &'`, Windows `cmd /c start /b`.
+ * Unix: `/bin/sh -c '… &'`, Windows: `cmd /c start /b`.
  */
 object OrphanDaemon {
     fun shellQuoteUnix(s: String): String =

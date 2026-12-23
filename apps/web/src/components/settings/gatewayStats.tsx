@@ -1,6 +1,5 @@
 /**
- * Gateway protocol presets and usage-stats aggregation. Split from
- * GatewaySection.tsx in the grandfathered-file decomposition — pure data and pure functions.
+ * Gateway protocol presets and usage-stats aggregation.
  */
 
 import { t } from "../../i18n.js";

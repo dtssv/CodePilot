@@ -1,8 +1,7 @@
 // Bound large tool-call arguments once when sealing the assistant tool_use.
 // Execution keeps the full input in memory; the persisted tool_use carries a
-// head+tail stub (+ artifact) so later turns do not inflate unc. Do not
-// re-truncate on the send path — that rewrites mid-history relative to a
-// previously cached full body and busts prefix cache.
+// head+tail stub (+ artifact) so later turns stay small. Do not re-truncate
+// on the send path — that rewrites mid-history and busts prefix cache.
 
 /** Spill / truncate when serialized tool input exceeds this many characters. */
 export const TOOL_INPUT_SPILL_CHARS = 4_000;

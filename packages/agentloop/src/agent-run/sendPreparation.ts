@@ -1,10 +1,8 @@
-// Per-turn wire preparation: which tool schemas the provider sees, which of
-// those are actually callable in the current mode, and the volatile notices
-// telling the model about the gap. Extracted verbatim from runAgent. Pure
-// except for the advertised-set bookkeeping, which the caller passes in — the
-// wire set is session-monotonic for prompt-cache continuity, so a schema can
-// stay visible after a mode switch made it uncallable; the notices (never the
-// persisted transcript) are how the model learns about it.
+// Per-turn wire preparation: which tool schemas the provider sees, which are
+// callable in the current mode, and the volatile notices telling the model
+// about the gap. The wire set is session-monotonic for prompt-cache
+// continuity, so a schema can stay visible after a mode switch made it
+// uncallable; the notices (never the persisted transcript) explain it.
 
 import {
   buildProviderToolDefs,
@@ -55,6 +53,7 @@ export function prepareTurnWire(
     toolExposure: deps.config.toolExposure,
     editTool: deps.config.editTool,
     previouslyAdvertised: deps.advertisedToolNames,
+    activatedToolNames: deps.activatedToolNames,
     deferredWire: resolveDeferredWire(deps.config),
   });
   const callableNow = new Set(
@@ -64,6 +63,7 @@ export function prepareTurnWire(
       model: wireModel,
       toolExposure: deps.config.toolExposure,
       editTool: deps.config.editTool,
+      activatedToolNames: deps.activatedToolNames,
       deferredWire: resolveDeferredWire(deps.config),
     }).map((t) => t.name),
   );

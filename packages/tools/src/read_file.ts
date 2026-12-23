@@ -67,6 +67,7 @@ export const readFileTool: ToolDef<typeof schema> = {
     "Over the read-size limit (default 64 MiB) → refuse.",
   inputSchema: schema,
   permission: "read",
+  permissionDomain: { kind: "path", inputField: "path" },
   spillThreshold: SPILL_THRESHOLD,
   async execute(input, ctx) {
     const guard = await guardPath(ctx, input.path, "read");

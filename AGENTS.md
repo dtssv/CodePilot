@@ -134,8 +134,17 @@ plainly says.
   the Go jobobject helper (packages/sandbox/helpers/jobobject). Reads are NOT
   confined on it — WRITE_RESTRICTED is load-bearing because a fully restricted
   token cannot initialize a process; the capability matrix must stay honest
-  about that. wsl-bwrap outranks it in detection because it also confines
-  network; win32-jobobject (lifecycle-only) is the last-resort fallback.
+  about that. Network confinement is provisioning-conditional: after the
+  one-time elevated `codepilot-jobobject.exe setup-elevated` (dedicated
+  CpSandboxOffline account + WFP user-SID filters + Windows Firewall
+  default-deny rules + deny-read ACLs on sensitive profile roots), confined
+  network postures relaunch commands AS that account (`run-net`) and egress
+  is enforced for real; before it, network policy is advisory on this backend
+  and deny/proxy postures fail closed with the provisioning hint. The loopback
+  proxy span 48100-48199 is permanently exempted in the WFP complement and the
+  net proxy must bind inside it when this backend is provisioned. wsl-bwrap
+  outranks win32-acl in detection because it confines network without any
+  provisioning; win32-jobobject (lifecycle-only) is the last-resort fallback.
 - **Sub-agent tool sets are a curated registry** (explore = read + research;
   worker = that plus write/execute) — not an open plugin free-for-all.
 - **Prompt cache:** keep a stable prefix for providers with implicit caching;

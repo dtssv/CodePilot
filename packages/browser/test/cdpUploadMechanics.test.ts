@@ -37,12 +37,12 @@ describe("CDP file-upload mechanics (real chrome)", () => {
       browser = await chromium.launch({ executablePath: exe!, headless: true });
       const page = await browser.newPage();
       await page.goto(`http://127.0.0.1:${port}/`);
-      // Step 1 — in-page marking, the only step script can perform.
+      // In-page marking — the only step script can perform.
       await page.evaluate(() => {
         document.getElementById("picker")!.setAttribute("data-cp-upload-target", "");
       });
       const cdp = await page.context().newCDPSession(page);
-      // Step 2 — the host's exact chain: document root, query the mark, set files.
+      // Host chain: document root, query the mark, set files.
       const doc = (await cdp.send("DOM.getDocument", { depth: 1 })) as { root: { nodeId: number } };
       expect(doc.root.nodeId).toBeGreaterThan(0);
       const found = (await cdp.send("DOM.querySelector", {

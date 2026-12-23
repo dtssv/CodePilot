@@ -15,8 +15,30 @@ import { jobObjectLauncherPath,
   slirp4netnsPath,
 } from "./backend.js";
 import { networkDenied, sensitiveReadPathsForJail } from "./policy.js";
+import { winAclNetProvisioned } from "./backend.js";
 import { winPathToWsl } from "./pathUtils.js";
-import { ensureWinAclGrant } from "./winAcl.js";
+import { ensureWinAclCarve, ensureWinAclGrant } from "./winAcl.js";
+
+/** Path containment for grant pairing: case- and separator-insensitive
+ * because win32-acl only ever runs against the Windows filesystem, and the
+ * comparison must be boundary-aligned so `ws` does not swallow `ws2`. */
+function pathContainsRoot(root: string, path: string): boolean {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const r = norm(root);
+  const c = norm(path);
+  return c === r || c.startsWith(`${r}/`);
+}
+
+/** The deepest writable root containing `path` — the one whose inherited
+ * grant a write inside the jail would actually ride. */
+function deepestContainingRoot(roots: readonly string[], path: string): string | undefined {
+  let best: string | undefined;
+  for (const root of roots) {
+    if (!pathContainsRoot(root, path)) continue;
+    if (best === undefined || root.length > best.length) best = root;
+  }
+  return best;
+}
 import { buildSeatbeltProfile, runtimeToolchainRoots, sshAgentForwardTarget } from "./seatbeltProfile.js";
 export { buildSeatbeltProfile, sbplString, sshAgentForwardTarget } from "./seatbeltProfile.js";
 import type { ResolvedSandbox, SandboxBackend, ShellEnvOptions, WrappedCommand } from "@codepilot/contracts/sandbox.js";
@@ -350,9 +372,8 @@ export function wrapCommand(
     for (const root of bindableRoots(policy.writableRoots)) {
       args.push("--rw", root);
     }
-    // Carve protected metadata back out as read-only, AFTER the rw grants so the
-    // read-only scope wins for those subpaths (parity with the Seatbelt deny and
-    // the bwrap --ro-bind override).
+    // Carve protected metadata back out as read-only, AFTER the rw grants so
+    // the read-only scope wins for those subpaths.
     for (const p of [...policy.protectedSubpaths, ...(policy.controlPaths ?? [])]) {
       if (existsSync(p)) args.push("--ro", p);
     }
@@ -424,22 +445,78 @@ export function wrapCommand(
       const grantTargets = [policy.privateTmpDir, ...policy.writableRoots.filter((r) => existsSync(r))];
       const sids: string[] = [];
       const failures: string[] = [];
+      const rootSids = new Map<string, string>();
       for (const target of grantTargets) {
         const grant = ensureWinAclGrant(helper, target);
         if (grant.ok) {
           if (!sids.includes(grant.sid)) sids.push(grant.sid);
+          rootSids.set(target, grant.sid);
         } else {
           failures.push(`${target}: ${grant.error ?? "grant failed"}`);
         }
       }
+      // Carve protected metadata back out of the inherited grants — the POSIX
+      // deny/ro-bind parity step. Inside a root every object inherits its
+      // write capability, so without the deny ACE a jail writes `.git/hooks`
+      // as readily as source files. The deny must name the containing root's
+      // capability SID: that is the identity the inherited grant rides. A
+      // carve failure is fail-closed exactly like a grant failure — a granted
+      // root with plantable hooks is a supply-chain execution door, not a
+      // degraded sandbox.
+      for (const protectedPath of policy.protectedSubpaths) {
+        if (!existsSync(protectedPath)) continue;
+        const root = deepestContainingRoot(policy.writableRoots, protectedPath);
+        if (!root) continue;
+        const sid = rootSids.get(root);
+        if (!sid) continue;
+        const carve = ensureWinAclCarve(helper, protectedPath, sid);
+        if (!carve.ok) {
+          failures.push(`${protectedPath}: ${carve.error ?? "carve failed"}`);
+        }
+      }
       if (failures.length === 0 && sids.length > 0) {
-        const shellArgs = ["run"];
+        // Network confinement rides a different anchor than the filesystem:
+        // WFP filters bind the dedicated sandbox account's SID, so a confined
+        // network posture relaunches the command AS that account (run-net)
+        // instead of as the restricted same-user token (run). Provisioning is
+        // the one-time elevated install of that identity — absent it, the
+        // network policy is unenforceable natively and the command must
+        // fail-closed rather than run with advisory-only egress.
+        const wantsNetConfinement = networkDenied(policy) || proxyMode;
+        if (wantsNetConfinement && !winAclNetProvisioned(helper)) {
+          const unavailable = buildSandboxUnavailable();
+          return {
+            command: `echo ${shellQuote(
+              `[sandbox] denied: network mode "${policy.networkPolicy.mode}" cannot be enforced on native ` +
+              `Windows until the sandbox network identity is provisioned. Run once elevated: ` +
+              `codepilot-jobobject.exe setup-elevated (one UAC consent), or set sandbox network mode to "full". ` +
+              `Refusing to run the command with advisory-only network. ${unavailable.hint}`
+            )} >&2; exit 126`,
+            sandboxed: false,
+            backend,
+            unavailable,
+          };
+        }
+        const shellArgs = [wantsNetConfinement ? "run-net" : "run"];
         for (const sid of sids) shellArgs.push("--sid", sid);
         // The confined token cannot write the user's normal TEMP (DACL'd to
         // the full user), so TEMP/TMP always redirect into the granted
         // private scratch dir regardless of the tmpWrite policy — the
         // alternative is every temp-writing tool breaking inside the jail.
-        shellArgs.push("--tempdir", policy.privateTmpDir, "--");
+        shellArgs.push("--tempdir", policy.privateTmpDir);
+        // Proxy allowlist posture: route egress at the loopback proxy. The
+        // environment rides the logon-spawn chain into the confined command,
+        // so the injection is enforced-adjacent rather than dialect-dependent
+        // — and the WFP loopback complement is what makes raw-socket bypass
+        // impossible, not the variables themselves.
+        if (wantsNetConfinement && proxyMode && policy.proxyUrl) {
+          const q = policy.proxyUrl.replace(/\/$/, "");
+          for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) {
+            shellArgs.push("--setenv", `${name}=${q}`);
+          }
+          shellArgs.push("--setenv", "NO_PROXY=", "--setenv", "no_proxy=");
+        }
+        shellArgs.push("--");
         return {
           command,
           shell: helper,
@@ -668,7 +745,7 @@ export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = hom
   // Toolchain stores under $HOME: package/registrar caches, version managers,
   // language toolchains. They carry code and metadata, not credentials — the
   // credential-bearing subpaths (`.config/gh`, `.config/gcloud`, …) are masked
-  // even while their parent is visible. Mirrors the strict Seatbelt list.
+  // even while their parent is visible.
   for (const rel of [
     ".npm", ".cache", ".local/share", ".config", ".nvm", ".pyenv", ".rbenv",
     ".sdkman", ".gradle", ".m2", ".ivy2", ".go", "go", ".bun", ".cargo",
@@ -682,10 +759,10 @@ export function linuxStrictReadRoots(policy: ResolvedSandbox, home: string = hom
 }
 
 /**
- * bwrap args that hide `SENSITIVE_READ_PATHS` inside the jail (parity with the
- * Seatbelt read denies): a directory is covered by an empty tmpfs, a file by
- * /dev/null. Must follow the rw binds so the mask wins over a writable root
- * that contains it. `toJail` maps a host path to its in-jail path (WSL).
+ * bwrap args that hide `SENSITIVE_READ_PATHS` inside the jail: a directory is
+ * covered by an empty tmpfs, a file by /dev/null. Must follow the rw binds so
+ * the mask wins over a writable root that contains it. `toJail` maps a host
+ * path to its in-jail path (WSL).
  */
 export function bwrapSensitiveMasks(
   paths: string[] = sensitiveReadPathsForJail(),

@@ -173,13 +173,11 @@ function semanticPermissionRefinement(req: PolicyDecisionInput): ToolPermissionR
 }
 const SENSITIVE_SYSTEM_ROOTS = ["/etc", "/boot", "/System", "/usr/bin", "/usr/sbin", "/bin", "/sbin"];
 
-/** Hard/soft severity scan for ask adjudication. Consolidated home of what
- * used to be `PermissionEngine.askSeverity`: every hard-floor condition is
- * scanned here exactly once — sensitive/git-metadata write floors, system
- * roots, out-of-sandbox expansion, explicit ask rules, sandbox escalation,
- * and dangerous commands. Decision-independent: a soft-cause ask (workspace
- * boundary, terminal default) is still hard when any hard condition coexists,
- * which is exactly the multi-cause case a first-cause derivation would miss. */
+/** Hard/soft severity scan for ask adjudication: every hard-floor condition is
+ * scanned here once — sensitive/git-metadata write floors, system roots,
+ * out-of-sandbox expansion, explicit ask rules, sandbox escalation, and
+ * dangerous commands. Decision-independent: a soft-cause ask is still hard
+ * when any hard condition coexists. */
 
 /** A sensitive-floor hit: the canonical detail/provenance plus the decision
  * message, so the decision path and the severity scan can never drift apart

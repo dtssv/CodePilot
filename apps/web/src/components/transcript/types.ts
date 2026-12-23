@@ -14,8 +14,8 @@ export interface TranscriptProps {
   question?: PendingQuestion;
   activity?: Activity;
   density?: Density;
- /** Current plan steps, used to show "step N/M: <title>" live while tools run
-  * so the user sees progress even between the model's plan_update calls. */
+  /** Current plan steps, used to show "step N/M: <title>" live while tools run
+   * so the user sees progress between plan_update events. */
   plan?: PlanStep[];
  /** Render the latest plan as a full card (off when a side panel shows it). */
   planInline?: boolean;
@@ -41,6 +41,9 @@ export interface TranscriptProps {
   onInsertCode?: (text: string) => boolean;
   /** Quote selected transcript text into the composer. */
   onAddToChat?: (text: string) => void;
+  /** Fork the session right before the given user message and switch into
+   * the copy. Absent where forking is unsupported — no affordance renders. */
+  onForkUserMessage?: (messageId: string) => void;
   /** The scroll container that wraps this transcript. When provided, drilling
    * into a sub-agent and back restores each view's own scroll position instead
    * of leaking the sub-agent's scroll offset onto the main task view. */

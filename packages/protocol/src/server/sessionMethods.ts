@@ -7,7 +7,7 @@ import { gcProjectArtifacts, type BranchNodeSummary, type BudgetReport, type Cac
 import { registerMethod } from "./typedRegister.js";
 import { ErrorCode, Peer, RpcError } from "../rpc.js";
 import { assertInitialized, requireSession, type ServerContext } from "./context.js";
-import { handlePermissionRespond, handlePermissionsAdd, handlePermissionsList, handlePermissionsRemove, handleQuestionRespond, handleSessionAbortUserBash, handleSessionArchive, handleSessionBranch, handleSessionBranchFrom, handleSessionBranchNodes, handleSessionBranchTree, handleSessionDelete, handleSessionDescribeAgents, handleSessionDescribeHooks, handleSessionExport, handleSessionFork, handleSessionForkPoints, handleSessionGetBudgetReport, handleSessionGetCacheWaste, handleSessionGetUsage, handleSessionGetEndpoint, handleSessionGetEnvironment, handleSessionGetPermissionProfile, handleSessionGetSandboxStatus, handleSessionGoal, handleSessionHistory, handleSessionInvocationLedger, handleSessionList, handleSessionNew, handleSessionPin, handleSessionProjectTrust, handleSessionRedo, handleSessionReload, handleSessionRename, handleSessionResume, handleSessionSetLabel, handleSessionSetMode, handleSessionSetModel, handleSessionSetPermissionMode, handleSessionSetPreset, handleSessionSetProjectTrust, handleSessionSetReasoningEffort, handleSessionSubagentInterrupt, handleSessionSubagentList, handleSessionSubagentWait, handleSessionUndo, handleSessionUserBash, handleSessionBrowserDirect, liveSessionOrThrow } from "./handlers/session.js";
+import { handlePermissionRespond, handlePermissionsAdd, handlePermissionsList, handlePermissionsRemove, handleQuestionRespond, handleSessionAbortUserBash, handleSessionArchive, handleSessionBranch, handleSessionBranchFrom, handleSessionBranchNodes, handleSessionBranchTree, handleSessionDelete, handleSessionDescribeAgents, handleSessionDescribeHooks, handleSessionExport, handleSessionFork, handleSessionForkPoints, handleSessionGetBudgetReport, handleSessionGetCacheWaste, handleSessionGetUsage, handleSessionGetEndpoint, handleSessionGetEnvironment, handleSessionGetPermissionProfile, handleSessionGetSandboxStatus, handleSessionGoal, handleSessionHistory, handleSessionInvocationLedger, handleSessionList, handleSessionNew, handleSessionPin, handleSessionPluginUiEvent, handleSessionPluginUiState, handleSessionProjectTrust, handleSessionRedo, handleSessionReload, handleSessionRename, handleSessionResume, handleSessionSearch, handleSessionSetLabel, handleSessionSetMode, handleSessionSetModel, handleSessionSetPermissionMode, handleSessionSetPreset, handleSessionSetProjectTrust, handleSessionSetReasoningEffort, handleSessionSubagentInterrupt, handleSessionSubagentList, handleSessionSubagentWait, handleSessionUndo, handleSessionUserBash, handleSessionBrowserDirect, liveSessionOrThrow } from "./handlers/session.js";
 import { handleCommandsExpand, handleCommandsList } from "./handlers/workspace.js";
 import { eventsSince } from "./liveSessions.js";
 import { type CommandsExpandParams, type CommandsExpandResult, type CommandsListParams, type CommandsListResult, type CompletionCancelParams, type InlineCompletionParams, type InlineCompletionResult, type PermissionRespondParams, type PermissionsAddResult, type PermissionsEditParams, type PermissionsListParams, type PermissionsListResult, type PermissionsRemoveResult, type PromptCancelParams, type PromptFollowupRemoveParams, type PromptFollowupSendNowParams, type PromptFollowupUpdateParams, type PromptResumeParams, type PromptResumeResult, type PromptSendParams, type PromptSendResult, type QuestionRespondParams, type SessionBranchParams, type SessionBranchTreeParams, type SessionEventsSinceParams, type SessionEventsSinceResult, type SessionForkParams, type SessionGetEndpointWireResult, type SessionGetEnvironmentResult, type SessionGetPermissionProfileResult, type SessionHistoryParams, type SessionHistoryResult, type SessionInvocationLedgerParams, type SessionInvocationLedgerResult, type SessionListResult, type SessionNewParams, type SessionResumeParams, type SessionResumeResult, type SessionSetModeParams, type SessionSetModelParams, type SessionSetReasoningEffortParams, type SessionSubagentControlParams, type SessionSubagentInterruptResult, type SessionSubagentListParams, type SessionSubagentListResult, type SessionSubagentWaitResult } from "./wireTypes.js";
@@ -102,8 +102,22 @@ export function registerSessionMethods(peer: Peer, ctx: ServerContext): void {
     handleSessionList(ctx, p),
   );
 
+  registerMethod<{ query: string; cwd?: string; limit?: number }, SessionListResult>(peer,"session/search", (p) =>
+    handleSessionSearch(ctx, p),
+  );
+
   registerMethod<{ sessionId: string; pinned: boolean }, { ok: true }>(peer,"session/pin", (p) =>
     handleSessionPin(ctx, p),
+  );
+
+  registerMethod<{ sessionId: string }, { frames: Array<{ plugin: string; panelId: string; frame: unknown }> }>(peer,
+    "session/pluginUiState",
+    (p) => handleSessionPluginUiState(ctx, p),
+  );
+
+  registerMethod<{ sessionId: string; plugin: string; panelId: string; event: unknown }, { ok: true; refusal?: string }>(peer,
+    "session/pluginUiEvent",
+    (p) => handleSessionPluginUiEvent(ctx, p),
   );
 
   registerMethod<{ sessionId: string; archived: boolean }, { ok: true }>(peer,"session/archive", (p) =>
@@ -364,7 +378,7 @@ export function registerSessionMethods(peer: Peer, ctx: ServerContext): void {
     (p) => handleSessionFork(ctx, p),
   );
 
-  registerMethod<{ sessionId: string }, { points: { index: number; text: string; }[]; }>(peer,"session/history/forkPoints", (p) =>
+  registerMethod<{ sessionId: string }, { points: { index: number; text: string; id?: string; }[]; }>(peer,"session/history/forkPoints", (p) =>
     handleSessionForkPoints(ctx, p),
   );
 

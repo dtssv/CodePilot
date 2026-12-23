@@ -286,7 +286,7 @@ describe("attachWorktree (continue re-attaches to a prior worktree)", () => {
     if (!created.ok) return;
     const wt = created.worktree;
     // Commit on the branch so there is work to carry over, then remove the
-    // checkout while KEEPING the branch (mirrors the normal end-of-run cleanup).
+    // checkout while KEEPING the branch.
     writeFileSync(join(wt.path, "kept.txt"), "committed\n");
     const git = (args: string[], cwd: string) =>
       execFileSync("git", args, { cwd, env, stdio: ["ignore", "ignore", "ignore"] });

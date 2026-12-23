@@ -39,6 +39,8 @@ export function createReportResultTool(
       "a non-conforming payload is rejected with the list of violations to fix.",
     inputSchema: z.object({ result: z.unknown() }),
     permission: "read",
+    permissionDomain: { kind: "content" },
+    exposure: "direct",
     execute: async (input) => {
       const payload = (input as { result: unknown }).result;
       if (capture.captured) {

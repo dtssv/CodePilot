@@ -2,11 +2,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import { fileChangeFromToolCall, isFileMutation } from "../src/state/diff.js";
+import { fileChangeFromManifest, fileChangeFromToolCall, isFileMutation } from "../src/state/diff.js";
 
 describe("isFileMutation", () => {
   it("covers the write tools and nothing else", () => {
-    for (const t of ["write_file", "edit_file", "apply_patch", "notebook_edit"]) {
+    for (const t of ["write_file", "edit_file", "apply_patch", "notebook_edit", "image_gen"]) {
       expect(isFileMutation(t)).toBe(true);
     }
     for (const t of ["read_file", "bash", "grep", "task"]) {
@@ -109,5 +109,63 @@ describe("fileChangeFromToolCall", () => {
     expect(fileChangeFromToolCall("write_file", { content: "x" })).toBeNull();
  // edit_file with neither `search` nor `edits` cannot be rendered.
     expect(fileChangeFromToolCall("edit_file", { path: "a.ts" })).toBeNull();
+  });
+});
+
+describe("fileChangeFromManifest", () => {
+  it("renders a single entry exactly like the direct tool call", () => {
+    const change = fileChangeFromManifest([
+      { tool: "write_file", input: { path: "src/a.ts", content: "one\ntwo" } },
+    ])!;
+    expect(change.path).toBe("src/a.ts");
+    expect(change.operation).toBe("write");
+    expect(change.added).toBe(2);
+  });
+
+  it("merges several files into one composite change with per-file hunks", () => {
+    const change = fileChangeFromManifest([
+      { tool: "write_file", input: { path: "docs/a.md", content: "aaa" } },
+      { tool: "edit_file", input: { path: "src/b.ts", search: "x", replace: "y\nz" } },
+    ])!;
+    expect(change.path).toBe("docs/a.md, src/b.ts");
+    expect(change.operation).toBe("patch");
+    expect(change.added).toBe(3);
+    expect(change.removed).toBe(1);
+    // every hunk carries its file so the reader can attribute lines
+    const labels = change.hunks.map((h) => h.label ?? "");
+    expect(labels.some((l) => l.includes("docs/a.md"))).toBe(true);
+    expect(labels.some((l) => l.includes("src/b.ts"))).toBe(true);
+  });
+
+  it("keeps write operation when every entry is a write", () => {
+    const change = fileChangeFromManifest([
+      { tool: "write_file", input: { path: "a.txt", content: "1" } },
+      { tool: "write_file", input: { path: "b.txt", content: "2" } },
+    ])!;
+    expect(change.operation).toBe("write");
+  });
+
+  it("keeps both hunks when the same file is written twice", () => {
+    const change = fileChangeFromManifest([
+      { tool: "write_file", input: { path: "a.txt", content: "1" } },
+      { tool: "write_file", input: { path: "a.txt", content: "2" } },
+    ])!;
+    expect(change.path).toBe("a.txt");
+    expect(change.hunks.length).toBe(2);
+  });
+
+  it("drops entries whose input does not yield a change", () => {
+    const change = fileChangeFromManifest([
+      { tool: "write_file", input: null },
+      { tool: "write_file", input: { path: "a.txt", content: "1" } },
+    ])!;
+    expect(change.path).toBe("a.txt");
+  });
+
+  it("returns null when nothing is renderable", () => {
+    expect(fileChangeFromManifest([])).toBeNull();
+    expect(
+      fileChangeFromManifest([{ tool: "write_file", input: null }]),
+    ).toBeNull();
   });
 });

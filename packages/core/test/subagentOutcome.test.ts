@@ -44,9 +44,8 @@ describe("assessSubagentOutcome", () => {
     expect(r.conclusion).toMatch(/no final text/);
   });
 
-  // Regression: the real failure from session 655f96b5 — a sub-agent that
-  // said "I'll read the files…" then collapsed into "}`}`}`…" × thousands,
-  // yet was adopted as a successful conclusion (it had non-empty text).
+  // Regression: a sub-agent that produced only collapsed/garbage text with
+  // non-empty content must never be adopted as a successful conclusion.
   it("marks a degenerate decode-loop output as failed (incoherent garbage form)", () => {
     const garbage = "我将先阅读所有目标文件。让我并行加载它们。`。" + "}`".repeat(16000);
     const events: Event[] = [
@@ -90,9 +89,8 @@ describe("assessSubagentOutcome", () => {
     expect(assessSubagentOutcome(events, { degenerationEnabled: false }).ok).toBe(true);
   });
 
-  // Regression: sub-agents A/B from the same session — "I'll analyze… read all
-  // files in parallel" with ZERO tool steps, previously adopted as ok. The hard
-  // rule: 0 tool steps = failure, regardless of text.
+  // Hard rule: 0 tool steps = failure, regardless of how much text the
+  // sub-agent produced.
   it("marks any 0-step run as failed even with substantial text (premature-termination form)", () => {
     const events: Event[] = [
       {

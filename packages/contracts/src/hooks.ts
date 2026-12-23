@@ -32,6 +32,7 @@ export type HookEventName =
   | "Notification"
   | "PermissionCheck"
   | "SystemPromptSection"
+  | "TurnError"
   | "Stop";
 
 /** Events whose hooks RETURN a decision the engine adopts. Kept type-distinct
@@ -39,7 +40,7 @@ export type HookEventName =
  * adjudicates: notification hooks observe; adjudication hooks decide.
  * UserPromptSubmit rewrites the prompt (a decision); PermissionCheck
  * adjudicates a permission ask. */
-export type AdjudicationEventName = "PermissionCheck" | "SystemPromptSection" | "UserPromptSubmit";
+export type AdjudicationEventName = "PermissionCheck" | "SystemPromptSection" | "UserPromptSubmit" | "TurnError";
 
 /** Execution tier of a hook entry. `managed` entries run first and their
  * decisions form a strictness floor for every lower tier: user/builtin hooks
@@ -95,6 +96,41 @@ export interface SystemPromptSectionHookInput {
  * text stays freely rewritable (every rewrite is audited). */
 export interface SystemPromptSectionHookOutput {
   text?: string | null;
+}
+
+/** Wire input for the TurnError adjudication event. Fired when a provider
+ * turn fails and the kernel has computed its default recovery; the chain
+ * adjudicates whether the turn retries or ends. `kernelDecision` is the
+ * baseline entering the chain: hooks may override end to retry within the
+ * kernel's retry envelope, and may always tighten retry to end. */
+export interface TurnErrorHookInput {
+  event: "TurnError";
+  /** Kernel failure classification (payload_too_large / context_overflow /
+   * invalid_reasoning / content_policy / transient / fatal); the matcher
+   * target, so rate-limit hooks need not fire on hard errors. */
+  failureKind: string;
+  /** Excerpt of the provider error the kernel classified. */
+  error: string;
+  /** 1-based attempt that just failed. */
+  attempt: number;
+  /** Configured per-turn retry cap the kernel enforces without hooks. */
+  turnRetries: number;
+  kernelDecision: "end" | "retry";
+  kernelDelayMs: number;
+  cwd: string;
+}
+
+/** Wire output one TurnError hook may return. `decision` settles the
+ * adjudication; absent/invalid output is no opinion. `delayMs` may only
+ * raise the running delay — a hook offering a shorter one is clamped, since
+ * hurried retries are the aggressive direction. Overriding end to retry is
+ * bounded by the kernel's hard extra-retry ceiling, and is refused outright
+ * for content_policy failures — retrying re-sends the very content the
+ * provider flagged. */
+export interface TurnErrorHookOutput {
+  decision?: "end" | "retry";
+  delayMs?: number;
+  reason?: string;
 }
 
 export type HookExecutionOutcome = "ok" | "blocked" | "error" | "timeout" | "untrusted";
@@ -259,6 +295,12 @@ export interface HooksConfig {
   * by default — a policy gate that cannot run must never silently allow.
   * Matcher: regex against the TARGET model name. */
   ModelSwitch?: HookEntryConfig[];
+ /** Fires when a provider turn fails and the kernel has computed its default
+  * recovery. Adjudication chain: hooks may tighten retry to end (always) or
+  * loosen end to retry (within the kernel's hard extra-retry ceiling;
+  * refused for content_policy failures). Delays are monotone upward.
+  * Matcher: regex against the failure kind (transient / fatal / …). */
+  TurnError?: HookEntryConfig[];
   Notification?: HookEntryConfig[];
   /**
    * Fires when the agent is about to end a turn. Exit 2 / `decision: block`

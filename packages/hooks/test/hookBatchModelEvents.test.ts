@@ -19,7 +19,7 @@ afterEach(() => {
 /** Trust-approved command hook printing the given JSON decision. */
 function commandHook(file: string, json: string): string {
   writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 describe("PostToolBatch observational event", () => {
@@ -81,7 +81,7 @@ describe("ModelSwitch decision-gate event", () => {
   it("a crashed hook blocks fail-closed — a policy gate must never silently allow", async () => {
     writeFileSync(join(dir, "crash.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
     const engine = new HookEngine(
-      { ModelSwitch: [{ matcher: "*", command: `sh ${join(dir, "crash.sh")}` }] },
+      { ModelSwitch: [{ matcher: "*", command: `sh crash.sh` }] },
       dir,
     );
     engine.setTrustInert();
@@ -108,7 +108,7 @@ describe("WorktreeRemove observational event", () => {
     const log = join(dir, "wt.log");
     writeFileSync(join(dir, "wt.sh"), `#!/bin/sh\ncat > "${log}"\nexit 0\n`, { mode: 0o755 });
     const engine = new HookEngine(
-      { WorktreeRemove: [{ matcher: "*", command: `sh ${join(dir, "wt.sh")}` }] },
+      { WorktreeRemove: [{ matcher: "*", command: `sh wt.sh` }] },
       dir,
     );
     engine.setTrustInert();

@@ -57,6 +57,22 @@ interface IsolatedRuntimeHost {
   setContextTransform?(transform: (view: unknown) => Promise<unknown>): void;
   /** Register the session's additive event sink; the wrapper RPCs into the worker. */
   registerEventSink?(sink: { write: (line: unknown) => void }): void;
+  /** Host mediation for plugin-UI frames. The sink argument is this runtime's
+   * reverse channel: the host calls it with interaction events, and the
+   * implementation forwards them into the worker as `uiEvent` ops. Absent on
+   * sessions without a UI surface — frame pushes then earn an honest refusal
+   * instead of vanishing. */
+  uiBridge?: {
+    render(
+      frame: unknown,
+      sink: (panelId: string, event: unknown) => void,
+    ): string | null;
+    update(panelId: string, root: unknown): string | null;
+    unrender(panelId: string): void;
+  };
+  /** Invoked when the worker process exits — the owning session drops the
+   * plugin's panels, since their state owner no longer exists. */
+  onWorkerExit?: () => void;
 }
 
 /** Environment scrubbed of credential-shaped variables for the isolated
@@ -141,6 +157,11 @@ export class IsolatedPluginRuntime {
       child.on("exit", () => {
         for (const p of this.pending.values()) p.reject(new Error("worker exited"));
         this.pending.clear();
+        try {
+          this.host.onWorkerExit?.();
+        } catch {
+          /* detach hooks never prolong a teardown */
+        }
       });
       const onMsg = (msg: unknown) => {
         if ((msg as { kind?: string }).kind === "ready") {
@@ -215,6 +236,20 @@ export class IsolatedPluginRuntime {
             void this.callOp("sinkEvent", { line }).catch(() => {});
           },
         });
+        return undefined;
+      }
+      case "uiRender": {
+        if (!this.host.uiBridge) return "no UI host on this session";
+        return this.host.uiBridge.render(msg.frame, (panelId, event) => {
+          void this.callOp("uiEvent", { panelId, event }).catch(() => {});
+        });
+      }
+      case "uiUpdate": {
+        if (!this.host.uiBridge) return "no UI host on this session";
+        return this.host.uiBridge.update(msg.panelId as string, msg.root);
+      }
+      case "uiUnrender": {
+        this.host.uiBridge?.unrender(msg.panelId as string);
         return undefined;
       }
       case "registerTool": {

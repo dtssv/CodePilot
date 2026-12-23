@@ -919,8 +919,7 @@ describe("midRunCompactPressure", () => {
   }).hardTrigger; // ~168k
 
   it("does not fire on ~95k provider input (the old double-count bug)", () => {
-    // Previously: autoTrigger=min(hardBudget≈107k, hardTrigger) then usage vs
-    // 0.9*autoTrigger ≈ 96k — falsely fired. Correct: usage vs window*0.9=180k.
+    // Correct trigger: usage vs window*0.9=180k.
     expect(
       midRunCompactPressure({
         transcriptTokens: 40_000,

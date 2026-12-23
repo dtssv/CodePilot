@@ -227,10 +227,10 @@ export function registerAcpServer(peer: Peer, opts: AcpServerOptions = {}): AcpS
       return core.createSession(o);
     });
 
-  /** Subscribe to a core session, forwarding live events as ACP session/update
-   * notifications. Mirrors the native server's replay-skip: the initial
-   * synchronous replay of history is dropped (the client already has it from
-   * the new/load result), only post-subscribe events flow. */
+  /** Subscribe to a core session, forwarding live events as ACP
+   * session/update notifications. The initial synchronous replay of history
+   * is dropped (the client already has it from new/load), only post-subscribe
+   * events flow. */
   function attach(sessionId: string, session: Session): () => void {
     let replaying = true;
     const unsub = session.subscribe((e: Event) => {

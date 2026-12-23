@@ -84,7 +84,7 @@ function restoreEmptyWebVfs() {
 
 /** Bundle the plugin-runtime worker into one self-contained file and point
  * the embed module at it — the compiled binary can then fork it from the
- * extracted real path. Mirrors the web-vfs generate/restore lifecycle. */
+ * extracted real path. */
 function embedRuntimeWorker() {
   const pluginsDist = join(REPO_ROOT, "packages", "plugins", "dist");
   const bundleOut = join(pluginsDist, "runtimeWorker.bundle.mjs");

@@ -21,10 +21,12 @@ import {
 } from "../toolScheduler.js";
 import {
   INTERRUPT_RESUME,
+  MAX_INTERRUPT_RESUMES,
 } from "../agent-resume.js";
 import type { DoomLoopDetector } from "@codepilot/agentkernel/doomLoop.js";
 import type { AgentDeps, AgentRunInput } from "@codepilot/agentkernel/types.js";
-import { decideAttemptFailureRecovery } from "./attemptRecovery.js";
+import { decideAttemptFailureRecovery, TURN_ERROR_HOOK_EXTRA_RETRIES } from "./attemptRecovery.js";
+import { backoffDelayMs } from "./backoff.js";
 import { streamProviderTurn, type SealedReasoning } from "./streamTurn.js";
 import { executeSizeRecovery, type SizeRecoveryState } from "./sizeRecovery.js";
 import type { SealLadder } from "./sealLadder.js";
@@ -294,7 +296,7 @@ export async function runStreamAttempts(
         continue;
       }
  // A transient failure (dropped connection, overloaded gateway).
-      const recovery = decideAttemptFailureRecovery({
+      const kernelRecovery = decideAttemptFailureRecovery({
         failureKind,
         attempt,
         turnRetries,
@@ -303,6 +305,60 @@ export async function runStreamAttempts(
         partialText: assistantText.join(""),
         interruptResumes,
       });
+      let recovery = kernelRecovery;
+      // TurnError adjudication: hooks may tighten retry to end or loosen end
+      // to retry. Two kernel invariants no chain output crosses: a
+      // content_policy end is final (retrying re-sends the flagged content)
+      // and hook-extended retries stop at the hard ceiling.
+      if (deps.hooks) {
+        const adjudicated = await deps.hooks
+          .runTurnError({
+            event: "TurnError",
+            failureKind,
+            error: (sawError ?? "").slice(0, 500),
+            attempt,
+            turnRetries,
+            kernelDecision: kernelRecovery.kind === "end" ? "end" : "retry",
+            kernelDelayMs: kernelRecovery.kind === "end" ? 0 : kernelRecovery.delayMs,
+            cwd: deps.cwd,
+          })
+          .catch(() => undefined);
+        if (adjudicated) {
+          if (adjudicated.decision === "end" && kernelRecovery.kind !== "end") {
+            recovery = { kind: "end" };
+          } else if (adjudicated.decision === "retry") {
+            if (kernelRecovery.kind === "end") {
+              if (failureKind === "content_policy") {
+                deps.hooks.onWarning?.(
+                  "TurnError chain retried a content_policy failure — refused: retrying re-sends the flagged content",
+                );
+              } else if (attempt >= turnRetries + TURN_ERROR_HOOK_EXTRA_RETRIES) {
+                deps.hooks.onWarning?.(
+                  `TurnError chain retry refused at the hard retry ceiling (attempt ${attempt})`,
+                );
+              } else {
+                // Upgraded retries re-derive the flavor from the same inputs
+                // the kernel policy uses, and floor the delay at the kernel
+                // backoff and the provider's own rate-limit hint — the chain
+                // clamped only against the baseline it was shown.
+                const delayMs = Math.max(
+                  adjudicated.delayMs,
+                  backoffDelayMs(attempt),
+                  retryAfterMs ?? 0,
+                );
+                recovery =
+                  streamed.callIds.size === 0 &&
+                  assistantText.join("").trim() !== "" &&
+                  interruptResumes < MAX_INTERRUPT_RESUMES
+                    ? { kind: "continue-interrupted", delayMs }
+                    : { kind: "regenerate", delayMs };
+              }
+            } else {
+              recovery = { ...kernelRecovery, delayMs: adjudicated.delayMs };
+            }
+          }
+        }
+      }
       if (recovery.kind === "end") {
         await emitAttempt("error", { failureKind });
         await discardScheduler(true);

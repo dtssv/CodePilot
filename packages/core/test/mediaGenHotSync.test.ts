@@ -1,8 +1,5 @@
-// Mid-session media-tool hot registration (2026-12-10 incident closure):
-// image_gen / video_gen used to register only at session construction, so a
-// user who configured the endpoint mid-session never gained the tool — the
-// model then improvised key hunting in ~/.codepilot instead. These tests pin
-// the sync semantics: registration follows endpoint resolution, removal and
+// Mid-session media-tool hot registration. These tests pin the sync
+// semantics: registration follows endpoint resolution, removal and
 // `enabled:false` unregister, key rotation re-registers, and the prompt
 // admission path re-reads the file-backed config.
 

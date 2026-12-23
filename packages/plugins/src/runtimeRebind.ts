@@ -1,9 +1,7 @@
-// Live-session plugin runtime rebinding. A session resolves its runtime once
-// and caches the instance; editing the plugin used to require a restart for
-// the new factory, tools, transform or sink to take effect. Rebinding
-// invalidates that cache so the next prompt re-resolves through the same
-// create() wiring — while a turn is never in flight (reload refuses busy
-// sessions, so the cached instance is always idle here).
+// Live-session plugin runtime rebinding: invalidates the session's cached
+// runtime instance so the next prompt re-resolves through the same create()
+// wiring with the new factory, tools, transform or sink. Reload refuses busy
+// sessions, so the cached instance is always idle here.
 
 import type { AgentRuntime } from "@codepilot/agentkernel/runtimeContract.js";
 import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
@@ -42,9 +40,7 @@ interface RuntimeRebindReport {
  */
 export function unwirePluginSurface(host: RuntimeRebindHost): void {
   // The outgoing runtime instance is never reused once unwired: release its
-  // workers/timers/listeners before dropping the reference — a rebind that
-  // skips this leaks a child process per reload cycle. Teardown ordering
-  // mirrors the sink close below: best-effort, never aborts the rebind.
+  // workers/timers/listeners before dropping the reference, best-effort.
   const outgoing = host.runtime as { dispose?: () => void | Promise<void> } | undefined;
   if (outgoing && typeof outgoing.dispose === "function") {
     try {

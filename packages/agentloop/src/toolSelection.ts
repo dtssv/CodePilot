@@ -7,7 +7,7 @@ import type { ProviderToolDef } from "@codepilot/contracts/chatProvider.js";
 import { toProviderToolDef } from "@codepilot/toolkernel/schemaCache.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
 import { applyModelToolPolicy, filterToolsByMode, filterToolsByModel, type ToolExposureRule, type EditToolPreference } from "@codepilot/toolkernel/modes.js";
-import { isDirectWireTool } from "@codepilot/toolkernel/wirePolicy.js";
+import { isDirectWireTool, isSearchActivatableTool } from "@codepilot/toolkernel/wirePolicy.js";
 
 // Tool-table construction
 // ---------------------------------------------------------------------------
@@ -56,8 +56,12 @@ interface TurnToolFilterOptions {
    * never shrink the tools prefix. Under `deferredWire` only direct-allowlist
    * names may sticky. */
   previouslyAdvertised?: ReadonlySet<string>;
+  /** Deferred tools activated by discovery. Activation is an overlay on top
+   * of the static declaration: the ToolDef keeps its original exposure, while
+   * this session admits the activated subset to the direct wire. */
+  activatedToolNames?: ReadonlySet<string>;
   /** Keep only the direct-wire allowlist on `tools[]`; deferred tools are
-   * reached via `code_mode.tools.*`. */
+   * reached via `code_mode.tools.*` until discovery activates them. */
   deferredWire?: boolean;
 }
 
@@ -77,8 +81,8 @@ export function sortToolsForCache(tools: readonly ToolDef[]): ToolDef[] {
   });
 }
 
-/** Mode → lazy → exposure + edit primitive → deferred-wire allowlist →
- * session-monotonic union (direct-only when `deferredWire`) → stable sort. */
+/** Mode → lazy → exposure + edit primitive → deferred-wire direct/activated
+ * set → session-monotonic union → stable sort. */
 export function selectToolsForTurn(
   tools: ToolRegistry,
   mode: AgentMode,
@@ -94,12 +98,16 @@ export function selectToolsForTurn(
     codeMode !== undefined &&
     (!opts.model || filterToolsByModel([codeMode], opts.model, opts.toolExposure).length > 0);
   const deferredWire = opts.deferredWire === true && mode === "agent" && codeModeReachable;
+  const activated = (tool: ToolDef): boolean =>
+    opts.activatedToolNames?.has(tool.name) === true && isSearchActivatableTool(tool);
   // deferredWire implies MCP/plugin schemas never ride the wire (even if
-  // discovery is "eager"); otherwise honour explicit lazy flags.
+  // discovery is "eager"); otherwise honour explicit lazy flags. Discovery
+  // activation is the one MCP exception: it is a session decision made after
+  // registration, not the server's static exposure declaration.
   if (deferredWire || opts.lazyMcp) {
     // Direct-exposure MCP tools ride the wire like builtins — the source
     // filter must not swallow them before the evaluator is consulted below.
-    visible = visible.filter((t) => t.source !== "mcp" || isDirectWireTool(t));
+    visible = visible.filter((t) => t.source !== "mcp" || isDirectWireTool(t) || activated(t));
   }
   if (deferredWire || opts.lazyPlugin) {
     visible = visible.filter((t) => t.source !== "plugin");
@@ -110,7 +118,7 @@ export function selectToolsForTurn(
     editTool: opts.editTool,
   });
   if (deferredWire) {
-    visible = visible.filter(isDirectWireTool);
+    visible = visible.filter((t) => isDirectWireTool(t) || activated(t));
   }
 
   const prev = opts.previouslyAdvertised;
@@ -120,8 +128,9 @@ export function selectToolsForTurn(
       if (byName.has(name)) continue;
       const kept = tools.get(name);
       if (!kept) continue;
-      // Never sticky-advertise deferred tools under deferredWire.
-      if (deferredWire && !isDirectWireTool(kept)) continue;
+      // Never sticky-advertise deferred tools under deferredWire unless this
+      // session activated them through discovery.
+      if (deferredWire && !isDirectWireTool(kept) && !activated(kept)) continue;
       byName.set(name, kept);
     }
     visible = [...byName.values()];
@@ -157,5 +166,18 @@ export function seedAdvertisedToolNames(
   for (const e of events) {
     if (e.type !== "tool_surface" || !Array.isArray(e.names)) continue;
     for (const n of e.names) advertised.add(n);
+  }
+}
+
+/** Reseed discovery activations from their durable control events. Unlike the
+ * advertised-name union these events are additive facts, so every occurrence
+ * contributes rather than only the latest snapshot. */
+export function seedActivatedToolNames(
+  activated: Set<string>,
+  events: readonly { type: string; names?: string[] }[],
+): void {
+  for (const e of events) {
+    if (e.type !== "tool_activation" || !Array.isArray(e.names)) continue;
+    for (const n of e.names) activated.add(n);
   }
 }

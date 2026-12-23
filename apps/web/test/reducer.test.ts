@@ -263,9 +263,8 @@ describe("tool calls", () => {
 
 describe("side channels", () => {
   it("records request timing without a row and keeps the reducer total", () => {
- // Regression: a `request` event used to fall through the switch and return
- // undefined, crashing the NEXT event at `state.rows`. It must now record
- // timing and leave rows untouched, and a following event must still apply.
+  // Regression: a `request` event must record timing and leave rows
+  // untouched, so a following event still applies.
     const state = drive([
       { type: "request", startedAt: 1000, finishedAt: 4000, durationMs: 3000, ttftMs: 800, model: "m", inputTokens: 1200, outputTokens: 40, ok: true },
       { type: "message", id: "a1", role: "assistant", content: [{ type: "text", text: "done" }] },

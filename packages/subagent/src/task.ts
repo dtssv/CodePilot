@@ -100,6 +100,7 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
  // Dispatching is not itself an action: each tool a sub-agent calls goes
  // through the parent's permission engine and prompts (see subagent.ts).
   permission: "read",
+  permissionDomain: { kind: "content" },
   // The permission tier is read because dispatch itself writes no files, but
   // the side effect is spawning a sub-agent tree whose members perform
   // arbitrary work. After a crash mid-dispatch, blindly re-issuing duplicates
@@ -622,10 +623,8 @@ export const taskTool: ToolDef<typeof taskInputSchema> & {
             ...(r.agentType ? { agentType: r.agentType } : {}),
             ...(r.model ? { model: r.model } : {}),
           });
- // Honour the runner's soft-failure flag (empty conclusion /
- // provider error). Previously we marked every non-throwing run
- // as ok, so "Model not exist" sub-agents looked like successful
- // 0-step explorations.
+  // Honour the runner's soft-failure flag (empty conclusion / provider
+  // error): a non-throwing run with no conclusion is not a success.
           return {
             i,
             ok: r.ok,

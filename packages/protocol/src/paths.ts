@@ -73,9 +73,8 @@ function hasPathShape(s: string): boolean {
 
 /**
  * Heuristic: does this string (possibly carrying a `:line[:col]` anchor) look
- * like a workspace file path worth rendering as an openable link? Mirrors the
- * old web-only `looksLikeWorkspacePath`, but anchor-aware so grep's standard
- * `src/foo.ts:42` output is recognised.
+ * like a workspace file path worth rendering as an openable link? Anchor-aware
+ * so grep's `src/foo.ts:42` output is recognised.
  */
 export function looksLikeWorkspacePath(raw: string): boolean {
   const s = raw.trim();

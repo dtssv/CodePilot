@@ -40,4 +40,17 @@ describe("runCommandHook sandbox", () => {
     const r = await runCommandHook("exit 0", {}, cwd, undefined, policy);
     expect(r.code).toBe(0); // allowed through with a stderr warning
   });
+
+  it("executes through the wrapped shell when a real backend exists", async () => {
+    // The wrap result carries its own spawn shape (wsl.exe / the jobobject
+    // helper / bwrap) — the runner must honor it. Feeding the wrapped command
+    // line to the host shell instead either fails outright (a POSIX bwrap
+    // script reaching cmd.exe) or silently drops the confinement.
+    if (detectSandboxBackend() === "none") return;
+    const policy = resolveSandbox({ mode: "workspace-write" }, cwd);
+    const r = await runCommandHook("echo sandboxed-hook-ok", {}, cwd, undefined, policy);
+    expect(r.timedOut).toBe(false);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("sandboxed-hook-ok");
+  });
 });

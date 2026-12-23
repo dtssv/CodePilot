@@ -27,6 +27,7 @@ import type {
   HookTier,
   PermissionCheckHookInput,
   SystemPromptSectionHookInput,
+  TurnErrorHookInput,
 } from "@codepilot/contracts/hooks.js";
 import { extractJson, type HookRawResult } from "./hooks-handlers.js";
 import { hookLabel, type HookEntry } from "./hookEvents.js";
@@ -254,4 +255,147 @@ export async function runSystemPromptSectionChain(
     rewritten = true;
   }
   return { text: current, rewritten, warnings, rewrites };
+}
+
+export interface TurnErrorChainResult {
+  decision: "end" | "retry";
+  delayMs: number;
+  reason?: string;
+  /** Hook label whose output settled the decision, when one did. */
+  decidedBy?: string;
+  /** True when the chain outcome differs from the kernel baseline — the
+   * audit discriminator between a chain that merely ran and one that
+   * changed whether the turn survives. */
+  overridden: boolean;
+  warnings: string[];
+  /** Audit annotations: tier-floor skips, delay clamps, and decision flips,
+   * in chain order. */
+  rewrites: string[];
+}
+
+function parseTurnErrorOutput(
+  r: HookRawResult,
+): { decision: "end" | "retry"; delayMs?: number; reason?: string } | null | "no-opinion" {
+  const json = extractJson(r.stdout);
+  if (!json) return "no-opinion";
+  const d = json.decision;
+  if (d !== "end" && d !== "retry") return "no-opinion";
+  return {
+    decision: d,
+    ...(typeof json.delayMs === "number" && Number.isFinite(json.delayMs) && json.delayMs >= 0
+      ? { delayMs: json.delayMs }
+      : {}),
+    ...(typeof json.reason === "string" ? { reason: json.reason } : {}),
+  };
+}
+
+/** Execute the TurnError adjudication chain for one failed provider attempt.
+ * The kernel's own recovery decision is the baseline entering the chain —
+ * unlike the permission chain there is no neutral baseline, because the turn
+ * must either retry or end. Monotonicity: `end` is the strict direction.
+ * Once a hook-made end survives a tier boundary, lower tiers do not even
+ * run; the kernel baseline end does NOT arm the floor (overriding it is the
+ * face's purpose), only hook adjudications do. Delays are monotone upward:
+ * a hook naming a shorter delay than the running one is clamped. */
+export async function runTurnErrorChain(
+  ctx: HookEventContext,
+  entries: readonly HookEntry[],
+  input: TurnErrorHookInput,
+): Promise<TurnErrorChainResult> {
+  const warnings: string[] = [];
+  const warn = (message: string): void => {
+    warnings.push(message);
+    ctx.runner.onWarning?.(message);
+  };
+  const rewrites: string[] = [];
+  const tierOrder: HookTier[] = ["managed", "user", "builtin"];
+  const sorted = [...entries].sort(
+    (a, b) => tierOrder.indexOf(effectiveHookTier(a)) - tierOrder.indexOf(effectiveHookTier(b)),
+  );
+  let running: "end" | "retry" = input.kernelDecision;
+  let runningDelay = input.kernelDelayMs;
+  let reason: string | undefined;
+  let decidedBy: string | undefined;
+  let endFloor = false;
+  let hookMadeEnd = false;
+  let lastTier: HookTier | null = null;
+  const deadline = Date.now() + ADJUDICATION_CHAIN_BUDGET_MS;
+  const baseline = (): TurnErrorChainResult => ({
+    decision: input.kernelDecision,
+    delayMs: input.kernelDelayMs,
+    overridden: false,
+    warnings,
+    rewrites,
+  });
+
+  for (const h of sorted) {
+    const tier = effectiveHookTier(h);
+    if (lastTier !== null && tier !== lastTier && running === "end" && hookMadeEnd) endFloor = true;
+    if (endFloor && tier !== lastTier) {
+      rewrites.push(`${tier}-tier hooks skipped: a higher-tier end is final`);
+      break;
+    }
+    lastTier = tier;
+    if (Date.now() > deadline) {
+      warn(
+        `TurnError chain exceeded its ${ADJUDICATION_CHAIN_BUDGET_MS}ms budget; ` +
+          `remaining hooks skipped, falling back to the kernel decision`,
+      );
+      return baseline();
+    }
+    const r = await ctx.runner.runHook(h, {
+      event: input.event,
+      failureKind: input.failureKind,
+      error: input.error,
+      attempt: input.attempt,
+      turnRetries: input.turnRetries,
+      kernelDecision: input.kernelDecision,
+      kernelDelayMs: input.kernelDelayMs,
+      cwd: input.cwd,
+    } as unknown as Record<string, unknown>);
+    const label = hookLabel(h);
+    if (r.timedOut || r.untrusted === true || (r.code !== null && r.code !== 0 && r.code !== 2)) {
+      const failure = r.timedOut ? "timed out" : r.untrusted === true ? "not trusted" : `exited ${r.code}`;
+      if (h.mode !== "observer" && h.failClosed === true) {
+        const why = `TurnError hook "${label}" ${failure} (failClosed)`;
+        warn(why);
+        // End is the fail-safe direction for this face: a dead gate must
+        // never silently sustain retries it exists to adjudicate.
+        return {
+          decision: "end",
+          delayMs: runningDelay,
+          reason: why,
+          decidedBy: label,
+          overridden: input.kernelDecision !== "end",
+          warnings,
+          rewrites,
+        };
+      }
+      warn(`TurnError hook "${label}" ${failure}`);
+      continue;
+    }
+    const output = parseTurnErrorOutput(r);
+    if (output === null || output === "no-opinion") continue;
+    if (output.delayMs !== undefined && output.delayMs < runningDelay) {
+      rewrites.push(`${label} delay ${output.delayMs}ms clamped up to the running ${runningDelay}ms`);
+    } else if (output.delayMs !== undefined) {
+      runningDelay = output.delayMs;
+    }
+    if (output.decision !== running) {
+      rewrites.push(`${label} turned the decision ${running} -> ${output.decision}`);
+    }
+    running = output.decision;
+    if (running === "end") hookMadeEnd = true;
+    reason = output.reason;
+    decidedBy = label;
+  }
+  return {
+    decision: running,
+    delayMs: runningDelay,
+    ...(reason !== undefined ? { reason } : {}),
+    ...(decidedBy !== undefined ? { decidedBy } : {}),
+    overridden: running !== input.kernelDecision || runningDelay !== input.kernelDelayMs,
+    warnings,
+    rewrites,
+  };
 }

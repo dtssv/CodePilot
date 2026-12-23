@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 describe("HookEngine expanded events", () => {
   let dir: string;
@@ -14,13 +15,7 @@ describe("HookEngine expanded events", () => {
   it("PermissionRequest includes request_id and tool", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-ev-"));
     const log = join(dir, "payload.log");
-    const script = join(dir, "hook.sh");
-    writeFileSync(
-      script,
-      `#!/bin/sh\ncat > "${log}"\nexit 0\n`,
-      "utf8",
-    );
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "hook.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
     const h = new HookEngine(
       { PermissionRequest: [{ matcher: "bash", command: script }] },
       dir,
@@ -42,13 +37,7 @@ describe("HookEngine expanded events", () => {
 
   it("PostToolUseFailure can replace error text", async () => {
     dir = mkdtempSync(join(tmpdir(), "ptuf-"));
-    const script = join(dir, "sanitize.sh");
-    writeFileSync(
-      script,
-      `#!/bin/sh\necho '{"updatedResult":"[redacted failure]" }'\nexit 0\n`,
-      "utf8",
-    );
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "sanitize.sh", `#!/bin/sh\necho '{"updatedResult":"[redacted failure]" }'\nexit 0\n`).command;
     const h = new HookEngine(
       { PostToolUseFailure: [{ matcher: "bash", command: script }] },
       dir,
@@ -63,13 +52,7 @@ describe("HookEngine expanded events", () => {
   it("Setup fires with resumed flag", async () => {
     dir = mkdtempSync(join(tmpdir(), "setup-"));
     const log = join(dir, "setup.log");
-    const script = join(dir, "setup.sh");
-    writeFileSync(
-      script,
-      `#!/bin/sh\ncat > "${log}"\nexit 0\n`,
-      "utf8",
-    );
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "setup.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
     const h = new HookEngine({ Setup: [{ matcher: "*", command: script }] }, dir);
     h.setTrustFile(join(dir, "trust.json"));
     await h.approveHook(script);
@@ -85,9 +68,7 @@ describe("HookEngine expanded events", () => {
 
   it("failClosed blocks a PreToolUse hook that exits non-zero; undeclared default now blocks too (flipped)", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-failclosed-"));
-    const script = join(dir, "fail.sh");
-    writeFileSync(script, "#!/bin/sh\nexit 1\n", "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "fail.sh", "#!/bin/sh\nexit 1\n").command;
 
     const open = new HookEngine(
       { PreToolUse: [{ matcher: "bash", command: script }] },
@@ -115,9 +96,7 @@ describe("HookEngine expanded events", () => {
 
   it("reports redaction-safe execution metadata through onExecution", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-exec-audit-"));
-    const script = join(dir, "ok.sh");
-    writeFileSync(script, "#!/bin/sh\nexit 0\n", "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "ok.sh", "#!/bin/sh\nexit 0\n").command;
     const h = new HookEngine(
       {
         PreToolUse: [{
@@ -153,9 +132,7 @@ describe("HookEngine expanded events", () => {
 
   it("includes hook provenance in failClosed block reasons", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-provenance-"));
-    const script = join(dir, "fail.sh");
-    writeFileSync(script, "#!/bin/sh\nexit 1\n", "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "fail.sh", "#!/bin/sh\nexit 1\n").command;
     const h = new HookEngine(
       {
         PreToolUse: [{
@@ -177,9 +154,7 @@ describe("HookEngine expanded events", () => {
 
   it("failClosed blocks non-empty invalid JSON from a PreToolUse hook", async () => {
     dir = mkdtempSync(join(tmpdir(), "hook-json-"));
-    const script = join(dir, "bad-json.sh");
-    writeFileSync(script, "#!/bin/sh\necho not-json\nexit 0\n", "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "bad-json.sh", "#!/bin/sh\necho not-json\nexit 0\n").command;
     const h = new HookEngine(
       { PreToolUse: [{ matcher: "bash", command: script, failClosed: true }] },
       dir,
@@ -202,12 +177,8 @@ describe("HookEngine SessionEnd", () => {
   it("fires with the session id and never throws on hook failure", async () => {
     dir = mkdtempSync(join(tmpdir(), "sess-end-"));
     const log = join(dir, "end.log");
-    const script = join(dir, "end.sh");
-    writeFileSync(script, `#!/bin/sh\ncat > "${log}"\nexit 0\n`, "utf8");
-    chmodSync(script, 0o755);
-    const failing = join(dir, "fail.sh");
-    writeFileSync(failing, "#!/bin/sh\nexit 1\n", "utf8");
-    chmodSync(failing, 0o755);
+    const script = writeHookScript(dir, "end.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
+    const failing = writeHookScript(dir, "fail.sh", "#!/bin/sh\nexit 1\n").command;
 
     const h = new HookEngine(
       { SessionEnd: [{ matcher: "*", command: script }, { matcher: "*", command: failing }] },

@@ -65,8 +65,7 @@ describe("grep tool large-output spill", () => {
   });
 
   it("keeps a mid-size match list inline without a negative omitted marker", async () => {
-    // ~5KB of matches: previously gated on ARTIFACT_THRESHOLD=4KB while the
-    // head window was 6KB, so omitted went negative.
+    // ~5KB of matches: head window 6KB, so `omitted` stays non-negative.
     const lines = Array.from(
       { length: 80 },
       (_, i) => `hit ${String(i).padStart(3, "0")} ${"pad ".repeat(12)}`,

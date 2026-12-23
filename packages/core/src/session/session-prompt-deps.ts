@@ -58,6 +58,7 @@ export function assembleTurnDeps(
       ...(providerCall ? { providerCall } : {}),
       tools: host.toolRegistry,
       advertisedToolNames: host.advertisedToolNames,
+      activatedToolNames: host.activatedToolNames,
       artifacts: host.artifacts,
       permissions: host.permissionEngine,
       config: turnConfig,
@@ -221,7 +222,7 @@ export function assembleTurnDeps(
           }
           host.pendingWritePaths.delete(e.toolCallId);
         }
-        if (e.type === "retry" || e.type === "activity" || e.type === "policy_verdict" || e.type === "edit_delta" || e.type === "bash_output") {
+        if (e.type === "retry" || e.type === "activity" || e.type === "policy_verdict" || e.type === "edit_delta" || e.type === "bash_output" || e.type === "plugin_ui") {
  // Transient UI notice — never part of the transcript. `edit_delta`
  // is live edit progress; the tool_result holds the final outcome.
           host.notify(e);

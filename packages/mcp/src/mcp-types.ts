@@ -69,7 +69,7 @@ export interface McpInvokeResult {
   structuredContent?: unknown;
 }
 
-/** A resource advertised by an MCP server. Mirrors the JSON shape of the
+/** A resource advertised by an MCP server: the JSON shape of the
  * `resources/list` response. */
 export interface McpResourceDescriptor {
   server: string;

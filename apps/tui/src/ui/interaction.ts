@@ -2,9 +2,8 @@
  * Ephemeral interaction state — what the user has opened, focused, scrolled to,
  * and which sub-agent they drilled into.
  *
- * Kept out of `TuiState` on purpose: that state mirrors the session event log and
- * is what gets replayed; this state belongs to the window and dies with it. Every
- * transition is a pure function so it can be unit-tested without Ink.
+ * Lives outside `TuiState` because it belongs to the window and dies with it.
+ * Every transition is a pure function so it is unit-testable without Ink.
  */
 
 export interface InteractionState {

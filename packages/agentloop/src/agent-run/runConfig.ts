@@ -1,7 +1,6 @@
 // Pure resolution of a run's static configuration: turn ceilings, convergence
-// thresholds, token budgets, and the compaction policy — everything derivable
-// from `deps` alone before the first turn starts. Extracted from the agent
-// loop so the loop body only carries mutable per-turn state.
+// thresholds, token budgets, and compaction policy — everything derivable from
+// `deps` alone before the first turn starts.
 
 import {
   asSendHardBudget,

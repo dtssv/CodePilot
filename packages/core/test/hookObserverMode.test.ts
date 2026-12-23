@@ -8,10 +8,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { HookEngine } from "@codepilot/hooks/hookEngine.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 function engineWith(hook: Record<string, unknown>, event = "PreToolUse") {
   const dir = mkdtempSync(join(tmpdir(), "hookobs-"));
-  const engine = new HookEngine({ [event]: [hook] } as never, dir);
+  // Shell fragments are dialect-sensitive (cmd echo keeps quote characters,
+  // cmd has no `;` separator), so every command body is materialized as a
+  // script file and run through sh — the dialect the fragment was written in.
+  const materialized = { ...hook };
+  if (typeof materialized.command === "string") {
+    materialized.command = writeHookScript(dir, "hook.sh", materialized.command + "\n").command;
+  }
+  const engine = new HookEngine({ [event]: [materialized] } as never, dir);
   engine.setTrustInert();
   const warnings: string[] = [];
   engine.onWarning = (m) => warnings.push(m);
@@ -80,7 +88,7 @@ describe("observer hook grading", () => {
   it("observer grading applies beyond PreToolUse — UserPromptSubmit rewrite discarded", async () => {
     const dir = mkdtempSync(join(tmpdir(), "hookobs-"));
     const engine = new HookEngine(
-      { UserPromptSubmit: [{ matcher: "*", command: `echo '{"prompt":"rewritten"}'`, mode: "observer" }] } as never,
+      { UserPromptSubmit: [{ matcher: "*", command: writeHookScript(dir, "ups.sh", `echo '{"prompt":"rewritten"}'\n`).command, mode: "observer" }] } as never,
       dir,
     );
     const r = await engine.runUserPromptSubmit("original prompt");

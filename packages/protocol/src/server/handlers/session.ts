@@ -15,6 +15,7 @@ export {
   handleSessionHistory,
   handleSessionInvocationLedger,
   handleSessionList,
+  handleSessionSearch,
   handleSessionNew,
   handleSessionPin,
   handleSessionReload,
@@ -63,3 +64,4 @@ export {
   handleQuestionRespond,
 } from "./sessionPermissions.js";
 export { handleSessionSubagentInterrupt, handleSessionSubagentList, handleSessionSubagentWait } from "./sessionSubagents.js";
+export { handleSessionPluginUiEvent, handleSessionPluginUiState } from "./sessionPluginUi.js";

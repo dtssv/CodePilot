@@ -142,8 +142,8 @@ describe("runAgent soft steering (wait for current step)", () => {
       name: "noop",
       description: "noop",
       inputSchema: z.object({ n: z.number() }),
-      // Exclusive (execute) so tools serialize — a mid-batch steer used to skip
-      // the second call; soft steer must still run it.
+      // Exclusive (execute) so tools serialize; a soft steer still runs the
+      // second call.
       permission: "execute",
       async execute(input: { n: number }) {
         if (!firstToolStarted) {

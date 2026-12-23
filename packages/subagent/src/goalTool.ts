@@ -132,6 +132,7 @@ export const goalTool: GoalTool = {
     "When to escalate vs `plan`: system Long-horizon goals section.",
   inputSchema: schema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input) {
     if (input.action === "start") {
       return executeGoalStart(

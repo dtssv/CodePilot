@@ -51,14 +51,7 @@ func spawnConfined(commandLine string, writeSids []*windows.SID, tempDir string)
 	}
 	// The handle is intentionally never closed explicitly: process exit
 	// closes it, and that close is the enforcement — the tree dies with us.
-	var info jobobjectExtendedLimitInformation
-	info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(
-		job,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)),
-		uint32(unsafe.Sizeof(info)),
-	); err != nil {
+	if err := configureJobLimits(job); err != nil {
 		return 0, fmt.Errorf("SetInformationJobObject: %w", err)
 	}
 

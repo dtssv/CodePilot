@@ -1,12 +1,9 @@
-// Body-level retry for streaming requests.
-//
-// `fetchWithRetry` (retry.ts) only retries until response headers arrive; a
-// stream that dies mid-body used to surface as a clean EOF. Adapters throw
-// transient transport failures (StreamReadError / StreamTruncatedError from
-// sse.ts) instead of swallowing them, and this wrapper re-issues the request.
-// Retrying is only safe before the first event was yielded: once the consumer
-// saw a delta, a re-issue would duplicate it, so the error is surfaced for the
-// agent's own partial-output recovery instead.
+// Body-level retry for streaming requests. `fetchWithRetry` only retries
+// until response headers arrive; adapters throw transient transport failures
+// (StreamReadError / StreamTruncatedError from sse.ts) mid-body, and this
+// wrapper re-issues the request. Retrying is only safe before the first event
+// was yielded: once the consumer saw a delta, a re-issue would duplicate it,
+// so the error is surfaced for the agent's partial-output recovery instead.
 
 import { classifyTransportFailure } from "./failure.js";
 import { RateLimitAbortedError, retryAfterMs } from "./retry.js";

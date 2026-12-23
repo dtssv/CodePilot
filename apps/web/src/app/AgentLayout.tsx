@@ -22,7 +22,9 @@ import {
   XIcon,
 } from "../components/Icons.js";
 import { SettingsPanel } from "../components/SettingsPanel.js";
+import { PluginUiPanelStack } from "../components/PluginUiPanel.js";
 import { Transcript } from "../components/Transcript.js";
+import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { t } from "../i18n.js";
 import { loadPrefs, sameCwd } from "../prefs.js";
 import { parseReference } from "../state/paths.js";
@@ -67,6 +69,12 @@ export function AgentLayout({
   const openFind = useCallback(() => {
     setShowFind(true);
     setFindKey((k) => k + 1);
+  }, []);
+  /** Live transcript find query — folded steps with a hit force themselves
+   * open while this is set. undefined when the bar is closed or empty. */
+  const [findSearch, setFindSearch] = useState<{ query: string; caseSensitive: boolean } | undefined>(undefined);
+  const onFindQuery = useCallback((query: string, caseSensitive: boolean) => {
+    setFindSearch(query === "" ? undefined : { query, caseSensitive });
   }, []);
   const remote = surface.remote || cp.client.isRemoteControl();
   const canPickWorkspace = !remote && cp.client.canPickWorkspace();
@@ -187,6 +195,7 @@ export function AgentLayout({
         onNewSession={() => cp.closeSession()}
         onResumeSession={(id, cwd) => void resumeInWorkspace(id, cwd)}
         onPinSession={(id, pinned) => void cp.pinSession(id, pinned)}
+        onSearchSessions={(q) => cp.searchSessions(q)}
         onArchiveSession={(id, archived) => void cp.archiveSession(id, archived)}
         canFork={!!state.sessionId}
         canBranch={!!state.sessionId}
@@ -194,6 +203,8 @@ export function AgentLayout({
         onBranchTree={() => cp.getBranchTree()}
         onBranchTo={(nodeId) => cp.branchTo(nodeId)}
         onRefresh={() => void cp.refreshSessions()}
+        onUndo={() => void cp.undoFileEdit()}
+        onRedo={() => void cp.redoFileEdit()}
       />
       <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] px-3 py-2">
         {!remote && (
@@ -279,6 +290,7 @@ export function AgentLayout({
               className="min-h-0 flex-1 overflow-auto"
             >
               <div ref={findRootRef} className="mx-auto w-full max-w-3xl px-4 py-4 sm:px-6 sm:py-6">
+                <TranscriptSearchContext.Provider value={findSearch}>
                 <Transcript
                   rows={state.rows}
                   subagents={state.subagents}
@@ -294,6 +306,7 @@ export function AgentLayout({
                   onDecide={(d, requestId) => void cp.decidePermission(d, requestId)}
                   onAnswer={(a) => void cp.answerQuestion(a)}
                   onRetry={() => void cp.retryLast()}
+                  onForkUserMessage={(id) => void cp.forkAtUserMessage(id)}
                   onOpenPath={(p) => setPreview(parseReference(p).path)}
                   fetchWorkspaceImage={fetchWorkspaceImage}
                   resolveWorkspacePath={resolveWorkspacePath}
@@ -305,10 +318,20 @@ export function AgentLayout({
                     setDraft(draft.trim() ? `${draft.trim()}\n\n${quote}` : quote);
                   }}
                 />
+                </TranscriptSearchContext.Provider>
               </div>
             </div>
             <div className="shrink-0 px-3 pb-4 sm:px-6 sm:pb-5">
               <div data-cp-composer className="mx-auto w-full max-w-3xl">
+                {state.pluginUi && Object.keys(state.pluginUi).length > 0 && (
+                  <PluginUiPanelStack
+                    panels={state.pluginUi}
+                    postEvent={(plugin, panelId, event) => {
+                      if (!state.sessionId) return;
+                      void cp.client.sessionPluginUiEvent(state.sessionId, plugin, panelId, event).catch(() => {});
+                    }}
+                  />
+                )}
                 <ReconnectBanner cp={cp} />
                 <Composer {...taskComposer} />
               </div>
@@ -319,6 +342,7 @@ export function AgentLayout({
                 onClose={() => setShowFind(false)}
                 placeholder={t("Find in conversation…")}
                 focusKey={findKey}
+                onQueryChange={onFindQuery}
               />
             )}
           </>

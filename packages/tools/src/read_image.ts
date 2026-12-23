@@ -25,6 +25,7 @@ const schema = z.object({
 
 export const readImageTool: ToolDef<typeof schema> = {
   name: "read_image",
+  exposure: "deferred",
   description:
     "See the pixels of an image file (jpeg/png/gif/webp) or read a PDF visually when " +
     "inspection is needed. Not for text (`read_file`) or raw bytes (`bash`). Don't reload " +
@@ -32,6 +33,7 @@ export const readImageTool: ToolDef<typeof schema> = {
     `(long edge ≤ ${IMAGE_MAX_DIMENSION}px); PDFs pass through as document blocks. Sandbox paths only.`,
   inputSchema: schema,
   permission: "read",
+  permissionDomain: { kind: "path", inputField: "path" },
   async execute(input, ctx) {
     const guard = await guardPath(ctx, input.path, "read");
     if (guard) return guard;

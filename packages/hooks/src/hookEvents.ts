@@ -8,8 +8,11 @@ export type { HookEntry, PreHookResult } from "@codepilot/contracts/hooks.js";
 
 export type HookEvent = HookEventName;
 
-/** All events the engine knows about, in a stable order for iteration. */
-export const ALL_HOOK_EVENTS: HookEvent[] = [
+// The const array is the single source; the compile-time equality below
+// fails the typecheck if it ever drifts from the HookEventName union in
+// contracts — a display built from this list must never silently omit an
+// event a user configured.
+const ALL_HOOK_EVENTS_ARRAY = [
   "SessionStart",
   "SessionEnd",
   "Setup",
@@ -17,7 +20,9 @@ export const ALL_HOOK_EVENTS: HookEvent[] = [
   "PreToolUse",
   "PostToolUse",
   "PostToolUseFailure",
+  "PostToolBatch",
   "PermissionCheck",
+  "SystemPromptSection",
   "PermissionRequest",
   "PermissionDenied",
   "PostPermissionDecision",
@@ -28,9 +33,20 @@ export const ALL_HOOK_EVENTS: HookEvent[] = [
   "FileChanged",
   "CwdChanged",
   "WorktreeCreate",
+  "WorktreeRemove",
+  "ModelSwitch",
+  "TurnError",
   "Notification",
   "Stop",
-];
+] as const satisfies readonly HookEventName[];
+
+/** All events the engine knows about, in a stable order for iteration. */
+export const ALL_HOOK_EVENTS: HookEvent[] = [...ALL_HOOK_EVENTS_ARRAY];
+
+type TypeEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- compile-time drift gate
+const ALL_HOOK_EVENTS_EXHAUSTIVE: TypeEqual<(typeof ALL_HOOK_EVENTS_ARRAY)[number], HookEventName> = true;
 
 
 export function hookLabel(h: HookEntryConfig): string {
@@ -89,4 +105,5 @@ export const DEFAULT_MATCH_FIELD: Partial<Record<HookEvent, string>> = {
   SubagentStart: "agent_type",
   SubagentStop: "agent_type",
   FileChanged: "path",
+  TurnError: "failureKind",
 };

@@ -1,6 +1,5 @@
 // Input contract for the task tool: single objective, parallel fan-out, csv
-// batch, team mode, and the background control actions. Extracted from task.ts
-// (move-only split) so the dispatch logic file stays under its size ratchet.
+// batch, team mode, and the background control actions.
 
 import { z } from "zod";
 

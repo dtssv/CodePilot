@@ -152,6 +152,7 @@ export const bashTool: ToolDef<typeof schema> = {
     })
     .strict(),
   permission: "execute",
+  permissionDomain: { kind: "content" },
   replay: "never",
   // The foreground wait is input-bounded (default 60s, zod-capped at 10m) and
   // a timeout adopts the process into a background job rather than hanging;

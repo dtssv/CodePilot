@@ -1,9 +1,8 @@
-// Resume-ladder decisions for text-only turn endings. Extracted verbatim from
-// runAgent: the bounded counters and the exact check order — truncation →
-// empty-stop → pseudo-tool → plan-soft → pending-steer — decide whether a
-// turn that produced no tool calls re-enters the loop with a provider-only
-// nudge, continues silently, or ends the run. Pure decision logic; the caller
-// performs the transcript effects (resumedText accumulation, nudge seeding).
+// Resume-ladder decisions for text-only turn endings: truncation → empty-stop
+// → pseudo-tool → plan-soft → pending-steer decide whether a turn that
+// produced no tool calls re-enters the loop with a provider-only nudge,
+// continues silently, or ends the run. The caller performs the transcript
+// effects (resumedText accumulation, nudge seeding).
 
 import {
   MAX_TRUNCATION_RESUMES,

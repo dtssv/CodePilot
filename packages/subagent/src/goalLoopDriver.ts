@@ -102,9 +102,9 @@ export class GoalLoopDriver {
       });
   }
 
-  /** Drop all driver state for a session whose holder detached. Mirrors the
-   * previous bare-map ownership: a loop already driving keeps running, but
-   * the guard is forgotten with the holder. */
+  /** Drop all driver state for a session whose holder detached: a loop
+   * already driving keeps running, but the guard is forgotten with the
+   * holder. */
   discard(sessionId: string): void {
     this.pending.delete(sessionId);
     this.active.delete(sessionId);

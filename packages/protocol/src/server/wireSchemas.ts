@@ -514,7 +514,22 @@ export const METHOD_PARAM_SCHEMAS = {
   "session/gc-artifacts": z.object({ sessionId: SessionIdSchema, dryRun: z.boolean().optional() }).strict(),
   "session/goal": z.object({ sessionId: SessionIdSchema, objective: z.string(), maxRounds: z.number().optional() }).strict(),
   "session/list": z.object({ cwd: z.string().optional() }).strict().optional(),
+  "session/search": z.object({ query: z.string(), cwd: z.string().optional(), limit: z.number().optional() }).strict(),
   "session/pin": z.object({ sessionId: SessionIdSchema, pinned: z.boolean() }).strict(),
+  // Plugin-UI channel: the state query mirrors current frames for late
+  // joiners; the event call posts one declarative interaction back. Frame and
+  // event payloads are opaque JSON at this layer — the authoritative schema
+  // gate is the plugin-UI contract validator inside the session's mediation
+  // host, which every frame already passed before emission.
+  "session/pluginUiState": z.object({ sessionId: SessionIdSchema }).strict(),
+  "session/pluginUiEvent": z
+    .object({
+      sessionId: SessionIdSchema,
+      plugin: z.string().min(1),
+      panelId: z.string().min(1),
+      event: z.unknown(),
+    })
+    .strict(),
   "session/rename": z.object({ sessionId: SessionIdSchema, name: z.string() }).strict(),
   "session/history/rewind": z.object({ sessionId: SessionIdSchema, messageId: z.string().optional(), files: z.boolean().optional() }).strict(),
   "session/set-label": z.object({ sessionId: SessionIdSchema, nodeId: z.string(), label: z.string().optional() }).strict(),

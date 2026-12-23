@@ -356,7 +356,7 @@ export async function schedulerTick(ctx: SchedulerTickContext): Promise<string[]
   const ran: string[] = [];
 
   // True when `lastRunAt` falls in the same wall-clock minute as `now` in the
-  // task's timezone — used to fire a time-based task at most once per minute.
+  // task's timezone — fires a time-based task at most once per minute.
   const ranThisMinute = (task: ScheduledTask, cal: CalendarFields): boolean => {
     if (!task.lastRunAt) return false;
     const last = calendarFieldsIn(new Date(task.lastRunAt), task.timezone);

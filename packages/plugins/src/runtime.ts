@@ -247,6 +247,7 @@ export async function loadPluginRuntimes(
             // read-only by construction.
             const cfg = (deps as { config?: { pluginConfig?: Record<string, Record<string, string | number | boolean>> } }).config;
             const pluginUserConfig = resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabelIso]);
+            const uiBridgeIso = deps.toolkit.pluginUiBridge;
             const rt0 = new IsolatedPluginRuntime(fname, stagedModule, {
               runDefault: (input, d) => deps.toolkit.runDefault(input as never, d as never),
               runTool: (call, d, _mode) =>
@@ -263,6 +264,18 @@ export async function loadPluginRuntimes(
               },
               setContextTransform: (t) => deps.toolkit.setContextTransform(t as never),
               registerEventSink: (s) => deps.toolkit.registerEventSink(s as never),
+              // Plugin identity binds here, once — the worker only ever pushes
+              // frames, and attribution is decided on the trusted side of the
+              // boundary. Capability enforcement itself lives in the host
+              // mediation layer so neither transport can bypass it.
+              uiBridge: uiBridgeIso
+                ? {
+                    render: (frame, sink) => uiBridgeIso.render(pluginLabelIso, frame, sink),
+                    update: (panelId, root) => uiBridgeIso.update(pluginLabelIso, panelId, root),
+                    unrender: (panelId) => uiBridgeIso.unrender(pluginLabelIso, panelId),
+                  }
+                : undefined,
+              onWorkerExit: () => uiBridgeIso?.detach(pluginLabelIso),
             }, stagedToolPaths, pluginUserConfig) as never;
             return rt0;
           },
@@ -318,12 +331,48 @@ export async function loadPluginRuntimes(
             const userConfigValues = Object.freeze(
               resolvePluginUserConfig(p.manifest, cfg?.pluginConfig?.[pluginLabel]),
             );
+            // Panel interaction handlers live on the plugin side of the
+            // boundary exactly like the isolated worker's — the host only
+            // ever routes declarative events back through the sink, and the
+            // facade resolves them to plugin code locally.
+            const panelHandlers = new Map<string, (event: unknown) => void>();
             // Proxy delegation preserves the toolkit's prototype methods;
             // only the intercepted members are replaced.
             const wrapped = new Proxy(toolkit, {
               get(target, prop, receiver) {
                 if (prop === "getUserConfig") {
                   return () => userConfigValues;
+                }
+                if (prop === "ui") {
+                  const bridge = target.pluginUiBridge;
+                  if (!bridge) return undefined;
+                  return {
+                    render: async (
+                      frame: unknown,
+                      opts?: { onEvent?: (event: unknown) => void },
+                    ): Promise<string | null> => {
+                      const panelId =
+                        frame && typeof frame === "object" && typeof (frame as { panelId?: unknown }).panelId === "string"
+                          ? (frame as { panelId: string }).panelId
+                          : undefined;
+                      const refusal = bridge.render(pluginLabel, frame, (pid, event) => {
+                        panelHandlers.get(pid)?.(event);
+                      });
+                      if (refusal === null && panelId && typeof opts?.onEvent === "function") {
+                        panelHandlers.set(panelId, opts.onEvent);
+                      } else if (refusal === null && panelId) {
+                        panelHandlers.delete(panelId);
+                      }
+                      return refusal;
+                    },
+                    update: (panelId: string, root: unknown): Promise<string | null> =>
+                      Promise.resolve(bridge.update(pluginLabel, panelId, root)),
+                    unrender: (panelId: string): Promise<void> => {
+                      panelHandlers.delete(panelId);
+                      bridge.unrender(pluginLabel, panelId);
+                      return Promise.resolve();
+                    },
+                  };
                 }
                 if (prop === "registerTool" && !declaredTools) {
                   return () => {

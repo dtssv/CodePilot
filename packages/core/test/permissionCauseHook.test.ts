@@ -3,10 +3,11 @@
 // the machine-readable cause, not just the English reason.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 describe("permission decision cause in hook payloads", () => {
   let dir: string;
@@ -17,9 +18,7 @@ describe("permission decision cause in hook payloads", () => {
   it("PostPermissionDecision wire input carries the structured cause", async () => {
     dir = mkdtempSync(join(tmpdir(), "perm-cause-"));
     const log = join(dir, "payload.log");
-    const script = join(dir, "hook.sh");
-    writeFileSync(script, `#!/bin/sh\ncat > "${log}"\nexit 0\n`, "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "hook.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
     const h = new HookEngine(
       { PostPermissionDecision: [{ matcher: "*", command: script }] },
       dir,
@@ -47,9 +46,7 @@ describe("permission decision cause in hook payloads", () => {
   it("PermissionDenied wire input carries the structured cause", async () => {
     dir = mkdtempSync(join(tmpdir(), "perm-cause-d-"));
     const log = join(dir, "payload.log");
-    const script = join(dir, "hook.sh");
-    writeFileSync(script, `#!/bin/sh\ncat > "${log}"\nexit 0\n`, "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "hook.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
     const h = new HookEngine(
       { PermissionDenied: [{ matcher: "*", command: script }] },
       dir,

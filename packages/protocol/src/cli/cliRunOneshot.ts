@@ -326,8 +326,7 @@ export async function cmdGoal(
     }
     return 1;
   } finally {
-    // Job teardown mirrors the pre-inversion runGoal finally-block: the goal's
-    // cwd-scoped jobs drain even when the run errors.
+    // Job teardown: the goal's cwd-scoped jobs drain even when the run errors.
     await killAllJobs().catch(() => {});
     if (session) {
       try {

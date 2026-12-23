@@ -54,16 +54,7 @@ const schema = z.preprocess(
           path: ["steps"],
         });
       }
-      // At most one in_progress unless parallel is explicitly allowed.
       if (v.action === "update" && v.steps) {
-        const active = v.steps.filter((s) => s.status === "in_progress").length;
-        if (active > 1) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: `at most one step may be in_progress (got ${active})`,
-            path: ["steps"],
-          });
-        }
         // Content validation: titles carry the list's
         // implicit identity — blank or duplicated titles are noise in the UI
         // and make step tracking ambiguous.
@@ -113,11 +104,11 @@ function executePlanUpdate(
     ...(count("in_progress") ? [`${count("in_progress")} in progress`] : []),
     ...(count("pending") ? [`${count("pending")} pending`] : []),
   ];
-  const active = steps.find((x) => x.status === "in_progress");
+  const active = steps.filter((x) => x.status === "in_progress");
   return {
     content:
       `plan updated: ${parts.join(", ")}` +
-      (active ? ` — ${JSON.stringify(active.title)}` : "") +
+      (active.length > 0 ? ` — ${active.map((s) => JSON.stringify(s.title)).join("; ")}` : "") +
       (explanation?.trim() ? ` (${explanation.trim()})` : ""),
     blocks: [
       {
@@ -198,7 +189,7 @@ export const planTool: PlanTool = {
     "`action` is required (`update` | `done`) — never send `steps` alone. " +
     "When the plan changes shape (steps added/dropped/reordered), set `explanation` with the one-line reason. " +
     "`update` replaces the plan with `steps:[{id?, title, status}]` — pending|in_progress|completed; " +
-    "at most one in_progress (enforced); when the user listed several bugs, one step per issue and " +
+    "prefer one in_progress; when the user listed several bugs, one step per issue and " +
     "finish the in_progress step before the next; `completed` when the deliverable exists (file or " +
     "non-file outcome) and was verified if claimed; omit steps you are no longer doing. Titles name " +
     "path + check when useful. " +
@@ -208,6 +199,7 @@ export const planTool: PlanTool = {
     "multi-round alternative.",
   inputSchema: schema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   // update rewrites shared plan state and done ends plan mode through the
   // user channel — control mutations that must not overlap peers.
   concurrencySafe: () => false,

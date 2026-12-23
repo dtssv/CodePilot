@@ -23,8 +23,8 @@ export const PermissionRulesSchema = z
     /** Network-tier tools (web_fetch / web_search): `ask` approves by domain
      * (pre-approved docs/registry hosts run; others prompt once with
      * once / this domain for the session / save to project); `full` restores
-     * the legacy auto-allow. Unset → `full` only when `sandbox.network` is
-     * explicitly full, else `ask`. */
+     * auto-allow. Unset → `full` only when `sandbox.network` is explicitly
+     * full, else `ask`. */
     network: z.enum(["ask", "full"]).optional(),
     approval: z
       .object({

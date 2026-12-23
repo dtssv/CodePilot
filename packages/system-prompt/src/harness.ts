@@ -121,11 +121,10 @@ export async function buildVolatileSections(
   const provider = ctx.environmentProvider ?? defaultEnvironmentProvider;
   const env = envSnapshot ?? (await provider.snapshot(ctx.cwd));
   const volatileOut: VolatileSection[] = [];
-  // Parent keeps `now:` (second-precision session clock, refreshed on each
-  // user turn — see Session.refreshRuntimeClock). Sub-agents omit it: a demoted
-  // runtime_context used to merge into the task user turn on turn 1 and the
-  // changing timestamp busted OpenAI/CCR prefix cache for the rest of the child
-  // run. Mode/profile are stable for the whole sub-agent dispatch.
+  // Parent keeps `now:` (second-precision session clock, refreshed each user
+  // turn). Sub-agents omit it: a runtime_context merged into the task user
+  // turn on turn 1 would bust prefix cache for the rest of the child run.
+  // Mode/profile are stable for the whole sub-agent dispatch.
   const deliveryRoots =
     ctx.deliveryRoots && ctx.deliveryRoots.length > 0
       ? ctx.deliveryRoots.join(", ")

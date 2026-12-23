@@ -1,5 +1,5 @@
-// Agent runtime wiring: persistent shell, diagnostics chain, background notices,
-// batch permissions, and hook resolvers. Extracted from Session (move-only split).
+// Agent runtime wiring: persistent shell, diagnostics chain, background
+// notices, batch permissions, and hook resolvers.
 
 import { type AgentDeps } from "@codepilot/agentloop/agent.js";
 import { createSubagentRunner } from "../subagent/subagent.js";

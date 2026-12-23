@@ -26,7 +26,7 @@ function decisionHook(file: string, decision: string, extra = ""): string {
     `#!/bin/sh\ncat >/dev/null\necho '{"decision":"${decision}"${extra}}'\n`,
     { mode: 0o755 },
   );
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 /** Hook recording the order it ran in a shared file, then deciding. */
@@ -36,7 +36,7 @@ function orderHook(file: string, tag: string, decision: string, orderFile: strin
     `#!/bin/sh\ncat >/dev/null\necho "${tag}" >> "${orderFile}"\necho '{"decision":"${decision}"}'\n`,
     { mode: 0o755 },
   );
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 const INPUT: PermissionCheckHookInput = {
@@ -152,7 +152,7 @@ describe("PermissionCheck adjudication chain", () => {
 
   it("a crashing hook is skipped by default — the internal ask remains", async () => {
     writeFileSync(join(dir, "crash.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
-    const e = engine([{ matcher: "*", command: `sh ${join(dir, "crash.sh")}` }]);
+    const e = engine([{ matcher: "*", command: `sh crash.sh` }]);
     const r = await e.runPermissionCheck(INPUT);
     expect(r?.decision).toBe("ask");
     expect(r?.warnings.length).toBeGreaterThan(0);
@@ -161,7 +161,7 @@ describe("PermissionCheck adjudication chain", () => {
   it("failClosed: true turns a crash into a chain-level deny", async () => {
     writeFileSync(join(dir, "crash2.sh"), "#!/bin/sh\ncat >/dev/null\nexit 1\n", { mode: 0o755 });
     const e = engine([
-      { matcher: "*", command: `sh ${join(dir, "crash2.sh")}`, failClosed: true },
+      { matcher: "*", command: `sh crash2.sh`, failClosed: true },
     ]);
     const r = await e.runPermissionCheck(INPUT);
     expect(r?.decision).toBe("deny");

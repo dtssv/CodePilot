@@ -42,6 +42,7 @@ export const lsTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   outputSchema,
   permission: "read",
+  permissionDomain: { kind: "path", inputField: "path" },
   async execute(input, ctx) {
     const guard = await guardPath(ctx, input.path ?? ".", "read");
     if (guard) return guard;

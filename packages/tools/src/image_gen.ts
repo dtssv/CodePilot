@@ -94,6 +94,7 @@ export const imageGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
     "when the image is saved, with its path. Never poll, sleep, or check for the file while you wait.",
   inputSchema: schema,
   permission: "write",
+  permissionDomain: { kind: "multi-target" },
   interrupt: { behavior: "cancel", termination: "cooperative", graceMs: 5_000 },
   async execute(input, ctx) {
     const endpoint = resolveImageEndpoint(this.config);

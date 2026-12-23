@@ -298,9 +298,8 @@ async function refreshAllCatalogs(): Promise<{
 
 /**
  * Apply the GitHub `model-reasoning` catalog to the in-memory tier resolver.
- * Same once-per-calendar-day policy as every other catalog; a malformed or
- * unreachable document keeps the previously applied (or bundled) tiers.
- * Never throws — callers may fire-and-forget it at process boot.
+ * Once-per-calendar-day policy; a malformed or unreachable document keeps the
+ * current (or bundled) tiers. Never throws — callers may fire-and-forget.
  */
 export async function syncModelReasoningCatalog(opts?: { force?: boolean }): Promise<{
   source: "memory" | "cache" | "remote" | "bundled" | "unavailable";

@@ -134,6 +134,54 @@ export function jobObjectLauncherPath(): string | null {
   return cachedJobObject;
 }
 
+let cachedNetProvisioned: boolean | undefined;
+let cachedNetProvisionedAt = 0;
+
+/** True when the sandbox network provisioning is complete on this machine:
+ * the dedicated sandbox account exists, its credential is sealed, and the WFP
+ * policy binding that account's SID is installed. Probing is the helper's own
+ * `setup-probe` verdict — cheap, unelevated, idempotent — cached for 30s so a
+ * provisioning run mid-session becomes visible without a restart. */
+let netProvisionedOverride: boolean | null = null;
+
+/** Test seam: pin the provisioning verdict without a real machine state. */
+export function setWinAclNetProvisionedForTests(value: boolean | null): void {
+  netProvisionedOverride = value;
+  cachedNetProvisioned = undefined;
+}
+
+export function winAclNetProvisioned(helper: string): boolean {
+  if (netProvisionedOverride !== null) return netProvisionedOverride;
+  if (process.platform !== "win32") return false;
+  const now = Date.now();
+  if (cachedNetProvisioned !== undefined && now - cachedNetProvisionedAt < 30_000) {
+    return cachedNetProvisioned;
+  }
+  let ok = false;
+  try {
+    const r = spawnSync(helper, ["setup-probe"], { timeout: 10_000, stdio: "pipe" });
+    ok = r.status === 0;
+  } catch {
+    ok = false;
+  }
+  cachedNetProvisioned = ok;
+  cachedNetProvisionedAt = now;
+  return ok;
+}
+
+/** Test hook: drop the cached provisioning verdict. */
+export function resetWinAclNetProvisionedCache(): void {
+  cachedNetProvisioned = undefined;
+}
+
+/** The loopback span the WFP policy permanently exempts for sandbox proxies.
+ * Must mirror proxyPortRangeLow/High in the jobobject helper — the two sides
+ * of the contract are compiled into separate binaries, so a drift here
+ * silently unreachables the proxy from inside the jail. */
+export function sandboxProxyPortRange(): { low: number; high: number } {
+  return { low: 48100, high: 48199 };
+}
+
 export interface LandlockLauncherCapabilityReport {
   path: string;
   /** Which launcher contract answered: the rich `--capabilities` JSON contract,
@@ -245,6 +293,16 @@ export function proxyNetworkEnforcement(
   const slirpAvailable = opts?.slirpAvailable ?? slirp4netnsPath() !== null;
   if (backend === "seatbelt" || (backend === "bwrap" && slirpAvailable)) return "enforced";
   if (backend === "bwrap" || backend === "landlock") return "unavailable";
+  if (backend === "win32-acl") {
+    // Native Windows confines egress through the WFP policy bound to the
+    // sandbox account — enforcement-quality once provisioned. Before it the
+    // wrap layer fail-closes restricted postures outright, so nothing reaches
+    // the network in a posture this backend would have to admit is advisory:
+    // the honest report is unavailable, not best-effort.
+    const helper = jobObjectLauncherPath();
+    if (helper && winAclNetProvisioned(helper)) return "enforced";
+    return "unavailable";
+  }
   return "best-effort";
 }
 
@@ -481,14 +539,22 @@ export function detectSandboxEnforcement(
     };
   }
   if (backend === "win32-acl") {
-    // ACL/integrity-level confinement is filesystem-only: network is never
-    // enforced on this backend. The filesystem claim is not static either —
-    // it is earned by the same controlled write-pair probe every other
-    // enforcing backend passes through the production wrap path.
+    // The filesystem claim is not static — it is earned by the same
+    // controlled write-pair probe every other enforcing backend passes
+    // through the production wrap path. The network dimension is machine
+    // state: a provisioned sandbox identity makes the WFP confinement real,
+    // and its absence is what "network-namespace" means here.
+    const netMissing =
+      jobObjectLauncherPath() && winAclNetProvisioned(jobObjectLauncherPath() as string)
+        ? []
+        : ["network-namespace" as const];
     if (!probeFilesystemEnforcement(backend)) {
-      return { backend, enforcement: "partial", missing: ["filesystem-write-unverified", "network-namespace"] };
+      return { backend, enforcement: "partial", missing: ["filesystem-write-unverified", ...netMissing] };
     }
-    return { backend, enforcement: "partial", missing: ["network-namespace"] };
+    if (netMissing.length === 0) {
+      return { backend, enforcement: "full", missing: [] };
+    }
+    return { backend, enforcement: "partial", missing: netMissing };
   }
   if (backend === "bwrap" || backend === "wsl-bwrap") {
     // Network jail via --unshare-net works for network=off; proxy-through-

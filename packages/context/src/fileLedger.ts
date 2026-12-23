@@ -4,6 +4,10 @@
 
 import { pathsFromPatchHeaders } from "@codepilot/paths/patchPaths.js";
 import type { Event } from "@codepilot/contracts/events.js";
+import {
+  FILE_MUTATION_TOOLS,
+  readFilesWrittenManifest,
+} from "@codepilot/contracts/fileWrites.js";
 
 export interface FileLedger {
   read: string[];
@@ -11,16 +15,20 @@ export interface FileLedger {
 }
 
 const READ_TOOLS = new Set(["read_file", "grep", "glob", "ls", "read_image"]);
-const MODIFY_TOOLS = new Set([
-  "write_file",
-  "edit_file",
-  "apply_patch",
-  "notebook_edit",
-  "image_gen",
-]);
 
 function addPath(set: Set<string>, path: unknown): void {
   if (typeof path === "string" && path.trim().length > 0) set.add(path.trim());
+}
+
+/** Paths a mutation input touches: patch targets for apply_patch, the single
+ * `path` for everything else. */
+function addMutationPaths(modified: Set<string>, tool: string, input: unknown): void {
+  const inp = (input ?? {}) as Record<string, unknown>;
+  if (tool === "apply_patch" && typeof inp.patch === "string") {
+    for (const p of pathsFromPatchHeaders(inp.patch)) modified.add(p);
+  } else {
+    addPath(modified, inp.path);
+  }
 }
 
 /**
@@ -32,17 +40,22 @@ export function extractFileLedger(events: readonly Event[]): FileLedger {
   const modified = new Set<string>();
 
   for (const e of events) {
-    if (e.type !== "tool_call") continue;
-    const inp = (e.input ?? {}) as Record<string, unknown>;
-    if (MODIFY_TOOLS.has(e.name)) {
-      if (e.name === "apply_patch" && typeof inp.patch === "string") {
-        for (const p of pathsFromPatchHeaders(inp.patch)) modified.add(p);
-      } else {
-        addPath(modified, inp.path);
+    // Writes nested inside a code_mode execution never become tool_call rows;
+    // they travel on the result's filesWritten manifest in the same
+    // `{tool, input}` shape, so extraction is identical once read.
+    if (e.type === "tool_result" && e.name === "code_mode") {
+      for (const entry of readFilesWrittenManifest(e.structuredContent)) {
+        addMutationPaths(modified, entry.tool, entry.input);
       }
       continue;
     }
+    if (e.type !== "tool_call") continue;
+    if (FILE_MUTATION_TOOLS.has(e.name)) {
+      addMutationPaths(modified, e.name, e.input);
+      continue;
+    }
     if (READ_TOOLS.has(e.name)) {
+      const inp = (e.input ?? {}) as Record<string, unknown>;
       addPath(read, inp.path);
       // grep/glob may use `path` as a search root; also accept `glob` no-op.
     }

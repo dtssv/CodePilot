@@ -1,10 +1,8 @@
 // Zero-config formatter detection: when no configured formatter covers an
 // extension, probe the project for well-known tools — executables on PATH
-// (with the project's node_modules/.bin first), config files walked up from
-// the file toward the workspace root, or manifest dependencies. Detection
-// mirrors the editor ecosystem's own conventions: a formatter only activates
-// when the project already carries its config or dependency, so a repo that
-// never opted in is never reformatted by surprise.
+// (with node_modules/.bin first), config files walked up toward the workspace
+// root, or manifest dependencies. A formatter only activates when the project
+// already carries its config or dependency.
 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";

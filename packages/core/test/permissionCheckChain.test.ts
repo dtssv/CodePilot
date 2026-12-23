@@ -44,7 +44,7 @@ afterEach(() => {
 
 function decisionHook(file: string, json: string): string {
   writeFileSync(join(dir, file), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
-  return `sh ${join(dir, file)}`;
+  return `sh ${file}`;
 }
 
 function harness(hooks: ConstructorParameters<typeof HookEngine>[0] | (() => ConstructorParameters<typeof HookEngine>[0])) {
@@ -139,7 +139,7 @@ describe("PermissionCheck hooks in the agent loop", () => {
         { mode: 0o755 },
       );
       return {
-        PermissionCheck: [{ matcher: "*", command: `sh ${join(dir, "spy.sh")}` }],
+        PermissionCheck: [{ matcher: "*", command: `sh spy.sh` }],
       };
     });
     deps.provider = new GitWriteProvider();

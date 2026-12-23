@@ -84,9 +84,8 @@ function scanImportLayering(scanFiles, scanRoot) {
 }
 
 // Fixture self-test: each rule must fire on a hand-made violation written to a
-// throwaway tree, and a clean control file must produce no hit. A rule that
-// cannot prove it fires is noise — rules silently went vacuous once already
-// when their target folders moved out of core/src.
+// throwaway tree, and a clean control file must produce no hit — guards
+// against vacuous rules.
 {
   const fixtureRoot = mkdtempSync(join(tmpdir(), "import-gate-selftest-"));
   try {

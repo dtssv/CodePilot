@@ -27,6 +27,28 @@ export async function newSession(
   return sessionId;
 }
 
+/** Current plugin-UI frame mirror for late joiners — frames are transient,
+ * so a fresh open seeds from this rather than from history. */
+export async function sessionPluginUiState(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<Array<{ plugin: string; panelId: string; frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame }>> {
+  const res = await host.wire.sessionPluginUiState({ sessionId });
+  return res.frames as Array<{ plugin: string; panelId: string; frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame }>;
+}
+
+/** Post one declarative plugin-UI interaction event (press / submit). */
+export async function sessionPluginUiEvent(
+  host: ClientRpcHost,
+  sessionId: string,
+  plugin: string,
+  panelId: string,
+  event: import("@codepilot/contracts/pluginUi.js").PluginUiEvent,
+): Promise<{ refusal?: string }> {
+  const res = await host.wire.sessionPluginUiEvent({ sessionId, plugin, panelId, event });
+  return res.refusal ? { refusal: res.refusal } : {};
+}
+
 export async function resumeSession(
   host: ClientRpcHost,
   sessionId: string,
@@ -278,6 +300,16 @@ export async function listSessions(host: ClientRpcHost, cwd?: string): Promise<S
   return sessions;
 }
 
+/** Server-side session search over the derived index — FTS5-trigram message
+ * bodies plus title/cwd/first-message metadata — so a query can find content
+ * the client-side title filter never sees. */
+export async function searchSessions(host: ClientRpcHost, query: string, cwd?: string): Promise<SessionSummary[]> {
+  const { sessions } = await host.wire.sessionSearch(
+    { query, ...(cwd ? { cwd } : {}) },
+  );
+  return sessions;
+}
+
 /** Pin / unpin a session (pin is one-per-workspace, enforced server-side). */
 export async function pinSession(host: ClientRpcHost, sessionId: string, pinned: boolean): Promise<void> {
   await host.wire.sessionPin({ sessionId, pinned });
@@ -401,6 +433,17 @@ export async function fork(host: ClientRpcHost, sessionId: string, atEventIndex?
     { sessionId, atEventIndex },
   );
   return forked;
+}
+
+/** User-message fork points of a live session: event index (the exclusive
+ * cutoff `fork` consumes), text preview and the message event id clients use
+ * to match a rendered row to its point. */
+export async function forkPoints(
+  host: ClientRpcHost,
+  sessionId: string,
+): Promise<Array<{ index: number; text: string; id?: string }>> {
+  const { points } = await host.wire.sessionHistoryForkPoints({ sessionId });
+  return points;
 }
 
 export interface BranchTreeNode {

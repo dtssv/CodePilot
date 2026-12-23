@@ -5,6 +5,7 @@ export * from "./blocks.js";
 export * from "./canonicalJson.js";
 export * from "./config.js";
 export * from "./events.js";
+export * from "./fileWrites.js";
 export * from "./frontmatter.js";
 export * from "./hooks.js";
 export * from "./modes.js";

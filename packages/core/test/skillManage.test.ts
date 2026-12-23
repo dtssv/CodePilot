@@ -179,8 +179,7 @@ describe("installSkillFromArchive", () => {
 
 describe("installSkillFromSource", () => {
   it("installs from a local directory tree", async () => {
-    // A plain folder containing SKILL.md is a valid source (mirrors the
-    // local-dir branch of installPlugin).
+    // A plain folder containing SKILL.md is a valid source.
     const srcDir = join(cwd, "src-skill");
     mkdirSync(srcDir, { recursive: true });
     writeFileSync(

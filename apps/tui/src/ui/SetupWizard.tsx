@@ -123,7 +123,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     }
   }, [onDone]);
 
-  // ---- Step 0: welcome -------------------------------------------------
+  // Welcome
   if (step.kind === "welcome") {
     return (
       <WizardFrame title="Welcome to CodePilot" hint="Esc skip all">
@@ -148,7 +148,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     );
   }
 
-  // ---- Step 1: provider (embed ConnectWizard) --------------------------
+  // Provider (embedded ConnectWizard)
   if (step.kind === "provider") {
     return (
       <WizardFrame
@@ -176,7 +176,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     );
   }
 
-  // ---- Step 2: web search backend --------------------------------------
+  // Web search backend
   if (step.kind === "search-pick") {
     // Default + catalog engines + the hand-written custom template.
     const defaultChoice = BASE_SEARCH_CHOICES[0]!;
@@ -298,7 +298,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     );
   }
 
-  // ---- Step 2b: custom search template ---------------------------------
+  // Custom search template
   if (step.kind === "search-custom-url") {
     return (
       <WizardFrame title="Setup · 2/3 · custom search" hint="Esc keep default">
@@ -377,7 +377,7 @@ export function SetupWizard(props: SetupWizardProps): React.ReactElement {
     );
   }
 
-  // ---- Step 3: image generation ----------------------------------------
+  // Image generation
   if (step.kind === "image-ask") {
     return (
       <WizardFrame title="Setup · 3/3 image generation" hint="Esc skip (stays off)">

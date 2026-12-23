@@ -35,6 +35,7 @@ export type { MemorySink, MemoryWriteOpts };
 
 export const memoryWriteTool: ToolDef<typeof schema> & { sink?: MemorySink } = {
   name: "memory_write",
+  exposure: "deferred",
   description:
     "Append one durable memory note (`section`/`topic`, short title). Default `scope=project`; " +
     "`scope=user` only for lasting cross-repo preferences. When to write: system Memory section; " +
@@ -44,6 +45,7 @@ export const memoryWriteTool: ToolDef<typeof schema> & { sink?: MemorySink } = {
   // tool, and concurrent writes serialize on the memory write lock rather than
   // the tool barrier. It still mutates files, so a resume must not replay it.
   permission: "read",
+  permissionDomain: { kind: "content" },
   interrupt: { behavior: "block" },
   replay: "never",
   async execute(input, ctx) {

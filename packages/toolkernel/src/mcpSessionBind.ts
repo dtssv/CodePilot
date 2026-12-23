@@ -264,14 +264,14 @@ export async function startMcp(host: SessionMcpHost): Promise<McpManager | null>
           `[session] MCP tool-surface baseline failed for "${server}": ${(err as Error).message}\n`,
         );
       }
-      for (const t of tools) registerMcpTool(host, mgr, t, sessionRequestHandler, drifted.has(t.name));
+      swapMcpToolGeneration(host, mgr, server, tools, sessionRequestHandler, drifted);
     }
     // A server may add/remove tools mid-session (`notifications/tools/list_changed`).
-    // When that happens the manager has already refreshed its cached list; we
-    // drop this server's old wrapper tools and re-register the new set so the
-    // provider sees the current tools. Only the changed server is touched.
-    // Serialized: rapid successive list_changed notifications must not
-    // interleave unregister/register or baseline updates.
+    // When that happens the manager has already refreshed its cached list; the
+    // server's registrations then swap as one generation — the model never sees
+    // a partial or empty surface for the server. Only the changed server is
+    // touched. Serialized: rapid successive list_changed notifications must
+    // not interleave generation swaps or baseline updates.
     let changeQueue: Promise<void> = Promise.resolve();
     const unregisterChanged = mgr.setToolsChangedHandler((server) => {
       changeQueue = changeQueue.then(async () => {
@@ -285,16 +285,7 @@ export async function startMcp(host: SessionMcpHost): Promise<McpManager | null>
               `[session] MCP tool-surface baseline failed for "${server}": ${(err as Error).message}\n`,
             );
           }
-          host.withToolRegistry((registry) => {
-            for (const tool of registry.all()) {
-              if (tool.source === "mcp" && tool.mcpMeta?.server === server) {
-                registry.unregister(tool.name);
-              }
-            }
-          });
-          for (const t of tools) {
-            registerMcpTool(host, mgr, t, sessionRequestHandler, drifted.has(t.name));
-          }
+          swapMcpToolGeneration(host, mgr, server, tools, sessionRequestHandler, drifted);
         } catch (err) {
           process.stderr.write(
             `[session] MCP tools-changed handling failed for "${server}": ${(err as Error).message}\n`,
@@ -364,22 +355,27 @@ async function diffAndRecordSurface(
   return drifted;
 }
 
-function registerMcpTool(
+/** The registry-ready shape of one MCP tool wrapper. Built without touching
+ * the registry so a generation swap can assemble the full next registration
+ * set before anything is unregistered — the all-or-nothing discipline. */
+type McpToolRegistrationSpec = Parameters<ToolRegistry["register"]>[0];
+
+function buildMcpToolRegistration(
   host: SessionMcpHost,
   mgr: McpManager,
   t: McpToolForRegistration,
   requestHandler?: ((server: string, method: string, params: unknown) => Promise<unknown>) | null,
   untrusted = false,
-): void {
+): McpToolRegistrationSpec | null {
  // Exposure gate: `hidden` tools never reach the registry — unreachable by
- // any path, including code_mode and the meta-tool. `direct` tools carry a
- // marker the wire policy honors, so they ride the provider tools array like
- // builtins; everything else keeps the default deferred reachability.
+ // any path, including code_mode and the meta-tool. Registered tools carry the
+ // resolved reachability explicitly: `direct` rides the provider tools array
+ // like builtins; indirect tools are declared deferred.
   // Live manager config first — mid-session exposure edits reconcile through
   // it while the session's startup config snapshot stays frozen.
   const serverCfg = mgr.getServerConfig(t.server) ?? host.config.mcpServers?.[t.server];
   const exposure = resolveMcpToolExposure(serverCfg?.exposure, serverCfg?.toolExposure, t.name);
-  if (mcpReachability(exposure) === "hidden") return;
+  if (mcpReachability(exposure) === "hidden") return null;
  // Normalize the tool name to fit provider limits (64 chars) and prevent
  // collisions between long names. The original (server, name) pair is
  // captured in the closure so invocation is unaffected.
@@ -400,8 +396,7 @@ function registerMcpTool(
   // hint-derived tiers.
   const readOnly = !untrusted && t.annotations?.readOnlyHint === true;
   const destructive = untrusted || (!readOnly && t.annotations?.destructiveHint !== false);
-  host.withToolRegistry((registry) =>
-    registry.register({
+  return {
       name: registeredName,
       description: `[mcp:${t.server}] ${sanitizeUntrustedMcpText(t.description)}`,
       inputSchema: jsonSchemaToZod(sanitizeMcpSchemaDescriptions(t.inputSchema)),
@@ -414,8 +409,11 @@ function registerMcpTool(
       // violation is fail-noisy by construction.
       ...(t.outputSchema ? { outputSchema: jsonSchemaToZod(t.outputSchema) } : {}),
       permission: readOnly ? "read" : "network",
+      // MCP inputs are server-defined opaque payloads: the whole arguments
+      // object is the permission-relevant content, never a host-known path.
+      permissionDomain: { kind: "content" as const },
       source: "mcp",
-      ...(mcpReachability(exposure) === "direct" ? { exposure: "direct" as const } : {}),
+      exposure: mcpReachability(exposure) === "direct" ? "direct" as const : "deferred" as const,
       mcpMeta: {
         server: t.server,
         toolName: t.name,
@@ -441,8 +439,45 @@ function registerMcpTool(
           ...(r.structuredContent !== undefined ? { structuredContent: r.structuredContent } : {}),
         };
       },
-    })
-  );
+  };
+}
+
+/** Swap one server's registrations in the session tool registry as a single
+ * generation: the FULL next set is built first, and only a complete build
+ * reaches the commit point — one synchronous pass that drops the previous
+ * generation and registers its replacement. A build failure anywhere vetoes
+ * the generation: the previous registrations stay in place untouched, so the
+ * model never sees a partial surface. Callers never observe an empty window
+ * either — unregistering and re-registering happen inside the same
+ * synchronous commit, with no interleaving point between them. */
+function swapMcpToolGeneration(
+  host: SessionMcpHost,
+  mgr: McpManager,
+  server: string,
+  tools: McpToolForRegistration[],
+  requestHandler: ((server: string, method: string, params: unknown) => Promise<unknown>) | null,
+  drifted: ReadonlySet<string>,
+): void {
+  const built: McpToolRegistrationSpec[] = [];
+  try {
+    for (const t of tools) {
+      const spec = buildMcpToolRegistration(host, mgr, t, requestHandler, drifted.has(t.name));
+      if (spec) built.push(spec);
+    }
+  } catch (err) {
+    process.stderr.write(
+      `[session] MCP tool generation for "${server}" rejected — keeping the previous surface: ${(err as Error).message}\n`,
+    );
+    return;
+  }
+  host.withToolRegistry((registry) => {
+    for (const tool of registry.all()) {
+      if (tool.source === "mcp" && tool.mcpMeta?.server === server) {
+        registry.unregister(tool.name);
+      }
+    }
+    for (const spec of built) registry.register(spec);
+  });
 }
 
 /** Resolve `@mcp:<server>/<uri>` references into inline resource content.

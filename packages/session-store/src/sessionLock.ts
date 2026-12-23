@@ -62,8 +62,8 @@ export function sessionLockPath(id: string): string {
   return join(resolveSessionDir(id), `${id}.lock`);
 }
 
-/** Whether a pid is a live process. Mirrors the serve-discovery liveness check
- * so a dead owner's lease is reclaimable on every platform. */
+/** Whether a pid is a live process, so a dead owner's lease is reclaimable
+ * on every platform. */
 function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {

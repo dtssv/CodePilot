@@ -6,11 +6,9 @@ import {
 } from "@codepilot/mcp/mcp.js";
 import type { McpToolDescriptor } from "@codepilot/mcp/mcp-types.js";
 
-// normalizeMcpToolName exists solely to keep MCP tool names within the
-// provider function-name limit (64 chars) while staying unique. It had no
-// tests — these lock the length invariant (it previously overflowed by 2
-// chars because the reserve math forgot the second `__` separator) and the
-// collision-avoidance hash.
+// normalizeMcpToolName keeps MCP tool names within the provider
+// function-name limit (64 chars) while staying unique. These tests lock the
+// length invariant and the collision-avoidance hash.
 
 describe("normalizeMcpToolName", () => {
   it("returns the canonical name unchanged when it fits", () => {

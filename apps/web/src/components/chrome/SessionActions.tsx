@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { t } from "../../i18n.js";
 import type { BranchNodeInfo } from "../../state/useCodepilot.js";
-import { BranchIcon, ForkIcon, RefreshIcon, XIcon } from "../Icons.js";
+import { BranchIcon, ForkIcon, RedoIcon, RefreshIcon, UndoIcon, XIcon } from "../Icons.js";
 
 export function SessionActions({
   canFork,
@@ -12,6 +12,8 @@ export function SessionActions({
   onBranchTree,
   onBranchTo,
   onRefresh,
+  onUndo,
+  onRedo,
 }: {
   canFork: boolean;
   canBranch: boolean;
@@ -20,6 +22,9 @@ export function SessionActions({
   onBranchTree(): Promise<BranchNodeInfo[]>;
   onBranchTo(nodeId: string): Promise<void>;
   onRefresh(): void;
+  /** File-edit history undo/redo — absent on surfaces without a live session. */
+  onUndo?(): void;
+  onRedo?(): void;
 }): React.ReactElement {
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchNodes, setBranchNodes] = useState<BranchNodeInfo[] | null>(null);
@@ -50,6 +55,16 @@ export function SessionActions({
       >
         <BranchIcon />
       </button>
+      {onUndo ? (
+        <button type="button" className="cp-icon-btn" onClick={onUndo} disabled={!canFork} title={t("Undo last file edit")}>
+          <UndoIcon />
+        </button>
+      ) : null}
+      {onRedo ? (
+        <button type="button" className="cp-icon-btn" onClick={onRedo} disabled={!canFork} title={t("Redo file edit")}>
+          <RedoIcon />
+        </button>
+      ) : null}
       <button type="button" className="cp-icon-btn" onClick={onRefresh} disabled={!canRefresh} title={t("Refresh")}>
         <RefreshIcon />
       </button>

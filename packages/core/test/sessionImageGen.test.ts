@@ -12,8 +12,8 @@ import { projectStateRoot } from "@codepilot/paths/projectState.js";
 import { ScriptedChatProvider } from "./helpers/sessionTestkit.js";
 import type { ToolRegistry } from "@codepilot/toolkernel/types.js";
 
-// image_gen config is per session (serve mode hosts many sessions in
-// one process; the shared module object used to carry the newest one's key).
+// image_gen config is per session (serve mode hosts many sessions in one
+// process; a shared module object would leak one session's key).
 
 const tempHome = process.env.HOME ?? tmpdir();
 

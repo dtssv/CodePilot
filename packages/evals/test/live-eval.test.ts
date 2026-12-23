@@ -18,7 +18,7 @@ const LIVE_TASK_IDS = [
 
 const hasLiveKey = Boolean(process.env.LLM_API_KEY?.trim());
 
-// Runs without credentials: an id missing from plan.ts used to be skipped silently.
+// Runs without credentials: every id in plan.ts is accounted for.
 describe("live eval task ids", () => {
   it("every live task id exists in the plan", () => {
     expect(LIVE_TASK_IDS.filter((id) => !EVAL_TASKS.some((t) => t.id === id))).toEqual([]);

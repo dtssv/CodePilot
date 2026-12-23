@@ -1,7 +1,7 @@
-// Golden corpus regression: fixture session files at each format version
-// must read through the current pipeline into known-good output. When a new
-// format version lands, its fixture joins this corpus — a migration that
-// silently changes v0/v1 semantics fails here, not in a user's resume.
+// Golden corpus regression: fixture session files at each format version must
+// read through the current pipeline into known-good output. A new format
+// version adds its fixture here; a migration that silently changes v0/v1
+// semantics fails here.
 
 import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";

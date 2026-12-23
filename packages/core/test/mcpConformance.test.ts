@@ -1,8 +1,7 @@
 // MCP client conformance regression: pin the wire-level contract against a
 // committed baseline and verify spec-mandated behaviors against a recording
-// mock server. The baseline comparison catches accidental drift in what the
-// client advertises or speaks; the behavioral matrix catches drift in how it
-// negotiates, paginates, and surfaces errors.
+// mock server — covering what the client advertises, negotiates, paginates,
+// and how it surfaces errors.
 
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

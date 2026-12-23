@@ -1,8 +1,5 @@
-// Goal-loop control extracted from App.tsx: recording model-requested goal
-// loops, starting them when the session goes idle, and the manual /goal
-// entry point. One concept: the lifecycle of an autonomous goal loop.
-// useCallback dependency arrays are verbatim from App.tsx — closure
-// semantics unchanged by construction.
+// Goal-loop control: recording model-requested goal loops, starting them when
+// the session goes idle, and the manual /goal entry point.
 
 import React from "react";
 import { GoalLoopDriver, type SessionPublic } from "@codepilot/core";

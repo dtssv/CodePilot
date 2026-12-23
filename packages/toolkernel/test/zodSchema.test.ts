@@ -4,10 +4,9 @@ import { zodToJsonSchema } from "@codepilot/toolkernel/types.js";
 
 /**
  * Regression: zod stores an array's element schema under `_def.type`, not
- * `_def.innerType`. The old converter only looked at innerType and degraded
- * every array's items to {type:"string"} — nested-object arrays like
- * ask_user_question.questions arrived at the model without their item shape,
- * so the model omitted required fields ("questions.0.id: Required").
+ * `_def.innerType`. Reading innerType degrades array items to
+ * {type:"string"} — nested-object arrays like ask_user_question.questions
+ * would arrive without their item shape.
  */
 describe("zodToJsonSchema arrays", () => {
   it("converts object-array items with their full shape", () => {

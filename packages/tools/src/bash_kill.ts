@@ -26,6 +26,7 @@ export const bashKillTool: ToolDef<typeof schema> = {
     })
     .strict(),
   permission: "execute",
+  permissionDomain: { kind: "content" },
   replay: "never",
   // A SIGTERM control round-trip is local and fast; the bound only guards a
   // stuck job-registry read.

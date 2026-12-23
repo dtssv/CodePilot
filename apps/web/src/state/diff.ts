@@ -4,6 +4,8 @@
 // inputs. For `edit_file` we show the exact search/replace text submitted; for
 // `write_file` the whole file as an insertion.
 
+import { FILE_MUTATION_TOOLS, type FileWriteManifestEntry } from "@codepilot/contracts/fileWrites.js";
+
 export type DiffLineKind = "add" | "remove" | "context" | "meta";
 
 export interface DiffLine {
@@ -27,15 +29,23 @@ export interface FileChange {
   removed: number;
  /** Set when the change is too large to render in full. */
   truncated?: boolean;
+ /** Per-file attribution for composite changes (merged execution manifests):
+  * exact per-file counts instead of an even split of the totals, plus the
+  * whole-file flag consumers need for line accounting. Absent on single-file
+  * changes, where the display path already is the file. */
+  files?: Array<{
+    path: string;
+    added: number;
+    removed: number;
+    wholeFile: boolean;
+  }>;
 }
 
 /** Cap on rendered lines per hunk — a 5k-line file must not freeze the tab. */
 const MAX_LINES_PER_HUNK = 400;
 
-const WRITE_TOOLS = new Set(["write_file", "edit_file", "apply_patch", "notebook_edit"]);
-
 export function isFileMutation(toolName: string): boolean {
-  return WRITE_TOOLS.has(toolName);
+  return FILE_MUTATION_TOOLS.has(toolName);
 }
 
 /**
@@ -111,6 +121,73 @@ export function fileChangeFromToolCall(
     hunks: [],
     added: 0,
     removed: 0,
+  };
+}
+
+/**
+ * Merge a code_mode write manifest into one reviewable change. Entries are
+ * independent nested executions in order; the composite follows the
+ * apply_patch multi-file precedent — one card, joined path title, per-file
+ * hunk labels, summed counts. Repeated writes to the same file keep every
+ * hunk: the card reviews what the execution did, not just the end state.
+ */
+export function fileChangeFromManifest(
+  entries: readonly FileWriteManifestEntry[],
+): FileChange | null {
+  // Keep entry/change pairs aligned: a dropped unrenderable entry must not
+  // shift the inputs out from under the surviving changes.
+  const pairs = entries
+    .map((e) => ({ entry: e, change: fileChangeFromToolCall(e.tool, e.input) }))
+    .filter((p): p is { entry: FileWriteManifestEntry; change: FileChange } => p.change !== null);
+  if (pairs.length === 0) return null;
+  const filesOf = (
+    pairsList: Array<{ entry: FileWriteManifestEntry; change: FileChange }>,
+  ) =>
+    pairsList.map(({ entry, change }) => {
+      const input = entry.input;
+      const append =
+        input !== null &&
+        typeof input === "object" &&
+        (input as Record<string, unknown>).append === true;
+      return {
+        path: change.path,
+        added: change.added,
+        removed: change.removed,
+        wholeFile: change.operation === "write" && !append,
+      };
+    });
+  if (pairs.length === 1) {
+    return { ...pairs[0]!.change, files: filesOf(pairs) };
+  }
+  const changes = pairs.map((p) => p.change);
+
+  const multi = changes.length > 1;
+  const hunks: DiffHunk[] = [];
+  let added = 0;
+  let removed = 0;
+  let truncated = false;
+  for (const c of changes) {
+    added += c.added;
+    removed += c.removed;
+    truncated = truncated || c.truncated === true;
+    for (const h of c.hunks) {
+      hunks.push({
+        ...h,
+        label: h.label ? `${c.path} — ${h.label}` : c.path,
+      });
+    }
+  }
+  const paths = [...new Set(changes.map((c) => c.path))];
+  const operations = new Set(changes.map((c) => c.operation));
+  const files = filesOf(pairs);
+  return {
+    path: paths.join(", "),
+    operation: operations.size === 1 ? changes[0]!.operation : "patch",
+    hunks,
+    added,
+    removed,
+    truncated: truncated || undefined,
+    files,
   };
 }
 

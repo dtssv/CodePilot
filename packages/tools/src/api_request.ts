@@ -85,6 +85,7 @@ interface ChainResult {
 
 export const apiRequestTool: ToolDef<typeof schema> = {
   name: "api_request",
+  exposure: "deferred",
   description:
     "Make a raw HTTP request (method/headers/body control, full status inspection) for API " +
     "composition — JSON APIs, webhooks, uploads. Prefer web_fetch for reading web pages. " +
@@ -92,6 +93,7 @@ export const apiRequestTool: ToolDef<typeof schema> = {
     "or bodyBase64 (binary), truncated, finalUrl.",
   inputSchema: schema,
   permission: "network",
+  permissionDomain: { kind: "content" },
   timeoutMs: (input) => input.timeout_ms ?? 30_000,
   networkTarget(input) {
     const host = urlHost(input.url) ?? "";

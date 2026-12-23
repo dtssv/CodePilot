@@ -43,6 +43,11 @@
       "import": "./dist/narrowRegistry.js"
     },
     "./package.json": "./package.json",
+    "./permissionDomain.js": {
+      "source": "./src/permissionDomain.ts",
+      "types": "./dist/permissionDomain.d.ts",
+      "import": "./dist/permissionDomain.js"
+    },
     "./schemaCache.js": {
       "source": "./src/schemaCache.ts",
       "types": "./dist/schemaCache.d.ts",

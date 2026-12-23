@@ -1,7 +1,5 @@
-// Host-tool image downscale (auto-resize before vision).
-// Prefer `sips` (macOS) or ImageMagick `magick`/`convert` — same tools we
-// previously asked the model to run by hand. No native sharp dependency
-// (compiled CLI ABI surface stays small).
+// Host-tool image downscale (auto-resize before vision): prefer `sips`
+// (macOS) or ImageMagick `magick`/`convert`. No native sharp dependency.
 
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

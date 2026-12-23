@@ -1,4 +1,4 @@
-// Pure helpers and session-local constants extracted from session.ts.
+// Pure helpers and session-local constants.
 
 import { resolve } from "node:path";
 import type { Event } from "@codepilot/contracts/events.js";

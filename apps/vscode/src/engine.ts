@@ -294,11 +294,9 @@ export class Engine extends EventEmitter {
     try {
       const s = this.settings();
       const { cmd, args } = resolveLaunchCommand(s, this.bundledCliPath, "shared");
-      // Binary freshness voting (see protocol engineConnect): the daemon should
-      // be hosted by the newest build on the machine, so by default the caller
-      // launch competes with the installed CLI. An explicitly configured cliPath
-      // is user intent — pin it as the only candidate so voting never
-      // substitutes another binary for it.
+      // Binary freshness voting: the daemon should be hosted by the newest
+      // build, so the launched binary competes with the installed CLI. An
+      // explicitly configured cliPath is pinned as the only candidate.
       const explicitCli = Boolean(s.cliPath && s.cliPath.trim());
       const candidates = explicitCli
         ? [{ command: cmd, prefixArgs: splitDaemonArgs(args).prefixArgs, label: "configured-cli" }]

@@ -1,7 +1,6 @@
-// Plugin hot reload: editing a plugin's hooks, MCP servers or skill resources
-// used to require a restart. The reload pipeline re-runs discovery + trust +
-// merge + resource paths, and the existing skills/MCP/hooks reconcile
-// machinery picks the changes up live.
+// Plugin hot reload: the reload pipeline re-runs discovery + trust + merge +
+// resource paths, and the skills/MCP/hooks reconcile machinery picks the
+// changes up live.
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -271,17 +271,29 @@ export function touchedFiles(rows: Row[]): TouchedFile[] {
   for (const r of rows) {
     if (r.kind !== "tool" || !r.tool.change || r.tool.status === "error") continue;
     const c = r.tool.change;
-    // apply_patch may touch many files — expand from input headers, not the
-    // joined display path on FileChange.
-    const paths = toolFilePaths(r.tool.input);
-    const list = paths.length > 0 ? paths : [c.path];
-    const perFileAdded = list.length > 0 ? Math.round(c.added / list.length) : c.added;
-    const perFileRemoved = list.length > 0 ? Math.round(c.removed / list.length) : c.removed;
-    // An append carries only the appended body, so it is not a whole-file
-    // snapshot even though the tool reports the write operation.
-    const wholeFile = c.operation === "write" && !isAppendWrite(r.tool.input);
-    const netDelta = perFileAdded - perFileRemoved;
-    for (const path of list) {
+    // Composite changes (merged nested-write manifests) carry exact per-file
+    // attribution because the row input cannot expand them; direct mutations
+    // expand from input headers instead — apply_patch may touch many files —
+    // with the even-split approximation, never the joined display path.
+    const expansion: Array<{ path: string; added: number; removed: number; wholeFile: boolean }> =
+      c.files ??
+      (() => {
+        const paths = toolFilePaths(r.tool.input);
+        const list = paths.length > 0 ? paths : [c.path];
+        const perFileAdded = list.length > 0 ? Math.round(c.added / list.length) : c.added;
+        const perFileRemoved = list.length > 0 ? Math.round(c.removed / list.length) : c.removed;
+        // An append carries only the appended body, so it is not a whole-file
+        // snapshot even though the tool reports the write operation.
+        const wholeFile = c.operation === "write" && !isAppendWrite(r.tool.input);
+        return list.map((path) => ({
+          path,
+          added: perFileAdded,
+          removed: perFileRemoved,
+          wholeFile,
+        }));
+      })();
+    for (const { path, added: fileAdded, removed: fileRemoved, wholeFile } of expansion) {
+      const netDelta = fileAdded - fileRemoved;
       const prev = byPath.get(path);
       const acc: Accumulator = prev ?? {
         path,
@@ -297,15 +309,15 @@ export function touchedFiles(rows: Row[]): TouchedFile[] {
       if (wholeFile) {
         acc.kind = "written";
         acc.wholeFile = true;
-        acc.added = perFileAdded;
+        acc.added = fileAdded;
         acc.removed = 0;
       } else if (acc.wholeFile) {
         // File size is known: report its current line count, not a second
         // copy of the edited blocks.
         acc.added = Math.max(0, acc.added + netDelta);
       } else {
-        acc.added += perFileAdded;
-        acc.removed += perFileRemoved;
+        acc.added += fileAdded;
+        acc.removed += fileRemoved;
       }
       if (!prev) byPath.set(path, acc);
     }

@@ -19,6 +19,7 @@ import {
   type ComposerRef,
 } from "../../state/composerRefs.js";
 import { t } from "../../i18n.js";
+import { browseStep, loadPromptHistory, rememberPrompt } from "../../state/promptHistory.js";
 import { MentionMenu, mentionMenuHandleKey, detectTrigger, applyPick } from "../MentionMenu.js";
 import { FileIcon, SendIcon, StopIcon, XIcon } from "../Icons.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
@@ -114,6 +115,13 @@ export function Composer({
   const [attachError, setAttachError] = useState<string | null>(null);
   /** Guard against double Enter / double-click while a send is in flight. */
   const sendingRef = useRef(false);
+  // Prompt-history browse: -1 = not browsing (the textarea behaves normally);
+  // ≥ 0 = positioned in the newest-first history. The in-progress draft is
+  // stashed on entry and restored when the user steps newer past the newest
+  // entry — same round-trip semantics as the TUI composer.
+  const histIdxRef = useRef(-1);
+  const histDraftRef = useRef("");
+  const histValueRef = useRef("");
 
   const addPathRef = (path: string, startLine?: number, endLine?: number): void => {
     const next = newComposerRef({ path, startLine, endLine });
@@ -175,6 +183,10 @@ export function Composer({
     // Clear optimistically for snappy UX, but restore the draft if the
     // server rejects the send — otherwise the text is lost and a retype
     // often produces a duplicate once the first request actually lands.
+    // Remember what the user typed (not the mention-expanded wire text) so a
+    // recall round-trips through the same composer state it was written in.
+    if (value.trim() !== "") rememberPrompt(value);
+    histIdxRef.current = -1;
     onChange("");
     setRefs([]);
     setAttachments([]);
@@ -531,6 +543,42 @@ export function Composer({
                   if (menuProvider) setTrigger(detectTrigger(next, span.start));
                 });
                 return;
+              }
+            }
+          }
+          // History browse on vertical edges, mirroring the TUI composer:
+          // ArrowUp on the first line (or in an empty box) recalls older
+          // prompts; ArrowDown on the last line steps newer and finally back
+          // to the stashed draft. Mid-text arrows keep their caret meaning.
+          if (
+            (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+            !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey
+          ) {
+            const el = ref.current;
+            if (el && el.selectionStart === el.selectionEnd) {
+              const onFirstLine = !value.slice(0, el.selectionStart).includes("\n");
+              const onLastLine = !value.slice(el.selectionEnd).includes("\n");
+              // Editing a recalled entry ends the browse: the index only
+              // survives while the text is still exactly what recall put
+              // there, so typed input never triggers a surprise jump.
+              if (histIdxRef.current >= 0 && value !== histValueRef.current) {
+                histIdxRef.current = -1;
+              }
+              const browsing = histIdxRef.current >= 0;
+              const wantOlder = e.key === "ArrowUp" && onFirstLine;
+              const wantNewer = e.key === "ArrowDown" && onLastLine && browsing;
+              if (wantOlder || wantNewer) {
+                const entries = loadPromptHistory();
+                const next = browseStep(entries, histIdxRef.current, wantOlder ? -1 : 1);
+                if (next !== histIdxRef.current && (next >= 0 || browsing)) {
+                  e.preventDefault();
+                  if (!browsing) histDraftRef.current = value;
+                  histIdxRef.current = next;
+                  const recalled = next >= 0 ? entries[next] : histDraftRef.current;
+                  histValueRef.current = recalled;
+                  onChange(recalled);
+                  return;
+                }
               }
             }
           }

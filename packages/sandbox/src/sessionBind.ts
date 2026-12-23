@@ -252,13 +252,10 @@ export async function expandWritablePath(
  * to the user config so the next session inherits it). Re-resolves the policy,
  * re-wires the permission engine + command-hook sandbox, recomputes the
  * "no OS backend" availability flag, and restarts the persistent shell so the
- * next bash command runs under the new policy. Mirrors the wiring done once in
- * the constructor (and the restart done by {@link expandWritablePath}), so a
- * mid-session switch cannot leave a stale jail behind.
+ * next bash command runs under the new policy.
  *
- * This is deliberately the ONLY mutation entry point for the mode — writes go
- * through the same `resolveSandbox` + `setSandbox` path as startup, so there is
- * no second code path that could drift from the real enforcement.
+ * The only mutation entry point for the mode: writes go through the same
+ * `resolveSandbox` + `setSandbox` path as startup.
  */
 export function setSandboxMode(
   host: SandboxHost,

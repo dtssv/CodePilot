@@ -7,6 +7,7 @@
 // matrix entry must change with it.
 
 import type { SandboxBackend } from "@codepilot/contracts/sandbox.js";
+import { jobObjectLauncherPath, winAclNetProvisioned } from "./backend.js";
 
 type CapabilityLevel =
   /** Enforced by the OS mechanism itself — bypass requires breaking the kernel primitive. */
@@ -71,25 +72,27 @@ const MATRIX: Record<SandboxBackend, Omit<BackendCapabilities, "backend">> = {
     filesystem: "enforced",
     network: "none",
     credentialMasking: "partial",
-    envScrub: "none",
-    resourceLimits: "none",
+    envScrub: "partial",
+    resourceLimits: "partial",
     degradations: [
-      "NETWORK NOT ENFORCED: ACL/integrity-level confinement is filesystem-only — a sandboxed command retains full network access; the network policy is advisory only on this backend",
+      "network enforcement is provisioning-conditional: after the one-time elevated `codepilot-jobobject.exe setup-elevated` install, the dedicated sandbox account plus its WFP policy confine egress at enforcement quality (deny/proxy both real); before it, ACL/integrity-level confinement is filesystem-only and the network policy is advisory — the runtime layer reports which state this machine is in",
       "READS NOT CONFINED: the token is write-restricted by necessity — a fully restricted token cannot initialize a process (verified: dies before main) — so even user-only-DACL credential files remain readable inside the jail; sensitive reads rely entirely on the file-tool floor and bash token ask",
-      "no environment scrub yet: the confined process inherits the launcher's environment including credential-shaped variables",
-      "no resource limits: the job object binds process-tree lifetime but does not cap process count or memory — a fork bomb inside the jail affects the host",
+      "env scrub is cooperative (launch-time filtering): the confined child inherits exactly what the launcher was spawned with — the scrub lives in the spawn call chain, not in the token",
+      "resource limits partial: the job object caps concurrent process count, but memory is unbounded — a balloon inside the jail still consumes the host",
       "grants are standing host-visible ACL mutations: workspace write ACEs persist across sessions by design (same path re-derives the same capability SID) and are removed only by explicit revocation",
+      "protected-subpath carve covers paths existing at wrap time: a protected directory deleted and recreated inside the jail inherits only the root grant until the next wrap re-carves it (same object-bound threshold as bwrap --ro)",
     ],
   },
   "win32-jobobject": {
     filesystem: "none",
     network: "none",
     credentialMasking: "none",
-    envScrub: "none",
-    resourceLimits: "none",
+    envScrub: "partial",
+    resourceLimits: "partial",
     degradations: [
-      "process-tree lifecycle only: the job binds child lifetime to the launcher (TerminateJobObject semantics); it does not confine writes, mask credentials, scrub the environment, or isolate network — those layers are restricted-token/ACL work",
-      "no resource limits yet: job memory/process caps are helper-contract additions beyond the v1 termination scope",
+      "process-tree lifecycle only: the job binds child lifetime to the launcher (TerminateJobObject semantics); it does not confine writes, mask credentials, or isolate network — those layers are restricted-token/ACL work",
+      "env scrub is cooperative (launch-time filtering in the spawn call chain, same as every backend) — the job itself adds nothing",
+      "resource limits partial: the job object caps concurrent process count, but memory is unbounded — a balloon inside the jail still consumes the host",
     ],
   },
   "wsl-bwrap": {
@@ -125,6 +128,19 @@ export function backendCapabilities(backend: SandboxBackend): BackendCapabilitie
  * enforcement the backend cannot deliver. Empty when honest. */
 export function networkDegradationNotes(backend: SandboxBackend, networkConfigured: boolean): string[] {
   if (!networkConfigured) return [];
+  if (backend === "win32-acl") {
+    // Machine state decides, not backend design: provisioned machines confine
+    // egress for real (the wrap layer itself fail-closes when the policy
+    // demands confinement without provisioning, so reaching this note means
+    // the caller is asking about the advisory posture).
+    const helper = jobObjectLauncherPath();
+    if (helper && winAclNetProvisioned(helper)) return [];
+    return [
+      `sandbox backend "win32-acl" cannot enforce the network policy until the sandbox network identity ` +
+        `is provisioned (one-time elevated: codepilot-jobobject.exe setup-elevated) — egress is unrestricted ` +
+        `despite the configuration. Treat the sandbox as filesystem-only on this host.`,
+    ];
+  }
   const caps = backendCapabilities(backend);
   if (caps.network === "enforced") return [];
   if (caps.network === "none") {

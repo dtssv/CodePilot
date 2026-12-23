@@ -93,6 +93,7 @@ export function createSkillTool(): SkillToolHandle {
   const fallback = new DefaultSkillStore(process.cwd());
   const tool: ToolDef<typeof schema> = {
     name: "skill",
+    exposure: "deferred",
     description:
       "Load a named skill's full markdown body (workflow checklist/commands). " +
       "Append it for this task; it does not override CodePilot core Safety/Evidence/Git. " +
@@ -100,6 +101,8 @@ export function createSkillTool(): SkillToolHandle {
       "else substring/keyword match. Call once per skill at task start.",
     inputSchema: schema,
     permission: "read",
+    permissionDomain: { kind: "content" },
+
     async execute(input, ctx) {
       const active = store ?? fallback;
  // Ensure the (possibly async) default store is populated before reading.

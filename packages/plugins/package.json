@@ -103,6 +103,11 @@
       "types": "./dist/toolDefValidation.d.ts",
       "import": "./dist/toolDefValidation.js"
     },
+    "./uiContract.js": {
+      "source": "./src/uiContract.ts",
+      "types": "./dist/uiContract.d.ts",
+      "import": "./dist/uiContract.js"
+    },
     "./types.js": {
       "source": "./src/types.ts",
       "types": "./dist/types.d.ts",
@@ -127,6 +132,11 @@
       "source": "./src/workerEmbed.ts",
       "types": "./dist/workerEmbed.d.ts",
       "import": "./dist/workerEmbed.js"
+    },
+    "./uiHost.js": {
+      "source": "./src/uiHost.ts",
+      "types": "./dist/uiHost.d.ts",
+      "import": "./dist/uiHost.js"
     }
   },
   "scripts": {

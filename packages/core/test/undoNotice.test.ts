@@ -1,9 +1,7 @@
-// Regression: /undo rolled the working tree back to the turn baseline but left
-// the transcript untouched, so the model's NEXT turn rebuilt provider messages
-// from stale tool_results ("foo.ts was written") against files that no longer
-// exist — a file-system ↔ conversation state split. undo()/redo() now append a
-// model-visible notice (append-only, no event truncation) so the next turn sees
-// the real state.
+// Regression: /undo rolls the working tree back to the turn baseline while
+// the transcript stays append-only; undo()/redo() append a model-visible
+// notice so the next turn sees that stale tool_results refer to files that
+// no longer exist.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";

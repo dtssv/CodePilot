@@ -216,9 +216,8 @@ describe("LspManager e2e (typescript-language-server)", () => {
   it.skipIf(!hasTsServer)(
     "re-syncs the document after an on-disk edit (no stale navigation)",
     async () => {
-      // Regression: openDoc used to open each uri once and never update the
-      // server's copy. After the agent edits the file, the declaration moves,
-      // so go-to-definition must track the NEW line — requiring a didChange.
+      // openDoc must track didChange so go-to-definition follows the NEW line
+      // after the agent edits the file and the declaration moves.
       root = mkdtempSync(join(tmpdir(), "lsp-e2e-"));
       writeFileSync(
         join(root, "tsconfig.json"),

@@ -24,6 +24,9 @@ import type { PluginTrustStore } from "./plugins-trust.js";
  *
  * Capabilities a plugin may declare under `permissions`.
  * `hooks`/`mcp`/`runtime`/`tools` gate the matching resource;
+ * `ui` gates pushing declarative panels to host clients (enforced at the
+ * host mediation layer on every frame, since frames arrive dynamically at
+ * runtime and have no static manifest surface);
  * `network`/`fileWrite`/`bash` are advisory side-effect tags.
  */
 export type PluginPermission =
@@ -32,6 +35,7 @@ export type PluginPermission =
   | "runtime"
   | "tools"
   | "promptSections"
+  | "ui"
   | "network"
   | "fileWrite"
   | "bash";
@@ -48,6 +52,7 @@ export const PLUGIN_PERMISSIONS: readonly PluginPermission[] = [
   "runtime",
   "tools",
   "promptSections",
+  "ui",
   "network",
   "fileWrite",
   "bash",

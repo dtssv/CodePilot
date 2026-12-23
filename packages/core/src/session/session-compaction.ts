@@ -97,6 +97,7 @@ interface CompactionEconomyHost {
   cancelController: AbortController | null;
   systemPromptCache: { staticPrefix: string; stableContext?: string; full: string } | null;
   advertisedToolNames: Set<string>;
+  activatedToolNames: Set<string>;
   foldedToolResultStubs: Map<string, string> | undefined;
   lastPersistedLinkId: string | undefined;
   lastProviderInputTokens: number;
@@ -240,6 +241,7 @@ function buildCacheFriendlySummaryPrefix(host: CompactionEconomyHost): CacheFrie
     toolExposure: host.config.toolExposure,
     editTool: host.config.editTool,
     previouslyAdvertised: host.advertisedToolNames,
+    activatedToolNames: host.activatedToolNames,
     deferredWire: resolveDeferredWire(host.config),
   });
   const messages = buildProviderMessages(host.events, [], "", undefined, {

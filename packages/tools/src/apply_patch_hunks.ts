@@ -33,9 +33,9 @@ function spliceLinesWithEol(
         return { body, eol: "" };
       }
       if (deleteCount === 0 && start >= lines.length) {
-        // Append at EOF: mid-lines already got fallbackEol; last line has no
-        // trailing newline unless the file previously ended with one (handled
-        // by the caller ensuring the prior last line has an eol).
+        // Append at EOF: mid-lines already got fallbackEol; the last line has no
+        // trailing newline unless the file ended with one (the caller ensures
+        // the prior last line has an eol).
         return { body, eol: "" };
       }
       if (deleteCount === 0 && start < lines.length) {

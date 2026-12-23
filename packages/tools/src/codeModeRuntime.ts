@@ -1,8 +1,6 @@
 // code_mode execution runtimes: the in-process vm runtime (opt-in) and the
 // default subprocess runtime, plus the staged runner source and its wire
-// protocol. Extracted from code_mode.ts — the tool definition, API assembly,
-// and result shaping live there; everything about running user code lives
-// here.
+// protocol.
 
 import vm from "node:vm";
 import { spawn } from "node:child_process";

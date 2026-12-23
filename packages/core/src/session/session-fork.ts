@@ -1,4 +1,4 @@
-// Session fork and list/search summaries. Extracted from Session (move-only split).
+// Session fork and list/search summaries.
 
 import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";

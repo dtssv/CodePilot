@@ -182,7 +182,7 @@ describe("permission pre-adjudication during input streaming", () => {
       { command },
       (tools) => {
         // A write-permission stand-in keeps the harness free of shell execution;
-        // eligibility is about the tool name, not the permission class.
+        // eligibility comes from the declarative permission domain, not the tier.
         tools.register({
           name: "bash",
           description: "run a shell command",
@@ -204,5 +204,37 @@ describe("permission pre-adjudication during input streaming", () => {
     h.resolutions[0]!.resolve("allow");
     await h.run;
     expect(h.requests.length).toBe(1);
+  });
+
+  it("uses the tool-declared target field rather than a tool-name list", async () => {
+    const input = { target_path: "out.txt", content: "hello world" };
+    let ran = false;
+    const h = harness(
+      "custom_write",
+      pathFirstFragments(JSON.stringify(input)),
+      input,
+      (tools) => {
+        tools.register({
+          name: "custom_write",
+          description: "write one declared target",
+          inputSchema: z.object({ target_path: z.string(), content: z.string() }),
+          permission: "write" as const,
+          permissionDomain: { kind: "path" as const, inputField: "target_path", streamingPrecheck: true as const },
+          async execute() {
+            ran = true;
+            return { content: "ok" };
+          },
+        });
+      },
+    );
+
+    await waitFor(() => h.requests.length === 1);
+    expect((h.requests[0]!.input as { target_path?: string }).target_path).toBe("out.txt");
+    h.resolutions[0]!.resolve("allow");
+    h.gate.resolve();
+    await h.run;
+
+    expect(h.requests.length).toBe(1);
+    expect(ran).toBe(true);
   });
 });

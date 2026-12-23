@@ -49,7 +49,7 @@ export async function handleSessionBranchFrom(
 export function handleSessionForkPoints(
   ctx: ServerContext,
   params: { sessionId: string },
-): { points: Array<{ index: number; text: string }> } {
+): { points: Array<{ index: number; text: string; id?: string }> } {
   const session = liveSessionOrThrow(ctx, params.sessionId);
   const events = session.history.getEvents();
   const points: Array<{ index: number; text: string }> = [];
@@ -64,7 +64,8 @@ export function handleSessionForkPoints(
       .join("\n")
       .trim();
     if (!text) continue;
-    points.push({ index: i, text: text.slice(0, 120) });
+    const id = (e as { id?: string }).id;
+    points.push({ index: i, text: text.slice(0, 120), ...(id !== undefined ? { id } : {}) });
   }
   return { points };
 }

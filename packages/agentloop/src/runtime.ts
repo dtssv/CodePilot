@@ -51,7 +51,8 @@ export function createRuntimeToolkit(opts: RuntimeToolkitOptions = {}): RuntimeT
   // idempotent-dedup the default loop (agent.ts) provides.
   const doomLoop = new DoomLoopDetector(undefined, opts.doomLoop);
   return {
-    version: 4,
+    version: 5,
+    pluginUiBridge: opts.pluginUiBridge,
     registerTool: (def) => {
       if (!opts.registerTool) return; // bare toolkit (e.g. test) → no-op
       try {
@@ -227,6 +228,7 @@ export class RuntimeRegistry {
         setContextTransform: opts.setContextTransform,
         registerEventSink: opts.registerEventSink,
         redactToolOutput: opts.redactToolOutput,
+        pluginUiBridge: opts.pluginUiBridge,
       });
     try {
       return factory.create({ cwd: opts.cwd, toolkit });

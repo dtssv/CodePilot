@@ -21,6 +21,7 @@ import {
 } from "../components/Icons.js";
 import { SettingsPanel } from "../components/SettingsPanel.js";
 import { Transcript } from "../components/Transcript.js";
+import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { t } from "../i18n.js";
 import { sameCwd } from "../prefs.js";
 import { HostBridge } from "../protocol/bridge.js";
@@ -69,6 +70,10 @@ export function EmbeddedLayout({
   const openFind = useCallback(() => {
     setShowFind(true);
     setFindKey((k) => k + 1);
+  }, []);
+  const [findSearch, setFindSearch] = useState<{ query: string; caseSensitive: boolean } | undefined>(undefined);
+  const onFindQuery = useCallback((query: string, caseSensitive: boolean) => {
+    setFindSearch(query === "" ? undefined : { query, caseSensitive });
   }, []);
   useFindShortcut(openFind, state.rows.length > 0);
   useEffect(() => setShowFind(false), [state.sessionId]);
@@ -305,6 +310,7 @@ export function EmbeddedLayout({
               )}
             </div>
           ) : (
+            <TranscriptSearchContext.Provider value={findSearch}>
             <Transcript
               rows={state.rows}
               subagents={state.subagents}
@@ -333,6 +339,7 @@ export function EmbeddedLayout({
                 setDraft(draft.trim() ? `${draft.trim()}\n\n${quote}` : quote);
               }}
             />
+            </TranscriptSearchContext.Provider>
           )}
           <EmbeddedFiles cp={cp} onOpenFile={onOpenFile} />
         </div>
@@ -345,6 +352,7 @@ export function EmbeddedLayout({
           placeholder={t("Find in conversation…")}
           compact
           focusKey={findKey}
+          onQueryChange={onFindQuery}
         />
       )}
 

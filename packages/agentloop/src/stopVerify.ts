@@ -206,8 +206,7 @@ async function runPromptVerify(ctx: StopVerifyContext): Promise<PreHookResult> {
 
 /** 429 / TPM / gateway overload / network blip — not a real "task failed"
  * signal. Delegates to the shared transient classifier so the judge path uses
- * the same policy as the agent loop and task retries (it formerly carried its
- * own regex that caught the TPM phrasings but missed network/timeout). */
+ * the same policy as the agent loop and task retries. */
 export function isTransientJudgeFailure(message: string): boolean {
   return isTransientError(message);
 }

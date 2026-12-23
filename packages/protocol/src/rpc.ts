@@ -22,15 +22,10 @@ export const PROTOCOL_VERSION = 1;
 export const PROTOCOL_MINOR = 1;
 /** Inclusive lower bound of versions this server will speak. */
 export const PROTOCOL_VERSION_MIN = 1;
-/** Inclusive upper bound of versions this server will speak. May exceed
- * {@link PROTOCOL_VERSION} when the implementation keeps a compatibility
- * window and still prefers the current version for new clients.
- * MIN = MAX = 1 is the only possible state while a single major version
- * exists — not a missing feature. The window semantics are decided: when a
- * v2 ever ships, MIN stays 1 (v1 clients keep working) and MAX tracks the
- * preferred version, so the window is N-1 by construction. Within a major,
- * fine-grained gating NEVER uses the version number — the capabilities
- * `features` map is the mechanism (see PROTOCOL.md). */
+/** Inclusive upper bound of versions this server will speak: MIN stays 1
+ * (v1 clients keep working) and MAX tracks the preferred version, so the
+ * window is N-1 by construction. Within a major, gating uses the capabilities
+ * `features` map, never the version number. */
 export const PROTOCOL_VERSION_MAX = 1;
 
 export interface ProtocolVersionRange {
@@ -301,7 +296,7 @@ export class Peer {
     );
   }
 
- /** Remove a previously registered handler (mainly for tests). */
+ /** Remove a registered handler (mainly for tests). */
   off(method: string): void {
     this.requestHandlers.delete(method);
     this.notificationHandlers.delete(method);

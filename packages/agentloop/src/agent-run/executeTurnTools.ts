@@ -32,7 +32,8 @@ import {
   ToolScheduler,
 } from "../toolScheduler.js";
 import { type ExecLedger, withExecLedger } from "./execLedger.js";
-import { InputPrepermission, sealedPathOf } from "./inputPrepermission.js";
+import { InputPrepermission } from "./inputPrepermission.js";
+import { sealedPermissionPrecheckTarget } from "@codepilot/toolkernel/permissionDomain.js";
 import { stubResultFor } from "./loop-algebra.js";
 
 /** Model-aware per-turn tool-result budget for this run's wire model. */
@@ -126,10 +127,10 @@ function startBatchPermissionPreflight(args: {
     }
     if (deps.permissions.preflightDetailed(tool, effectiveInput).decision !== "ask") continue;
     // Adopt a mid-stream precheck when it adjudicated the exact target the
-    // sealed input carries. Any path mismatch discards it silently — the
+    // sealed input carries. Any target mismatch discards it silently — the
     // fresh resolution below is the authoritative fallback.
     const precheck = inputPrepermission?.for(tc.id);
-    if (precheck && precheck.path === sealedPathOf(effectiveInput)) {
+    if (precheck && precheck.target === sealedPermissionPrecheckTarget(tool, effectiveInput)) {
       const adopted = precheck.promise.then(
         (outcome) => {
           if (outcome) outcomes.set(tc.id, outcome);

@@ -31,8 +31,7 @@ function bodyOnly(page: string): string {
 
 describe("read_artifact visual-line paging", () => {
   it("a single minified mega-line is pageable end-to-end, not truncated away", async () => {
-    // One logical line of 5000 chars — the shape that previously lost
-    // everything past char 2000 with no way to seek within the line.
+    // One logical line of 5000 chars — read_artifact must page within the line.
     const blob = "x".repeat(5000);
     const page0 = bodyOnly(await read(blob, { startLine: 0, maxLines: 1 }));
     expect(page0).toBe("x".repeat(ARTIFACT_LINE_WRAP_CHARS));

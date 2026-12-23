@@ -21,9 +21,8 @@ describe("Session", () => {
   });
 
   it("advertises an installed skill and registers the skill tool", async () => {
-    // Regression: the skill tool was implemented+exported but never registered,
-    // and skills were never advertised in the prompt — so an installed skill
-    // did nothing. Create a project skill and assert both are wired.
+    // The skill tool must be registered and skills advertised in the prompt
+    // so an installed project skill works.
     const skillDir = join(workDir, ".codepilot", "skills", "commit");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(
@@ -539,12 +538,10 @@ describe("Session", () => {
   });
 
   it("setModel applies the new model's configured context window (not just the name)", async () => {
-    // Regression: switching model via setModel (model-only, no providerId — the
-    // /model slash-command path and any picker that omits providerId) used to
-    // update only config.model, leaving config.contextWindow stale. The context
-    // gauge and compaction geometry then used the previous/default window. The
-    // provider preset configures two models with DIFFERENT windows; after
-    // setModel the report's window must track the switched-to model.
+    // Regression: switching model via setModel (model-only, no providerId) must
+    // update config.contextWindow too — the provider preset configures two
+    // models with different windows and the report must track the switched-to
+    // model.
     const session = await createSession({
       cwd: workDir,
       config: {
@@ -768,8 +765,7 @@ describe("Session", () => {
     // A compacted session: `this.events` (live view) starts at the summary and
     // omits the pre-compaction turns, while `this.persisted` keeps them all.
     // Default fork mirrors the parent's live context; fullHistory recovers the
-    // complete trajectory. (Regression: a review claimed fork "corrupts event
-    // metadata"; the real, intentional behavior is this live-vs-full choice.)
+    // complete trajectory.
     const id = "fork-full-test";
     const path = sessionPath(id);
     const lines = [
@@ -1063,11 +1059,10 @@ describe("Session async checkpoint", () => {
     rmSync(workDir, { recursive: true, force: true });
   });
 
-  // The checkpoint writer's small-model distillation used to run on the hot
-  // path: a turn that crossed the threshold made the user wait for a round
-  // trip after the work was already done. It now runs in the background — the
-  // snapshot is captured synchronously, the write deferred, and `dispose()`
-  // flushes it. These tests lock that in.
+  // The checkpoint writer's small-model distillation runs in the background:
+  // the snapshot is captured synchronously, the write deferred, and `dispose()`
+  // flushes it, so a turn that crossed the threshold does not wait on a round
+  // trip.
   it("does not block the trigger on the small-model call, and dispose() flushes", async () => {
     const { vi } = await import("vitest");
 

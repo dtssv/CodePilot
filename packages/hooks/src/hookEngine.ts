@@ -18,7 +18,7 @@ import { HookEventContext } from "./hookEventContext.js";
 import { HookToolEvents } from "./hookToolEvents.js";
 import { HookGateEvents } from "./hookGateEvents.js";
 import { HookObservationEvents } from "./hookObservationEvents.js";
-import { runPermissionCheckChain, runSystemPromptSectionChain } from "./hookAdjudication.js";
+import { runPermissionCheckChain, runSystemPromptSectionChain, runTurnErrorChain } from "./hookAdjudication.js";
 
 export class HookEngine {
   private readonly hooks: Record<HookEvent, HookEntry[]>;
@@ -59,6 +59,7 @@ export class HookEngine {
       PostToolBatch: withRuntimeHookProvenance(config?.PostToolBatch),
       WorktreeRemove: withRuntimeHookProvenance(config?.WorktreeRemove),
       ModelSwitch: withRuntimeHookProvenance(config?.ModelSwitch),
+      TurnError: withRuntimeHookProvenance(config?.TurnError),
       Notification: withRuntimeHookProvenance(config?.Notification),
       Stop: withRuntimeHookProvenance(config?.Stop),
     };
@@ -180,6 +181,17 @@ export class HookEngine {
     const entries = this.eventContext.matching("SystemPromptSection", input.section, { tool: input.section });
     if (entries.length === 0) return undefined;
     return runSystemPromptSectionChain(this.eventContext, entries, input);
+  }
+
+ /** The TurnError adjudication chain: hooks adjudicate whether a failed
+  * provider turn retries or ends. Returns undefined when no entries match —
+  * the kernel recovery policy then applies unadjudicated. */
+  async runTurnError(
+    input: import("@codepilot/contracts/hooks.js").TurnErrorHookInput,
+  ): Promise<import("./hookAdjudication.js").TurnErrorChainResult | undefined> {
+    const entries = this.eventContext.matching("TurnError", input.failureKind, { failureKind: input.failureKind });
+    if (entries.length === 0) return undefined;
+    return runTurnErrorChain(this.eventContext, entries, input);
   }
 
   async runPostPermissionDecision(payload: {

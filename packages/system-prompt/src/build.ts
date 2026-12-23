@@ -63,10 +63,10 @@ export async function buildSystemPrompt(
 }
 
 /**
- * Refresh only the volatile tail, reusing a previously built cached prefix.
- * Callers use this when permission / sandbox / delivery / plan / output-style
- * change — anything that must NOT rewrite staticPrefix or stableContext (and
- * must not re-snapshot git/memory into the cached system block).
+ * Refresh only the volatile tail, reusing a cached prefix. Callers use this
+ * when permission / sandbox / delivery / plan / output-style change — anything
+ * that must NOT rewrite staticPrefix or stableContext (and must not
+ * re-snapshot git/memory into the cached system block).
  */
 export async function refreshVolatileSystemPrompt(
   previous: Pick<SystemPromptResult, "staticPrefix" | "stableContext" | "composition">,

@@ -55,19 +55,44 @@ describe("validatePluginToolDef", () => {
     const problems = validatePluginToolDef({ ...VALID, execute: undefined as never }, "p");
     expect(problems.some((p) => p.severity === "error" && p.message.includes("execute"))).toBe(true);
   });
+
+  it("accepts a well-formed path permission domain", () => {
+    const problems = validatePluginToolDef({
+      ...VALID,
+      permissionDomain: { kind: "path", inputField: "target_path", streamingPrecheck: true },
+    }, "p");
+    expect(problems).toEqual([]);
+  });
+
+  it("rejects malformed permission-domain declarations", () => {
+    for (const domain of [
+      { kind: "root" },
+      { kind: "path" },
+      { kind: "path", inputField: "" },
+      { kind: "path", inputField: "path", streamingPrecheck: false },
+    ]) {
+      const problems = validatePluginToolDef({ ...VALID, permissionDomain: domain as never }, "p");
+      expect(problems.some((p) => p.severity === "error" && p.message.includes("permissionDomain"))).toBe(true);
+    }
+  });
 });
 
 describe("registerPluginTool validation wiring", () => {
   function host() {
     const registered: string[] = [];
+    const entries: Array<Record<string, unknown>> = [];
     return {
       host: {
         toolRegistry: {
           get: () => undefined,
-          register: (entry: { name: string }) => { registered.push(entry.name); },
+          register: (entry: { name: string }) => {
+            registered.push(entry.name);
+            entries.push(entry as unknown as Record<string, unknown>);
+          },
         },
       } as never,
       registered,
+      entries,
     };
   }
 
@@ -87,5 +112,26 @@ describe("registerPluginTool validation wiring", () => {
     const { host: h, registered } = host();
     registerPluginTool(h, VALID, { pluginName: "p" });
     expect(registered).toEqual(["myplugin_fetch"]);
+  });
+
+  it("stamps deferred exposure and a fail-safe content domain when omitted", () => {
+    const { host: h, entries } = host();
+    registerPluginTool(h, VALID, { pluginName: "p" });
+    expect(entries[0]).toMatchObject({
+      exposure: "deferred",
+      permissionDomain: { kind: "content" },
+    });
+  });
+
+  it("preserves a valid plugin-declared permission domain without trusting exposure upward", () => {
+    const { host: h, entries } = host();
+    registerPluginTool(h, {
+      ...VALID,
+      permissionDomain: { kind: "path", inputField: "target_path" },
+    }, { pluginName: "p" });
+    expect(entries[0]).toMatchObject({
+      exposure: "deferred",
+      permissionDomain: { kind: "path", inputField: "target_path" },
+    });
   });
 });

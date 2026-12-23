@@ -104,8 +104,8 @@ describe("spillHeadTail", () => {
 
   it("default head+tail just over threshold is shorter than the original", async () => {
     const { ctx } = captureCtx();
-    // Regression: when threshold == head+tail, a tiny overflow produced a
-    // longer inline view (2000+marker+2000) than the input.
+    // Regression: a tiny overflow must never produce a longer inline view than
+    // the input.
     const body = "x".repeat(ARTIFACT_THRESHOLD + 1);
     const r = await spillHeadTail(ctx, body, "hint");
     expect(r.artifactRef).toBeTruthy();

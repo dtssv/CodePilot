@@ -128,7 +128,8 @@ export function prepareEditFileArguments(raw: unknown): unknown {
 
 
 export const editFileTool: ToolDef<typeof schema> = {
-  name: "edit_file", exposure: "direct",
+  name: "edit_file",
+  exposure: "direct",
   description:
     "Search/replace on one file (prefer over write_file). Single: search/replace; " +
     "multi: edits:[{search,replace}] applied atomically in order against the **original** file " +
@@ -144,6 +145,7 @@ export const editFileTool: ToolDef<typeof schema> = {
     linesRemoved: z.number(),
   }),
   permission: "write",
+  permissionDomain: { kind: "path", inputField: "path", streamingPrecheck: true },
   replay: "never",
   interrupt: { behavior: "block" },
   prepareArguments: prepareEditFileArguments,

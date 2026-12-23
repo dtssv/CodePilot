@@ -140,4 +140,37 @@ describe("batch failure semantics", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("a validation failure does not cancel independent batched writes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "batch-sem-val-"));
+    try {
+      const provider = new BatchProvider();
+      const executed: string[] = [];
+      provider.responses.push([
+        // Missing the required `path` — input validation fails before the
+        // tool body runs, so nothing about the workspace changed.
+        call("m1", "c_bad", "edit_file", {}),
+        call("m1", "c_write", "write_file", { path: "b.ts" }),
+        { kind: "done", finishReason: "stop" },
+      ]);
+      const r = await runAgent({ history: [], userText: "batch writes" }, makeDeps(dir, provider, executed)());
+      const events: Event[] = r.events;
+      const results = events.filter((e): e is Extract<Event, { type: "tool_result" }> => e.type === "tool_result");
+      const byId = new Map(results.map((r) => [r.toolCallId, r]));
+
+      const root = byId.get("c_bad")!;
+      expect(root.isError).toBe(true);
+      expect(root.error?.code).toBe("validation_failed");
+
+      // The independent write runs for real: a call that never executed
+      // cannot have left state behind, so there is nothing to protect the
+      // sibling from.
+      const sibling = byId.get("c_write")!;
+      expect(sibling.isError).not.toBe(true);
+      expect(sibling.error?.code).not.toBe("superseded");
+      expect(executed).toContain("write:b.ts");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

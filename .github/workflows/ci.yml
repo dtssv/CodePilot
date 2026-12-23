@@ -128,10 +128,28 @@ jobs:
         run: pnpm --filter @codepilot/core exec vitest run test/cassette.test.ts test/suite/cassetteSession.test.ts
 
   # ---------------------------------------------------------------------
-  # Build + typecheck + test across the OS × Node matrix.
+  # Shard manifest: package-granularity test shards balanced by test-file
+  # count. Never finer than a package — every test process keeps its
+  # package-cwd invocation contract and the leaf-dist build ordering stays
+  # uniform; see scripts/test-shards.mjs.
+  # ---------------------------------------------------------------------
+  test-matrix:
+    name: generate test shard matrix
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.gen.outputs.shards }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - id: gen
+        run: echo "shards=$(node scripts/test-shards.mjs --shards 4)" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------
+  # Build + typecheck + test across the OS × Node × shard matrix.
   # ---------------------------------------------------------------------
   build-and-test:
-    name: typecheck + build + test (node ${{ matrix.node }} / ${{ matrix.os }})
+    name: test shard ${{ matrix.shard.shard }} (node ${{ matrix.node }} / ${{ matrix.os }})
+    needs: test-matrix
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -141,6 +159,7 @@ jobs:
         # windows-latest once those surfaces are ported or tests are OS-aware.
         os: [ubuntu-latest, macos-latest]
         node: ["20", "22"]
+        shard: ${{ fromJSON(needs.test-matrix.outputs.shards) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -174,12 +193,10 @@ jobs:
           node scripts/rebuild-whitelisted.mjs
 
       - name: Install bwrap + slirp4netns (Linux enforced-egress test)
-        # The sandboxEnforcedProxy integration suite self-skips without these
-        # binaries — installing them makes the enforced-egress path execute in
-        # CI instead of existing only on paper. The probe line mirrors the
-        # test's own gate so the log shows whether namespaces are permitted
-        # (some kernels/apparmor profiles forbid unprivileged user namespaces,
-        # in which case the suite still skips — honestly, by design).
+        # Binaries the sandboxEnforcedProxy integration suite needs to run
+        # instead of self-skipping. The probe line mirrors the test gate so
+        # the log shows whether namespaces are permitted; kernels forbidding
+        # unprivileged user namespaces still skip the suite by design.
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
@@ -215,7 +232,13 @@ jobs:
           # JavaScript worker it must fork; the host-side tests still exercise
           # the source plane through Vitest.
           pnpm --filter "@codepilot/plugins..." build
-          pnpm -r --no-bail test 2>&1 | tee test-output.log
+          # Package-granularity shard: each package still runs its own test
+          # script with its own cwd — the shard only chooses WHICH packages
+          # this runner executes, never how.
+          filters=()
+          for p in ${{ matrix.shard.packages }}; do filters+=(--filter "$p"); done
+          echo "shard ${{ matrix.shard.shard }} packages: ${{ matrix.shard.packages }}"
+          pnpm -r --no-bail "${filters[@]}" test 2>&1 | tee test-output.log
           code=$?
           if [ $code -ne 0 ]; then
             # ::error:: becomes a check-run annotation visible via the API.
@@ -231,7 +254,7 @@ jobs:
               echo "::error::$(esc "$line")"
             done <<< "$hits"
             {
-              echo "## Test failures (${{ matrix.os }} / node ${{ matrix.node }})"
+              echo "## Test failures (${{ matrix.os }} / node ${{ matrix.node }} / shard ${{ matrix.shard.shard }})"
               echo ""
               echo "### Full output (last 300 lines)"
               echo '```'
@@ -244,17 +267,21 @@ jobs:
       # Workspace packages export types from dist/; typecheck needs a prior build
       # on a clean runner. Build only after the clean-dist source-plane test run
       # so pre-existing artifacts can never satisfy the tests accidentally.
+      # Compile-level gates are shard-independent: running them on one shard per
+      # leg avoids paying the full build+typecheck cost once per shard.
       - name: Build
+        if: matrix.shard.shard == 1
         run: pnpm build
 
       - name: Typecheck
+        if: matrix.shard.shard == 1
         run: pnpm typecheck
 
       - name: Upload test log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-log-${{ matrix.os }}-node${{ matrix.node }}
+          name: test-log-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard.shard }}
           path: test-output.log
           retention-days: 5
 

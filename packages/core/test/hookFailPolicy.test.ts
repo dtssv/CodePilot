@@ -4,17 +4,15 @@
 // Observational events never block regardless of policy.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import type { HooksConfig } from "../src/types.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 function makeScript(dir: string, name: string, body: string): string {
-  const script = join(dir, name);
-  writeFileSync(script, body, "utf8");
-  chmodSync(script, 0o755);
-  return script;
+  return writeHookScript(dir, name, body).command;
 }
 
 /** A hook that crashes with non-zero exit and no usable output. */

@@ -1,9 +1,7 @@
-// Post-flip migration notice: decision-gate hooks without an explicit
-// `failClosed` flag now FAIL CLOSED unless failPolicy covers the event — the
-// default has flipped. Operators who relied on the legacy lenient behavior
-// experience blocking; this audit names the affected hooks so they can
-// declare leniency explicitly (failClosed: false / failPolicy "open") or
-// accept the strict posture. Pure analysis: no execution, no I/O.
+// Audit of decision-gate hooks without an explicit `failClosed` flag: they
+// FAIL CLOSED unless failPolicy covers the event. Operators relying on lenient
+// behavior see which hooks changed and how to declare leniency explicitly
+// (failClosed: false / failPolicy "open"). Pure analysis: no execution, no I/O.
 // @module hooks/failClosedAudit
 
 import type { HooksConfig } from "@codepilot/contracts/hooks.js";

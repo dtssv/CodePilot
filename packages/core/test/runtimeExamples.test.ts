@@ -263,10 +263,8 @@ describe("RuntimeToolkit", () => {
   });
 
   it("runTool applies doom-loop detection across calls (the toolkit owns a persistent detector)", async () => {
-    // Regression: runTool used to call runOneTool WITHOUT a DoomLoopDetector,
-    // so a custom runtime driving tools through the toolkit silently lost the
-    // doom-loop refusal + idempotent-dedup the interface documents. A single
-    // detector must persist across runTool calls for repeat detection to work.
+    // runTool must share one DoomLoopDetector across calls so repeat detection
+    // and idempotent-dedup stay effective for custom runtimes.
     const toolkit = createRuntimeToolkit();
     const fileObservations = new FileObservationStore();
     const deps = makeDeps(cwd, new MockProvider(), { fileObservations });

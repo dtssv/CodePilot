@@ -126,6 +126,7 @@ function fromSourceArray(src: string[]): string {
 
 export const notebookEditTool: ToolDef<typeof schema> = {
   name: "notebook_edit",
+  exposure: "deferred",
   description:
     "Edit a .ipynb cell by index: replace (default), insert, or delete. " +
     "Preserves notebook JSON outside the target cell. For regular files use edit_file/write_file; to read use read_file.",
@@ -136,6 +137,7 @@ export const notebookEditTool: ToolDef<typeof schema> = {
     cellIndex: z.number().nullable(),
   }),
   permission: "write",
+  permissionDomain: { kind: "path", inputField: "notebook_path" },
   replay: "never",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {

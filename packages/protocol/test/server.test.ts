@@ -513,6 +513,16 @@ vi.mock("@codepilot/core", async (importOriginal) => {
         cwd: s.cwd,
       })),
     ),
+    searchSessions: vi.fn(async (query: string) =>
+      Array.from(sessionsById.values())
+        .filter((s) => s.id.includes(query) || `session ${s.id}`.includes(query))
+        .map((s) => ({
+          id: s.id,
+          title: `session ${s.id}`,
+          updatedAt: Date.now(),
+          cwd: s.cwd,
+        })),
+    ),
     renameSession: vi.fn(async () => {}),
     deleteSession: vi.fn(async () => {}),
     loadConfig: vi.fn(async () => ({
@@ -573,9 +583,9 @@ import {
 import { Peer, RpcError, type RpcTransport } from "../src/rpc.js";
 
 /**
- * Two peers talking over in-memory line transports. Mirrors the model used in
- * rpc.test.ts: each side has its own buffer + waiter; writes on one side
- * enqueue into the other side's buffer (and wake any pending waiter).
+ * Two peers talking over in-memory line transports: each side has its own
+ * buffer + waiter; writes on one side enqueue into the other side's buffer
+ * (and wake any pending waiter).
  */
 /** Minimal real PNG (RGB noise rows): large enough to exceed the 512 KiB
  * workspace preview cap while staying readable by host downsamplers. */
@@ -735,9 +745,7 @@ describe("server / protocol handlers", () => {
     expect(res.capabilities).toBeTruthy();
     expect(res.capabilities.config).toBe(true);
     expect(res.capabilities.setModel).toBe(true);
-    // Advertised providers must match the implemented set (ProviderName) — a
-    // regression previously dropped gemini/azure here while they were fully
-    // wired in the provider factory.
+    // Advertised providers must match the implemented set (ProviderName).
     expect([...(res.capabilities.providers ?? [])].sort()).toEqual(
       ["anthropic", "azure", "bedrock", "copilot", "gemini", "openai"],
     );
@@ -1753,6 +1761,51 @@ describe("server / protocol handlers", () => {
     expect(res.sessions.some((s) => s.cwd === "/work/b")).toBe(false);
   });
 
+  it("session/search forwards the query and returns matching summaries", async () => {
+    registerServer(server, { defaultCwd: "/work" });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work" });
+    const res = await client.request<{ query: string }, { sessions: Array<{ id: string }> }>(
+      "session/search",
+      { query: "session" },
+    );
+    expect(res.sessions.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("session/search over a remote grant is scoped to the granted cwds", async () => {
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work/a" });
+    await (createSession as unknown as ReturnType<typeof vi.fn>)({ cwd: "/work/b" });
+    serverHandle = registerServer(server, {
+      defaultCwd: "/work/a",
+      remoteGrant: {
+        token: "t",
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 3_600_000,
+        cwd: "/work/a",
+        cwds: ["/work/a"],
+        caps: ["prompt", "cancel", "follow", "answer"],
+      },
+    });
+    await client.request("initialize", {
+      protocolVersion: PROTOCOL_VERSION,
+      cwd: "/work/a",
+      permissionMode: "ask",
+      clientInfo: { name: "t", version: "0" },
+    });
+    const res = await client.request<{ query: string }, { sessions: Array<{ id: string; cwd?: string }> }>(
+      "session/search",
+      { query: "session" },
+    );
+    expect(res.sessions.length).toBeGreaterThanOrEqual(1);
+    expect(res.sessions.every((s) => s.cwd === "/work/a")).toBe(true);
+    expect(res.sessions.some((s) => s.cwd === "/work/b")).toBe(false);
+  });
+
   it("session/getSandboxStatus over a remote grant remains readable as follow state", async () => {
     serverHandle = registerServer(server, {
       defaultCwd: "/work/a",
@@ -2072,10 +2125,9 @@ describe("server / protocol handlers", () => {
   });
 
   it("workspace/read resolves a bare/relative name to the real nested file", async () => {
-    // Regression: the model references "subagent.ts" (bare) or
-    // "src/subagent.ts" (repo-relative, not rooted at the open workspace),
-    // which joins to a non-existent path. Instead of ENOENT, read should find
-    // the real file by basename/suffix and open it.
+    // The model may reference "subagent.ts" (bare) or "src/subagent.ts"
+    // (repo-relative). read must find the real file by basename/suffix and
+    // open it instead of returning ENOENT.
     const root = mkdtempSync(join(tmpdir(), "cp-resolve-"));
     mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
     writeFileSync(join(root, "packages", "core", "src", "subagent.ts"), "export const SUB = 1;\n", "utf8");
@@ -2129,11 +2181,9 @@ describe("server / protocol handlers", () => {
   });
 
   it("workspace/read ignores package-store/build noise when resolving a bare name", async () => {
-    // Regression: a repo-root `.pnpm-store` (tens of thousands of entries) sat
-    // inside the walk budget, and its vendored copies are shallower than the
-    // real source tree — so previewing "sessionIndex.test.ts" opened the store
-    // copy, and once the budget ran out the walk stopped before reaching the
-    // real file and the preview failed with ENOENT.
+    // A repo-root `.pnpm-store` sits inside the walk budget and its vendored
+    // copies are shallower than the real source tree; previewing
+    // "sessionIndex.test.ts" must still reach the real file.
     const root = mkdtempSync(join(tmpdir(), "cp-resolve-noise-"));
     const real = join(root, "packages", "core", "test", "sessionIndex.test.ts");
     mkdirSync(dirname(real), { recursive: true });

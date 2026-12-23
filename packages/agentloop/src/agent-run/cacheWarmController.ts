@@ -1,9 +1,7 @@
-// Prompt-cache warm-offer capture, extracted verbatim from runAgent. On a
-// clean conversational end, offer this turn's exact request as a warm
-// candidate: the session decides (cost-gated) whether to replay it with a
-// 1-token output cap to keep the provider's cached prefix alive during the
-// idle gap. The replay captures the SAME messages/tools/live-context just
-// streamed — a faithful, drift-free replay — and never fires from here.
+// Prompt-cache warm-offer capture. On a clean conversational end, offer this
+// turn's exact request as a warm candidate: the session decides (cost-gated)
+// whether to replay it with a 1-token output cap to keep the cached prefix
+// alive. The replay reuses the same messages/tools/live-context just streamed.
 
 import { randomUUID } from "node:crypto";
 import type { ProviderMessage, ProviderToolDef } from "@codepilot/contracts/chatProvider.js";

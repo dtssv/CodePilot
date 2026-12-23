@@ -226,6 +226,21 @@ export class Session extends SessionStateOwner implements SessionPublic {
     rebuildUndoStacksImpl(this);
   }
 
+  /** Current plugin-UI frame mirror for late-joining clients: newest frame
+   * per panel, plain data. Empty when no plugin has rendered (or no UI host
+   * was ever needed — the mediation layer builds lazily). */
+  pluginUiFrames(): Array<{ plugin: string; panelId: string; frame: unknown }> {
+    return (this.pluginUiHost?.frames() ?? []) as Array<{ plugin: string; panelId: string; frame: unknown }>;
+  }
+
+  /** Mediate one client-originated plugin-UI interaction event. Routing and
+   * validation happen in the session's mediation host; the event itself is
+   * declarative data (component id + interaction kind + value), never code. */
+  deliverPluginUiEvent(plugin: string, panelId: string, event: unknown): string | null {
+    if (!this.pluginUiHost) return null;
+    return this.pluginUiHost.deliverEvent(plugin, panelId, event);
+  }
+
   async loadFromDisk(): Promise<void> {
     return sessionLoadFromDiskImpl(this);
   }

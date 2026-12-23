@@ -1,8 +1,7 @@
-// Turn-budget wind-down and stall-ladder decisions. Pure logic extracted from
-// runAgent verbatim: given the turn counters and ladder thresholds, decide
-// whether tools lock this turn, what trailing user copy (if any) forces the
-// wrap-up, and which steering notices ride the turn's runtime_context.
-// No state of its own — the caller owns the counters.
+// Turn-budget wind-down and stall-ladder decisions: given the turn counters
+// and ladder thresholds, decide whether tools lock this turn, what trailing
+// user copy forces wrap-up, and which steering notices ride runtime_context.
+// The caller owns the counters.
 
 import {
   evaluateStallLadder,

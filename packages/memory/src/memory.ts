@@ -370,9 +370,8 @@ export async function readCompactInstructions(
   return extractCompactInstructions(raw);
 }
 
-/** Pull `## Compact Instructions` bodies out of already-loaded memory markdown.
- * Split out from {@link readCompactInstructions} so it can be unit-tested and
- * reused on cached memory without re-reading the filesystem. */
+/** Pull `## Compact Instructions` bodies out of already-loaded memory
+ * markdown, without re-reading the filesystem. */
 export function extractCompactInstructions(raw: string | undefined): string | undefined {
   if (!raw || !raw.trim()) return undefined;
   const found: string[] = [];

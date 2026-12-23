@@ -1,6 +1,5 @@
 /**
- * Gateway settings section — barrel after the grandfathered decomposition.
- * Stats/preset logic lives in gatewayStats.ts, the component in gatewayComponent.tsx.
+ * Gateway settings section — re-exports the section component.
  */
 
 export {

@@ -1,9 +1,7 @@
-// Browser automation settings. Layout mirrors the value hierarchy users
-// actually care about: enable → import sign-in state → link behavior →
-// extensions, with engine knobs folded into an Advanced disclosure. Reads
-// the daemon config snapshot on mount and writes patches through
-// config/setBrowser; changes apply to sessions started after the write
-// (live sessions resolved their browser manager at creation).
+// Browser automation settings: enable → import sign-in state → link behavior
+// → extensions, with engine knobs in an Advanced disclosure. Reads the daemon
+// config on mount and writes patches through config/setBrowser; changes apply
+// to sessions started after the write.
 
 import { useCallback, useEffect, useState } from "react";
 import type { Codepilot } from "../../state/useCodepilot.js";

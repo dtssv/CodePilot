@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { resolve as pathResolve } from "node:path";
 import type { AgentFactory } from "@codepilot/agentloop/agent.js";
 import { type AgentRuntime, type PluginContextTransform, type PluginEventSink, type PluginToolDef, runtimeRegistry } from "@codepilot/agentloop/runtime.js";
+import { PluginUiHost } from "@codepilot/plugins/uiHost.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import {
   createPromptPermissionClassifier,
@@ -74,6 +75,31 @@ export interface AssemblyHost {
   pluginToolRegistrations?: import("@codepilot/contracts/registration.js").RegistrationSet;
   setPluginContextTransform(transform: never): void;
   registerPluginEventSink(sink: never): void;
+  pluginUiAllowed?: Record<string, boolean>;
+  pluginUiHost?: import("@codepilot/plugins/uiHost.js").PluginUiHost;
+}
+
+/** The session's plugin-UI mediation host, constructed on first use. Frame
+ * lifecycle facts fan out through `notify` only — transient by design, never
+ * persisted: a reload re-derives panels from the plugin rather than replaying
+ * pixels. Refusals are the opposite: they are security audit facts, so they
+ * persist as extension_audit rows through the durable channel. */
+export function getPluginUiHost(
+  host: AssemblyHost,
+): import("@codepilot/plugins/uiHost.js").PluginUiHost {
+  if (host.pluginUiHost) return host.pluginUiHost;
+  const uiHost = new PluginUiHost({
+    allowsUi: (plugin) => host.pluginUiAllowed?.[plugin] === true,
+    emit: (ev) => host.notify(ev as never),
+    audit: (row) => {
+      const ev = { type: "extension_audit", extension: "plugin", ...row } as never;
+      host.events.push(ev as never);
+      void host.persistEvent(ev as never).catch(() => undefined);
+      host.notify(ev as never);
+    },
+  });
+  host.pluginUiHost = uiHost;
+  return uiHost;
 }
 
 /** Build the tool registrar for ONE runtime resolution. The owning plugin is
@@ -124,6 +150,14 @@ function runtimeResolveSurface(host: AssemblyHost, runtimeName: string | undefin
     setContextTransform: (transform: PluginContextTransform) => host.setPluginContextTransform(transform as never),
     registerEventSink: (sink: PluginEventSink) => host.registerPluginEventSink(sink as never),
     redactToolOutput: (text: string) => redactSecrets(text, host.redactPatterns),
+    pluginUiBridge: {
+      render: (plugin: string, frame: unknown, sink: (panelId: string, event: unknown) => void) =>
+        getPluginUiHost(host).render(plugin, frame, sink),
+      update: (plugin: string, panelId: string, root: unknown) =>
+        getPluginUiHost(host).update(plugin, panelId, root),
+      unrender: (plugin: string, panelId: string) => getPluginUiHost(host).unrender(plugin, panelId),
+      detach: (plugin: string) => getPluginUiHost(host).detach(plugin),
+    },
   };
 }
 
@@ -277,8 +311,8 @@ export function rebuildUndoStacks(host: AssemblyHost): void {
 }
 
 /** Constructor phase: the tool registry + content-addressed artifact store.
- * Extracted verbatim from the constructor; ordering against the permission
- * and hook phases is preserved by the constructor's call sequence. */
+ * Ordering against the permission and hook phases is set by the
+ * constructor's call sequence. */
 export function constructSessionTooling(host: AssemblyHost): void {
   host.toolRegistry = new ToolRegistry();
   host.artifacts = new ArtifactStore(projectStatePath(host.cwd, "artifacts"));
@@ -358,9 +392,8 @@ export function wireSessionPermissions(host: AssemblyHost): void {
 export function wireSessionHooks(host: AssemblyHost): void {
   host.hooks = new HookEngine(host.config.hooks, host.cwd);
   {
-    // Post-flip migration notice: decision-gate hooks without explicit
-    // declarations now FAIL CLOSED. Operators relying on legacy leniency must
-    // see which hooks changed behavior and how to restore it.
+    // Migration notice: decision-gate hooks without explicit `failClosed`
+    // declarations now FAIL CLOSED unless failPolicy covers the event.
     const undeclared = undeclaredFailClosedHooks(host.config.hooks);
     if (undeclared.length > 0) {
       const names = undeclared.map((u) => `${u.event}${u.matcher ? `(${u.matcher})` : ""}`).join(", ");

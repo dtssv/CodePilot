@@ -27,10 +27,16 @@ import { DEFAULT_SUBAGENT_MAX_DEPTH, delegationDepthRefusal } from "./subagentPr
 import { apiRequestTool } from "@codepilot/tools/api_request.js";
 import { rankToolSearchDocuments } from "@codepilot/tools/toolSearch.js";
 import { imageGenTool } from "@codepilot/tools/image_gen.js";
+import { FILE_MUTATION_TOOLS, type FileWriteManifestEntry } from "@codepilot/contracts/fileWrites.js";
 import { videoGenTool } from "@codepilot/tools/video_gen.js";
 
 /** Cap on `tools.search` output so huge MCP catalogs can't flood the turn. */
 const TOOLS_SEARCH_CHAR_BUDGET = 4000;
+
+/** Cap on one query's direct-wire activations. A broad query can match a
+ * large catalog; without a bound discovery would recreate the schema explosion
+ * the deferred wire exists to prevent. */
+const TOOLS_SEARCH_ACTIVATION_LIMIT = 8;
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -88,27 +94,51 @@ function helperResultOrThrow(toolName: string, r: ToolResult): string {
 }
 
 /**
+ * Account a nested invocation in the per-run write manifest. Only successful
+ * executions of file-mutating tools are entries — a failed write changed
+ * nothing, and read/execute tools do not belong in a write ledger. The input
+ * is shallow-copied: mutation-tool inputs are flat string-keyed objects, and
+ * the copy keeps a script that mutates its argument object after the call
+ * from rewriting the accounting record.
+ */
+function recordWrite(
+  written: FileWriteManifestEntry[] | undefined,
+  tool: string,
+  input: unknown,
+  r: ToolResult,
+): void {
+  if (!written || r.isError || !FILE_MUTATION_TOOLS.has(tool)) return;
+  const snapshot =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? { ...(input as Record<string, unknown>) }
+      : input;
+  written.push({ tool, input: snapshot });
+}
+
+/**
  * Run a curated helper through the nested leaf path when available.
  * The agent loop always wires `callDeferredTool` (permission + hooks) — that is
  * what makes `container: true` on the tool sound. Without it (minimal /
  * unit-test contexts), execute the leaf directly after a mode check; the leaf's
  * own sandbox/path guards still apply.
  */
-async function runHelper(ctx: ToolContext, spec: HelperSpec): Promise<string> {
+async function runHelper(
+  ctx: ToolContext,
+  spec: HelperSpec,
+  written?: FileWriteManifestEntry[],
+): Promise<string> {
   if (ctx.callDeferredTool) {
-    return helperResultOrThrow(
-      spec.tool,
-      await ctx.callDeferredTool(spec.tool, spec.input),
-    );
+    const r = await ctx.callDeferredTool(spec.tool, spec.input);
+    recordWrite(written, spec.tool, spec.input, r);
+    return helperResultOrThrow(spec.tool, r);
   }
   const mode = ctx.agentMode ?? "agent";
   if (filterToolsByMode([spec.leaf], mode).length === 0) {
     throw new Error(`tool ${spec.tool} is not allowed in ${mode} mode`);
   }
-  return helperResultOrThrow(
-    spec.tool,
-    await spec.leaf.execute(spec.input as never, ctx),
-  );
+  const r = await spec.leaf.execute(spec.input as never, ctx);
+  recordWrite(written, spec.tool, spec.input, r);
+  return helperResultOrThrow(spec.tool, r);
 }
 
 /**
@@ -185,6 +215,7 @@ function latentUnregistered(getRegistry: () => ToolRegistry) {
 function buildDeferredToolsApi(
   ctx: ToolContext,
   getRegistry: () => ToolRegistry,
+  written?: FileWriteManifestEntry[],
 ): NonNullable<CodeModeApi["tools"]> {
   const deferred = () => getRegistry().all().filter(isDeferredWireTool);
   const callable = () => getRegistry().all().filter(isCodeModeCallableTool);
@@ -233,6 +264,14 @@ function buildDeferredToolsApi(
           latentSection
         );
       }
+      // Queryless inventory is informational only; a positive query is the
+      // model's explicit selection signal. Activation is capped and mediated
+      // by the host, which filters trust-strict entries such as plugin tools.
+      const activated = q && ctx.activateDiscoveredTools
+        ? await ctx.activateDiscoveredTools(
+            ranked.slice(0, TOOLS_SEARCH_ACTIVATION_LIMIT).map((t) => t.name),
+          )
+        : [];
       const out: string[] = [];
       let used = 0;
       let shown = 0;
@@ -256,7 +295,10 @@ function buildDeferredToolsApi(
         omitted > 0
           ? `\n…and ${omitted} more — narrow with tools.search(query).`
           : "";
-      return `${header}\n${out.join("\n")}${footer}${latentSection}`;
+      const activationSection = activated.length > 0
+        ? `\n\nActivated for direct calls from the next model call (${activated.length}): ${activated.join(", ")}`
+        : "";
+      return `${header}\n${out.join("\n")}${footer}${activationSection}${latentSection}`;
     },
     async describe(name: string | { name: string }) {
       const n = namedStringArg(name, "name", "tools.describe(name)");
@@ -333,6 +375,7 @@ function buildDeferredToolsApi(
         }
         r = await tool.execute((args ?? {}) as never, ctx);
       }
+      recordWrite(written, n, args ?? {}, r);
       if (r.isError) throw new Error(`${n} failed: ${r.content}`);
       return r.content;
     },
@@ -343,31 +386,33 @@ function buildApi(
   ctx: ToolContext,
   getRegistry?: () => ToolRegistry,
   orchestration?: CodeModeOrchestration,
+  written?: FileWriteManifestEntry[],
 ): CodeModeApi {
+  const run = (spec: HelperSpec): Promise<string> => runHelper(ctx, spec, written);
   const api: CodeModeApi = {
     async readFile(path: string) {
-      return runHelper(ctx, {
+      return run({
         tool: "read_file",
         input: { path },
         leaf: readFileTool,
       });
     },
     async writeFile(path: string, content: string) {
-      return runHelper(ctx, {
+      return run({
         tool: "write_file",
         input: { path, content },
         leaf: writeFileTool,
       });
     },
     async editFile(path: string, oldStr: string, newStr: string) {
-      return runHelper(ctx, {
+      return run({
         tool: "edit_file",
         input: { path, search: oldStr, replace: newStr },
         leaf: editFileTool,
       });
     },
     async bash(command: string, bashTimeout?: number) {
-      return runHelper(ctx, {
+      return run({
         tool: "bash",
         input: {
           command,
@@ -377,21 +422,21 @@ function buildApi(
       });
     },
     async grep(pattern: string, path?: string) {
-      return runHelper(ctx, {
+      return run({
         tool: "grep",
         input: { pattern, ...(path !== undefined ? { cwd: path } : {}) },
         leaf: grepTool,
       });
     },
     async glob(pattern: string) {
-      return runHelper(ctx, {
+      return run({
         tool: "glob",
         input: { pattern },
         leaf: globTool,
       });
     },
     async ls(path?: string) {
-      return runHelper(ctx, {
+      return run({
         tool: "ls",
         input: path !== undefined ? { path } : {},
         leaf: lsTool,
@@ -400,7 +445,7 @@ function buildApi(
     // Expose artifact slicing inside code_mode so scripts can inspect spilled
     // outputs directly instead of failing on the top-level `read_artifact` name.
     async readArtifact(ref: string, startLine?: number, maxLines?: number) {
-      return runHelper(ctx, {
+      return run({
         tool: "read_artifact",
         input: {
           ref,
@@ -412,7 +457,7 @@ function buildApi(
     },
   };
   if (getRegistry) {
-    api.tools = buildDeferredToolsApi(ctx, getRegistry);
+    api.tools = buildDeferredToolsApi(ctx, getRegistry, written);
   }
   // Resolve the runner eagerly here: buildApi runs at script-execution time,
   // long after session wiring completes, so absence of the runner truly means
@@ -545,7 +590,7 @@ function buildApi(
         throw new Error(`fetch(): unsupported init key "${key}" — supported: method, headers, body, timeout_ms`);
       }
     }
-    const raw = await runHelper(ctx, {
+    const raw = await run({
       tool: "api_request",
       input: {
         url,
@@ -590,8 +635,10 @@ function codeModeDescription(sandboxActive: boolean): string {
   "writes persist only when the script succeeds), exit() to finish early, " +
   "plus tools.search/describe/call " +
   "for deferred (off-wire) tools such as MCP: search(query?) and describe(name) " +
-  "take a bare string or { query } / { name }; call(name, argsObject) invokes " +
-  "with an args object matching the tool's input schema. " +
+  "take a bare string or { query } / { name }; a positive search query activates " +
+  "up to 8 eligible matches as direct tools from the next model call, while an " +
+  "omitted query only lists; call(name, argsObject) invokes with an args object " +
+  "matching the tool's input schema. " +
   "Nested helper calls use the same permission and hooks path as top-level tools; " +
   "OS sandbox/path guards still apply (agent mode only). " +
   "agent(prompt, { schema, agent, model, retries }?) spawns a one-shot sub-agent and resolves " +
@@ -615,6 +662,7 @@ function assembleCodeModeResult(
   outcome: RunOutcome,
   codeHint: string,
   ctx: ToolContext,
+  filesWritten?: FileWriteManifestEntry[],
 ): Promise<ToolResult> {
   const { result, stdoutLines, stderrLines, error } = outcome;
   // Channel framing: providers join adjacent text with a newline or nothing,
@@ -654,6 +702,7 @@ function assembleCodeModeResult(
       stdout: stdoutLines,
       stderr: stderrLines,
       ...(error !== undefined ? { error } : {}),
+      ...(filesWritten && filesWritten.length > 0 ? { filesWritten } : {}),
     },
   }));
 }
@@ -679,6 +728,12 @@ const outputSchema = z.object({
   stdout: z.array(z.string()),
   stderr: z.array(z.string()),
   error: z.string().optional(),
+  // Write accounting for the nested channel: every successful file-mutating
+  // helper / tools.call invocation, in execution order, in the same
+  // `{tool, input}` shape a top-level tool_call event carries.
+  filesWritten: z
+    .array(z.object({ tool: z.string(), input: z.unknown() }))
+    .optional(),
 });
 
 export function makeCodeModeTool(
@@ -695,6 +750,7 @@ export function makeCodeModeTool(
     description: codeModeDescription(orchestration?.sandboxActive !== false),
     inputSchema: schema,
     permission: "execute",
+    permissionDomain: { kind: "content" },
     replay: "never",
     // The vm race is input-bounded (default/max enforced in the schema); the
     // margin covers subprocess spawn and store snapshotting.
@@ -711,7 +767,13 @@ export function makeCodeModeTool(
     container: true,
     async execute(input, ctx) {
       const timeout = Math.min(input.timeout_ms ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
-      const api = buildApi(ctx, getRegistry, orchestration);
+      // Per-run write accounting: nested write/edit executions land here in
+      // execution order and travel with the result's structuredContent, so the
+      // compaction ledger and client change lists can see files written
+      // through this nested channel. Writes survive in the manifest even when
+      // the script itself errors afterwards — they happened either way.
+      const filesWritten: FileWriteManifestEntry[] = [];
+      const api = buildApi(ctx, getRegistry, orchestration, filesWritten);
       const runtime = ctx.config?.codeMode?.runtime ?? "subprocess";
       const maxToolCalls = ctx.config?.codeMode?.maxToolCalls;
       // The script store is scoped to the owning session. Contexts without a
@@ -740,7 +802,7 @@ export function makeCodeModeTool(
           outcome.storeWrites?.delete ?? [],
         );
       }
-      return assembleCodeModeResult(outcome, input.code.slice(0, 80), ctx);
+      return assembleCodeModeResult(outcome, input.code.slice(0, 80), ctx, filesWritten);
     },
   };
 }

@@ -141,6 +141,7 @@ function describeTask(t: ScheduledTask): string {
 
 export const scheduleTool: ToolDef<typeof schema> = {
   name: "schedule",
+  exposure: "deferred",
   description:
     "Create or manage scheduled tasks (reminders, recurring checks, cron jobs, shell automations). " +
     "Use when the user asks you to schedule, remind, repeat, or check back on something — " +
@@ -150,6 +151,7 @@ export const scheduleTool: ToolDef<typeof schema> = {
   // Write tier: a created task causes future agent runs — a real side effect
   // the permission engine should gate once. Never replayed on resume.
   permission: "write",
+  permissionDomain: { kind: "content" },
   checkPermissions(input) {
     const v = input as { action?: unknown; shell_command?: unknown } | null;
     if (v?.action === "create" && typeof v.shell_command === "string" && v.shell_command.trim().length > 0) {

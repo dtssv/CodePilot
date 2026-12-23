@@ -343,6 +343,24 @@ export class CodepilotClient {
     return clientSession.resumeSession(this.rpcHost(), sessionId, opts);
   }
 
+  /** Current plugin-UI frame mirror — fetched once per session open since
+   * frames never replay from history. */
+  async sessionPluginUiState(
+    sessionId: string,
+  ): Promise<Array<{ plugin: string; panelId: string; frame: import("@codepilot/contracts/pluginUi.js").PluginUiFrame }>> {
+    return clientSession.sessionPluginUiState(this.rpcHost(), sessionId);
+  }
+
+  /** Post one declarative plugin-UI interaction (press / submit). */
+  async sessionPluginUiEvent(
+    sessionId: string,
+    plugin: string,
+    panelId: string,
+    event: import("@codepilot/contracts/pluginUi.js").PluginUiEvent,
+  ): Promise<{ refusal?: string }> {
+    return clientSession.sessionPluginUiEvent(this.rpcHost(), sessionId, plugin, panelId, event);
+  }
+
   /** Older history page for a resumed session (`before` from a prior resume). */
   async sessionHistory(
     sessionId: string,
@@ -1061,6 +1079,10 @@ export class CodepilotClient {
     return clientSession.listSessions(this.rpcHost(), cwd);
   }
 
+  async searchSessions(query: string, cwd?: string): Promise<SessionSummary[]> {
+    return clientSession.searchSessions(this.rpcHost(), query, cwd);
+  }
+
  /**
  * Re-run `initialize` with a new default cwd (workspace focus) without
  * dropping the WebSocket. Used when the user opens / switches folders.
@@ -1301,6 +1323,10 @@ export class CodepilotClient {
 
   async fork(sessionId: string, atEventIndex?: number): Promise<string> {
     return clientSession.fork(this.rpcHost(), sessionId, atEventIndex);
+  }
+
+  async forkPoints(sessionId: string): Promise<Array<{ index: number; text: string; id?: string }>> {
+    return clientSession.forkPoints(this.rpcHost(), sessionId);
   }
 
   async branch(sessionId: string, nodeId: string): Promise<{ leaf?: string }> {

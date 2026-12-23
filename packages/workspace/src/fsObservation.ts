@@ -97,8 +97,8 @@ export class FileObservationStore {
   }
 
   /**
-   * True when this path was previously read with the same line window and the
-   * on-disk mtime/size still match — `read_file` can return a short stub.
+   * True when this path was read with the same line window and the on-disk
+   * mtime/size still match — `read_file` can return a short stub.
    */
   isUnchangedRead(
     absPath: string,

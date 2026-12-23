@@ -43,6 +43,27 @@ export type ToolPermissionRefinement =
     }
   | { decision: "deny"; reason: string };
 
+/** How a call's input maps to the target a permission decision is about.
+ * This is metadata for adjudication plumbing, not a grant: the complete sealed
+ * input always goes through the authoritative permission evaluation even when
+ * a streaming precheck is allowed to start earlier. */
+export type ToolPermissionDomain =
+  | {
+      kind: "path";
+      /** Root input member carrying the filesystem path the call centres on. */
+      inputField: string;
+      /** Permits stream-time adjudication as soon as this root string member
+       * closes. Reserve this for tools whose interactive decision is completely
+       * determined by that target; seal-time adoption remains byte-exact and
+       * the completed input is always rechecked. */
+      streamingPrecheck?: true;
+    }
+  /** The complete input payload determines the permission-relevant effect. */
+  | { kind: "content" }
+  /** One call touches several independent targets, so no single root input
+   * member can represent the permission decision. */
+  | { kind: "multi-target" };
+
 export interface ToolPermissionDescriptor {
   name: string;
   permission: PermissionLevel;
@@ -64,6 +85,10 @@ export interface ToolPermissionDescriptor {
   pluginMeta?: {
     pluginName: string;
   };
+  /** Declarative mapping from input shape to permission target. Optional while
+   * existing tool surfaces migrate; hosted tool registration supplies a
+   * fail-safe content domain when third-party tools omit it. */
+  permissionDomain?: ToolPermissionDomain;
   /** For `network`-tier tools: the hosts this call will contact, so the
    * permission policy can approve by domain. Undefined when the target cannot
    * be determined (→ ask). Must be pure and cheap — it runs on every preflight. */

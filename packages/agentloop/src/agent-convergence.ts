@@ -45,12 +45,10 @@ export const NO_EXPLORATION_STRONG_TURNS = 12;
 /** 0 = off (default). Set `convergence.noExplorationLock` to enable a soft land. */
 export const NO_EXPLORATION_LOCK_TURNS = 0;
 
-/** Consecutive all-error turns before the failure notice fires. Orthogonal to
- * the progress ladders: it catches a run whose attempts keep erroring (not a
- * slow-progress spin), and steers toward a different approach or an honest
- * blocker report. Mirrors the common "3 consecutive execution failures is a
- * blocker" heuristic; it nudges rather than locks, since a different operation
- * may still succeed. */
+/** Consecutive all-error turns before the failure notice fires — catches a run
+ * whose attempts keep erroring rather than a slow-progress spin, and steers
+ * toward a different approach or a blocker report. It nudges rather than locks.
+ */
 const CONSECUTIVE_FAILURE_NOTICE_TURNS = 3;
 
 /** Stall tier returned by {@link evaluateStallLadder}. */

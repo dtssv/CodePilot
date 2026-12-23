@@ -4,7 +4,7 @@
 // actually reaches the summariser's trailing user instruction during a real compact() run.
 
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,6 +16,7 @@ import {
 import { extractCompactInstructions } from "@codepilot/memory/memory.js";
 import { interpretDecision } from "@codepilot/hooks/hooks-handlers.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 import type { Event, ToolResultBlock } from "../src/types.js";
 import type { ChatProvider } from "@codepilot/contracts/chatProvider.js";
 
@@ -156,14 +157,12 @@ describe("runPreCompact collects a hook's additionalInstructions", () => {
   it("returns the hook's additionalInstructions and passes custom_instructions in", async () => {
     const dir = mkdtempSync(join(tmpdir(), "precompact-"));
     try {
-      const script = join(dir, "pre.sh");
       // Echo back the custom_instructions it received AND emit its own extra.
-      writeFileSync(
-        script,
+      const script = writeHookScript(
+        dir,
+        "pre.sh",
         '#!/bin/sh\ncat >/dev/null\necho \'{"additionalInstructions":"keep the deploy runbook"}\'\n',
-        "utf8",
-      );
-      chmodSync(script, 0o755);
+      ).command;
       const h = new HookEngine({ PreCompact: [{ matcher: "*", command: script }] }, dir);
       h.setTrustFile(join(dir, "hook_trust.json"));
       await h.approveHook(script);

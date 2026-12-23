@@ -1,8 +1,6 @@
-// Regression: notebook_edit changed files on disk but the session's
-// touched-file set (used by snapshot/rewind) tracked only write_file /
-// edit_file / apply_patch. A notebook edited this turn was therefore absent
-// from a snapshot, so a rewind could not restore it. notebook_edit is now
-// tracked by its `notebook_path`, the same as the other write tools by `path`.
+// notebook_edit writes files on disk, so the session's touched-file set
+// (used by snapshot/rewind) must track it by `notebook_path` like the other
+// write tools by `path` — otherwise a rewind cannot restore a notebook edit.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";

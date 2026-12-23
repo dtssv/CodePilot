@@ -567,7 +567,7 @@ export class WireClient {
     return this.peer.request("session/history/fork", params);
   }
 
-  sessionHistoryForkPoints(params: {sessionId:string}): Promise<{points:{index:number;  text:string;}[];}> {
+  sessionHistoryForkPoints(params: {sessionId:string}): Promise<{points:{index:number;  text:string;  id?:string;}[];}> {
     return this.peer.request("session/history/forkPoints", params);
   }
 
@@ -655,6 +655,14 @@ export class WireClient {
     return this.peer.request("session/pin", params);
   }
 
+  sessionPluginUiEvent(params: {sessionId:string;  plugin:string;  panelId:string;  event:unknown}): Promise<{ok:true;  refusal?:string}> {
+    return this.peer.request("session/pluginUiEvent", params);
+  }
+
+  sessionPluginUiState(params: {sessionId:string}): Promise<{frames:Array<{plugin:string;  panelId:string;  frame:unknown}>}> {
+    return this.peer.request("session/pluginUiState", params);
+  }
+
   sessionProjectTrust(params: {sessionId:string}): Promise<{trusted:boolean;  undecided:boolean;  resourcesPresent:boolean;}> {
     return this.peer.request("session/project-trust", params);
   }
@@ -669,6 +677,10 @@ export class WireClient {
 
   sessionSandboxStatus(params: {sessionId:string}): Promise<{sandbox:SandboxStatusWire;}> {
     return this.peer.request("session/sandbox/status", params);
+  }
+
+  sessionSearch(params: {query:string;  cwd?:string;  limit?:number}): Promise<SessionListResult> {
+    return this.peer.request("session/search", params);
   }
 
   sessionSetLabel(params: {sessionId:string;  nodeId:string;  label?:string}): Promise<{ok:true}> {

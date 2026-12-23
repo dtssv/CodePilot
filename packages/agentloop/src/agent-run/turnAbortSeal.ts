@@ -1,9 +1,6 @@
-// User-stop turn sealing: when the user aborts mid-turn, write a result for
-// every admitted call so the persisted tool_use blocks stay paired and no
-// started call loses its evidence — the real result if it finished, outcome
-// UNKNOWN if it was still running (it got the abort), a not-started stub
-// otherwise. Extracted verbatim from runAgent. This is the live-interruption
-// counterpart of the crash-recovery seal: same taxonomy, same evidence rules.
+// User-stop turn sealing: on abort, write a result for every admitted call so
+// persisted tool_use blocks stay paired — the real result if it finished,
+// outcome UNKNOWN if it was still running, a not-started stub otherwise.
 
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentDeps } from "@codepilot/agentkernel/types.js";

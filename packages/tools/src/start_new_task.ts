@@ -30,6 +30,7 @@ export interface StartNewTaskTool extends ToolDef<typeof schema> {
 
 export const startNewTaskTool: StartNewTaskTool = {
   name: "start_new_task",
+  exposure: "deferred",
   description:
     "Archive the current conversation and continue with a clean slate when the current " +
     "task is DONE and the next request is UNRELATED. Prior work stays on disk but leaves " +
@@ -37,6 +38,7 @@ export const startNewTaskTool: StartNewTaskTool = {
     "Do not use mid-task or when the next step builds on this work.",
   inputSchema: schema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   // Archiving is a one-way context mutation; a crash mid-archive must not
   // invite a blind second archive.
   replay: "never",

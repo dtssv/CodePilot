@@ -147,9 +147,9 @@ export class ArtifactStore {
     return pruned;
   }
 
- /** Byte size of the stored artifact, or null when absent/invalid. Fail-soft:
-  * used to record the authoritative full-payload size in a content_replacement
-  * audit event without re-reading the content. */
+  /** Byte size of the stored artifact, or null when absent/invalid. Fail-soft:
+   * records the full-payload size in a content_replacement audit event without
+   * re-reading the content. */
   async size(ref: string): Promise<number | null> {
     try {
       const st = await stat(this.pathFor(ref));

@@ -53,8 +53,7 @@ function oneLine(text: string, cap: number): string {
 }
 
 /** Short best-effort primary argument for a tool input: the command, path or
- * query. Mirrors the activity-summary extractor — display evidence, not a
- * policy input. */
+ * query. Display evidence only, never a policy input. */
 function inputLineOf(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
   const o = input as Record<string, unknown>;

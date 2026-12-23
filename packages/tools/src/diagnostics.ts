@@ -88,6 +88,7 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
   provider?: DiagnosticsProvider;
 } = {
   name: "diagnostics",
+  exposure: "deferred",
   description:
     "LSP diagnostics for a file (`path`) or the workspace. Prefer after edits; " +
     "cheaper than a full build. `severity` defaults to error. If no LSP is " +
@@ -95,6 +96,7 @@ export const diagnosticsTool: ToolDef<typeof schema> & {
   inputSchema: schema,
   outputSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input, ctx) {
     if (!diagnosticsTool.provider && !ctx.diagnosticsProvider) {
       return { content: UNAVAILABLE, isError: false };

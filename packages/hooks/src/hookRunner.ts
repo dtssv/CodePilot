@@ -69,13 +69,13 @@ export class HookRunner {
    * When set, command and http hooks are gated on hash approval. Call
    * `loadTrustedHashes` after setting this. */
   setTrustFile(path: string): void {
-    this.trust = new HookTrustStore(path);
+    this.trust = new HookTrustStore(path, false, this.cwd);
   }
 
   /** Explicit ungated execution for tests and embedders — a conscious act,
    * distinct from never wiring trust, which fails closed. */
   setTrustInert(): void {
-    this.trust = new HookTrustStore(null, true);
+    this.trust = new HookTrustStore(null, true, this.cwd);
   }
 
   /** Load approved hook hashes from the trust file. */
@@ -181,7 +181,7 @@ export class HookRunner {
       this.cwd,
       this.resolvers,
       (h) => this.trust.isTrusted(h),
-      (cmd) => hashCommand(bindScriptContent(cmd)).slice(0, 8),
+      (cmd) => hashCommand(bindScriptContent(cmd, this.cwd)).slice(0, 8),
       this.commandSandbox,
     );
     if (this.onExecution) {
@@ -213,7 +213,7 @@ export class HookRunner {
                   : "error",
           durationMs: Date.now() - beganAt,
           exitCode: r.code,
-          ...(subject ? { subjectHash: hashCommand(bindScriptContent(subject)) } : {}),
+          ...(subject ? { subjectHash: hashCommand(bindScriptContent(subject, this.cwd)) } : {}),
           ...(hook.provenance ? { provenance: hook.provenance } : {}),
           ...(typeof payload.tool === "string" ? { tool: payload.tool } : {}),
         });

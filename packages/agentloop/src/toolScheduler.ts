@@ -24,7 +24,7 @@ import {
   normalizeToolConcurrency,
   runToolsWithBarrier,
 } from "./agent-barrier.js";
-import type { ToolExecResult } from "./agent-tools.js";
+import { errorNeverExecuted, type ToolExecResult } from "./agent-tools.js";
 
 type ToolSchedulerRun = (tc: ToolUseBlock, signal?: AbortSignal) => Promise<ToolExecResult>;
 
@@ -82,8 +82,11 @@ export function parallelSafeFromTools(
 /** Stub result settling exclusive calls skipped after an exclusive failure:
  * the model sequenced them on the assumption the earlier write succeeded, so
  * running them against a state the failure left behind is worse than not
- * running them at all. Cooperative cancellation — already-started calls are
- * never touched. */
+ * running them at all. Failures that never entered execution (invalid input,
+ * unknown tool) leave no state behind and do not trigger the skip; control
+ * signals (permission denial, hook block, repetition refusal) do, because the
+ * batch should pause when the environment actively refuses. Cooperative
+ * cancellation — already-started calls are never touched. */
 export function cancelledExclusiveStub(): ToolExecResult {
   return {
     content:
@@ -275,6 +278,7 @@ export class ToolScheduler {
           !this.cancelArmed &&
           this.cancelOnFailure &&
           result.isError === true &&
+          !errorNeverExecuted(result.error) &&
           !this.isParallelSafe(slot.tc)
         ) {
           this.cancelArmed = true;
@@ -415,7 +419,9 @@ export class ToolScheduler {
         // Cascade protection on the drain path: exclusives serialize behind the
         // barrier, so once one settles with an error the dependent exclusives
         // behind it must not start — they were sequenced on the assumption the
-        // earlier write succeeded. Reads and already-running work are never
+        // earlier write succeeded. Errors that never entered execution carry
+        // no state and no control intent, so they skip the arming here exactly
+        // as in the stream path. Reads and already-running work are never
         // touched, matching the stream-path semantics of cancelArmed. Without
         // this wrapper the drain bypassed the slot machine entirely and the
         // option only covered failures of early-started calls.
@@ -430,7 +436,7 @@ export class ToolScheduler {
                   return Promise.resolve({ ...this.cancelOnFailure! });
                 }
                 return Promise.resolve(this.run(tc, this.slots.find((slot) => slot.tc.id === tc.id)?.abort.signal)).then((r) => {
-                  if (r.isError === true && !this.isParallelSafe(tc)) cascadeFailed = true;
+                  if (r.isError === true && !errorNeverExecuted(r.error) && !this.isParallelSafe(tc)) cascadeFailed = true;
                   return r;
                 });
               };

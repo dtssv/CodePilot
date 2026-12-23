@@ -82,6 +82,8 @@ export const taskBoardTool: ToolDef<typeof schema> = {
   outputSchema,
   // Mutations are gated by the write tier; read actions short-circuit below.
   permission: "write",
+  permissionDomain: { kind: "content" },
+  exposure: "deferred",
   interrupt: { behavior: "block" },
   async execute(input, ctx) {
     const dir = ctx.projectStateDir;

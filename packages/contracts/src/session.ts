@@ -96,8 +96,13 @@ export interface SessionOptions {
   * discovery during `init()`. Set by `createSession` from discovered plugins. */
   pluginAgentDirs?: string[];
   /** Runtime-name → owning plugin manifest name, derived during trusted plugin
-   * runtime discovery. Internal host wiring used to attribute plugin tools. */
+   * runtime discovery. Internal host wiring. */
   pluginRuntimeOwners?: Record<string, string>;
+  /** Plugin-name → whether the plugin declared the `ui` permission under the
+   * session's strict-permissions posture, snapshotted during trusted plugin
+   * discovery. Internal host wiring for the plugin-UI mediation gate; absent
+   * entries deny. */
+  pluginUiAllowed?: Record<string, boolean>;
  /** Read-only open: do NOT acquire the single-writer lease and never append to
   * the JSONL. Used to inspect a session already owned by another process (or
   * for pure read tooling). A read-only session that attempts a write-path

@@ -1,7 +1,5 @@
 // editApply: the pure edit engine — applyEdit / locateEditRanges /
-// applyEditsOnOriginal, extracted from edit_file.ts (decomposition:
-// match primitives in editMatch, engine here, tool wiring in edit_file).
-// No I/O, no schema — string-in/string-out only.
+// applyEditsOnOriginal. No I/O, no schema — string-in/string-out only.
 
 import {
   applyBlockReplacements,

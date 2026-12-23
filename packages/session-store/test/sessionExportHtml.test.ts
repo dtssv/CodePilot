@@ -1,6 +1,5 @@
 // HTML export: self-contained artifact, XSS-safe rendering of untrusted
-// session content, markdown-lite fidelity, collapse structure parity with the
-// markdown exporter.
+// session content, markdown-lite fidelity.
 
 import { describe, expect, it } from "vitest";
 import { renderHtmlTranscript } from "@codepilot/session-store/sessionExportHtml.js";

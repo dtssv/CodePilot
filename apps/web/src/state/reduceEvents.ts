@@ -97,6 +97,28 @@ function closeSubagentsForToolResult(
 export function applyEvent(state: AppState, e: Event, replay = false): AppState {
   if (e.type === "subagent") return applySubagent(state, e);
 
+  // Plugin-UI lifecycle: frames are transient rendering facts — they never
+  // persist, so `replay` never carries one, and the projection below has no
+  // opinion on them. render/update upsert the newest frame wholesale (the
+  // host never diffs), unrender drops the panel.
+  if (e.type === "plugin_ui") {
+    const key = `${e.plugin}/${e.panelId}`;
+    if (e.op === "unrender") {
+      if (!state.pluginUi?.[key]) return state;
+      const next = { ...state.pluginUi };
+      delete next[key];
+      return { ...state, pluginUi: Object.keys(next).length > 0 ? next : undefined };
+    }
+    if (!e.frame) return state;
+    return {
+      ...state,
+      pluginUi: {
+        ...state.pluginUi,
+        [key]: { plugin: e.plugin, panelId: e.panelId, frame: e.frame as never },
+      },
+    };
+  }
+
   if (e.type === "request") {
     return {
       ...state,

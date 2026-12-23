@@ -107,9 +107,9 @@ export function useSettingsExtras({
   // it. `null` = unknown / not the desktop surface (hides the toggle).
   const [lanAccess, setLanAccess] = useState<boolean | null>(null);
   const [lanBusy, setLanBusy] = useState(false);
-  // OS sandbox mode for tool execution (bash / file writes). Mirrors the core
-  // `sandbox.mode` config; `null` while loading. Changing it persists to the
-  // user config and hot-applies to the active session.
+  // OS sandbox mode for tool execution (bash / file writes); `null` while
+  // loading. Changing it persists to the user config and hot-applies to the
+  // active session.
   const [sandboxMode, setSandboxMode] = useState<"off" | "workspace-write" | "read-only" | null>(null);
   const [sandboxStatus, setSandboxStatus] = useState<import("../../protocol/clientTypes.js").SandboxStatusInfo | null>(null);
   const [sandboxBusy, setSandboxBusy] = useState(false);

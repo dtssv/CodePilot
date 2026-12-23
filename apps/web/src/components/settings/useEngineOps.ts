@@ -1,8 +1,7 @@
 /**
- * Engine-operations cluster extracted from useSettingsExtras: remote pairing
- * (QR mint/revoke), scheduled tasks (idle/once/daily/weekly/interval/cron
- * creation and editing), and engine self-update. Split in the grandfathered
- * decomposition — the composition shell stays in useSettingsExtras.
+ * Engine-operations cluster: remote pairing (QR mint/revoke), scheduled tasks
+ * (idle/once/daily/weekly/interval/cron creation and editing), and engine
+ * self-update. The composition shell stays in useSettingsExtras.
  */
 import { useEffect, useState } from "react";
 

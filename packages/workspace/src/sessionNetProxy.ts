@@ -75,6 +75,14 @@ export async function sessionStartNetProxyIfConfigured(
         );
       }
     }
+    // The proxy port must live inside the span the WFP loopback complement
+    // exempts whenever confined commands run through the native Windows
+    // network backend — outside it the jail cannot even reach its own proxy.
+    const { detectSandboxBackend, proxyNetworkEnforcement, jobObjectLauncherPath, winAclNetProvisioned, sandboxProxyPortRange } = await import("@codepilot/sandbox/sandbox.js");
+    const backend = detectSandboxBackend();
+    const helper = process.platform === "win32" ? jobObjectLauncherPath() : null;
+    const needsSpan =
+      backend === "win32-acl" && helper !== null && winAclNetProvisioned(helper);
     host.netProxy = await startNetProxy(
       {
         allow: pol.allow,
@@ -85,13 +93,13 @@ export async function sessionStartNetProxyIfConfigured(
       mitm,
       {
         ...(onEvent ? { onEvent } : {}),
+        ...(needsSpan ? { portRange: sandboxProxyPortRange() } : {}),
       },
     );
-    const { detectSandboxBackend, proxyNetworkEnforcement } = await import("@codepilot/sandbox/sandbox.js");
     host.sandboxResolution = {
       ...host.sandboxResolution,
       proxyUrl: `http://127.0.0.1:${host.netProxy.port}`,
-      proxyEnforcement: proxyNetworkEnforcement(detectSandboxBackend()),
+      proxyEnforcement: proxyNetworkEnforcement(backend),
     };
   } catch (err) {
     process.stderr.write(`[session] network proxy failed to start: ${(err as Error).message}\n`);

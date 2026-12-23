@@ -114,6 +114,32 @@ export function ensureWinAclGrant(helper: string, path: string): WinAclGrantResu
   return result;
 }
 
+/** Ensure the deny-write ACE carving `path` out of the write capability
+ * `sid` carries. Inside a writable root every object inherits the root's
+ * grant — including protected metadata like `.git/hooks`, where a writable
+ * hook is a supply-chain execution door (the host's later git run executes
+ * it outside the jail). The deny names the root's capability SID, so it
+ * confines only restricted-token processes; the host user's own writes are
+ * unaffected, and the carve rides the same standing-ACE lifecycle as the
+ * grant. Paths absent on disk skip — matching the POSIX backends, whose
+ * object-bound carve (bwrap --ro) has the same threshold. */
+export function ensureWinAclCarve(helper: string, path: string, sid: string): WinAclGrantResult {
+  const key = `${helper}|carve|${path}|${sid}`;
+  const cached = grantCache.get(key);
+  if (cached) return cached;
+  let result: WinAclGrantResult;
+  if (!existsSync(path)) {
+    result = { ok: false, sid, error: `path does not exist: ${path}` };
+  } else {
+    const run = runHelper(helper, ["acl", "carve", path, sid]);
+    result = run.code === 0
+      ? { ok: true, sid }
+      : { ok: false, sid, error: run.stderr.trim() || `acl carve exited ${run.code}` };
+  }
+  grantCache.set(key, result);
+  return result;
+}
+
 /** Revoke the write-grant ACE for `path`. Used by tests and explicit cleanup;
  * normal session teardown does not revoke (standing-grant lifecycle — see the
  * module header). */

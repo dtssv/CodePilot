@@ -69,6 +69,7 @@ export type CompactHost = {
   toolRegistry: ToolRegistry;
   /** Session-monotonic wire tool names (prompt-cache stability). */
   advertisedToolNames: Set<string>;
+  activatedToolNames: Set<string>;
   mode: AgentMode;
   providerOverride: ChatProvider | undefined;
   hooks: HookEngine;

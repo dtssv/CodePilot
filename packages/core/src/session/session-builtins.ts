@@ -1,5 +1,5 @@
-// Session built-in tool registration. Extracted from Session so the wiring
-// table stays testable and session.ts does not own every tool import.
+// Session built-in tool registration: the wiring table is testable and
+// session.ts does not own every tool import.
 
 import { extractPlan } from "@codepilot/context/compaction.js";
 import { buildSystemPrompt } from "@codepilot/system-prompt/index.js";

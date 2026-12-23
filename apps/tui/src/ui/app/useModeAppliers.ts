@@ -1,8 +1,6 @@
-// Mode appliers extracted from App.tsx: applying a provider / permission
-// mode / preset / theme / vim mode / collaboration mode to the live session
-// and mirroring the change into reducer state + the notice line. One
-// concept: turning a user's mode choice into session + UI state. useCallback
-// dependency arrays are verbatim from App.tsx.
+// Applies a provider / permission mode / preset / theme / vim mode /
+// collaboration mode to the live session and mirrors the change into reducer
+// state and the notice line.
 
 import React from "react";
 import type {

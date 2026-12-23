@@ -21,6 +21,7 @@ import { tryLoadRealTokenizer } from "@codepilot/context/tokens.js";
 import type { Session } from "./session.js";
 import { runtimeRegistry } from "@codepilot/agentloop/runtime.js";
 import { initPluginRuntimes, mergePluginConfig, pluginResourcePaths } from "@codepilot/plugins/plugins.js";
+import { allowsCapability } from "@codepilot/plugins/gating.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import { initTelemetry } from "@codepilot/telemetry/telemetry.js";
 import { resolveDefaultModel, resolveModelTarget, applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
@@ -215,6 +216,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   let pluginAgentDirs: string[] | undefined = opts.pluginAgentDirs;
   let pluginConfig = config;
   let pluginRuntimeOwners: Record<string, string> | undefined;
+  let pluginUiAllowed: Record<string, boolean> | undefined;
   // Extension-point audit rows collected through the plugin pipeline and
   // flushed into the session log once it exists — construction-time admission
   // decisions are session genesis and belong at the head of its transcript.
@@ -249,6 +251,15 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
         },
       });
       runtime = runtime ?? init.defaultRuntime;
+      // Plugin-UI capability snapshot: the mediation gate reads this record
+      // live, and discovery already evaluated every manifest under the same
+      // strict-permissions posture — undeclared or unknown plugins deny.
+      pluginUiAllowed = Object.fromEntries(
+        [...init.plugins].map(([name, p]) => [
+          name,
+          allowsCapability(p.manifest, "ui", strictPermissions),
+        ]),
+      );
       pluginRuntimeOwners = Object.fromEntries(
         [...init.registered].map(([pluginName, runtimeName]) => [runtimeName, pluginName]),
       );
@@ -344,6 +355,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     pluginSkillDirs,
     pluginAgentDirs,
     pluginRuntimeOwners,
+    pluginUiAllowed,
  // Empty string forces Session to keep config.model; avoid inventing a
   // vendor id the user never configured.
     model: resolvedModel || config.model || "",
@@ -595,7 +607,7 @@ export async function recoverSuspendedSessions(opts?: {
 export async function searchSessions(
   query: string,
   opts: { cwd?: string; limit?: number } = {}
-): Promise<SessionSummary[]> {
+): Promise<RichSessionSummary[]> {
   // Fast path: metadata-only search via the index (title / cwd / first user
   // message). Does not scan full message bodies — a deliberate scope choice
   // When the index is off, the full-corpus fallback below runs.
@@ -610,7 +622,7 @@ export async function searchSessions(
   const all = await listSessionsFullScan(opts.cwd);
   if (!query.trim()) return all;
   const q = query.toLowerCase();
-  const matches: Array<{ s: SessionSummary; score: number }> = [];
+  const matches: Array<{ s: RichSessionSummary; score: number }> = [];
   for (const s of all) {
     if (s.title.toLowerCase().includes(q)) {
       matches.push({ s, score: 100 });

@@ -7,6 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import type { HookEntry } from "./hooks.js";
 
 /** Compute the SHA-256 hash of a trust subject (command string or http target). */
@@ -71,15 +72,21 @@ export function scriptReferences(command: string): string[] {
  * deploy.sh rewritten after approval — the approved hash binds the bytes the
  * reviewer saw, and any drift revokes the trust (fail-closed) because the
  * re-computed subject no longer matches. Files that cannot be read contribute
- * nothing at both approval and check time, keeping the binding consistent. */
-export function bindScriptContent(subject: string): string {
+ * nothing at both approval and check time, keeping the binding consistent.
+ * Relative references resolve against `cwd` — the directory the hook will
+ * execute in — because that is where the shell will find the script; resolving
+ * them anywhere else (e.g. the process directory of a daemon serving many
+ * workspaces) binds content the execution never reads, silently unbinding the
+ * very drift protection this exists for. */
+export function bindScriptContent(subject: string, cwd?: string): string {
   if (subject.startsWith("http POST ")) return subject;
   const refs = scriptReferences(subject);
   if (refs.length === 0) return subject;
   const parts = [subject];
   for (const ref of refs) {
     try {
-      const content = readFileSync(ref);
+      const path = cwd && !isAbsolute(ref) ? resolve(cwd, ref) : ref;
+      const content = readFileSync(path);
       parts.push(
         `script:${ref}:sha256:${createHash("sha256").update(content).digest("hex")}`,
       );
@@ -100,8 +107,14 @@ export class HookTrustStore {
 
   /** @param trustFile approval-store path; @param inert explicit opt-out for
    * embedders/tests that deliberately run ungated — distinct from forgetting
-   * to wire the file, which fails closed. */
-  constructor(private readonly trustFile: string | null = null, private readonly inert = false) {}
+   * to wire the file, which fails closed. @param cwd the directory hooks
+   * execute in — relative script references in approved commands bind their
+   * content there, matching where the shell will read them. */
+  constructor(
+    private readonly trustFile: string | null = null,
+    private readonly inert = false,
+    private readonly cwd?: string,
+  ) {}
 
  /** Load approved hook hashes from the trust file. */
   async load(): Promise<void> {
@@ -135,14 +148,14 @@ export class HookTrustStore {
     // "inert" with "not yet loaded" is how a wiring gap (or a fire-before-load
     // race) silently ran unapproved hooks.
     if (!this.hashes) return false;
-    return this.hashes.has(hashCommand(bindScriptContent(subject)));
+    return this.hashes.has(hashCommand(bindScriptContent(subject, this.cwd)));
   }
 
  /** Approve a command hook's hash and persist to the trust file. */
   async approve(command: string): Promise<void> {
     if (!this.trustFile) return;
     if (!this.hashes) this.hashes = new Set();
-    this.hashes.add(hashCommand(bindScriptContent(command)));
+    this.hashes.add(hashCommand(bindScriptContent(command, this.cwd)));
     try {
       const { writeFile, mkdir } = await import("node:fs/promises");
       const { dirname } = await import("node:path");

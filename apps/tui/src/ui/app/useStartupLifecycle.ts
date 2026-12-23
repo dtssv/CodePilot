@@ -1,8 +1,6 @@
-// Startup lifecycle extracted from App.tsx: custom slash-command discovery
-// (with /reload re-entry), the first-run setup-guide auto-open, the one-time
-// network-defaults notice, and the sandbox-enforcement notice. One concept:
-// what the app does once at startup (and how to re-run command discovery).
-// Effects and useCallback dependency arrays are verbatim from App.tsx.
+// Startup lifecycle: custom slash-command discovery (with /reload re-entry),
+// the first-run setup-guide auto-open, the one-time network-defaults notice,
+// and the sandbox-enforcement notice.
 
 import React from "react";
 import {

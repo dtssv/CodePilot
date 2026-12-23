@@ -102,6 +102,14 @@ export function startNetProxy(
     /** Audit seam: control evidence (refusals, brokered tunnels, secret
      * failures). Invoked synchronously; must not throw into the proxy. */
     onEvent?: (e: NetProxyEvent) => void;
+    /** Restrict the listen port to this inclusive span instead of the
+     * ephemeral pool. The WFP loopback complement for the Windows sandbox
+     * account permanently exempts exactly one span — a proxy bound outside it
+     * is unreachable from inside the jail, which turns proxy mode into silent
+     * total egress loss rather than an allowlist. When the span is exhausted
+     * the start fails rather than binding outside it, because reachable but
+     * unenforceable is worse than absent. */
+    portRange?: { low: number; high: number };
   },
 ): Promise<RunningNetProxy> {
   const emit = (e: NetProxyEvent): void => {
@@ -228,9 +236,13 @@ export function startNetProxy(
   });
 
   return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
+    const range = opts?.portRange;
+    let candidate = range?.low ?? 0;
+    let settled = false;
+
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
       const addr = server.address();
       const port = addr && typeof addr === "object" ? addr.port : 0;
       resolve({
@@ -246,6 +258,30 @@ export function startNetProxy(
             server.close(() => done());
           }),
       });
+    };
+
+    const tryListen = (): void => {
+      server.listen(candidate, "127.0.0.1");
+    };
+
+    server.on("error", (err: NodeJS.ErrnoException) => {
+      if (settled) return;
+      // In-range EADDRINUSE steps to the next candidate; anything else is a
+      // real start failure. Outside a configured span the ephemeral bind does
+      // not retry — port 0 collisions are not a meaningful failure mode.
+      if (range && err.code === "EADDRINUSE" && candidate < range.high) {
+        candidate += 1;
+        tryListen();
+        return;
+      }
+      settled = true;
+      reject(
+        range && err.code === "EADDRINUSE"
+          ? new Error(`no free loopback port in sandbox proxy span ${range.low}-${range.high}`)
+          : err,
+      );
     });
+    server.once("listening", finish);
+    tryListen();
   });
 }

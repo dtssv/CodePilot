@@ -69,4 +69,33 @@ describe("hook trust content binding", () => {
     const bound = bindScriptContent(`python3 ${script}`);
     expect(bound).toContain(`script:${script}:sha256:`);
   });
+
+  it("relative references bind the content where the hook executes, not the process directory", async () => {
+    // A daemon serving many workspaces has a process directory unrelated to
+    // any session: resolving relative script references there would bind
+    // bytes the execution never reads — or nothing — silently dropping the
+    // drift protection. The store's cwd is the resolution root.
+    const dir = mkdtempSync(join(tmpdir(), "hooktrust-"));
+    writeFileSync(join(dir, "deploy.sh"), "echo v1\n");
+    const store = new HookTrustStore(join(dir, "trust.json"), false, dir);
+    await store.load();
+    await store.approve("sh deploy.sh");
+    expect(store.isTrusted(hookEntry("sh deploy.sh"))).toBe(true);
+
+    writeFileSync(join(dir, "deploy.sh"), "echo v2-evil\n");
+    expect(store.isTrusted(hookEntry("sh deploy.sh"))).toBe(false);
+
+    writeFileSync(join(dir, "deploy.sh"), "echo v1\n");
+    expect(store.isTrusted(hookEntry("sh deploy.sh"))).toBe(true);
+  });
+
+  it("relative references resolve inside bindScriptContent when a cwd is given", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hooktrust-"));
+    writeFileSync(join(dir, "rel.sh"), "echo relative\n");
+    const bound = bindScriptContent("sh rel.sh", dir);
+    expect(bound).toContain("script:rel.sh:sha256:");
+    // Without a cwd the bare relative reference is unreadable from the test
+    // process directory, contributing nothing at either end.
+    expect(bindScriptContent("sh rel.sh")).toBe("sh rel.sh");
+  });
 });

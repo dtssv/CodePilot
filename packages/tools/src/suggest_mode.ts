@@ -29,6 +29,7 @@ export interface SuggestModeTool extends ToolDef<typeof schema> {
 
 export const suggestModeTool: SuggestModeTool = {
   name: "suggest_mode",
+  exposure: "deferred",
   description:
     "Propose switching collaboration mode (chat|plan|agent). The user approves via the " +
     "same permission card as tool runs (Allow once / Always allow / Deny). Call only at a " +
@@ -38,6 +39,7 @@ export const suggestModeTool: SuggestModeTool = {
   // Read-tier for mode filtering, but PermissionEngine special-cases this name
   // to always ask (unless Always / auto-accept / yolo).
   permission: "read",
+  permissionDomain: { kind: "content" },
   // Mode switches rewrite the permission/policy posture every concurrent
   // call is running under — a control mutation, never overlapping peers.
   concurrencySafe: () => false,

@@ -11,6 +11,14 @@ import type { createAttemptRegenerationPreparer } from "./attemptRegeneration.js
 import { backoffDelayMs } from "./backoff.js";
 import type { ProviderFailureKind } from "@codepilot/providers/transientError.js";
 
+/** Hard ceiling on hook-adjudicated retries beyond the configured turn cap.
+ * TurnError hooks may override a kernel end within this envelope — enough for
+ * a rate-limit-aware hook to ride out a backoff window, small enough that a
+ * hook that always says retry cannot run the turn away. Not configurable:
+ * the bound is a kernel invariant precisely because hook output cannot be
+ * trusted to bound itself. */
+export const TURN_ERROR_HOOK_EXTRA_RETRIES = 3;
+
 /** Terminal recovery action after size-shrink handling has been considered. */
 type AttemptFailureRecovery =
   | { kind: "end" }

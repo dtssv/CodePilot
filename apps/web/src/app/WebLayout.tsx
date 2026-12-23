@@ -33,7 +33,9 @@ import {
 } from "../components/Icons.js";
 import { SettingsPanel } from "../components/SettingsPanel.js";
 import { TrajectoryPanel } from "../components/TrajectoryPanel.js";
+import { PluginUiPanelStack } from "../components/PluginUiPanel.js";
 import { Transcript } from "../components/Transcript.js";
+import { TranscriptSearchContext } from "../components/transcript/contexts.js";
 import { WorkspacePanel } from "../components/WorkspacePanel.js";
 import { t } from "../i18n.js";
 import { loadPrefs, sameCwd } from "../prefs.js";
@@ -86,6 +88,10 @@ export function WebLayout({
   const openFind = useCallback(() => {
     setShowFind(true);
     setFindKey((k) => k + 1);
+  }, []);
+  const [findSearch, setFindSearch] = useState<{ query: string; caseSensitive: boolean } | undefined>(undefined);
+  const onFindQuery = useCallback((query: string, caseSensitive: boolean) => {
+    setFindSearch(query === "" ? undefined : { query, caseSensitive });
   }, []);
   const [preview, setPreview] = useState<string | null>(null);
   const fetchWorkspaceImage = useCallback(
@@ -451,6 +457,7 @@ export function WebLayout({
             }}
             onResumeSession={(id, cwd) => void resumeInWorkspace(id, cwd)}
             onPinSession={(id, pinned) => void cp.pinSession(id, pinned)}
+            onSearchSessions={(q) => cp.searchSessions(q)}
             onArchiveSession={(id, archived) => void cp.archiveSession(id, archived)}
             canFork={!!state.sessionId}
             canBranch={!!state.sessionId}
@@ -458,6 +465,8 @@ export function WebLayout({
             onBranchTree={() => cp.getBranchTree()}
             onBranchTo={(nodeId) => cp.branchTo(nodeId)}
             onRefresh={() => void cp.refreshSessions()}
+            onUndo={() => void cp.undoFileEdit()}
+            onRedo={() => void cp.redoFileEdit()}
           />
           <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] px-3 py-2">
             <button
@@ -585,6 +594,7 @@ export function WebLayout({
                 onPick={(p) => setDraft(p)}
               />
             ) : (
+              <TranscriptSearchContext.Provider value={findSearch}>
               <Transcript
                 rows={state.rows}
                 subagents={state.subagents}
@@ -599,6 +609,7 @@ export function WebLayout({
                 onDecide={(d, requestId) => void cp.decidePermission(d, requestId)}
                 onAnswer={(a) => void cp.answerQuestion(a)}
                 onRetry={() => void cp.retryLast()}
+                onForkUserMessage={(id) => void cp.forkAtUserMessage(id)}
                 onOpenPath={(p) => setPreview(parseReference(p).path)}
                 fetchWorkspaceImage={fetchWorkspaceImage}
                 resolveWorkspacePath={resolveWorkspacePath}
@@ -610,12 +621,22 @@ export function WebLayout({
                   setDraft(draft.trim() ? `${draft.trim()}\n\n${quote}` : quote);
                 }}
               />
+              </TranscriptSearchContext.Provider>
             )}
           </div>
         </div>
 
         <div className="shrink-0 px-5 pb-4">
           <div data-cp-composer className="mx-auto w-full max-w-3xl">
+            {state.pluginUi && Object.keys(state.pluginUi).length > 0 && (
+              <PluginUiPanelStack
+                panels={state.pluginUi}
+                postEvent={(plugin, panelId, event) => {
+                  if (!state.sessionId) return;
+                  void cp.client.sessionPluginUiEvent(state.sessionId, plugin, panelId, event).catch(() => {});
+                }}
+              />
+            )}
             <ReconnectBanner cp={cp} />
             <Composer {...composer} />
           </div>
@@ -626,6 +647,7 @@ export function WebLayout({
             onClose={() => setShowFind(false)}
             placeholder={t("Find in conversation…")}
             focusKey={findKey}
+            onQueryChange={onFindQuery}
           />
         )}
       </main>

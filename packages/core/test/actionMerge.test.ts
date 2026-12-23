@@ -37,7 +37,7 @@ describe("plan", () => {
     expect(r.content).toMatch(/plan updated/);
   });
 
-  it("rejects more than one in_progress step", () => {
+  it("accepts more than one in_progress step", () => {
     const parsed = planTool.inputSchema.safeParse({
       action: "update",
       steps: [
@@ -45,10 +45,7 @@ describe("plan", () => {
         { title: "b", status: "in_progress" },
       ],
     });
-    expect(parsed.success).toBe(false);
-    if (!parsed.success) {
-      expect(parsed.error.message).toMatch(/at most one.*in_progress/i);
-    }
+    expect(parsed.success).toBe(true);
   });
 
   it("action=done headless auto-approves with exit_plan_mode", async () => {

@@ -18,6 +18,7 @@ import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
 import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";
+import { isSearchActivatableTool } from "@codepilot/toolkernel/wirePolicy.js";
 import { ToolTimeoutError, withToolTimeout } from "@codepilot/toolkernel/toolTimeout.js";
 import { effectiveToolInterrupt, invalidInputContent, type ToolContext, validateToolOutput } from "@codepilot/toolkernel/types.js";
 import { resolveToolPermission, type ToolPermissionOutcome } from "./agent-toolPermission.js";
@@ -65,6 +66,20 @@ export function emitTokenEstimateIfNeeded(
 // ---------------------------------------------------------------------------
 // Tool execution
 // ---------------------------------------------------------------------------
+
+/**
+ * True when the error proves the call never entered execution, so no side
+ * effect of any kind is possible: input validation fails before `execute`
+ * runs, and an unknown tool has no body to run at all. Any error code minted
+ * for a failure that occurs before the tool body executes must be listed
+ * here; errors from permission denial, hook blocks, or repetition refusal
+ * are deliberately excluded — those carry control intent (a user or the
+ * environment actively refusing), which downstream batch ordering treats as
+ * a stop signal even though nothing ran.
+ */
+export function errorNeverExecuted(error: { code?: string } | undefined): boolean {
+  return error?.code === "validation_failed" || error?.code === "unknown_tool";
+}
 
 /** Best-effort size of a tool input for telemetry attributes. */
 function safeInputSize(input: unknown): number {
@@ -184,6 +199,7 @@ function buildToolContext(
   toolSpan: ToolContext["span"],
   reviewEvidence?: () => import("@codepilot/permissions/permissionClassifier.js").ReviewEvidence,
 ): ToolContext {
+  const activatedToolNames = deps.activatedToolNames;
   return {
     cwd: deps.cwd,
     sessionId: deps.sessionId,
@@ -263,6 +279,30 @@ function buildToolContext(
     projectStateDir: deps.projectStateDir,
     addDeliveryRoot: deps.addDeliveryRoot,
     expandSandboxWritable: deps.expandSandboxWritable,
+    activateDiscoveredTools: activatedToolNames
+      ? async (names) => {
+          const eligible: string[] = [];
+          const newly: string[] = [];
+          for (const name of new Set(names)) {
+            const tool = deps.tools.get(name);
+            if (!tool || !isSearchActivatableTool(tool)) continue;
+            eligible.push(name);
+            if (!activatedToolNames.has(name)) {
+              activatedToolNames.add(name);
+              newly.push(name);
+            }
+          }
+          if (newly.length > 0 && deps.onEvent) {
+            try {
+              await deps.onEvent({ type: "tool_activation", names: newly });
+            } catch (err) {
+              for (const name of newly) activatedToolNames.delete(name);
+              throw err;
+            }
+          }
+          return eligible;
+        }
+      : undefined,
     observeFile: deps.fileObservations
       ? (p, s, h, w) => {
           deps.compactedDroppedPaths?.delete(p);

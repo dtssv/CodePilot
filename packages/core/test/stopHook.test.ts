@@ -1,13 +1,14 @@
 // Stop hook: can block ending a turn; session continues with feedback (capped).
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
 import { Session } from "../src/session/session.js";
 import type { ChatProvider, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import type { Event } from "../src/types.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 describe("HookEngine.runStop", () => {
   it("allows immediately when no Stop hooks are configured", async () => {
@@ -27,9 +28,7 @@ describe("HookEngine.runStop", () => {
   it("blocks on exit code 2 and surfaces stderr as reason", async () => {
     const dir = mkdtempSync(join(tmpdir(), "stop-"));
     try {
-      const script = join(dir, "block.sh");
-      writeFileSync(script, "#!/bin/sh\necho 'tests failed' >&2\nexit 2\n", "utf8");
-      chmodSync(script, 0o755);
+      const script = writeHookScript(dir, "block.sh", "#!/bin/sh\necho 'tests failed' >&2\nexit 2\n").command;
       const h = new HookEngine(
         { Stop: [{ matcher: "*", command: script }] },
         dir,
@@ -48,9 +47,7 @@ describe("HookEngine.runStop", () => {
   it("allows on exit 0", async () => {
     const dir = mkdtempSync(join(tmpdir(), "stop-"));
     try {
-      const script = join(dir, "ok.sh");
-      writeFileSync(script, "#!/bin/sh\nexit 0\n", "utf8");
-      chmodSync(script, 0o755);
+      const script = writeHookScript(dir, "ok.sh", "#!/bin/sh\nexit 0\n").command;
       const h = new HookEngine({ Stop: [{ matcher: "*", command: script }] }, dir);
       h.setTrustFile(join(dir, "hook_trust.json"));
       await h.approveHook(script);
@@ -75,10 +72,10 @@ describe("Session Stop continue loop", () => {
     dir = mkdtempSync(join(tmpdir(), "stop-sess-"));
     const counter = join(dir, "stop-count");
     writeFileSync(counter, "0", "utf8");
-    const script = join(dir, "once-block.sh");
     // Block the first Stop invocation; allow thereafter.
-    writeFileSync(
-      script,
+    const script = writeHookScript(
+      dir,
+      "once-block.sh",
       `#!/bin/sh
 n=$(cat "${counter}")
 n=$((n+1))
@@ -89,9 +86,7 @@ if [ "$n" -eq 1 ]; then
 fi
 exit 0
 `,
-      "utf8",
-    );
-    chmodSync(script, 0o755);
+    ).command;
 
     let streamCalls = 0;
     const provider: ChatProvider = {
@@ -150,9 +145,7 @@ exit 0
 
   it("forces end after stopHookBlockCap continues", async () => {
     dir = mkdtempSync(join(tmpdir(), "stop-cap-"));
-    const script = join(dir, "always-block.sh");
-    writeFileSync(script, "#!/bin/sh\necho always >&2\nexit 2\n", "utf8");
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "always-block.sh", "#!/bin/sh\necho always >&2\nexit 2\n").command;
 
     let streamCalls = 0;
     const provider: ChatProvider = {

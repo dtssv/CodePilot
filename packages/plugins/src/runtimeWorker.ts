@@ -54,9 +54,38 @@ let eventSinkImpl: { write: (line: unknown) => unknown } | null = null;
 // frozen: the worker may read but never mutate the operator's settings.
 let userConfigValues: Readonly<Record<string, string | number | boolean>> = Object.freeze({});
 
+// Panel interaction handlers. They never cross IPC — the host side of the UI
+// channel only ever sees declarative frames and events, so handler state
+// (which is arbitrary plugin code) stays inside the worker where it belongs.
+const panelHandlers = new Map<string, (event: unknown) => void>();
+
 function makeToolkit() {
   return {
-    version: 4 as const,
+    version: 5 as const,
+    ui: {
+      render: async (
+        frame: unknown,
+        opts?: { onEvent?: (event: unknown) => void },
+      ): Promise<string | null> => {
+        const panelId =
+          frame && typeof frame === "object" && typeof (frame as { panelId?: unknown }).panelId === "string"
+            ? (frame as { panelId: string }).panelId
+            : undefined;
+        const refusal = (await callHost("uiRender", { frame })) as string | null;
+        if (refusal === null && panelId && typeof opts?.onEvent === "function") {
+          panelHandlers.set(panelId, opts.onEvent);
+        } else if (refusal === null && panelId) {
+          panelHandlers.delete(panelId);
+        }
+        return refusal;
+      },
+      update: async (panelId: string, root: unknown): Promise<string | null> =>
+        (await callHost("uiUpdate", { panelId, root })) as string | null,
+      unrender: async (panelId: string): Promise<void> => {
+        panelHandlers.delete(panelId);
+        await callHost("uiUnrender", { panelId });
+      },
+    },
     getUserConfig: () => userConfigValues,
     registerTool: (def: Record<string, unknown>) => {
       if (typeof def.execute === "function" && typeof def.name === "string") {
@@ -171,6 +200,19 @@ async function handle(req: RpcRequest): Promise<void> {
     }
     if (req.op === "sinkEvent") {
       if (eventSinkImpl) await eventSinkImpl.write(req.line);
+      send({ kind: "result", id: req.id, ok: true, value: null });
+      return;
+    }
+    if (req.op === "uiEvent") {
+      const handler = panelHandlers.get(req.panelId as string);
+      if (handler) {
+        try {
+          await handler(req.event);
+        } catch (err) {
+          process.stderr.write(`[plugin-worker] ui event handler error: ${(err as Error).message}
+`);
+        }
+      }
       send({ kind: "result", id: req.id, ok: true, value: null });
       return;
     }

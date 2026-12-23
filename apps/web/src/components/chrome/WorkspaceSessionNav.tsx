@@ -1,5 +1,5 @@
 import type { SessionSummary } from "@codepilot/core";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n.js";
 import { sameCwd } from "../../prefs.js";
 import { ContextMenu, type ContextMenuState, openContextMenu } from "../ContextMenu.js";
@@ -34,10 +34,13 @@ export function WorkspaceSessionNav({
   onArchiveSession,
   canFork,
   canBranch,
+  onSearchSessions,
   onFork,
   onBranchTree,
   onBranchTo,
   onRefresh,
+  onUndo,
+  onRedo,
 }: {
   workspaces: string[];
   sessions: SessionSummary[];
@@ -61,10 +64,15 @@ export function WorkspaceSessionNav({
   onArchiveSession?(id: string, archived: boolean): void;
   canFork: boolean;
   canBranch: boolean;
+  /** Server-side full-text session search over the derived index. When absent
+   * (hosts without the RPC) the box falls back to client-side title filtering. */
+  onSearchSessions?(query: string): Promise<SessionSummary[]>;
   onFork(): void;
   onBranchTree(): Promise<import("../../state/useCodepilot.js").BranchNodeInfo[]>;
   onBranchTo(nodeId: string): Promise<void>;
   onRefresh(): void;
+  onUndo?(): void;
+  onRedo?(): void;
 }): React.ReactElement {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -77,6 +85,30 @@ export function WorkspaceSessionNav({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const closeCtx = useCallback(() => setCtxMenu(null), []);
+  // Server search hits for the current query. `undefined` means the local
+  // client-side filter is authoritative — either the query is empty, the host
+  // cannot search, or the RPC failed (degrade rather than blank the list).
+  const [hits, setHits] = useState<SessionSummary[] | undefined>(undefined);
+  const searchGen = useRef(0);
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || !onSearchSessions) {
+      setHits(undefined);
+      return;
+    }
+    const gen = ++searchGen.current;
+    const timer = setTimeout(() => {
+      onSearchSessions(q).then(
+        (res) => {
+          if (searchGen.current === gen) setHits(res);
+        },
+        () => {
+          if (searchGen.current === gen) setHits(undefined);
+        },
+      );
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [query, onSearchSessions]);
   // Keep the search bar visible while typing — never gate it on filtered count
   // (that used to unmount the input as soon as matches dropped ≤ 6).
   const showSearch = sessions.length > 6 || query.length > 0;
@@ -101,6 +133,8 @@ export function WorkspaceSessionNav({
           onBranchTree={onBranchTree}
           onBranchTo={onBranchTo}
           onRefresh={onRefresh}
+          onUndo={onUndo}
+          onRedo={onRedo}
         />
       </div>
       <div className="px-2 pb-2">
@@ -140,7 +174,30 @@ export function WorkspaceSessionNav({
         {workspaces.length === 0 && (
           <div className="px-2 py-2 text-[11.5px] text-[var(--color-ink-faint)]">{t("No workspace yet")}</div>
         )}
-        {workspaces.map((ws) => {
+        {hits !== undefined && (
+          <div className="mb-2 rounded-xl border border-[var(--color-edge-subtle)] px-1.5 py-1.5">
+            <div className="cp-eyebrow px-2 pt-1 pb-1">{t("Search results")}</div>
+            {hits.length === 0 && (
+              <div className="px-2 py-2 text-[11.5px] text-[var(--color-ink-faint)]">{t("No matching sessions")}</div>
+            )}
+            {hits.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => onResumeSession(s.id, s.cwd)}
+                title={`${s.title || s.id}
+${s.cwd}`}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+              >
+                <span className="min-w-0 flex-1 truncate text-[12px]">{s.title || s.id}</span>
+                <span className="shrink-0 max-w-[40%] truncate text-[10.5px] text-[var(--color-ink-faint)]">
+                  {s.cwd.split("/").filter(Boolean).pop() ?? s.cwd}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {hits === undefined && workspaces.map((ws) => {
           const active = sameCwd(ws, activeCwd);
           const name = ws.split("/").filter(Boolean).pop() ?? ws;
           const q = query.trim().toLowerCase();

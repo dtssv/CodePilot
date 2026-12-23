@@ -123,4 +123,14 @@ describe("MCP tool annotations → permission tier", () => {
     expect(t?.permission).toBe("read");
     expect(t?.mcpMeta?.destructiveHint).toBeUndefined();
   });
+
+  it("stamps opaque content domains and deferred exposure on indirect tools", async () => {
+    await start();
+    for (const name of ["read_thing", "wipe_thing", "mutate_thing"]) {
+      expect(find(name)).toMatchObject({
+        exposure: "deferred",
+        permissionDomain: { kind: "content" },
+      });
+    }
+  });
 });

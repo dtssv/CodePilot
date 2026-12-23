@@ -70,6 +70,7 @@ export const writeStdinTool: ToolDef<typeof schema> = {
     })
     .strict(),
   permission: "execute",
+  permissionDomain: { kind: "content" },
   replay: "never",
   // A stdin write to a live job is a local pipe operation; the bound guards a
   // stuck registry read or a pty write that never drains.

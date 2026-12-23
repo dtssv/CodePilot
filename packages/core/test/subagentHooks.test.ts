@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { createSubagentRunner } from "../src/subagent/subagent.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { CodepilotConfig } from "../src/types.js";
 
@@ -92,8 +93,10 @@ describe("sub-agent PreToolUse enforcement", () => {
     });
 
     // Fires the marker (proof of firing) and exits 2 (the block signal).
+    // The fragment is dialect-sensitive (`;` is no separator in cmd), so it
+    // runs as a script file through sh.
     const hooks = new HookEngine(
-      { PreToolUse: [{ matcher: "probe_noop", command: `echo fired >> ${marker}; exit 2` }] },
+      { PreToolUse: [{ matcher: "probe_noop", command: writeHookScript(dir, "blocker.sh", `echo fired >> "${marker}"\nexit 2\n`).command }] },
       dir,
     );
     hooks.setTrustInert();

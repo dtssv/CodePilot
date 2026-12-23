@@ -203,6 +203,9 @@ importers:
       '@codemirror/view':
         specifier: ^6.43.15
         version: 6.43.15
+      '@codepilot/contracts':
+        specifier: workspace:^
+        version: link:../../packages/contracts
       '@codepilot/core':
         specifier: workspace:*
         version: link:../../packages/core

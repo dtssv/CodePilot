@@ -207,8 +207,8 @@ export function resolveSandbox(
   opts?: { backend?: SandboxBackend; slirpAvailable?: boolean },
 ): ResolvedSandbox {
   const mode: SandboxMode = config?.mode ?? "workspace-write";
-  // Drop prose-slash false positives that used to be persisted into
-  // sandbox.writablePaths (attempt/claim, Seatbelt/bwrap, /plan, …).
+  // Drop prose-slash false positives (attempt/claim, Seatbelt/bwrap, /plan, …)
+  // before they reach sandbox.writablePaths.
   const cleanedExtras = filterSpuriousWritablePaths(
     (config?.writablePaths ?? []).map((p) => resolve(p)),
     cwd,

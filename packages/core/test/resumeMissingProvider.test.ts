@@ -1,8 +1,6 @@
-// Regression: resuming a session whose persisted provider preset has since
-// been deleted from the config must NOT hard-fail the load. The session opens
-// with a degraded model resolution; the user re-picks a model. Before the fix,
-// rehydrateModelFromPersisted → applyProviderAndModel → useProvider threw
-// `Unknown provider preset "opencode"` and the entire resume errored out.
+// Resuming a session whose persisted provider preset was deleted from the
+// config must NOT hard-fail the load: the session opens with a degraded model
+// resolution and the user re-picks a model.
 
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -56,8 +54,8 @@ describe("resume with a deleted provider preset", () => {
     const id = `resume_missing_${Date.now()}`;
     writeSessionFixture(id, cwd);
 
-    // Mirror the truncated-config shape from the 2026-12-10 incident: the
-    // opencode preset is gone, only a bare copilot shell remains.
+    // Truncated-config shape: the opencode preset is gone, only a bare
+    // copilot shell remains.
     const config = {
       provider: "openai",
       baseURL: "https://example.invalid/v1",

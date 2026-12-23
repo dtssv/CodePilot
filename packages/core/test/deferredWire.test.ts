@@ -9,6 +9,7 @@ import {
   isCodeModeCallableTool,
   isDeferredWireTool,
   isDirectWireTool,
+  isSearchActivatableTool,
   resolveDeferredWire,
   toolExposure,
 } from "@codepilot/toolkernel/wirePolicy.js";
@@ -180,6 +181,16 @@ describe("exposure self-declaration", () => {
     expect(isDirectWireTool(mcpTool("mcp__srv__doc", "direct"))).toBe(true);
     expect(isDirectWireTool(mcpTool("mcp__srv__doc"))).toBe(false);
   });
+
+  it("search activation accepts deferred non-plugin tools only", () => {
+    expect(isSearchActivatableTool(builtin("x"))).toBe(true);
+    expect(isSearchActivatableTool(builtin("x", "read", "deferredModelOnly"))).toBe(true);
+    expect(isSearchActivatableTool(builtin("x", "read", "codeModeOnly"))).toBe(false);
+    expect(isSearchActivatableTool(builtin("x", "read", "hidden"))).toBe(false);
+    expect(isSearchActivatableTool(mcpTool("mcp__srv__doc"))).toBe(true);
+    const plugin = { ...builtin("p"), source: "plugin" as const };
+    expect(isSearchActivatableTool(plugin)).toBe(false);
+  });
 });
 
 describe("deferredWire policy", () => {
@@ -245,6 +256,38 @@ describe("deferredWire policy", () => {
     const names = listAdvertisedToolNames(reg, "agent", { deferredWire: true });
     expect(names).toContain("mcp__srv__doc");
     expect(names).not.toContain("mcp__srv__other");
+  });
+
+  it("discovery-activated deferred tools join the wire; plugins never do", () => {
+    const reg = new ToolRegistry();
+    reg.register(builtin("bash", "execute", "direct"));
+    reg.register(builtin("code_mode", "execute", "direct"));
+    reg.register(builtin("web_fetch", "network"));
+    reg.register(builtin("diagnostics"));
+    reg.register(mcpTool("mcp__srv__doc"));
+    reg.register({ ...builtin("plugin_custom"), source: "plugin" as const });
+
+    const names = listAdvertisedToolNames(reg, "agent", {
+      deferredWire: true,
+      activatedToolNames: new Set(["web_fetch", "mcp__srv__doc", "plugin_custom"]),
+    });
+    expect(names).toContain("web_fetch");
+    expect(names).toContain("mcp__srv__doc");
+    expect(names).not.toContain("plugin_custom");
+    expect(names).not.toContain("diagnostics");
+  });
+
+  it("model exposure policy still wins over discovery activation", () => {
+    const reg = new ToolRegistry();
+    reg.register(builtin("code_mode", "execute", "direct"));
+    reg.register(builtin("web_fetch", "network"));
+    const names = listAdvertisedToolNames(reg, "agent", {
+      deferredWire: true,
+      activatedToolNames: new Set(["web_fetch"]),
+      model: "gpt-test",
+      toolExposure: [{ models: ["gpt-*"], drop: ["web_fetch"] }],
+    });
+    expect(names).not.toContain("web_fetch");
   });
 
   it("deferredWire falls back to the full table when code_mode is absent", () => {
@@ -317,7 +360,48 @@ describe("code_mode deferred tools.*", () => {
     expect(call.content).toMatch(/mcp:mcp__srv__doc/);
     expect(call.content).toMatch(/"q":"hi"/);
 
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+  });
+
+  it("tools.search activates positive-query matches for the next wire only", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "dw-"));
+    const reg = new ToolRegistry();
+    reg.register(mcpTool("mcp__srv__doc"));
+    const cm = makeCodeModeTool(() => reg);
+    reg.register(cm);
+    const activationCalls: string[][] = [];
+    const ctx = makeCtx(dir, {
+      activateDiscoveredTools: async (names) => {
+        activationCalls.push([...names]);
+        return [...names];
+      },
+    });
+
+    const search = await cm.execute(
+      { code: 'return await tools.search("doc");' },
+      ctx,
+    );
+    expect(search.isError).toBeFalsy();
+    expect(search.content).toContain("Activated for direct calls from the next model call");
+    expect(search.content).toContain("mcp__srv__doc");
+    expect(activationCalls).toEqual([["mcp__srv__doc"]]);
+
+    const inventory = await cm.execute(
+      { code: "return await tools.search();" },
+      ctx,
+    );
+    expect(inventory.isError).toBeFalsy();
+    expect(inventory.content).toContain("mcp__srv__doc");
+    expect(inventory.content).not.toContain("Activated for direct calls");
+    expect(activationCalls).toHaveLength(1);
+
+    const wire = listAdvertisedToolNames(reg, "agent", {
+      deferredWire: true,
+      activatedToolNames: new Set(activationCalls[0]),
+    });
+    expect(wire).toContain("mcp__srv__doc");
+
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   });
 
   it("tools.call refuses mode-forbidden deferred tools", async () => {
@@ -334,7 +418,7 @@ describe("code_mode deferred tools.*", () => {
     expect(r.isError).toBe(true);
     expect(r.content).toMatch(/not allowed in chat mode/);
 
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   });
 
   it("tools.call uses callDeferredTool when provided (permission path)", async () => {
@@ -358,7 +442,7 @@ describe("code_mode deferred tools.*", () => {
     expect(r.content).toBe('via-leaf:mcp__srv__doc:{"q":"x"}');
     expect(seen).toContain("mcp__srv__doc");
 
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
   });
 
   it("buildProviderToolDefs under deferredWire omits deferred builtins", () => {

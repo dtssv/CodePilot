@@ -4,7 +4,7 @@ import { type Block, endsInError, formatTokens, groupRows, reconcileBlocks, type
 import { stripThinking } from "../../state/stripThinking.js";
 import { LogoMark } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
-import { InsertCodeContext, OpenDiffContext, MediaImageFetchContext, OpenPathContext, ResolvePathContext, SubagentContext } from "./contexts.js";
+import { ForkUserMessageContext, InsertCodeContext, OpenDiffContext, MediaImageFetchContext, OpenPathContext, ResolvePathContext, SubagentContext } from "./contexts.js";
 import { SubagentStateIcon } from "./icons.js";
 import {
   ActivityRow,
@@ -82,9 +82,11 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
           <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
           <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
           <InsertCodeContext.Provider value={props.onInsertCode}>
+            <ForkUserMessageContext.Provider value={props.onForkUserMessage}>
             <SubagentContext.Provider value={nav}>
               <MainTranscript {...props} />
             </SubagentContext.Provider>
+            </ForkUserMessageContext.Provider>
           </InsertCodeContext.Provider>
           </ResolvePathContext.Provider>
           </MediaImageFetchContext.Provider>

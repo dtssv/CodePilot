@@ -11,6 +11,7 @@ import { createRegistrationHandle } from "@codepilot/contracts/registration.js";
 
 export type { PermissionLevel } from "@codepilot/contracts/permissions.js";
 import type { PermissionLevel } from "@codepilot/contracts/permissions.js";
+import type { ToolPermissionDomain } from "@codepilot/contracts/toolDescriptor.js";
 
 export interface ToolContext {
   cwd: string;
@@ -151,6 +152,12 @@ export interface ToolContext {
     name: string,
     args: Record<string, unknown>,
   ) => Promise<ToolResult>;
+  /** Host-mediated discovery activation. The host decides which names are
+   * eligible, records the decision durably when sessions persist, and returns
+   * the names whose exposure upgrade was accepted. The current in-flight wire
+   * never changes; accepted tools join the provider tools array on a later
+   * turn. Absent in minimal contexts → discovery remains informational. */
+  activateDiscoveredTools?: (names: readonly string[]) => Promise<string[]>;
   /** Collaboration mode for nested deferred calls / mode deny. */
   agentMode?: import("@codepilot/contracts/modes.js").AgentMode;
 }
@@ -350,6 +357,13 @@ export interface ToolDef<S extends z.ZodTypeAny = z.ZodTypeAny> {
    * server/tool config resolved to.
    */
   exposure?: "direct" | "deferred" | "directModelOnly" | "deferredModelOnly" | "codeModeOnly" | "hidden";
+  /**
+   * Permission-target domain self-declaration. The permission engine consumes
+   * this as metadata only — it can start or shape adjudication, never grant
+   * authority by itself. Path domains may opt into stream-time prechecking;
+   * the sealed complete input remains authoritative.
+   */
+  permissionDomain?: ToolPermissionDomain;
   /** Origin of the tool. Builtins omit this (treated as builtin for cache sort). */
   source?: "builtin" | "mcp" | "plugin";
   /**

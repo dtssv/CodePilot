@@ -58,9 +58,7 @@ export {
   sealUnansweredToolCallsDetailed,
 } from "./subagentSeal.js";
 
-/** Narrow input the runner passes to the injected system-prompt assembler.
- * Field names mirror the assembler context so the composition layer can
- * forward the request verbatim. */
+/** Narrow input the runner passes to the injected system-prompt assembler. */
 export interface SubagentPromptRequest {
   cwd: string;
   memory: MemoryContents;

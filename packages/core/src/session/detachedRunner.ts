@@ -130,10 +130,9 @@ export async function runDetachedSubagent(specPath: string, resultPath: string):
   const childMode = spec.permissions.mode === "ask" ? "auto" : spec.permissions.mode;
   const permissions = new PermissionEngine({ ...config, permissionMode: childMode });
   applyDetachedPermissionSnapshot(permissions, spec.permissions);
-  // Small-model classifier backing the auto-mode soft-ask path. Mirrors the
-  // session-side wiring (pure config + provider, nothing parent-bound); any
-  // classifier failure maps to `uncertain` inside the factory, and an
-  // unresolved ask still denies — the failure direction is always closed.
+  // Small-model classifier backing the auto-mode soft-ask path. Classifier
+  // failures map to `uncertain` inside the factory, and an unresolved ask
+  // still denies — the failure direction is always closed.
   const permissionClassifier = createPromptPermissionClassifier(async (policy, payload) => {
     const provider = prepareCall(config, "small").adapter;
     const model = config.smallModel ?? provider.smallModel ?? config.model ?? "gpt-5";

@@ -81,6 +81,7 @@ export const videoGenTool: ToolDef<typeof schema> & { config?: ImageGenConfig } 
     "when the video is saved, with its path. Never poll, sleep, or check for the file while you wait.",
   inputSchema: schema,
   permission: "write",
+  permissionDomain: { kind: "multi-target" },
   interrupt: { behavior: "cancel", termination: "cooperative", graceMs: 5_000 },
   async execute(input, ctx) {
     const endpoint = resolveVideoEndpoint(this.config);

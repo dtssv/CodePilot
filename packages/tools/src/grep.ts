@@ -129,6 +129,7 @@ export const grepTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   outputSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   spillThreshold: HEAD_CHARS,
   async execute(input, ctx) {
     const target = input.path ?? input.cwd ?? ".";
@@ -314,7 +315,7 @@ async function spillIfLarge(
   ctx: { artifact: (text: string, label: string) => Promise<string> },
 ) {
   // Spill only when the body exceeds the inline head window so `omitted` stays
-  // non-negative (a lower shared artifact threshold used to trigger early).
+  // non-negative.
   const threshold = grepTool.spillThreshold ?? HEAD_CHARS;
   if (full.length > threshold) {
     const artifactRef = await ctx.artifact(full, `grep:${pattern.slice(0, 60)}`);

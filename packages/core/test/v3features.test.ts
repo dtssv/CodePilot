@@ -14,6 +14,7 @@ const collect = async (it: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> =
 };
 import { FallbackProvider, isFailoverError } from "@codepilot/providers/fallback.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 import { askUserQuestionTool } from "@codepilot/tools/ask_user.js";
 import { planTool } from "@codepilot/tools/plan.js";
 import { taskTool } from "@codepilot/subagent/task.js";
@@ -270,7 +271,7 @@ describe("HookEngine", () => {
 
   it("matcher is a regex over the tool name", async () => {
     const h = new HookEngine(
-      { PreToolUse: [{ matcher: "^write_.*", command: "sh -c 'echo ok'" }] },
+      { PreToolUse: [{ matcher: "^write_.*", command: writeHookScript(dir, "ok.sh", "echo ok\n").command }] },
       dir
     );
     h.setTrustInert();
@@ -281,7 +282,7 @@ describe("HookEngine", () => {
 
   it("PostToolUse stdout becomes model feedback", async () => {
     const h = new HookEngine(
-      { PostToolUse: [{ matcher: "*", command: "sh -c 'echo lint-fix-needed'" }] },
+      { PostToolUse: [{ matcher: "*", command: writeHookScript(dir, "fb.sh", "echo lint-fix-needed\n").command }] },
       dir
     );
     h.setTrustInert();
@@ -293,7 +294,7 @@ describe("HookEngine", () => {
     const h = new HookEngine(
       {
         PostToolUse: [
-          { matcher: "*", command: `sh -c 'echo "{\\"updatedResult\\":\\"[redacted]\\"}"'` },
+          { matcher: "*", command: writeHookScript(dir, "redact.sh", `echo '{"updatedResult":"[redacted]"}'\n`).command },
         ],
       },
       dir
@@ -310,10 +311,10 @@ describe("HookEngine", () => {
       {
         PostToolUse: [
           // First hook rewrites to "ONE".
-          { matcher: "*", command: `sh -c 'echo "{\\"updatedResult\\":\\"ONE\\"}"'` },
+          { matcher: "*", command: writeHookScript(dir, "one.sh", `echo '{"updatedResult":"ONE"}'\n`).command },
           // Second hook echoes back the result payload it was given as feedback,
           // proving it saw "ONE" (the rewrite), not the original output.
-          { matcher: "*", command: `sh -c 'cat'` },
+          { matcher: "*", command: writeHookScript(dir, "echo-back.sh", "cat\n").command },
         ],
       },
       dir
@@ -333,7 +334,7 @@ describe("HookEngine", () => {
         PostToolUse: [
           {
             matcher: "*",
-            command: `sh -c 'echo "{\\"updatedResult\\":\\"clean\\",\\"feedback\\":\\"note\\"}"'`,
+            command: writeHookScript(dir, "compose.sh", `echo '{"updatedResult":"clean","feedback":"note"}'\n`).command,
           },
         ],
       },

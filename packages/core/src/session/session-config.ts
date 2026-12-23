@@ -1,4 +1,4 @@
-// Model / provider / mode / endpoint configuration surface. Extracted from Session (move-only split).
+// Model / provider / mode / endpoint configuration surface.
 
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { Event } from "@codepilot/contracts/events.js";

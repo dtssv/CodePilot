@@ -1,6 +1,5 @@
 // Permission-request construction: the approval-card payload assembly for a
-// flagged tool call. Extracted from the engine so request shaping stays
-// independent of evaluation state.
+// flagged tool call, independent of evaluation state.
 
 import {
   checkDangerousCommand,

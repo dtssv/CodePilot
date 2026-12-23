@@ -1,10 +1,6 @@
-// Turn control extracted from App.tsx: the submit pipeline (slash-command
-// admission, busy/idle prompt dispatch, staged-image/paste token expansion),
-// cancel-with-reclaim, queued-follow-up take-back, and the exit path. One
-// concept: the lifecycle of a user turn. The context object is wide because
-// the slash-command surface legitimately reaches most of the app's overlays
-// and mode appliers — moving the cluster as a unit keeps every useCallback
-// dependency array verbatim, so closure semantics are unchanged by construction.
+// Turn control: the submit pipeline (slash-command admission, busy/idle prompt
+// dispatch, staged-image/paste token expansion), cancel-with-reclaim, queued
+// follow-up take-back, and the exit path.
 
 import React from "react";
 import {

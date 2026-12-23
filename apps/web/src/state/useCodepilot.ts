@@ -85,6 +85,16 @@ export interface Codepilot {
   newSession(mode?: AgentMode): Promise<string | undefined>;
   resumeSession(id: string): Promise<void>;
   forkSession(): Promise<void>;
+  /** Fork the live session so its history ends right before the given user
+   * message, then switch into the copy. */
+  forkAtUserMessage(messageId: string): Promise<void>;
+  /** Server-side full-text session search (derived index: title/cwd/first
+   * message metadata + FTS5-trigram bodies). */
+  searchSessions(query: string): Promise<import("@codepilot/core").SessionSummary[]>;
+  /** File-edit history undo/redo for the live session; the notice carries the
+   * server label of what was restored/deleted. */
+  undoFileEdit(): Promise<void>;
+  redoFileEdit(): Promise<void>;
   /** In-file branch graph for the active session. */
   getBranchTree(): Promise<BranchNodeInfo[]>;
   /** Move the in-file leaf and reload the projected transcript. */
@@ -354,13 +364,23 @@ export function useCodepilot(): Codepilot {
     if (historyBefore !== undefined) {
       void backfillHistory(res.sessionId, historyBefore);
     }
+    // Plugin-UI panels never replay from history (transient by design), so a
+    // fresh open seeds from the host's frame mirror. Fail-soft: a session
+    // without any UI-capable plugin answers with an empty mirror anyway.
+    void client
+      .sessionPluginUiState(res.sessionId)
+      .then((frames) => {
+        if (live.current.sessionId !== res.sessionId) return;
+        if (frames.length === 0) return;
+        dispatch({ type: "plugin-ui-state", frames });
+      })
+      .catch(() => {});
   }
 
   const historyInflight = useRef(false);
 
   async function backfillHistory(sessionId: string, before: number): Promise<void> {
-    // Keep paging until the full display history is in the UI (no hard page
-    // cap — long sessions used to stop ~5k events above the resume tail).
+    // Page until the full display history is in the UI (no hard page cap).
     // Seed from `before`; subsequent iterations prefer live.historyBefore so a
     // concurrent near-top loadOlderHistory advances the same pointer.
     let cursor: number | undefined = before;
@@ -592,6 +612,60 @@ export function useCodepilot(): Codepilot {
     }
   }, [client, refreshSessions]);
 
+  // Point-fork at a rendered user message: the fork's history ends right
+  // before that message (the same exclusive cutoff the fork-points picker
+  // consumes), so the next prompt in the copy replaces it. The original
+  // session stays untouched.
+  const forkAtUserMessage = useCallback(
+    async (messageId: string) => {
+      const id = live.current.sessionId;
+      if (!id) return;
+      try {
+        const points = await client.forkPoints(id);
+        const point = points.find((p) => p.id === messageId);
+        if (!point) {
+          dispatch({ type: "notice", text: t("This message cannot be forked at") });
+          return;
+        }
+        const forked = await client.fork(id, point.index);
+        const res = await client.resumeSession(forked);
+        live.current = { ...live.current, sessionId: res.sessionId };
+        applyResumeResult(res, forkNoticeCopy());
+        await refreshSessions();
+      } catch (err) {
+        dispatch({ type: "notice", text: describeError(err) });
+      }
+    },
+    [client, refreshSessions],
+  );
+
+  const searchSessions = useCallback(
+    (query: string) => client.searchSessions(query),
+    [client],
+  );
+
+  const undoFileEdit = useCallback(async () => {
+    const id = live.current.sessionId;
+    if (!id) return;
+    try {
+      const r = await client.undoSession(id);
+      dispatch({ type: "notice", text: `undo: ${r.label}` });
+    } catch {
+      dispatch({ type: "notice", text: t("Nothing to undo.") });
+    }
+  }, [client]);
+
+  const redoFileEdit = useCallback(async () => {
+    const id = live.current.sessionId;
+    if (!id) return;
+    try {
+      const r = await client.redoSession(id);
+      dispatch({ type: "notice", text: `redo: ${r.label}` });
+    } catch {
+      dispatch({ type: "notice", text: t("Nothing to redo.") });
+    }
+  }, [client]);
+
   const getBranchTree = useCallback(async (): Promise<BranchNodeInfo[]> => {
     const id = live.current.sessionId;
     if (!id) return [];
@@ -785,6 +859,10 @@ export function useCodepilot(): Codepilot {
     newSession,
     resumeSession,
     forkSession,
+    forkAtUserMessage,
+    searchSessions,
+    undoFileEdit,
+    redoFileEdit,
     getBranchTree,
     branchTo,
     refreshSessions,

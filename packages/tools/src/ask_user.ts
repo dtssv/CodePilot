@@ -39,6 +39,7 @@ export const askUserQuestionTool: ToolDef<typeof askSchema> = {
     "When to ask vs explore: system Tool-Use Policy. Headless: pick a default and note it.",
   inputSchema: askSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   // User interaction is a sequential channel: two overlapping question
   // prompts race for the user's attention and the second answer can arrive
   // assuming a world the first answer already changed. Never overlap peers.

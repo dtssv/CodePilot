@@ -41,8 +41,7 @@ export interface MockSessionHandle {
 }
 
 /**
- * Structural view of the Session contract — just the public surface the TUI
- * needs. Mirrors the the core API Session declaration.
+ * Structural view of the Session contract — the public surface the TUI needs.
  */
 interface SessionShape {
   readonly id: string;

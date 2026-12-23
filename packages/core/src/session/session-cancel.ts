@@ -1,6 +1,5 @@
-// Session cancellation cluster: cancel the active run (or emit a definitive
-// idle when no run is active) and wait-until-idle. Extracted from
-// session-lifecycle.ts under the size ratchet — one concept per module.
+// Session cancellation: cancel the active run (or emit a definitive idle when
+// none is active) and wait-until-idle.
 // @module session/session-cancel
 
 import type { Event } from "@codepilot/contracts/events.js";

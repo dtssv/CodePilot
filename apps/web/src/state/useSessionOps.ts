@@ -1,10 +1,7 @@
 /**
- * Session-operations clusters extracted from useCodepilot: workspace
- * management (open/seed/change/close + endpoint sync), model/endpoint
- * selection with reasoning effort, and the follow-up queue actions. Split in
- * the grandfathered decomposition — the composition kernel stays in
- * useCodepilot.ts. Shared refs (`live`, `lastWs`) pass by object identity, so
- * mutations observe exactly the same state as before the split.
+ * Session operations: workspace management (open/seed/change/close + endpoint
+ * sync), model/endpoint selection with reasoning effort, and the follow-up
+ * queue actions. Shared refs (`live`, `lastWs`) pass by object identity.
  */
 import type { PermissionResolution, QuestionAnswers, ReasoningEffort } from "@codepilot/core";
 import { useCallback } from "react";

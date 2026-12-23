@@ -4,13 +4,14 @@
 // the innocent original. The rows are durable session events, input-bearing
 // by purpose (unlike correlation metadata), capped with truncation marked.
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { bindScriptContent, hashCommand } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 import { Session } from "../src/session/session.js";
 import { sessionPath } from "../src/session/session-utils.js";
 import { projectStatePath, projectStateRoot } from "@codepilot/paths/projectState.js";
@@ -22,12 +23,10 @@ import {
 } from "./helpers/sessionTestkit.js";
 
 function setupHook(dir: string, name: string, body: string): string {
-  const script = join(dir, name);
-  writeFileSync(script, body, "utf8");
-  chmodSync(script, 0o755);
+  const script = writeHookScript(dir, name, body).command;
   const trustFile = projectStatePath(dir, "hook_trust.json");
   mkdirSync(dirname(trustFile), { recursive: true });
-  writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script))] }), "utf8");
+  writeFileSync(trustFile, JSON.stringify({ approved: [hashCommand(bindScriptContent(script, dir))] }), "utf8");
   return script;
 }
 

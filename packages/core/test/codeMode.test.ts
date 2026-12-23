@@ -481,8 +481,7 @@ describe("code_mode", () => {
   });
 
   // -----------------------------------------------------------------------
-  // Large-output spill (parity with bash/grep/web_fetch — code_mode is the
-  // multi-step tool most likely to produce huge output via loops).
+  // Large-output spill (code_mode can produce huge output via loops).
   // -----------------------------------------------------------------------
 
   it("spills large output to an artifact with a bounded head+tail view", async () => {
@@ -823,7 +822,7 @@ describe("codemode error attribution names the failing tool", () => {
 
 // ---------------------------------------------------------------------------
 // vm runtime limits: the race-based timeout/abort (vm `timeout` only bounds
-// the synchronous portion; async hangs used to run unbounded)
+// the synchronous portion)
 // ---------------------------------------------------------------------------
 
 describe("code_mode vm runtime limits", () => {

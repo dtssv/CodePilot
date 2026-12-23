@@ -1,7 +1,6 @@
-// Regression tests for what the model actually sees between turns. The
-// agent used to send every tool_use twice and lose all but the first
-// tool_result of a turn on OpenAI-compatible providers, which made it
-// re-run steps it had already done.
+// Regression tests for what the model sees between turns: each tool_use must
+// be sent once and every tool_result of a turn must survive for
+// OpenAI-compatible providers, so the model does not re-run finished steps.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { redactSecrets } from "@codepilot/trust/redact.js";

@@ -123,12 +123,11 @@ function scanSessionIds(dir: string): { id: string; updatedAt: number }[] {
 }
 
 /**
- * Full-scan replacement for the SQLite index when the native addon is
- * missing (packaged binaries without better-sqlite3) or disabled. Same
- * term semantics as {@link snippets}: whitespace-split terms of length > 1,
- * substring hits over the lowercased body. Listing mirrors the index shape
- * through the sidecar files; searching reads each candidate session once and
- * reuses the rows for snippet extraction, so no session is parsed twice.
+ * Full-scan replacement for the SQLite index when the native addon is missing
+ * or disabled. Same term semantics as {@link snippets}: whitespace-split terms
+ * of length > 1, substring hits over the lowercased body. Listing reads the
+ * sidecar files; searching reads each candidate session once and reuses the
+ * rows for snippet extraction, so no session is parsed twice.
  */
 async function scanSessions(
   query: string | undefined,
@@ -186,6 +185,7 @@ const searchOutputSchema = z.object({
 
 export const sessionSearchTool: ToolDef<typeof searchSchema> = {
   name: "session_search",
+  exposure: "deferred",
   description:
     "Find the user's past sessions: full-text search over titles and message bodies, or list recent " +
     "sessions when query is omitted. Default scope is this project; scope=all covers every project. " +
@@ -193,6 +193,7 @@ export const sessionSearchTool: ToolDef<typeof searchSchema> = {
   inputSchema: searchSchema,
   outputSchema: searchOutputSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input, ctx) {
     const index = getSessionIndex();
     const projectOnly = (input.scope ?? "project") === "project";
@@ -292,11 +293,13 @@ const readSchema = z.object({
 
 export const sessionReadTool: ToolDef<typeof readSchema> = {
   name: "session_read",
+  exposure: "deferred",
   description:
     "Read messages from a past session around a turn anchor. Use after session_search to recover " +
     "decisions, results, or context from earlier conversations.",
   inputSchema: readSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input) {
     let events: Event[];
     try {

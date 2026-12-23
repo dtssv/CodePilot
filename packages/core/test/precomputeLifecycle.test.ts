@@ -69,7 +69,7 @@ type Internals = {
 };
 
 /** Window geometry: seeds must land inside [softTrigger, hardTrigger) so the
- * precompute gate opens. Mirrors the sizing trick of the TTL test. */
+ * precompute gate opens. */
 async function makeSession(id: string, workDir: string) {
   const probe = await createSession({
     cwd: workDir,

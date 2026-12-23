@@ -36,8 +36,8 @@ class PrimerRuntime {
         await deps.onEvent?.(event);
       };
 
- // Phase 1: prime. A failed listing is not fatal — the run just
- // proceeds without the extra context.
+      // Prime with a directory listing. A failed listing is not fatal — the
+      // run proceeds without the extra context.
       let primer = "";
       const listing = await this.#toolkit.runTool(
         { id: `primer_${Date.now()}`, name: PRIMER_TOOL, input: { path: "." } },
@@ -49,8 +49,9 @@ class PrimerRuntime {
         primer = this.#toolkit.redactToolOutput(listing.content).slice(0, 4000);
       }
 
- // Phase 2: delegate. Append to the volatile per-turn tier so the cached
- // static + stable system blocks stay byte-identical for prompt caching.
+      // Delegate the turn. Append to the volatile per-turn tier so the
+      // cached static + stable system blocks stay byte-identical for prompt
+      // caching.
       const runDeps = primer
         ? {
             ...deps,

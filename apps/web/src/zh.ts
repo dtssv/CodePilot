@@ -654,7 +654,7 @@ export const ZH: Record<string, string> = {
   // Permission card grant summary.
   "this exact command line": "此精确命令行",
   "+$1 more": "，另 $1 条",
-  // Settings fields previously rendered as raw identifiers / English hints.
+  // Settings fields label/hint strings for the status rows.
   smallModel: "小模型（辅助任务）",
   "data.items (empty = response root array)": "data.items（留空表示响应根数组）",
 };

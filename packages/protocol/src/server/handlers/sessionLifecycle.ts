@@ -3,7 +3,7 @@
  * rename/delete. Split from handlers/session.ts.
  */
 
-import { SessionLockedError, buildToolInvocationLedger, createSession, deleteSession as coreDeleteSession, exportSession, listSessions as coreListSessions, liveSessionLockOwner, normalizeCwd, renameSession as coreRenameSession, setSessionArchived as coreSetSessionArchived, setSessionPinned as coreSetSessionPinned, type Event, type RichSessionSummary, type Session } from "@codepilot/core";
+import { SessionLockedError, buildToolInvocationLedger, createSession, deleteSession as coreDeleteSession, exportSession, listSessions as coreListSessions, searchSessions as coreSearchSessions, liveSessionLockOwner, normalizeCwd, renameSession as coreRenameSession, setSessionArchived as coreSetSessionArchived, setSessionPinned as coreSetSessionPinned, type Event, type RichSessionSummary, type Session } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertCwdInGrantScope, assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "../context.js";
 import { liveSessions, recordPendingGoal, registerSession, replayPrompts, requestPermissionFromClient, requestQuestionFromClient } from "../liveSessions.js";
@@ -272,28 +272,43 @@ export async function handleSessionList(
       ? params.cwd
       : undefined,
   );
-  // Enrich with the live writer pid (if any) so a UI can mark a session as
-  // actively owned by a process. Reads the per-session lock file; fail-soft per
-  // session so a bad lock never breaks the list.
+  return { sessions: scopeAndEnrichSessions(ctx, sessions) };
+}
+
+/** Enrich summaries with the live writer pid (if any) so a UI can mark a
+ * session as actively owned by a process — and, critically, scope the set to
+ * the workspaces a QR remote grant authorizes. Without the grant filter a
+ * phone paired for 2 workspaces would see EVERY session on the daemon (the
+ * client never passes a cwd), a cross-workspace leak. The local (ungranted)
+ * connection is unaffected. Every RPC that hands session summaries to the
+ * client must funnel through here. */
+function scopeAndEnrichSessions(ctx: ServerContext, sessions: RichSessionSummary[]): RichSessionSummary[] {
   const enrich = (s: RichSessionSummary): RichSessionSummary => {
     const owner = liveSessionLockOwner(s.id);
     return owner ? { ...s, liveWriterPid: owner.pid } : s;
   };
-  // A scoped QR remote grant authorizes only a specific set of workspaces
-  // (grant.cwds). Without this filter, a phone that paired for 2 workspaces
-  // would see EVERY session on the daemon (the client never passes a cwd), a
-  // cross-workspace leak. Restrict the list to the granted cwds. The local
-  // (ungranted) connection is unaffected.
   const grant = ctx.remoteGrant;
   if (grant) {
     const allowed = grantAllowedCwds(grant);
-    return {
-      sessions: sessions
-        .filter((s) => s.cwd && allowed.has(normalizeCwd(s.cwd)))
-        .map(enrich),
-    };
+    return sessions.filter((s) => s.cwd && allowed.has(normalizeCwd(s.cwd))).map(enrich);
   }
-  return { sessions: sessions.map(enrich) };
+  return sessions.map(enrich);
+}
+
+/** Full-text session search over the derived index (title/cwd/first-message
+ * metadata plus the FTS5-trigram message-body corpus, with a fail-soft scan
+ * fallback inside core). Results go through the same grant scoping and
+ * live-writer enrichment as the plain list. */
+export async function handleSessionSearch(
+  ctx: ServerContext,
+  params: { query: string; cwd?: string; limit?: number },
+): Promise<SessionListResult> {
+  assertInitialized(ctx);
+  const sessions = await coreSearchSessions(params.query, {
+    ...(typeof params.cwd === "string" && params.cwd.length > 0 ? { cwd: params.cwd } : {}),
+    ...(typeof params.limit === "number" ? { limit: params.limit } : {}),
+  });
+  return { sessions: scopeAndEnrichSessions(ctx, sessions) };
 }
 
 export async function handleSessionPin(

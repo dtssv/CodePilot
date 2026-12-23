@@ -1,8 +1,7 @@
-// Detached (child-process) background dispatch — extracted from task.ts under
-// the size ratchet. Writes the spec, spawns the worker, bridges steer and
-// interrupt onto the file/process transport, and registers the job with the
-// same controller/done/mailbox contract the in-process path uses: the
-// registry and control plane stay transport-unaware.
+// Detached (child-process) background dispatch: writes the spec, spawns the
+// worker, bridges steer and interrupt onto the file/process transport, and
+// registers the job with the same controller/done/mailbox contract the
+// in-process path uses.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -158,12 +157,10 @@ export async function dispatchDetachedSubagent(args: {
     return innerAbort(reason);
   }) as typeof controller.abort;
 
-  // Live transcript bridging: a detached child appends events to its own
-  // jsonl as they happen. Forwarding them incrementally keeps the parent's
-  // sub-agent chip honestly "running, N steps" — previously the detail only
-  // filled in at completion, so the running row sat static/empty (which
-  // read as premature completion or a dead task). Offset-tracked; the
-  // end-of-run replay below resumes where this stops — no dupes, no gaps.
+  // Live transcript bridging: a detached child appends events to its own jsonl
+  // as they happen. Forwarding them incrementally keeps the parent's sub-agent
+  // chip showing "running, N steps". Offset-tracked; the end-of-run replay
+  // resumes where this stops — no dupes, no gaps.
   let replayOffset = 0;
   let bridging = true;
   const transcriptPath = dc.projectStateDir

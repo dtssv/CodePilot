@@ -61,6 +61,11 @@
       "types": "./dist/exitCodes.d.ts",
       "import": "./dist/exitCodes.js"
     },
+    "./fileWrites.js": {
+      "source": "./src/fileWrites.ts",
+      "types": "./dist/fileWrites.d.ts",
+      "import": "./dist/fileWrites.js"
+    },
     "./frontmatter.js": {
       "source": "./src/frontmatter.ts",
       "types": "./dist/frontmatter.d.ts",
@@ -181,6 +186,11 @@
       "source": "./src/web.ts",
       "types": "./dist/web.d.ts",
       "import": "./dist/web.js"
+    },
+    "./pluginUi.js": {
+      "source": "./src/pluginUi.ts",
+      "types": "./dist/pluginUi.d.ts",
+      "import": "./dist/pluginUi.js"
     }
   },
   "files": [

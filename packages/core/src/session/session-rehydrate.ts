@@ -2,7 +2,7 @@
 // session view (compaction overlays, tool surfaces, undo stacks, model selection, titles).
 
 import { writeFile } from "node:fs/promises";
-import { seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
+import { seedActivatedToolNames, seedAdvertisedToolNames } from "@codepilot/agentloop/toolSelection.js";
 import { seedTreeCostLedger } from "@codepilot/context/usageAccounting.js";
 import { extractTouchedPaths } from "@codepilot/memory/pathRules.js";
 import { relativizeTouchedPath } from "./session-paths.js";
@@ -94,6 +94,7 @@ export type PersistHost = {
   toolRegistry: ToolRegistry;
   /** Session-monotonic wire tool names (prompt-cache stability). */
   advertisedToolNames: Set<string>;
+  activatedToolNames: Set<string>;
   persistedToolSurface: Set<string>;
   artifacts: ArtifactStore;
   sandboxResolution: ResolvedSandbox;
@@ -162,6 +163,8 @@ export async function sessionLoadFromDisk(host: PersistHost): Promise<void> {
     }
     host.advertisedToolNames.clear();
     seedAdvertisedToolNames(host.advertisedToolNames, host.persisted);
+    host.activatedToolNames.clear();
+    seedActivatedToolNames(host.activatedToolNames, host.persisted);
  // The touched-path set is derived state too: a reloaded session must keep
  // the path-scoped rules its earlier turns activated, or a rule would
  // silently drop out of the volatile tail across a restart.

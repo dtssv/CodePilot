@@ -3,10 +3,11 @@
 // the gate covers the provider-switch path too.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSession } from "../src/session/session-utils.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -21,9 +22,7 @@ function tmp(): string {
 
 function seedHooks(dir: string, decisionJson: string): void {
   mkdirSync(join(dir, ".codepilot"), { recursive: true });
-  const script = join(dir, "gate.sh");
-  writeFileSync(script, `#!/bin/sh\ncat >/dev/null\necho '${decisionJson}'\n`, "utf8");
-  chmodSync(script, 0o755);
+  const script = writeHookScript(dir, "gate.sh", `#!/bin/sh\ncat >/dev/null\necho '${decisionJson}'\n`).command;
   writeFileSync(
     join(dir, ".codepilot", "config.json"),
     JSON.stringify({ hooks: { ModelSwitch: [{ matcher: "*", command: script }] } }),
@@ -46,9 +45,10 @@ async function sessionWithHooks(dir: string): Promise<SessionSurface> {
     };
   };
   // Command hooks carry a hash-approval gate independent of project trust —
-  // approve exactly what the user would approve in the interactive flow.
+  // approve exactly what the user would approve in the interactive flow: the
+  // command string the config carries, not the script path it references.
   const engine = session.introspection.getHookEngine();
-  await engine.approveHook(join(dir, "gate.sh"));
+  await engine.approveHook("sh gate.sh");
   await engine.loadTrustedHashes();
   return {
     get model() {

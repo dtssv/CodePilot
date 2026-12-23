@@ -41,8 +41,8 @@ const (
 	tokenDefaultDacl    = 6
 	tokenIntegrityLevel = 25
 
-	seGroupLogonId    = 0xC0000000
-	seGroupIntegrity  = 0x00000020
+	seGroupLogonId      = 0xC0000000
+	seGroupIntegrity    = 0x00000020
 	disableMaxPrivilege = 0x1
 	writeRestricted     = 0x8
 )

@@ -1,6 +1,5 @@
 /**
- * TranscriptView — barrel after the grandfathered decomposition. Renderers live in
- * transcript{ToolRows,MessageItems}.tsx, composition in transcriptCore.tsx.
+ * TranscriptView — re-exports transcript renderers and composition.
  */
 
 export {

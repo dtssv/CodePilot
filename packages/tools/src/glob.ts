@@ -69,6 +69,7 @@ export const globTool: ToolDef<typeof schema> = {
   inputSchema: schema,
   outputSchema,
   permission: "read",
+  permissionDomain: { kind: "content" },
   async execute(input, ctx) {
     const baseIn = input.path ?? input.cwd ?? ".";
     const guard = await guardPath(ctx, baseIn, "read");

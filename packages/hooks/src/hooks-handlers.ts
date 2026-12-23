@@ -1,8 +1,7 @@
-// Hook handler execution + decision interpretation.
-// Five handler types (command, http, mcp_tool, prompt, agent) + a JSON-decision
-// parser turning stdout/exit codes into `{ action, reason, feedback,
-// updatedInput }`. Handler contract documented in `hooks.ts`; all handlers
-// return a uniform `{ code, stdout, stderr, timedOut }`.
+// Hook handler execution + decision interpretation: five handler types
+// (command, http, mcp_tool, prompt, agent) plus a JSON-decision parser turning
+// stdout/exit codes into `{ action, reason, feedback, updatedInput }`. All
+// handlers return a uniform `{ code, stdout, stderr, timedOut }`.
 
 import { spawn } from "node:child_process";
 import type { HookEntry } from "./hooks.js";
@@ -51,16 +50,31 @@ export function runCommandHook(
     // into an `exit 126` stub, which is the intended fail-closed behaviour.
     let effectiveCommand = command;
     let sandboxWarning: string | undefined;
+    let wrappedShell: string | undefined;
+    let wrappedShellArgs: string[] | undefined;
     if (sandbox && sandbox.mode !== "off") {
       const wrapped = wrapCommand(command, sandbox);
       effectiveCommand = wrapped.command;
       sandboxWarning = wrapped.warning;
+      wrappedShell = wrapped.shell;
+      wrappedShellArgs = wrapped.shellArgs;
     }
+    // The wrap result owns the spawn shape when it carries one: the confined
+    // shell is not the host shell — wsl-bwrap speaks through wsl.exe, win32-acl
+    // through the jobobject helper — and feeding the wrapped command line to
+    // the host shell either fails outright (a POSIX bwrap script reaching
+    // cmd.exe) or, worse, executes the bare command with no confinement at all.
     const shell =
-      process.platform === "win32"
+      wrappedShell ??
+      (process.platform === "win32"
         ? (process.env.COMSPEC ?? "cmd.exe")
-        : "/bin/sh";
-    const args = process.platform === "win32" ? ["/d", "/s", "/c"] : ["-c"];
+        : "/bin/sh");
+    const args =
+      wrappedShell !== undefined
+        ? (wrappedShellArgs ?? [])
+        : process.platform === "win32"
+          ? ["/d", "/s", "/c"]
+          : ["-c"];
     let child;
     try {
       child = spawn(shell, [...args, effectiveCommand], {

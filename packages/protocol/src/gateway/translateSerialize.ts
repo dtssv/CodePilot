@@ -288,9 +288,9 @@ function anthropicSerializer(): StreamSerializer {
       frames.push(sse("message_stop", { type: "message_stop" }));
       return frames;
     },
-    // Anthropic reports input tokens on message_start in the real API; we only
-    // learn them at the end, so the delta carries output and the caller folds
-    // input into its own accounting. Documented in the design note.
+    // Anthropic reports input tokens on message_start; we only learn them at
+    // the end, so the delta carries output and the caller folds input into its
+    // own accounting.
   };
 }
 

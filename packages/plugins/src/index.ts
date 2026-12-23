@@ -14,4 +14,6 @@ export * from "./runtimeRebind.js";
 export * from "./runtimeWorker.js";
 export * from "./toolDefValidation.js";
 export * from "./types.js";
+export * from "./uiContract.js";
+export * from "./uiHost.js";
 export * from "./workerEmbed.js";

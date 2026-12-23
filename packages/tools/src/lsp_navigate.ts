@@ -40,12 +40,15 @@ export function makeLspNavigateTool(
 ): ToolDef<typeof schema> {
   return {
     name: "lsp_navigate",
+    exposure: "deferred",
     description:
       "LSP navigate: definition | references | hover at 1-based `line`/`column`. " +
       "Built-in TS/JS; other languages need `lsp.servers`. No server → fall back to grep.",
     inputSchema: schema,
     outputSchema,
     permission: "read",
+    permissionDomain: { kind: "path", inputField: "path" },
+
     async execute(input, ctx: ToolContext) {
       const mgr = getManager();
       if (!mgr) {

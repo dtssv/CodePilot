@@ -15,7 +15,7 @@ import {
   type ReasoningEffortChoice,
 } from "@codepilot/core";
 
-/** Providers whose wire dialect the heuristic keys off (mirrors the web UI). */
+/** Providers whose wire dialect the heuristic keys off. */
 function providerKind(session: SessionPublic, providerId: string | undefined): string | undefined {
   const cfg = session.meta.getConfig() as {
     provider?: string;

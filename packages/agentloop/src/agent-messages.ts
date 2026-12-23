@@ -317,9 +317,9 @@ export function compactTranscriptToProviderMessages(
     emittedCalls.add(id);
     open.push(id);
     callNames.set(id, name);
-    // Send the sealed tool_use input verbatim. Oversized args are bounded
-    // once at seal time (runAgent); re-truncating here rewrites mid-history
-    // relative to a previously cached full body and busts prefix cache.
+    // Send the sealed tool_use input verbatim. Oversized args are bounded once
+    // at seal time; re-truncating here would rewrite mid-history and bust
+    // prefix cache.
     return { type: "tool_use", id, name, input };
   };
 

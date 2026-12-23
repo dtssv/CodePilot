@@ -74,6 +74,11 @@ export interface AgentDeps {
   tools: ToolRegistry;
   /** Tool names already sent on the wire; kept sticky across mode/lazy flips. */
   advertisedToolNames?: Set<string>;
+  /** Deferred tools discovery has activated for direct-wire exposure. Growth
+   * is session-monotonic and independent of whether the next provider turn has
+   * already carried the schemas. Owned by the session; absent in bare runtimes
+   * means discovery cannot activate anything. */
+  activatedToolNames?: Set<string>;
   artifacts: ArtifactStore;
   permissions: PermissionEngine;
   config: CodepilotConfig;

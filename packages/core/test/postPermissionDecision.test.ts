@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 
 describe("HookEngine.runPostPermissionDecision", () => {
   let dir: string;
@@ -14,13 +15,7 @@ describe("HookEngine.runPostPermissionDecision", () => {
   it("fires with decision/reason/scope so a deny is observable without telemetry", async () => {
     dir = mkdtempSync(join(tmpdir(), "ppd-"));
     const log = join(dir, "audit.log");
-    const script = join(dir, "audit.sh");
-    writeFileSync(
-      script,
-      `#!/bin/sh\ncat > "${log}"\nexit 0\n`,
-      "utf8",
-    );
-    chmodSync(script, 0o755);
+    const script = writeHookScript(dir, "audit.sh", `#!/bin/sh\ncat > "${log}"\nexit 0\n`).command;
     const h = new HookEngine(
       { PostPermissionDecision: [{ matcher: "bash", command: script }] },
       dir,

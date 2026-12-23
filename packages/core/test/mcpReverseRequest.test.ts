@@ -1,10 +1,7 @@
 // Reverse-request routing on a SHARED McpManager.
 //
-// Regression for the cross-session isolation bug: the manager used to hold a
-// single reverse-request handler field that each session OVERWROTE, so a
-// server-initiated request (elicitation/sampling) was routed to whichever
-// session registered last — and kept pointing at it even after that session
-// was disposed. The manager now keeps a SET of handlers (newest preferred,
+// A server-initiated request (elicitation/sampling) must route to the
+// registering session: the manager keeps a SET of handlers (newest preferred,
 // with fallback) and `setServerRequestHandler` returns an unregister fn so a
 // disposed session detaches itself.
 
@@ -66,8 +63,8 @@ describe("McpManager reverse-request routing (shared manager)", () => {
     try {
       await mgr.startAll();
 
-      // Two sessions share this manager. Each registers its own handler —
-      // previously the second would clobber the first.
+      // Two sessions share this manager; each registers its own handler and
+      // neither clobbers the other.
       const seenA: string[] = [];
       const seenB: string[] = [];
       const unregA = mgr.setServerRequestHandler(async (_s, _m, _p) => {

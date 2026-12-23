@@ -181,12 +181,14 @@ function domainGate(url: string, cfg?: WebFetchConfig): string | null {
 
 export const webFetchTool: ToolDef<typeof schema> = {
   name: "web_fetch",
+  exposure: "deferred",
   description:
     "Fetch a URL as markdown (default), text, or html. Prefer when the user points at a " +
     "page/spec. Use `web_search` to discover URLs. Large pages spill to an artifact. " +
     "Cached ~15m unless `no_cache`; blocked domains refused.",
   inputSchema: schema,
   permission: "network",
+  permissionDomain: { kind: "content" },
   timeoutMs: FETCH_TIMEOUT_MS,
   spillThreshold: 20_000,
   // Approval is per host (permissions/networkDomains.ts): a GET of a

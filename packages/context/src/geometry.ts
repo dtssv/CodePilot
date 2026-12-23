@@ -367,7 +367,9 @@ function serializeEventForEstimate(e: Event): string {
     case "subagent":
     case "followup":
     case "pin":
+    case "plugin_ui":
     case "tool_surface":
+    case "tool_activation":
     case "degeneration":
     case "undo_boundary":
     case "system_notice":

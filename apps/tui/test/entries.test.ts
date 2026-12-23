@@ -88,7 +88,7 @@ describe("buildTranscriptEntries", () => {
         subagents: [{ index: 0, objective: "a", state: "ok", steps: [], text: "done" }],
       }),
     ];
-    // status ok → defaultOpen false, which used to be enough to hide the run.
+    // status ok → defaultOpen false keeps the run collapsed.
     expect(build(rows).map((e) => e.key)).toEqual(["welcome", "tool:0", "tool:0#sa0"]);
   });
 });

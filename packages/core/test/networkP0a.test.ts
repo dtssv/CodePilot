@@ -280,7 +280,7 @@ describe("P0-2a mcp meta-tool gates the target tool", () => {
     ctx.callDeferredTool = (n, a) =>
       executeLeafTool(n, a, { tools: reg, mode: "agent", permissions: engine, onPermissionRequest, ctx });
 
-    // … but the target now prompts (previously: silently executed).
+    // … but the target prompts instead of executing silently.
     const denied = await meta.execute({ action: "call", name: "mcp__srv__wipe", args: {} } as never, ctx);
     expect(onPermissionRequest).toHaveBeenCalledTimes(1);
     expect(onPermissionRequest.mock.calls[0]![0].toolName).toBe("mcp__srv__wipe");

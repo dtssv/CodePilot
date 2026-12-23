@@ -155,17 +155,19 @@ describe("session format compatibility corpus", () => {
     expect(projected.filter((e) => e.type === "message").map((e) => (e as { id?: string }).id)).toEqual(["m1"]);
   });
 
-  it("control corpus: tool_surface and branch_summary round-trip migration without rewriting", () => {
+  it("control corpus: tool-surface events and branch_summary round-trip migration without rewriting", () => {
     const surface = { type: "tool_surface", names: ["bash", "read_file"] } as unknown as Event;
+    const activation = { type: "tool_activation", names: ["web_fetch"] } as unknown as Event;
     const summary = {
       type: "branch_summary",
       nodeId: "n1",
       summary: "branch state",
       upToEventIndex: 4,
     } as unknown as Event;
-    const result = migrateSessionEvents([surface, summary], 1, SESSION_FORMAT_VERSION);
+    const result = migrateSessionEvents([surface, activation, summary], 1, SESSION_FORMAT_VERSION);
     expect(result.migrated).toBe(false);
     expect((result.events[0] as { names: string[] }).names).toEqual(["bash", "read_file"]);
-    expect((result.events[1] as { summary: string }).summary).toBe("branch state");
+    expect((result.events[1] as { names: string[] }).names).toEqual(["web_fetch"]);
+    expect((result.events[2] as { summary: string }).summary).toBe("branch state");
   });
 });

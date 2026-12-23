@@ -772,6 +772,25 @@ type EventBody =
    * restart (which would bust provider prompt caches invisibly), and replay /
    * cache attribution read the same fact instead of reconstructing it. */
   | { type: "tool_surface"; names: string[] }
+  /** Deferred tools activated by discovery for direct-wire exposure. Control
+   * event — never sent to the provider. The activation takes effect on the
+   * next wire construction; persisting the decision itself keeps reloads and
+   * forks faithful even when no later provider turn has happened yet. */
+  | { type: "tool_activation"; names: string[] }
+  /** Plugin-UI frame lifecycle. TRANSIENT — live UI channel only, never
+   * persisted to the JSONL transcript and never sent to the provider: panel
+   * content is a rendering fact, not a session fact, and a reload re-derives
+   * it from the plugin rather than replaying pixels. The frame payload is
+   * opaque JSON at this transport layer; the authoritative schema gate is the
+   * plugin-UI contract validator every frame passes before emission. */
+  | {
+      type: "plugin_ui";
+      plugin: string;
+      panelId: string;
+      op: "render" | "update" | "unrender";
+      /** Full replacement frame for render/update; absent for unrender. */
+      frame?: Record<string, unknown>;
+    }
   /** A turn-boundary snapshot pair pushed onto (or moved between) the undo/redo
    * stacks, so `/undo` survives a reload. `action` replays the stack mutation on
    * load: `"push"` appends an undo entry (and clears redo), `"undo"` moves the

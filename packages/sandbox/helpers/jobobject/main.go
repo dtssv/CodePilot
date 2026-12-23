@@ -22,6 +22,33 @@ import (
 )
 
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+const JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x0008
+
+// Concurrent-process ceiling for every job this helper creates. The posix
+// backends carry the same blast-radius cap as `ulimit -u 2048` in the shell
+// preamble; on Windows the job object is the enforcement carrier, and
+// exceeding the limit makes child creation inside the jail fail instead of
+// consuming the host. 2048 concurrent members is far beyond any legitimate
+// build, so only exponential process growth ever reaches it.
+const jobActiveProcessLimit = 2048
+
+// configureJobLimits applies the enforcement invariant every job in this
+// binary shares: the tree dies with the last handle close, and concurrent
+// membership is capped. Both the plain lifecycle path and the confined
+// restricted-token path must route through here — a job configured ad-hoc
+// silently drops one barrier or the other.
+func configureJobLimits(job windows.Handle) error {
+	var info jobobjectExtendedLimitInformation
+	info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+	info.BasicLimitInformation.ActiveProcessLimit = jobActiveProcessLimit
+	_, err := windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+	)
+	return err
+}
 
 type jobobjectExtendedLimitInformation struct {
 	BasicLimitInformation struct {
@@ -57,6 +84,21 @@ func main() {
 	if len(args) > 0 && args[0] == "run" {
 		os.Exit(runConfined(args[1:]))
 	}
+	if len(args) > 0 && args[0] == "run-net" {
+		os.Exit(runNetworkConfined(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "setup" {
+		os.Exit(runSetup(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "setup-probe" {
+		os.Exit(runSetupProbe())
+	}
+	if len(args) > 0 && args[0] == "uninstall-net" {
+		os.Exit(runUninstall())
+	}
+	if len(args) > 0 && args[0] == "setup-elevated" {
+		os.Exit(runSetupElevated())
+	}
 	// Split at the first "--": everything after it is the command line.
 	sep := -1
 	for i, a := range args {
@@ -78,15 +120,7 @@ func main() {
 	}
 	// The handle is intentionally never closed explicitly: process exit closes
 	// it, and that close is the enforcement — the tree dies with us.
-	var info jobobjectExtendedLimitInformation
-	info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(
-		job,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)),
-		uint32(unsafe.Sizeof(info)),
-	)
-	if err != nil {
+	if err := configureJobLimits(job); err != nil {
 		fmt.Fprintf(os.Stderr, "jobobject: SetInformationJobObject: %v\n", err)
 		os.Exit(1)
 	}

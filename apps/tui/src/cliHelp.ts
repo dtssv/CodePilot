@@ -1,6 +1,5 @@
 /**
- * CLI help text. Split from cli.tsx in the grandfathered-file decomposition —
- * pure data, no logic.
+ * CLI help text — static data.
  */
 
 export const HELP = `codepilot-tui — interactive terminal UI for CodePilot

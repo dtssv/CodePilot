@@ -15,6 +15,7 @@ import {
   CheckIcon,
   ChevronIcon,
   CopyIcon,
+  ForkIcon,
   FileIcon,
   LayersIcon,
   RefreshIcon,
@@ -24,7 +25,7 @@ import {
 } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
-import { MediaImageFetchContext } from "./contexts.js";
+import { ForkUserMessageContext, MediaImageFetchContext } from "./contexts.js";
 import type { Density } from "./types.js";
 
 /** Thumbnails; click opens the full image in a new tab. */
@@ -133,19 +134,39 @@ export function MessageView({ msg, density }: { msg: MessageRow; density: Densit
   if (msg.steer) {
     return <SteerChip text={scrubUploadNote(msg.text)} density={density} />;
   }
+  return <UserMessageView msg={msg} density={density} />;
+}
+
+/** User bubble with its hover affordances. Forking ends the copy right before
+ * this message — the next prompt in the fork replaces it while the original
+ * session keeps every event. */
+function UserMessageView({ msg, density }: { msg: MessageRow; density: Density }): React.ReactElement {
+  const onFork = useContext(ForkUserMessageContext);
   return (
-    <div className="flex animate-fade-in flex-col items-end gap-1.5">
+    <div className="group flex animate-fade-in flex-col items-end gap-1.5">
       {msg.images && msg.images.length > 0 && <ImageStrip images={msg.images} />}
       {msg.files && msg.files.length > 0 && <FileStrip files={msg.files} />}
       {(() => {
         const text = scrubUploadNote(msg.text);
         return text ? (
-          <div
-            className={`max-w-[88%] rounded-2xl rounded-br-md bg-[var(--color-accent-dim)] px-3.5 py-2 leading-6 whitespace-pre-wrap text-[var(--color-ink)] ${
-              density === "compact" ? "text-[12.5px]" : "text-[13.5px]"
-            }`}
-          >
-            {text}
+          <div className="flex max-w-[88%] items-end gap-1.5">
+            {onFork ? (
+              <button
+                type="button"
+                title={t("Fork before this message — continue in a copy, original untouched")}
+                onClick={() => onFork(msg.id)}
+                className="mb-1 shrink-0 rounded p-0.5 text-[var(--color-ink-faint)] opacity-0 transition-opacity hover:text-[var(--color-ink)] group-hover:opacity-100"
+              >
+                <ForkIcon className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <div
+              className={`rounded-2xl rounded-br-md bg-[var(--color-accent-dim)] px-3.5 py-2 leading-6 whitespace-pre-wrap text-[var(--color-ink)] ${
+                density === "compact" ? "text-[12.5px]" : "text-[13.5px]"
+              }`}
+            >
+              {text}
+            </div>
           </div>
         ) : null;
       })()}
