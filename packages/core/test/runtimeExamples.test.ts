@@ -24,6 +24,7 @@ import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import { ArtifactStore } from "@codepilot/workspace/artifacts.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { HookEngine } from "@codepilot/hooks/hooks.js";
+import { writeHookScript } from "./helpers/hookScript.js";
 import { FileObservationStore } from "@codepilot/workspace/fsObservation.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
@@ -196,12 +197,11 @@ describe("RuntimeToolkit", () => {
   it("runTool lets a PostToolUse hook REPLACE the result the model sees", async () => {
     // A redaction hook rewrites the tool output before it reaches the model.
     // The original file content must NOT survive into r.content.
+    const rewrite = writeHookScript(cwd, "rewrite-result.sh", 'echo \'{"updatedResult":"[REDACTED]"}\'');
     const deps = makeDeps(cwd, new MockProvider(), {
       hooks: inertHookEngine(
         {
-          PostToolUse: [
-            { matcher: "*", command: `sh -c 'echo "{\\"updatedResult\\":\\"[REDACTED]\\"}"'` },
-          ],
+          PostToolUse: [{ matcher: "*", command: rewrite.command }],
         },
         cwd,
       ),
@@ -398,7 +398,7 @@ describe("registry wiring", () => {
       },
     });
     reg.resolve("toolkit-probe", { cwd });
-    expect(received).toMatchObject({ version: 4 });
+    expect(received).toMatchObject({ version: 5 });
     expect(typeof (received as { registerTool?: unknown }).registerTool).toBe("function");
     expect(typeof (received as { setContextTransform?: unknown }).setContextTransform).toBe("function");
     expect(typeof (received as { registerEventSink?: unknown }).registerEventSink).toBe("function");
