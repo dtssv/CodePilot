@@ -95,7 +95,16 @@ function main() {
     return;
   }
   // GitHub Actions matrix consumption: a flat include-list one entry per shard.
-  const matrix = bins.map((b) => ({ shard: b.id, packages: b.packages.join(" ") }));
+  // The label is what CI job names display: the bin's anchor package (rows are
+  // packed in descending weight, so packages[0] is always the heaviest member)
+  // plus the remaining-member count — never the bare bin number, which says
+  // nothing about what the runner actually executes.
+  const label = (b) => {
+    const short = (n) => n.replace(/^@codepilot\//, "");
+    const anchor = short(b.packages[0]);
+    return b.packages.length === 1 ? anchor : `${anchor} & ${b.packages.length - 1} more`;
+  };
+  const matrix = bins.map((b) => ({ id: b.id, label: label(b), packages: b.packages.join(" ") }));
   console.log(JSON.stringify(args.includes("--json") ? manifest : matrix));
 }
 

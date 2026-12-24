@@ -148,7 +148,7 @@ jobs:
   # Build + typecheck + test across the OS × Node × shard matrix.
   # ---------------------------------------------------------------------
   build-and-test:
-    name: test shard ${{ matrix.shard.shard }} (node ${{ matrix.node }} / ${{ matrix.os }})
+    name: test ${{ matrix.shard.label }} (node ${{ matrix.node }} / ${{ matrix.os }})
     needs: test-matrix
     runs-on: ${{ matrix.os }}
     strategy:
@@ -237,7 +237,7 @@ jobs:
           # this runner executes, never how.
           filters=()
           for p in ${{ matrix.shard.packages }}; do filters+=(--filter "$p"); done
-          echo "shard ${{ matrix.shard.shard }} packages: ${{ matrix.shard.packages }}"
+          echo "shard ${{ matrix.shard.label }} packages: ${{ matrix.shard.packages }}"
           pnpm -r --no-bail "${filters[@]}" test 2>&1 | tee test-output.log
           code=$?
           if [ $code -ne 0 ]; then
@@ -254,7 +254,7 @@ jobs:
               echo "::error::$(esc "$line")"
             done <<< "$hits"
             {
-              echo "## Test failures (${{ matrix.os }} / node ${{ matrix.node }} / shard ${{ matrix.shard.shard }})"
+              echo "## Test failures (${{ matrix.os }} / node ${{ matrix.node }} / ${{ matrix.shard.label }})"
               echo ""
               echo "### Full output (last 300 lines)"
               echo '```'
@@ -270,18 +270,18 @@ jobs:
       # Compile-level gates are shard-independent: running them on one shard per
       # leg avoids paying the full build+typecheck cost once per shard.
       - name: Build
-        if: matrix.shard.shard == 1
+        if: matrix.shard.id == 1
         run: pnpm build
 
       - name: Typecheck
-        if: matrix.shard.shard == 1
+        if: matrix.shard.id == 1
         run: pnpm typecheck
 
       - name: Upload test log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-log-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard.shard }}
+          name: test-log-${{ matrix.os }}-node${{ matrix.node }}-shard${{ matrix.shard.id }}
           path: test-output.log
           retention-days: 5
 
