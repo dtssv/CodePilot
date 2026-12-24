@@ -185,7 +185,11 @@ describe("image_gen tool", () => {
       const { meta } = await runAndAwait({ prompt: "a cat", count: 1 }, dir);
       expect(meta.resultPaths).toHaveLength(1);
       // No `-N` candidate index after the job id when there is only one file.
-      expect(meta.resultPaths![0]).not.toMatch(/[0-9a-f]{8}-\d+\.png$/);
+      // Assert the exact positive shape, anchored: a negative match against
+      // the indexed pattern is probabilistic — whenever the random job id is
+      // all digits, the timestamp tail plus id mimics `<hex8>-<digits>` and a
+      // negative assertion flakes.
+      expect(meta.resultPaths![0]).toMatch(/generated-images\/image-\d+-[0-9a-f]{8}\.png$/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
