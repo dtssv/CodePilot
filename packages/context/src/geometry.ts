@@ -372,6 +372,7 @@ function serializeEventForEstimate(e: Event): string {
     case "tool_activation":
     case "degeneration":
     case "undo_boundary":
+    case "workspace_files":
     case "system_notice":
     case "rewind":
     case "context_edit":

@@ -3,12 +3,13 @@
  * rename/delete. Split from handlers/session.ts.
  */
 
-import { SessionLockedError, buildToolInvocationLedger, createSession, deleteSession as coreDeleteSession, exportSession, listSessions as coreListSessions, searchSessions as coreSearchSessions, liveSessionLockOwner, normalizeCwd, renameSession as coreRenameSession, setSessionArchived as coreSetSessionArchived, setSessionPinned as coreSetSessionPinned, type Event, type RichSessionSummary, type Session } from "@codepilot/core";
+import { SessionLockedError, buildToolInvocationLedger, createSession, deleteSession as coreDeleteSession, exportSession, listSessions as coreListSessions, loadCwdFromDisk, searchSessions as coreSearchSessions, liveSessionLockOwner, normalizeCwd, renameSession as coreRenameSession, setSessionArchived as coreSetSessionArchived, setSessionPinned as coreSetSessionPinned, type Event, type RichSessionSummary, type Session } from "@codepilot/core";
 import { ErrorCode, RpcError } from "../../rpc.js";
 import { assertCwdInGrantScope, assertInitialized, grantAllowedCwds, requireSession, type ServerContext } from "../context.js";
 import { liveSessions, recordPendingGoal, registerSession, replayPrompts, requestPermissionFromClient, requestQuestionFromClient } from "../liveSessions.js";
 import { loadConfigSafe } from "../loadConfigSafe.js";
 import { makeMcpOpenAuthUrl } from "../mcpOpenAuth.js";
+import { touchedFilesFromEvents } from "@codepilot/filechange/touchedFiles.js";
 import { DEFAULT_RESUME_HISTORY_LIMIT, type EventParams, type SessionHistoryParams, type SessionHistoryResult, type SessionInvocationLedgerParams, type SessionInvocationLedgerResult, type SessionListResult, type SessionNewParams, type SessionResumeParams, type SessionResumeResult } from "../wireTypes.js";
 import { assertSessionInGrantScope, liveSessionOrThrow, makeDiagnosticsProvider, mergeAgentMode, mergePermissionMode, sliceHistoryBefore, sliceHistoryTail } from "./sessionHandlerShared.js";
 
@@ -86,11 +87,34 @@ function resumeHistoryPayload(
   return {
     sessionId: session.id,
     events: sliced.events,
+    // The authoritative cumulative usage across the WHOLE session, computed
+    // here where the full event list is already in memory. The replay tail is
+    // only a slice, and older chunks arrive lazily on scroll — without this
+    // total the client's footer materializes gradually as the user scrolls
+    // up, reading as a number that never settles.
+    usageTotal: sumUsageEvents(full),
+    filesTouched: touchedFilesFromEvents(full) as SessionResumeResult["filesTouched"],
     ...(sliced.historyTruncated
       ? { historyTruncated: true, historyBefore: sliced.historyBefore }
       : {}),
     ...(extra.readOnly ? { readOnly: true } : {}),
   };
+}
+
+/** Sum every `usage` event in the session the same way clients accumulate
+ * them lane-wise — identical semantics, computed once over the full stream. */
+function sumUsageEvents(events: Event[]): import("@codepilot/contracts").UsageInfo {
+  const total: import("@codepilot/contracts").UsageInfo = { input: 0, output: 0 };
+  for (const event of events) {
+    if (event.type !== "usage") continue;
+    const u = event.usage;
+    total.input += u.input;
+    total.output += u.output;
+    if (u.cacheRead !== undefined) total.cacheRead = (total.cacheRead ?? 0) + u.cacheRead;
+    if (u.cacheWrite !== undefined) total.cacheWrite = (total.cacheWrite ?? 0) + u.cacheWrite;
+    if (u.costUSD !== undefined) total.costUSD = (total.costUSD ?? 0) + u.costUSD;
+  }
+  return total;
 }
 
 export async function handleSessionResume(
@@ -122,7 +146,9 @@ export async function handleSessionResume(
     });
     return resumeHistoryPayload(existing, params);
   }
-  const cwd = ctx.defaultCwd;
+  const storedCwd = await loadCwdFromDisk(params.sessionId);
+  const cwd =
+    storedCwd && storedCwd !== "(unknown)" ? storedCwd : ctx.defaultCwd;
   const config = await loadConfigSafe(cwd);
   const effectiveConfig = mergePermissionMode(config, ctx.defaultPermissionMode);
   let session: Session;
@@ -133,6 +159,7 @@ export async function handleSessionResume(
       sessionId: params.sessionId,
       ...(params.readOnly ? { readOnly: true } : {}),
       ...(ctx.lockIdentity ? { lockIdentity: ctx.lockIdentity } : {}),
+      deferMachinery: true,
       onPermissionRequest: (req) => requestPermissionFromClient(ctx, session, req),
       onAskUser: (req) => requestQuestionFromClient(ctx, session, req),
       onGoalRequest: (req) => recordPendingGoal(ctx, session.id, req),

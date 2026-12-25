@@ -52,7 +52,7 @@ export function ContextMenu({
     <div
       ref={ref}
       role="menu"
-      className="fixed z-[80] min-w-[160px] overflow-hidden rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
+      className="fixed z-[80] min-w-[160px] overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
       style={{ left, top }}
     >
       {menu.items.map((item) => (
@@ -61,11 +61,11 @@ export function ContextMenu({
           type="button"
           role="menuitem"
           disabled={item.disabled}
-          className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] ${
+          className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] ${
             item.disabled
               ? "cursor-default text-[var(--color-ink-faint)]"
               : item.danger
-                ? "text-[var(--color-danger,#e5484d)] hover:bg-[var(--color-surface-hover)]"
+                ? "text-[var(--color-remove)] hover:bg-[var(--color-surface-hover)]"
                 : "text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
           }`}
           onClick={() => {

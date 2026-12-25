@@ -3,20 +3,25 @@
 // file tools; a tree snapshot also captures what bash/MCP changed, so /undo can
 // revert `sed -i`, codegen, `rm`, `mv` and friends.
 //
-// The shadow repo lives in project state (never the user's .git). Its work tree
-// is the repository top level so every .gitignore applies, while the pathspec
-// limits tracking to the session cwd. Each session uses its own index file so
-// concurrent sessions never contend for one index.lock. Trees still on a
-// session's undo/redo stacks are pinned by refs (refs/codepilot/<session>/) so
-// gc only prunes intermediate snapshots. Fail-soft: outside a git repo, or
-// after any git error/timeout, the tracker is disabled and undo falls back to
-// the per-file snapshots.
+// The shadow repo lives in project state (never the user's .git). Inside a git
+// work tree its work tree is the repository top level so every .gitignore
+// applies, while the pathspec limits tracking to the session cwd. Outside a
+// git work tree the session cwd itself is the work tree, so shell and script
+// edits are still visible. Each session uses its own index file so concurrent
+// sessions never contend for one index.lock. Trees still on a session's
+// undo/redo stacks are pinned by refs (refs/codepilot/<session>/) so gc only
+// prunes intermediate snapshots. Fail-soft: when git is unavailable, the
+// folder is the home directory or a filesystem root, or after any git
+// error/timeout, the tracker is disabled and undo falls back to the per-file
+// snapshots.
 
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { join, parse, resolve, sep } from "node:path";
 import { projectStatePath } from "@codepilot/paths/projectState.js";
+import { toPosixPath } from "@codepilot/paths/posixPath.js";
 
 const GIT_TIMEOUT_MS = 20_000;
 const GITLINK_MODE = "160000";
@@ -32,6 +37,16 @@ export interface TreeChange {
   /** Present in the target tree (restore it) vs. absent (delete it). */
   inTarget: boolean;
 }
+
+/** One path that differs between two snapshots. `path` uses posix separators. */
+export interface WorkspaceFileChange {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  added: number;
+  removed: number;
+}
+
+const DEFAULT_EXCLUDES = ".git/\nnode_modules/\n";
 
 function cleanGitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -50,6 +65,17 @@ function run(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; input?
       (err, stdout) => (err ? fail(err) : done(stdout)),
     );
     if (opts.input !== undefined) child.stdin?.end(opts.input);
+  });
+}
+
+function runBytes(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    execFile(
+      "git",
+      args,
+      { cwd: opts.cwd, env: opts.env, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, encoding: "buffer" },
+      (err, stdout) => (err ? fail(err) : done(stdout as Buffer)),
+    );
   });
 }
 
@@ -76,13 +102,14 @@ export class WorkspaceTracker {
     return rel.split("/").join(sep);
   }
 
-  /** Open the tracker for `cwd`, or null when it is not inside a git work tree
-   * (or git is unavailable). */
+  /** Open the tracker for `cwd`. A git work tree is tracked from its top
+   * level; any other folder is tracked as itself. Null when git is missing,
+   * the folder is too broad to snapshot, or setup fails. */
   static async open(cwd: string, sessionId: string): Promise<WorkspaceTracker | null> {
     const base = cleanGitEnv();
     let top: string;
-    let commonDir: string;
-    let prefix: string;
+    let commonDir = "";
+    let prefix = "";
     try {
       // --show-prefix (not relative(top, cwd)): top is a realpath, cwd may be
       // reached through a symlink (macOS /var → /private/var).
@@ -90,10 +117,20 @@ export class WorkspaceTracker {
         cwd,
         env: base,
       });
-      [top, commonDir, prefix = ""] = out.split("\n") as [string, string, string?];
+      const parsed = out.split("\n");
+      top = parsed[0] ?? "";
+      commonDir = parsed[1] ?? "";
+      prefix = parsed[2] ?? "";
       if (!top || !commonDir) return null;
     } catch {
-      return null;
+      try {
+        await run(["--version"], { cwd, env: base });
+      } catch {
+        return null;
+      }
+      const folder = await realpath(cwd).catch(() => resolve(cwd));
+      if (await tooBroad(folder)) return null;
+      top = folder;
     }
     const gitDir = projectStatePath(cwd, "shadow-git");
     const sid = sessionId.replace(/[^\w-]/g, "_");
@@ -116,12 +153,14 @@ export class WorkspaceTracker {
           await run(["config", k!, v!], { cwd: top, env });
         }
       }
+      await mkdir(join(gitDir, "info"), { recursive: true });
+      let excludes = DEFAULT_EXCLUDES;
       // Honour the real repo's local excludes too.
-      const exclude = resolve(cwd, commonDir, "info", "exclude");
-      if (existsSync(exclude)) {
-        await mkdir(join(gitDir, "info"), { recursive: true });
-        await copyFile(exclude, join(gitDir, "info", "exclude"));
+      if (commonDir) {
+        const exclude = resolve(cwd, commonDir, "info", "exclude");
+        if (existsSync(exclude)) excludes += await readFile(exclude, "utf8");
       }
+      await writeFile(join(gitDir, "info", "exclude"), excludes);
     } catch {
       return null;
     }
@@ -191,6 +230,59 @@ export class WorkspaceTracker {
     return changes;
   }
 
+  /** Bytes of `cwdRel` in `tree`, or null when that tree does not contain the path. */
+  async readPath(tree: string, cwdRel: string): Promise<Buffer | null> {
+    if (this.disabled) return null;
+    try {
+      return await runBytes(["show", `${tree}:${this.toTop(cwdRel)}`], { cwd: this.top, env: this.env });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Paths and line counts that differ between two snapshots, relative to the
+   * session cwd with posix separators. */
+  async fileChanges(from: string, target: string): Promise<WorkspaceFileChange[]> {
+    if (this.disabled || from === target) return [];
+    const raw = await run(["diff-tree", "-r", "-z", "--no-renames", from, target], {
+      cwd: this.top,
+      env: this.env,
+    });
+    const parts = raw.split("\0");
+    const statusByPath = new Map<string, WorkspaceFileChange["status"]>();
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const meta = parts[i]!.replace(/^\n/, "");
+      const path = parts[i + 1]!;
+      const [srcMode, dstMode, , , status] = meta.slice(1).split(" ");
+      if (!status || srcMode === GITLINK_MODE || dstMode === GITLINK_MODE) continue;
+      const rel = toPosixPath(this.fromTop(path));
+      statusByPath.set(rel, status === "A" ? "added" : status === "D" ? "deleted" : "modified");
+    }
+    if (statusByPath.size === 0) return [];
+    const counts = new Map<string, { added: number; removed: number }>();
+    const numstat = await run(["diff-tree", "-r", "--numstat", "--no-renames", from, target], {
+      cwd: this.top,
+      env: this.env,
+    });
+    for (const line of numstat.split("\n")) {
+      const match = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+      if (!match) continue;
+      const rel = toPosixPath(this.fromTop(match[3]!));
+      counts.set(rel, {
+        added: match[1] === "-" ? 0 : Number(match[1]),
+        removed: match[2] === "-" ? 0 : Number(match[2]),
+      });
+    }
+    return [...statusByPath.entries()]
+      .map(([path, status]) => ({
+        path,
+        status,
+        added: counts.get(path)?.added ?? 0,
+        removed: counts.get(path)?.removed ?? 0,
+      }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
   /** Make every path in `changes` match tree `target`: check present ones out
    * of the tree, delete absent ones. */
   async restore(target: string, changes: TreeChange[]): Promise<void> {
@@ -207,6 +299,13 @@ export class WorkspaceTracker {
       if (!c.inTarget) await rm(resolve(this.cwd, c.path), { force: true });
     }
   }
+}
+
+async function tooBroad(directory: string): Promise<boolean> {
+  const real = (value: string) => realpath(value).catch(() => resolve(value));
+  const folder = await real(directory);
+  if (folder === parse(folder).root) return true;
+  return folder === (await real(homedir()));
 }
 
 /** Weekly: forget sessions idle for 30 days (index file + pins), then prune

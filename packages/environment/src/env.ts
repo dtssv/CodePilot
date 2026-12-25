@@ -3,6 +3,8 @@
 // avoid real `git` calls and make the suffix deterministic.
 
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { hostname, release, userInfo } from "node:os";
 
@@ -77,7 +79,7 @@ export function formatClockNow(date: Date = new Date()): string {
  */
 export const defaultEnvironmentProvider: EnvironmentProvider = {
   async snapshot(cwd: string): Promise<EnvironmentSnapshot> {
-    const git = await safeGitStatus(cwd);
+    const git = await cachedGitStatus(cwd);
     return {
       os: `${process.platform} ${release()} ${process.arch}`,
       platform: process.platform,
@@ -96,51 +98,53 @@ export const defaultEnvironmentProvider: EnvironmentProvider = {
   },
 };
 
-async function safeGitStatus(cwd: string): Promise<GitStatus | undefined> {
+/** Per-cwd cache for the git probe: each snapshot otherwise spawns four
+ * sequential git processes, which dominates session creation on hosts with
+ * slow process creation (Windows + enterprise DLP scanning every spawn). The
+ * cached facts (branch, last commit) drift slowly and the system prompt
+ * already treats git as a snapshot-in-time — the volatile refresh path
+ * deliberately never re-snapshots it — so a short TTL is semantics-preserving. */
+const GIT_STATUS_TTL_MS = 5 * 60_000;
+const gitStatusCache = new Map<string, { at: number; value: Promise<GitStatus | undefined> }>();
+
+function cachedGitStatus(cwd: string): Promise<GitStatus | undefined> {
+  const hit = gitStatusCache.get(cwd);
+  if (hit && Date.now() - hit.at < GIT_STATUS_TTL_MS) return hit.value;
+  const value = probeGitStatus(cwd).catch((): GitStatus | undefined => ({ inRepo: false }));
+  gitStatusCache.set(cwd, { at: Date.now(), value });
+  // Bound the map: sessions across many cwds must not accumulate entries forever.
+  if (gitStatusCache.size > 64) {
+    const oldest = gitStatusCache.keys().next().value;
+    if (oldest !== undefined) gitStatusCache.delete(oldest);
+  }
+  return value;
+}
+
+async function probeGitStatus(cwd: string): Promise<GitStatus | undefined> {
   try {
-    const { stdout: toplevel } = await execFileP(
-      "git",
-      ["rev-parse", "--show-toplevel"],
-      { cwd, timeout: 2000 }
-    );
-    const root = toplevel.trim();
+    // Filesystem walk-up short-circuit: a cwd with no `.git` anywhere up the
+    // parent chain cannot be a work tree, so the git spawn is skipped entirely.
+    // On hosts where process creation is the dominant cost (Windows + DLP
+    // scanning every spawn), this makes non-repo probes ~free.
+    if (!hasGitDirUpward(cwd)) return { inRepo: false };
+    // The fact probes do not depend on each other's output: spawn them all
+    // speculatively in parallel. `git log` in a non-repo fails harmlessly and
+    // its result is discarded — one wasted spawn beats a serialized round,
+    // because process creation latency (not git's own work) is the cost.
+    const [toplevelR, branchR, logR] = await Promise.all([
+      execFileP("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 }).catch(() => undefined),
+      execFileP("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 2000 }).catch(() => undefined),
+      // One spawn for both facts: subject on line 1, short SHA on line 2.
+      // Intentionally no `git status`: dirty paths are not injected into the
+      // system prompt, so a per-turn status walk is wasted work.
+      execFileP("git", ["log", "-1", "--pretty=%s%n%h"], { cwd, timeout: 2000 }).catch(() => undefined),
+    ]);
+    const root = toplevelR?.stdout.trim();
     if (!root) return { inRepo: false };
-    let branch = "HEAD";
-    let lastCommit: string | undefined;
-    let lastCommitSha: string | undefined;
-    try {
-      const { stdout } = await execFileP(
-        "git",
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        { cwd, timeout: 2000 }
-      );
-      branch = stdout.trim() || "HEAD";
-    } catch {
- /* detached HEAD */
-    }
-    // Intentionally skip `git status`: dirty paths are not injected into the
-    // system prompt, so a per-turn status walk is wasted work and used to nudge
-    // models into re-running git for no reason.
-    try {
-      const { stdout } = await execFileP(
-        "git",
-        ["log", "-1", "--pretty=%s"],
-        { cwd, timeout: 2000 }
-      );
-      lastCommit = stdout.trim() || undefined;
-    } catch {
- /* no log */
-    }
-    try {
-      const { stdout } = await execFileP(
-        "git",
-        ["log", "-1", "--pretty=%h"],
-        { cwd, timeout: 2000 }
-      );
-      lastCommitSha = stdout.trim() || undefined;
-    } catch {
- /* no sha */
-    }
+    const branch = branchR?.stdout.trim() || "HEAD";
+    const logLines = (logR?.stdout ?? "").split("\n");
+    const lastCommit = logLines[0]?.trim() || undefined;
+    const lastCommitSha = logLines[1]?.trim() || undefined;
     return {
       inRepo: true,
       root,
@@ -150,6 +154,23 @@ async function safeGitStatus(cwd: string): Promise<GitStatus | undefined> {
     };
   } catch {
     return { inRepo: false };
+  }
+}
+
+/** True when some ancestor of `start` (inclusive) contains a `.git` entry —
+ * directory for plain repos, file for worktrees/submodules. Stat-only, no
+ * process spawns; missing permissions or races read as "not a repo". */
+function hasGitDirUpward(start: string): boolean {
+  let dir = resolve(start);
+  for (;;) {
+    try {
+      if (existsSync(join(dir, ".git"))) return true;
+    } catch {
+      return false;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
   }
 }
 

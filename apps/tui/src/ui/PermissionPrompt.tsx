@@ -299,12 +299,12 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
 
       {networkDomain && networkDomain.hosts.length > 1 ? (
         <Text color={color.faint}>
-          network fallback group: {networkDomain.hosts.length} listed fallback hosts ({networkDomain.hosts.join(", ")}); always covers every listed host, and a future unlisted host still asks.
+          {networkDomain.host} has {networkDomain.hosts.length - 1} backup host{networkDomain.hosts.length - 1 === 1 ? "" : "s"} — always covers all {networkDomain.hosts.length}; any other host still asks.
         </Text>
       ) : null}
       {props.alwaysProposal && props.alwaysProposal.rules.length > 0 ? (
         <Text color={color.faint}>
-          always grants: {props.alwaysProposal.rules.map((r) => oneLine(ruleDisplay(r), 60)).join("  ·  ")}
+          won't ask again for: {props.alwaysProposal.rules.map((r) => oneLine(ruleDisplay(r), 60)).join("  ·  ")}
           {props.alwaysProposal.exact ? " (exact line only)" : ""}
         </Text>
       ) : null}

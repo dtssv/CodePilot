@@ -2,33 +2,39 @@
 
 /* CodePilot design tokens — shared by every surface (web, desktop agent,
    VSCode and IDEA webviews). The TUI mirrors the same hex values in
-   apps/tui/src/ui/theme.ts and the IDEA fallback panel in Theme.kt; change
-   them together. Dark is the default; `data-theme="light"` on <html>
+   apps/tui/src/ui/themes.ts; change them together. Dark is the default; `data-theme="light"` on <html>
    switches the palette. */
 @theme {
-  --color-bg: #0b0d12;
-  --color-surface: #10131a;
-  --color-surface-raised: #161a23;
-  --color-surface-sunken: #0c0f15;
-  --color-surface-hover: #1d2230;
-  --color-edge: #2a3142;
-  --color-edge-subtle: #1d2230;
-  --color-ink: #e9ebf1;
-  --color-ink-dim: #a3aaba;
-  --color-ink-faint: #6b7386;
-  --color-accent: #8b7cff;
-  --color-accent-strong: #6d5bf6;
-  --color-accent-fg: #ffffff;
-  --color-accent-dim: rgb(139 124 255 / 0.14);
-  --color-info: #4ba3ff;
-  --color-add: #3fb97f;
-  --color-add-dim: rgb(63 185 127 / 0.14);
-  --color-remove: #f0616d;
-  --color-remove-dim: rgb(240 97 109 / 0.14);
+  --radius-sm: 7px;
+  /* Default dark — near-black charcoal, mirrored by the TUI default */
+  --color-bg: #0b0c0e;
+  --color-surface: #121417;
+  --color-surface-raised: #1a1c20;
+  --color-surface-sunken: #070809;
+  --color-surface-hover: #22252a;
+  --color-edge: #32363d;
+  --color-edge-subtle: #24272c;
+  --color-track: #6e7480;
+  --color-user-fill: rgb(236 238 241 / 0.06);
+  --color-ink: #eceef1;
+  --color-ink-dim: #b4b8c0;
+  --color-ink-faint: #8d929c;
+  --color-accent: #4cc9e8;
+  --color-accent-strong: #2fb3d9;
+  --color-accent-fg: #06222b;
+  --color-accent-dim: rgb(76 201 232 / 0.14);
+  --color-signal: #ffb224;
+  --color-signal-fg: #241600;
+  --color-signal-dim: rgb(255 178 36 / 0.14);
+  --color-info: #93b7db;
+  --color-add: #6bcb9b;
+  --color-add-dim: rgb(107 203 155 / 0.14);
+  --color-remove: #f47c74;
+  --color-remove-dim: rgb(244 124 116 / 0.14);
   --color-warn: #e8b04a;
   --color-warn-dim: rgb(232 176 74 / 0.14);
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+  --font-sans: "B612", ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
@@ -36,25 +42,32 @@
   --animate-fade-in: fade-in 0.18s ease-out;
 }
 
+/* Light — cool white surfaces, no green or beige cast */
 :root[data-theme="light"] {
-  --color-bg: #f5f6f9;
+  --color-bg: #f5f6f8;
   --color-surface: #ffffff;
   --color-surface-raised: #ffffff;
-  --color-surface-sunken: #f2f4f7;
-  --color-surface-hover: #eceef3;
-  --color-edge: #d9dde5;
-  --color-edge-subtle: #e7eaf0;
-  --color-ink: #181b22;
-  --color-ink-dim: #545c6c;
-  --color-ink-faint: #8a92a3;
-  --color-accent: #6d5bf6;
-  --color-accent-strong: #5b49e8;
-  --color-accent-dim: rgb(109 91 246 / 0.1);
-  --color-info: #1f7ae0;
-  --color-add: #1f9d63;
-  --color-add-dim: rgb(31 157 99 / 0.1);
-  --color-remove: #d93a49;
-  --color-remove-dim: rgb(217 58 73 / 0.08);
+  --color-surface-sunken: #eceef1;
+  --color-surface-hover: #e4e7eb;
+  --color-edge: #d0d4db;
+  --color-edge-subtle: #e3e6eb;
+  --color-track: #6d7380;
+  --color-user-fill: rgb(26 28 31 / 0.05);
+  --color-ink: #1a1c1f;
+  --color-ink-dim: #4c515a;
+  --color-ink-faint: #5e646e;
+  --color-accent: #0e7490;
+  --color-accent-strong: #0b6e8a;
+  --color-accent-fg: #ffffff;
+  --color-accent-dim: rgb(14 116 144 / 0.12);
+  --color-signal: #8a5200;
+  --color-signal-fg: #ffffff;
+  --color-signal-dim: rgb(138 82 0 / 0.1);
+  --color-info: #33608f;
+  --color-add: #1c6b45;
+  --color-add-dim: rgb(28 107 69 / 0.1);
+  --color-remove: #b3302f;
+  --color-remove-dim: rgb(179 48 47 / 0.08);
   --color-warn: #b7791f;
   --color-warn-dim: rgb(183 121 31 / 0.1);
   color-scheme: light;
@@ -90,6 +103,10 @@
   --color-remove-dim: rgb(191 97 106 / 0.16);
   --color-warn: #ebcb8b;
   --color-warn-dim: rgb(235 203 139 / 0.16);
+  --color-track: var(--color-edge);
+  --color-signal: var(--color-warn);
+  --color-signal-dim: var(--color-warn-dim);
+  --color-signal-fg: var(--color-bg);
 }
 :root[data-theme="light"][data-theme-name="nord"] {
   --color-bg: #eceff4;
@@ -113,6 +130,10 @@
   --color-remove-dim: rgb(191 97 106 / 0.1);
   --color-warn: #b48a2e;
   --color-warn-dim: rgb(180 138 46 / 0.1);
+  --color-track: var(--color-edge);
+  --color-signal: var(--color-warn);
+  --color-signal-dim: var(--color-warn-dim);
+  --color-signal-fg: #ffffff;
   color-scheme: light;
 }
 
@@ -139,6 +160,10 @@
   --color-remove-dim: rgb(220 50 47 / 0.16);
   --color-warn: #b58900;
   --color-warn-dim: rgb(181 137 0 / 0.16);
+  --color-track: var(--color-edge);
+  --color-signal: var(--color-warn);
+  --color-signal-dim: var(--color-warn-dim);
+  --color-signal-fg: var(--color-bg);
 }
 :root[data-theme="light"][data-theme-name="solarized"] {
   --color-bg: #fdf6e3;
@@ -162,6 +187,10 @@
   --color-remove-dim: rgb(220 50 47 / 0.08);
   --color-warn: #b58900;
   --color-warn-dim: rgb(181 137 0 / 0.1);
+  --color-track: var(--color-edge);
+  --color-signal: var(--color-warn);
+  --color-signal-dim: var(--color-warn-dim);
+  --color-signal-fg: #ffffff;
   color-scheme: light;
 }
 
@@ -188,6 +217,10 @@
   --color-remove-dim: rgb(255 128 137 / 0.22);
   --color-warn: #ffd45e;
   --color-warn-dim: rgb(255 212 94 / 0.22);
+  --color-track: var(--color-edge);
+  --color-signal: var(--color-warn);
+  --color-signal-dim: var(--color-warn-dim);
+  --color-signal-fg: var(--color-bg);
 }
 :root[data-theme="light"][data-theme-name="high-contrast"] {
   --color-bg: #ffffff;
@@ -211,6 +244,10 @@
   --color-remove-dim: rgb(179 0 15 / 0.1);
   --color-warn: #8a5a00;
   --color-warn-dim: rgb(138 90 0 / 0.1);
+  --color-track: var(--color-edge);
+  --color-signal: var(--color-warn);
+  --color-signal-dim: var(--color-warn-dim);
+  --color-signal-fg: #ffffff;
   color-scheme: light;
 }
 
@@ -290,7 +327,7 @@ kbd {
 
 @layer base {
   *:focus-visible {
-    outline: 2px solid var(--color-accent);
+    outline: 2px solid var(--color-ink-faint);
     outline-offset: 1px;
   }
 }
@@ -326,23 +363,21 @@ kbd {
 }
 
 @layer components {
-  .cp-brand-gradient {
-    background-image: linear-gradient(135deg, #8b7cff 0%, #5b8dff 55%, #3fc6ff 100%);
-  }
 
   .cp-card {
-    @apply rounded-xl border border-edge-subtle bg-surface-raised;
+    @apply rounded-sm border border-edge-subtle bg-surface-raised;
   }
 
   .cp-btn,
   .cp-btn-primary,
   .cp-btn-ghost,
   .cp-btn-danger {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40;
   }
   .cp-btn-primary {
     @apply bg-accent-strong text-accent-fg hover:bg-accent;
   }
+  .cp-btn,
   .cp-btn-ghost {
     @apply border border-edge text-ink-dim hover:bg-surface-hover hover:text-ink;
   }
@@ -351,15 +386,33 @@ kbd {
   }
 
   .cp-icon-btn {
-    @apply inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-faint transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent;
+    @apply inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-ink-faint transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent;
+  }
+
+  /* One cluster under a user prompt: equal ghost buttons and the sent time
+     share a single baseline. */
+  .cp-msg-actions {
+    @apply mt-1 inline-flex items-center gap-0.5;
+  }
+  .cp-msg-action {
+    @apply inline-flex h-5 w-5 items-center justify-center rounded text-ink-faint transition-colors hover:bg-surface-hover hover:text-ink;
+  }
+  .cp-msg-stamp {
+    @apply px-1 text-[11px] text-ink-faint;
   }
 
   .cp-input {
-    @apply rounded-lg border border-edge bg-surface-sunken px-3 py-2 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-accent;
+    @apply rounded-sm border border-edge bg-surface-sunken px-3 py-2 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-ink;
+  }
+
+  /* Settings row controls share one width so selects and inputs line up
+     regardless of the selected option's label length. */
+  .cp-select {
+    @apply w-64 shrink-0;
   }
 
   .cp-chip {
-    @apply inline-flex items-center gap-1 rounded-md border border-edge-subtle bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px] text-ink-dim;
+    @apply inline-flex items-center gap-1 rounded-sm bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px] text-ink-dim;
   }
 
   .cp-eyebrow {
@@ -383,5 +436,90 @@ kbd {
 
 /* Embedded (IDE sidebar) density: everything a notch tighter. */
 :root[data-layout="embedded"] body {
-  font-size: 12.5px;
+  font-size: 11px;
 }
+
+/* Interface scale. Most chrome uses fixed pixel type, so zoom is what
+   actually changes the rendered size. */
+:root[data-font-scale="small"] body {
+  zoom: 0.92;
+}
+:root[data-font-scale="large"] body {
+  zoom: 1.08;
+}
+
+/* ---- Track spine -------------------------------------------------------
+   The conversation is one continuous line down the left edge of the
+   transcript. Rows own their gutter: the vertical rule is drawn per-row so
+   continuity is a consequence of stacking, never of a fragile overlay.
+   Node marks sit centered on the rule; attention segments switch the rule
+   to the signal color and a dashed stroke. Marks are SVG so a box-drawing
+   character cannot sit left of the spine. */
+.cp-track-row {
+  display: flex;
+  align-items: stretch;
+}
+.cp-track-gutter {
+  position: relative;
+  width: 18px;
+  flex: none;
+  align-self: stretch;
+}
+.cp-track-gutter::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--color-track);
+}
+.cp-track-gutter[data-dash]::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--color-track) 0 3px,
+    transparent 3px 7px
+  );
+}
+.cp-track-gutter[data-signal]::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--color-signal) 0 3px,
+    transparent 3px 7px
+  );
+}
+.cp-track-mark {
+  position: absolute;
+  left: 50%;
+  top: var(--glyph-top, 8px);
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  color: var(--color-ink-dim);
+  overflow: visible;
+}
+/* Hollow and triangle marks cover the spine; the filled diamond meets the
+   line at its tips, so a square mask would open a gap above and below it. */
+.cp-track-gutter[data-glyph="◇"] .cp-track-mark,
+.cp-track-gutter[data-glyph="▸"] .cp-track-mark {
+  background: var(--color-bg);
+}
+/* The branch arm starts on the spine. Clip the left half so the stroke
+   cannot paint a second tick to the left of the rule. */
+.cp-track-gutter[data-glyph="├"] .cp-track-mark {
+  overflow: hidden;
+  clip-path: inset(0 0 0 6px);
+}
+/* Turn spacing lives on a leading track row so the spine stays continuous. */
+.cp-transcript > .cp-user-turn:first-child > .cp-user-lead {
+  display: none;
+}
+.cp-track-gutter[data-glyph-tone="ink"] .cp-track-mark { color: var(--color-ink-dim); }
+.cp-track-gutter[data-signal] .cp-track-mark {
+  color: var(--color-signal);
+}
+/* The branch glyph ├ and anchor ╰ terminate the vertical rule above/below
+   them so the geometry reads like the terminal original. */
+.cp-track-gutter[data-cut="top"]::before { top: calc(0.62em + 7px); }
+.cp-track-gutter[data-cut="bottom"]::before { bottom: calc(100% - 0.62em - 5px); }

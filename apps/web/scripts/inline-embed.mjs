@@ -21,6 +21,10 @@ html = html.replace(/<!--[\s\S]*?-->\s*/g, () => "");
 
 const styles = [];
 html = html.replace(/<link\s+rel="stylesheet"[^>]*href="([^"]+)"[^>]*>\s*/g, (_m, href) => {
+  // The vendored-font stylesheet stays out of the single-file artifact:
+  // IDE webviews use host fonts by design, and the @font-face urls would be
+  // dead links with the font binaries absent from this bundle.
+  if (/fonts\/fonts\.css$/.test(href)) return "";
   styles.push(`<style>${read(href)}</style>`);
   return "";
 });

@@ -115,13 +115,13 @@ export function SelectionActions({
     <>
       {bar && (
         <div
-          className="fixed z-[70] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-1 py-0.5 shadow-lg"
+          className="fixed z-[70] flex -translate-x-1/2 -translate-y-full items-center gap-0.5 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-1 py-0.5 shadow-lg"
           style={{ left: bar.x, top: bar.y }}
           onMouseDown={(e) => e.preventDefault()}
         >
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
+            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-[12px] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
             onClick={() => {
               void navigator.clipboard?.writeText(bar.text);
               setBar(null);
@@ -133,7 +133,7 @@ export function SelectionActions({
           {onAddToChat && (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-[12px] text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
               onClick={() => {
                 onAddToChat(bar.text);
                 setBar(null);

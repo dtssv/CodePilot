@@ -60,7 +60,7 @@
             implementation="com.codepilot.idea.SettingsFileEditorProvider"/>
     </extensions>
 
-    <!-- ===== Editor actions: add selection to chat (Cursor-style) ===== -->
+    <!-- ===== Editor actions: add selection to chat ===== -->
     <actions>
         <!-- Add selection to the CURRENT chat, without sending. -->
         <!-- text/description from messages.CodePilotBundle (action.<id>.text). -->

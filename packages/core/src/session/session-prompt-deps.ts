@@ -222,7 +222,10 @@ export function assembleTurnDeps(
           }
           host.pendingWritePaths.delete(e.toolCallId);
         }
-        if (e.type === "retry" || e.type === "activity" || e.type === "policy_verdict" || e.type === "edit_delta" || e.type === "bash_output" || e.type === "plugin_ui") {
+        if (e.type === "retry" || e.type === "activity" || e.type === "policy_verdict" || e.type === "edit_delta" || e.type === "bash_output" || e.type === "plugin_ui" || e.type === "turn_budget") {
+ // `turn_budget` arrives through the run's aux channel (live budget status
+ // for the UI) — replaying it only resurrects a stale gauge, and at one
+ // event per step it was a fifth of real session files.
  // Transient UI notice — never part of the transcript. `edit_delta`
  // is live edit progress; the tool_result holds the final outcome.
           host.notify(e);

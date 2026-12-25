@@ -190,7 +190,10 @@ export function useSettingsExtras({
     if (section === "connectors") void loadConnectors();
     else if (section === "skills") void loadSkills();
     else if (section === "schedule") void reload();
-    else if (section === "general" && state.connection === "connected") {
+    else if (
+      (section === "general" || section === "conversation" || section === "search") &&
+      state.connection === "connected"
+    ) {
       void client
         .getConfig()
         .then((cfg) => {

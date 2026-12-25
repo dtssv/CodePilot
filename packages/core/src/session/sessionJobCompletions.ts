@@ -23,14 +23,35 @@ interface JobCompletionHost {
   id: string;
   jobListeners: Array<() => void>;
   persisted: Event[];
+  backgroundSubagents?: { list(): Array<{ sessionId: string }> };
   emitSystemNotice(notice: { id: string; kind: string; text: string }): void;
   turns: Pick<import("./sessionDomains.js").SessionTurnsDomain, "queueSystemCompletionWake">;
+}
+
+/** Session ids whose background jobs this session is allowed to surface.
+ * Sub-agents stamp their own id on the jobs they start, and they are not
+ * session objects with their own completion listeners, so the parent owns
+ * those notices. */
+function jobOwnerIds(host: JobCompletionHost): string[] {
+  const ids = new Set<string>([host.id]);
+  for (const meta of host.backgroundSubagents?.list() ?? []) ids.add(meta.sessionId);
+  for (const event of host.persisted) {
+    if (event.type === "subagent" && event.sessionId) ids.add(event.sessionId);
+  }
+  return [...ids];
+}
+
+function sessionOwnsJob(host: JobCompletionHost, ownerSessionId: string | undefined): boolean {
+  return ownerSessionId !== undefined && jobOwnerIds(host).includes(ownerSessionId);
 }
 
 /** Wire completion listeners and emit recovery notices for shell + media
  * jobs. Called once during session init after the lease is held. */
 export async function wireJobCompletionNoticeRecovery(host: JobCompletionHost): Promise<void> {
   const emitBashJobCompletion = (meta: JobMeta): void => {
+    // Completion listeners are registered per cwd, so every open session in
+    // the workspace hears the same terminal job. Deliver only to the owner.
+    if (!sessionOwnsJob(host, meta.ownerSessionId)) return;
     // Skip when bash_output already returned terminal status, or bash_kill
     // initiated the stop — otherwise the same tail is steered again.
     if (isJobCompletionSteerSuppressed(host.cwd, meta.id)) return;
@@ -73,10 +94,13 @@ ${msg}
   // Durable-outbox recovery for shell jobs that reached a terminal state while
   // their owning session object was closed. `unknown`/stale-running rows are
   // deliberately excluded: a detached child cannot be truthfully declared done.
-  for (const meta of await recoverableJobCompletions(host.cwd, host.id)) {
-    emitBashJobCompletion(meta);
+  for (const ownerId of jobOwnerIds(host)) {
+    for (const meta of await recoverableJobCompletions(host.cwd, ownerId)) {
+      emitBashJobCompletion(meta);
+    }
   }
   const emitMediaJobCompletion = (meta: ImageJobMeta): void => {
+    if (!sessionOwnsJob(host, meta.ownerSessionId)) return;
     // Image jobs carry no log to attach: the outcome is the saved file or
     // the error, both of which fit in the completion notice itself.
     const label = meta.kind === "video" ? "Video" : "Image";
@@ -118,8 +142,10 @@ ${body}
   // object was disposed (the fetch belongs to the process, not the session
   // object). Its terminal metadata is recovered on reopen; emitSystemNotice
   // dedupes jobs already delivered before the close.
-  for (const meta of await recoverableImageJobCompletions(host.cwd, host.id)) {
-    emitMediaJobCompletion(meta);
+  for (const ownerId of jobOwnerIds(host)) {
+    for (const meta of await recoverableImageJobCompletions(host.cwd, ownerId)) {
+      emitMediaJobCompletion(meta);
+    }
   }
   // Restart recovery for completion notices: the JSONL notice is the durable
   // outbox. If a process died after recording it but before its delivery turn,

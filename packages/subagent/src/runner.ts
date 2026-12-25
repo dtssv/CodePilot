@@ -19,7 +19,7 @@ import { narrowSubagentTools } from "@codepilot/toolkernel/narrowRegistry.js";
 import { PermissionEngine } from "@codepilot/permissions/permissions.js";
 import { buildProvider } from "@codepilot/providers/sessionProviders.js";
 import { type MemoryContents, readMemory, readProjectInstructions, summariseMemory } from "@codepilot/memory/memory.js";
-import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
+import { resolveSandbox, shellEnvironmentNote } from "@codepilot/sandbox/sandbox.js";
 import { compileRedactionPatterns, redactSecrets } from "@codepilot/trust/redact.js";
 import type { SubagentRunner } from "./subagentPrimitives.js";
 import { removeWorktree, snapshotWorktreeChanges, type WorktreeSnapshotResult } from "@codepilot/gitops/worktree.js";
@@ -64,6 +64,8 @@ export interface SubagentPromptRequest {
   memory: MemoryContents;
   toolNames: string[];
   sessionNotes?: string;
+  /** Shell dialect facts; absent when the sub-agent has no `bash`. */
+  shellEnvironment?: string;
   model: string;
   provider: string;
   mode: "agent";
@@ -311,6 +313,9 @@ export function createSubagentRunner(
         memory,
         toolNames: restricted.names(),
         sessionNotes: isolationNote || undefined,
+        shellEnvironment: restricted.get("bash")
+          ? await shellEnvironmentNote(opts.config.shellPath)
+          : undefined,
         model: effectiveModel ?? opts.model,
         provider: opts.config.provider ?? "anthropic",
         mode: "agent",

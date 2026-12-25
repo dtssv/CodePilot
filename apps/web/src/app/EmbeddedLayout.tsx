@@ -27,7 +27,7 @@ import { sameCwd } from "../prefs.js";
 import { HostBridge } from "../protocol/bridge.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import { EmbeddedFiles } from "./EmbeddedFiles.js";
-import { scrollSignature, shortCwd } from "./helpers.js";
+import { fillComposer, scrollSignature, shortCwd } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
@@ -164,7 +164,7 @@ export function EmbeddedLayout({
         <button
           type="button"
           onClick={() => setShowHistory((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-1 text-[12.5px] font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
+          className="flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1.5 py-1 text-[13px] font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface-hover)]"
           title={state.cwd || t("History")}
         >
           <span className="truncate">{title || (state.sessionId ? t("Sessions") : "CodePilot")}</span>
@@ -176,7 +176,7 @@ export function EmbeddedLayout({
           <label className="flex min-w-0 max-w-[42%] items-center" title={state.cwd || t("Switch workspace folder")}>
             <span className="sr-only">{t("Switch workspace folder")}</span>
             <select
-              className="max-w-full truncate rounded-md border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-dim)]"
+              className="max-w-full truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-dim)]"
               value={state.cwd}
               disabled={!connected}
               onChange={(e) => void switchWorkspace(e.target.value)}
@@ -227,14 +227,14 @@ export function EmbeddedLayout({
         <div className="flex max-h-[50%] min-h-32 flex-col border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface)] pt-2">
           {multiRoot && (
             <div className="mb-1 space-y-0.5 px-2">
-              <div className="px-1 text-[10.5px] font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
+              <div className="px-1 text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
                 {t("Workspace folders")}
               </div>
               {cp.workspaces.map((ws) => (
                 <button
                   key={ws}
                   type="button"
-                  className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] ${
+                  className={`flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left text-[12px] ${
                     sameCwd(ws, state.cwd)
                       ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
                       : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
@@ -265,7 +265,7 @@ export function EmbeddedLayout({
       )}
 
       {state.connection !== "connected" && state.reconnectAttempt === undefined && (
-        <div className="m-2 flex items-start gap-2 rounded-lg bg-[var(--color-remove-dim)] px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="m-2 flex items-start gap-2 rounded-sm bg-[var(--color-remove-dim)] px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {state.connection === "connecting" ? <SpinnerIcon className="mt-0.5 h-3.5 w-3.5" /> : <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
           <span className="min-w-0 flex-1 break-words">
             {state.connection === "connecting" ? t("Waiting for the CodePilot engine…") : state.connectionError ?? t("Engine stopped")}
@@ -315,6 +315,7 @@ export function EmbeddedLayout({
               rows={state.rows}
               subagents={state.subagents}
               sessionId={state.sessionId}
+              revealAll={showFind}
               scrollContainerRef={scrollElRef}
               status={state.status}
               activity={state.activity}
@@ -326,6 +327,13 @@ export function EmbeddedLayout({
               onDecide={(d, requestId) => void cp.decidePermission(d, requestId)}
               onAnswer={(a) => void cp.answerQuestion(a)}
               onRetry={() => void cp.retryLast()}
+              onForkUserMessage={(id) => void cp.forkAtUserMessage(id)}
+              onEditUserMessage={(id, text) => {
+                void cp.forkAtUserMessage(id, { before: true }).then((ok) => {
+                  if (ok) fillComposer(setDraft, text);
+                });
+              }}
+              onUndoUserTurn={() => void cp.undoFileEdit()}
               onOpenPath={onOpenFile}
               onOpenDiff={onOpenDiff}
               onInsertCode={onInsertCode}

@@ -25,10 +25,8 @@ import {
   ListIcon,
   LogoMark,
   PanelRightIcon,
-  RefreshIcon,
   RocketIcon,
   SidebarIcon,
-  SpinnerIcon,
   WrenchIcon,
 } from "../components/Icons.js";
 import { SettingsPanel } from "../components/SettingsPanel.js";
@@ -41,10 +39,11 @@ import { t } from "../i18n.js";
 import { loadPrefs, sameCwd } from "../prefs.js";
 import { describeError } from "../protocol/client.js";
 import { parseReference } from "../state/paths.js";
+import { detectTailInterrupted } from "../state/selectors.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import type { Layout, Surface, Theme, ThemeName } from "../surface.js";
 import { ChatEmpty } from "./ChatEmpty.js";
-import { needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature, shortCwd } from "./helpers.js";
+import { fillComposer, needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature, shortCwd } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
@@ -319,7 +318,7 @@ export function WebLayout({
   };
 
   const resumeInWorkspace = async (id: string, cwd: string): Promise<void> => {
-    if (!sameCwd(cwd, state.cwd)) await cp.openWorkspace(cwd);
+    if (!sameCwd(cwd, state.cwd)) await cp.openWorkspace(cwd, { holdTranscript: true });
     await cp.resumeSession(id);
   };
 
@@ -432,12 +431,13 @@ export function WebLayout({
           )}
           <div className={`flex h-12 shrink-0 items-center gap-2 px-3 ${surface.desktop ? "[-webkit-app-region:drag]" : ""}`}>
             <LogoMark size={24} />
-            <span className="text-[13.5px] font-semibold tracking-tight text-[var(--color-ink)]">CodePilot</span>
+            <span className="text-[13px] font-semibold tracking-tight text-[var(--color-ink)]">CodePilot</span>
           </div>
 
           <WorkspaceSessionNav
             workspaces={cp.workspaces}
             sessions={state.sessions}
+            waiting={state.waiting}
             activeCwd={state.cwd}
             activeSessionId={state.sessionId}
             connected={connected}
@@ -459,19 +459,11 @@ export function WebLayout({
             onPinSession={(id, pinned) => void cp.pinSession(id, pinned)}
             onSearchSessions={(q) => cp.searchSessions(q)}
             onArchiveSession={(id, archived) => void cp.archiveSession(id, archived)}
-            canFork={!!state.sessionId}
-            canBranch={!!state.sessionId}
-            onFork={() => void cp.forkSession()}
-            onBranchTree={() => cp.getBranchTree()}
-            onBranchTo={(nodeId) => cp.branchTo(nodeId)}
-            onRefresh={() => void cp.refreshSessions()}
-            onUndo={() => void cp.undoFileEdit()}
-            onRedo={() => void cp.redoFileEdit()}
           />
           <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] px-3 py-2">
             <button
               type="button"
-              className="cp-btn-ghost flex items-center gap-1 py-1 text-[11.5px]"
+              className="cp-btn-ghost flex items-center gap-1 py-1 text-[12px]"
               onClick={() => setShowSettings(true)}
               disabled={!connected}
               title={t("Settings")}
@@ -493,7 +485,7 @@ export function WebLayout({
         {!showSidebar && surface.desktop && window.codepilotDesktop?.platform === "darwin" && (
           <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
         )}
-        <header className={`flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 ${surface.desktop ? "[-webkit-app-region:drag]" : ""}`}>
+        <header className={`flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 ${surface.desktop ? "[-webkit-app-region:drag]" : ""} ${surface.desktop && window.codepilotDesktop?.platform === "win32" ? "pr-[140px]" : ""}`}>
           <button type="button" className="cp-icon-btn [-webkit-app-region:no-drag]" onClick={() => setShowSidebar((v) => !v)} title={t("Sessions")}>
             <SidebarIcon className="h-4 w-4" />
           </button>
@@ -506,21 +498,7 @@ export function WebLayout({
               {state.cwd}
             </span>
           )}
-          {envLine && state.sessionId && (
-            <span className="cp-chip hidden max-w-80 truncate lg:inline-flex" title={envLine}>
-              {envLine}
-            </span>
-          )}
           <div className="ml-auto flex items-center gap-1.5 [-webkit-app-region:no-drag]">
-            <button
-              type="button"
-              className="cp-icon-btn"
-              onClick={() => void checkForUpdate()}
-              title={t("Check for updates")}
-              disabled={!connected || checkingUpdate}
-            >
-              {checkingUpdate ? <SpinnerIcon className="h-4 w-4" /> : <RefreshIcon className="h-4 w-4" />}
-            </button>
             <button
               type="button"
               className="cp-icon-btn"
@@ -567,15 +545,6 @@ export function WebLayout({
             >
               <PanelRightIcon className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              className="cp-icon-btn"
-              onClick={() => setShowSettings(true)}
-              title={t("Settings")}
-              disabled={!connected}
-            >
-              <WrenchIcon className="h-4 w-4" />
-            </button>
           </div>
         </header>
 
@@ -599,6 +568,7 @@ export function WebLayout({
                 rows={state.rows}
                 subagents={state.subagents}
                 sessionId={state.sessionId}
+                revealAll={showFind}
                 scrollContainerRef={scrollElRef}
                 status={state.status}
                 activity={state.activity}
@@ -610,6 +580,12 @@ export function WebLayout({
                 onAnswer={(a) => void cp.answerQuestion(a)}
                 onRetry={() => void cp.retryLast()}
                 onForkUserMessage={(id) => void cp.forkAtUserMessage(id)}
+                onEditUserMessage={(id, text) => {
+                  void cp.forkAtUserMessage(id, { before: true }).then((ok) => {
+                    if (ok) fillComposer(setDraft, text);
+                  });
+                }}
+                onUndoUserTurn={() => void cp.undoFileEdit()}
                 onOpenPath={(p) => setPreview(parseReference(p).path)}
                 fetchWorkspaceImage={fetchWorkspaceImage}
                 resolveWorkspacePath={resolveWorkspacePath}
@@ -638,6 +614,18 @@ export function WebLayout({
               />
             )}
             <ReconnectBanner cp={cp} />
+            {connected && state.status === "idle" && !state.permission && !state.question && detectTailInterrupted(state.rows) && (
+              <div className="mb-2 flex items-center gap-2 rounded-sm bg-[var(--color-warn-dim)] px-3 py-1.5 text-[12px] text-[var(--color-warn)]">
+                <span className="min-w-0 flex-1">{t("The previous task was interrupted (service restarted).")}</span>
+                <button
+                  type="button"
+                  className="cp-btn-primary shrink-0 px-2.5 py-0.5 text-[11px]"
+                  onClick={() => void cp.send(t("Continue"), [], [])}
+                >
+                  {t("Continue task")}
+                </button>
+              </div>
+            )}
             <Composer {...composer} />
           </div>
         </div>
@@ -654,9 +642,11 @@ export function WebLayout({
 
       {connected && showTrajectory && state.sessionId && (
         <TrajectoryPanel
+          key={state.sessionId}
           rows={state.rows}
           sessionId={state.sessionId}
           usage={state.usage}
+          {...(state.touchedFiles !== undefined ? { filesTouched: state.touchedFiles } : {})}
           onClose={() => setShowTrajectory(false)}
           onOpenPath={(p) => setPreview(parseReference(p).path)}
         />

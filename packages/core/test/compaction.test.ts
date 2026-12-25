@@ -954,7 +954,7 @@ describe("midRunCompactPressure", () => {
   });
 });
 
-describe("serializeEventsForSummary — industry stubs", () => {
+describe("serializeEventsForSummary — inline stub bodies", () => {
   it("keeps a bounded head of successful read_file bodies plus the path", () => {
     const code = "export function foo() {\n  return 1;\n}\n".repeat(80);
     const events: Event[] = [

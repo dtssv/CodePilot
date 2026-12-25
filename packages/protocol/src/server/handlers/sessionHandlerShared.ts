@@ -71,15 +71,24 @@ export function sliceHistoryTail(
   if (!Number.isFinite(limit) || limit <= 0 || events.length <= limit) {
     return { events, historyTruncated: false };
   }
-  let start = events.length - limit;
-  for (let i = start; i >= 0; i--) {
+  // Turn-boundary alignment with a hard floor: scan back from the cap for
+  // the user message opening the straddled turn (complete-turn resumes in
+  // the common case), but never further back than one extra limit's worth.
+  // The unbounded scan exploded whenever the final turn held thousands of
+  // tool events — the "tail" slice then covered nearly the whole log and
+  // every session switch replayed it. Past the floor the cap wins over
+  // completeness: a mid-turn slice is honest, an unbounded payload is a
+  // freeze.
+  const cap = events.length - limit;
+  const floor = Math.max(1, cap - limit);
+  let start = cap;
+  for (let i = cap; i >= floor; i--) {
     const e = events[i]!;
     if (e.type === "message" && e.role === "user") {
       start = i;
       break;
     }
   }
-  if (start <= 0) return { events, historyTruncated: false };
   return {
     events: events.slice(start),
     historyTruncated: true,
@@ -97,7 +106,12 @@ export function sliceHistoryBefore(
   if (end === 0) return { events: [], historyTruncated: false };
   const cap = !Number.isFinite(limit) || limit <= 0 ? end : Math.floor(limit);
   let start = Math.max(0, end - cap);
-  for (let i = start; i >= 0; i--) {
+  // Same hard floor as the resume tail: walk back to the user message that
+  // opened the straddled turn, but never more than one extra page. An
+  // unbounded scan on a huge turn would freeze scroll-up the same way an
+  // unbounded resume slice froze session switches.
+  const floor = cap >= end ? 0 : Math.max(0, start - cap);
+  for (let i = start; i >= floor; i--) {
     const e = events[i]!;
     if (e.type === "message" && e.role === "user") {
       start = i;

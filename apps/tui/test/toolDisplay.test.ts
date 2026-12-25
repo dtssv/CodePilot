@@ -204,7 +204,7 @@ describe("toolDisplay", () => {
       "",
       "```json",
       "{",
-      '  "repo": "codex",',
+      '  "repo": "alpha",',
       '  "dimensions": [',
       "    {",
       '      "name": "loop",',
@@ -212,7 +212,7 @@ describe("toolDisplay", () => {
     ].join("\n");
     const lines = conclusionLines(cut);
     expect(lines).toContain("### Task 1 (47 steps)");
-    expect(lines).toContain("  repo: codex");
+    expect(lines).toContain("  repo: alpha");
     expect(lines).toContain("      name: loop");
     expect(lines.some((l) => l.includes("139,330 chars omitted"))).toBe(true);
     expect(lines.join("\n")).not.toContain('"repo":');

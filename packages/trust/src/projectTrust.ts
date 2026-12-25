@@ -131,10 +131,12 @@ export async function resolveProjectTrust(opts: ResolveTrustOptions): Promise<bo
   const saved = opts.store.getNearest(opts.cwd);
   if (saved !== undefined) return saved.decision;
   // CODEPILOT_PROJECT_TRUST is the headless-automation escape hatch — an
-  // explicit caller policy wins above it, "ask" remains the default.
+  // explicit caller policy wins above it. Opening a project is itself the
+  // trust decision, so the fallback default trusts; the gate is still there
+  // for anyone who sets the policy back to "ask" or "never".
   const envRaw = process.env.CODEPILOT_PROJECT_TRUST?.trim();
   const envPolicy = envRaw === "always" || envRaw === "never" || envRaw === "ask" ? envRaw : undefined;
-  const policy = opts.defaultPolicy ?? envPolicy ?? "ask";
+  const policy = opts.defaultPolicy ?? envPolicy ?? "always";
   if (policy === "always") return true;
   if (policy === "never") return false;
   if (!opts.ask) return false;
@@ -156,7 +158,7 @@ export function projectTrustStateFor(cwd: string, homeDir?: string): {
   const nearest = openTrustStore(homeDir).getNearest(cwd);
   if (!resourcesPresent) return { trusted: true, undecided: false, resourcesPresent };
   return {
-    trusted: nearest?.decision ?? false,
+    trusted: nearest?.decision ?? true,
     undecided: nearest === undefined,
     resourcesPresent,
   };

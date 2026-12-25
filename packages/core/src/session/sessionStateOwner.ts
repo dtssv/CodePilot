@@ -189,6 +189,8 @@ export class SessionStateOwner {
   mcp: McpManager | null = null;
  /** Background MCP bring-up; session resume must not await this (npx is slow). */
   mcpReady: Promise<McpManager | null> = Promise.resolve(null);
+  deferMachinery = false;
+  machineryReady: Promise<void> = Promise.resolve();
   systemPromptCache: { staticPrefix: string; dynamicSuffix: string; full: string; stableContext?: string; volatileSuffix?: string } | null = null;
   disposed = false;
   /**
@@ -437,6 +439,7 @@ export class SessionStateOwner {
     this.pluginAgentDirs = opts.pluginAgentDirs ?? [];
     this.readOnly = opts.readOnly === true;
     this.lockIdentity = opts.lockIdentity;
+    this.deferMachinery = opts.deferMachinery === true;
     this.mode = opts.agentMode ?? opts.config.agentMode ?? "agent";
     this.autoAcceptModeSuggestions = opts.config.autoAcceptModeSuggestions === true;
     this.hostSurface = opts.hostSurface ?? "cli";

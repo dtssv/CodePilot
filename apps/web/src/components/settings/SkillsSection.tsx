@@ -110,7 +110,7 @@ export function SkillsSection({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              className="cp-input min-w-[14rem] flex-1 text-[12.5px]"
+              className="cp-input min-w-[14rem] flex-1 text-[13px]"
               placeholder={t("Install from git URL or archive URL…")}
               value={skillSourceDraft}
               disabled={busy}
@@ -131,7 +131,7 @@ export function SkillsSection({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              className="cp-input min-w-[12rem] flex-1 text-[12.5px]"
+              className="cp-input min-w-[12rem] flex-1 text-[13px]"
               placeholder={t("Search skills…")}
               value={skillQueryDraft}
               onChange={(e) => setSkillQueryDraft(e.target.value)}
@@ -161,14 +161,14 @@ export function SkillsSection({
             ))}
           </div>
           {editingSkill && (
-            <div className="rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface)] p-3">
+            <div className="rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] p-3">
               <div className="mb-1 flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-semibold text-[var(--color-ink)]">{editingSkill}</span>
-                <span className="rounded bg-[var(--color-surface-hover)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-ink-dim)]">
+                <span className="rounded-sm bg-[var(--color-surface-hover)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-ink-dim)]">
                   {skillActiveFile}
                 </span>
                 {skillEditHint && (
-                  <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--color-ink-faint)]">
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--color-ink-faint)]">
                     {skillEditHint}
                   </span>
                 )}
@@ -180,8 +180,8 @@ export function SkillsSection({
                     type="button"
                     className={
                       f === skillActiveFile
-                        ? "rounded-md bg-[var(--color-accent)] px-2 py-0.5 font-mono text-[10.5px] text-white"
-                        : "rounded-md border border-[var(--color-edge-subtle)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--color-ink-dim)] hover:border-[var(--color-accent)]"
+                        ? "rounded-sm bg-[var(--color-ink)] px-2 py-0.5 font-mono text-[11px] text-[var(--color-bg)]"
+                        : "rounded-sm border border-[var(--color-edge-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--color-ink-dim)] hover:border-[var(--color-ink-faint)]"
                     }
                     disabled={busy}
                     onClick={() => void switchSkillFile(f)}
@@ -192,7 +192,7 @@ export function SkillsSection({
                 ))}
                 <button
                   type="button"
-                  className="rounded-md border border-dashed border-[var(--color-edge)] px-2 py-0.5 text-[10.5px] text-[var(--color-accent)] hover:border-[var(--color-accent)]"
+                  className="rounded-sm border border-dashed border-[var(--color-edge)] px-2 py-0.5 text-[11px] text-[var(--color-ink-dim)] hover:border-[var(--color-ink-faint)]"
                   disabled={busy}
                   onClick={() => {
                     setAddingSkillFile(true);
@@ -240,7 +240,7 @@ export function SkillsSection({
                 </div>
               )}
               <textarea
-                className="cp-input mt-1 min-h-56 w-full font-mono text-[11.5px]"
+                className="cp-input mt-1 min-h-56 w-full font-mono text-[12px]"
                 value={skillMarkdown}
                 onChange={(e) => setSkillMarkdown(e.target.value)}
                 spellCheck={false}
@@ -270,29 +270,29 @@ export function SkillsSection({
             {skills.map((sk) => (
               <div
                 key={sk.name}
-                className="flex items-start gap-2 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
+                className="flex items-start gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-medium text-[var(--color-ink)]">{sk.name}</span>
                     {sk.state === "available" ? (
-                      <span className="rounded bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-faint)]">
+                      <span className="rounded-sm bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
                         {t("Not installed")}
                       </span>
                     ) : sk.enabled ? (
-                      <span className="rounded bg-[var(--color-add)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-add)]">
+                      <span className="rounded-sm bg-[var(--color-add)]/15 px-1.5 py-0.5 text-[11px] text-[var(--color-add)]">
                         {t("Enabled")}
                       </span>
                     ) : (
-                      <span className="rounded bg-[var(--color-warn)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-warn)]">
+                      <span className="rounded-sm bg-[var(--color-warn)]/15 px-1.5 py-0.5 text-[11px] text-[var(--color-warn)]">
                         {t("Disabled")}
                       </span>
                     )}
                     {sk.source && (
-                      <span className="text-[10px] text-[var(--color-ink-faint)]">[{sk.source}]</span>
+                      <span className="text-[11px] text-[var(--color-ink-faint)]">[{sk.source}]</span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-[11.5px] leading-4 text-[var(--color-ink-faint)]">
+                  <p className="mt-0.5 text-[12px] leading-4 text-[var(--color-ink-faint)]">
                     {sk.description}
                   </p>
                 </div>

@@ -12,7 +12,7 @@ describe("permissionTriggerLine", () => {
     expect(permissionTriggerLine({ kind: "ask-rule", detail: "bash(make *)", ruleScope: "project" }))
       .toBe('asked by project-config rule "bash(make *)" (applies in this project)');
     expect(permissionTriggerLine({ kind: "deny-rule", detail: "bash(rm *)", ruleScope: "policy" }))
-      .toBe('denied by managed-policy rule "bash(rm *)" (set by your administrator)');
+      .toBe("denied by your organization's policy — rule \"bash(rm *)\"");
     expect(permissionTriggerLine({ kind: "ask-rule", detail: "bash(make *)", ruleScope: "session" }))
       .toBe('asked by session rule "bash(make *)" (applies until this session ends)');
   });

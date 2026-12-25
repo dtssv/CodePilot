@@ -30,7 +30,7 @@ export function RemoteSection({
   return (
         <div className="space-y-3">
           {cp.workspaces.length > 1 && (
-            <div className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+            <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
               <div className="text-[13px] font-medium text-[var(--color-ink)]">
                 {t("Workspaces to authorize")}
               </div>
@@ -41,7 +41,7 @@ export function RemoteSection({
                   return (
                     <label
                       key={ws}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-[12px] hover:bg-[var(--color-surface-hover)]"
+                      className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-[12px] hover:bg-[var(--color-surface-hover)]"
                       title={ws}
                     >
                       <input
@@ -52,7 +52,7 @@ export function RemoteSection({
                       />
                       <span className="min-w-0 flex-1 truncate text-[var(--color-ink)]">{label}</span>
                       {isActive && (
-                        <span className="shrink-0 text-[10px] text-[var(--color-ink-faint)]">
+                        <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">
                           {t("active")}
                         </span>
                       )}
@@ -71,15 +71,15 @@ export function RemoteSection({
             {t("Generate one-time QR")}
           </button>
           {qr && (
-            <div className="flex flex-col items-center rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-4">
-              <img src={qr.qrDataUrl} alt="QR" className="h-[200px] w-[200px] rounded-lg bg-white p-2" />
+            <div className="flex flex-col items-center rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-4">
+              <img src={qr.qrDataUrl} alt="QR" className="h-[200px] w-[200px] rounded-sm bg-white p-2" />
               <div className="mt-2 text-[12px] text-[var(--color-ink)]">
                 {t("Code")}: <span className="font-mono">{qr.code}</span>
               </div>
               <div className="mt-1 text-[11px] text-[var(--color-ink-faint)]">
                 {t("Expires")}: {new Date(qr.expiresAt).toLocaleTimeString()}
               </div>
-              <p className="mt-2 max-w-sm break-all text-center font-mono text-[10px] text-[var(--color-ink-faint)]">
+              <p className="mt-2 max-w-sm break-all text-center font-mono text-[11px] text-[var(--color-ink-faint)]">
                 {qr.url}
               </p>
             </div>

@@ -114,6 +114,8 @@ vi.mock("@codepilot/core", async (importOriginal) => {
   },
   // Used by ws server close() to cascade-stop background bash jobs.
   killAllJobs: vi.fn(async () => 0),
+  // Used by ws server start() to stop trees left by a force-killed engine.
+  reapOrphanedBashProcesses: vi.fn(async () => 0),
   // Used by initialize / system/update-* (engine channel).
   currentInstalledVersion: vi.fn(() => "0.0.0-test"),
   checkEngineUpdate: vi.fn(async () => null),

@@ -1,10 +1,9 @@
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n.js";
-import { type Block, endsInError, formatTokens, groupRows, reconcileBlocks, type TurnPart } from "../../state/selectors.js";
+import { stepTools, type Block, endsInError, formatTokens, groupRows, reconcileBlocks, type TurnPart } from "../../state/selectors.js";
 import { stripThinking } from "../../state/stripThinking.js";
-import { LogoMark } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
-import { ForkUserMessageContext, InsertCodeContext, OpenDiffContext, MediaImageFetchContext, OpenPathContext, ResolvePathContext, SubagentContext } from "./contexts.js";
+import { EditUserMessageContext, ForkUserMessageContext, InsertCodeContext, OpenDiffContext, MediaImageFetchContext, OpenPathContext, ResolvePathContext, SubagentContext, TranscriptSearchContext, UndoUserMessageContext } from "./contexts.js";
 import { SubagentStateIcon } from "./icons.js";
 import {
   ActivityRow,
@@ -20,11 +19,30 @@ import { PlanCard, PlanMarker } from "./Plan.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { SelectionActions } from "./SelectionActions.js";
 import { StepGroup, subagentTag } from "./Steps.js";
+import { TrackRow } from "./Track.js";
 import type { Density, SubagentNav, TranscriptProps } from "./types.js";
+
+/** First paint mounts only the recent tail; scrolling up reveals earlier blocks. */
+const TRANSCRIPT_TAIL_BLOCKS = 48;
+const TRANSCRIPT_BACKFILL_BLOCKS = 48;
 
 export function Transcript(props: TranscriptProps): React.ReactElement {
   const [viewing, setViewing] = useState<{ toolCallId: string; index: number } | undefined>();
   const runs = props.subagents ?? {};
+
+  // Undo anchors to the LAST real user message: the snapshot undo pops the
+  // latest turn, whose prompt is that message. Steer injections are user-role
+  // too but do not open a turn — excluding them keeps the anchor honest.
+  const undoAnchor = useMemo(() => {
+    if (!props.onUndoUserTurn) return undefined;
+    for (let i = props.rows.length - 1; i >= 0; i--) {
+      const r = props.rows[i]!;
+      if (r.kind === "message" && r.msg.role === "user" && !r.msg.steer && r.msg.text.trim() !== "") {
+        return { messageId: r.msg.id, undo: props.onUndoUserTurn };
+      }
+    }
+    return undefined;
+  }, [props.rows, props.onUndoUserTurn]);
   const run = viewing ? runs[viewing.toolCallId]?.find((r) => r.index === viewing.index) : undefined;
 
   // Remember each view's scroll offset so drilling into a sub-agent and back
@@ -83,9 +101,13 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
           <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
           <InsertCodeContext.Provider value={props.onInsertCode}>
             <ForkUserMessageContext.Provider value={props.onForkUserMessage}>
+            <EditUserMessageContext.Provider value={props.onEditUserMessage}>
+            <UndoUserMessageContext.Provider value={undoAnchor}>
             <SubagentContext.Provider value={nav}>
               <MainTranscript {...props} />
             </SubagentContext.Provider>
+            </UndoUserMessageContext.Provider>
+            </EditUserMessageContext.Provider>
             </ForkUserMessageContext.Provider>
           </InsertCodeContext.Provider>
           </ResolvePathContext.Provider>
@@ -100,11 +122,11 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
       <MediaImageFetchContext.Provider value={props.fetchWorkspaceImage}>
       <ResolvePathContext.Provider value={props.resolveWorkspacePath}>
       <div className="flex flex-col gap-3">
-        <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
+        <div className="sticky top-0 z-10 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
           <button
             type="button"
             onClick={back}
-            className="shrink-0 rounded-md px-1.5 py-0.5 font-medium text-[var(--color-accent)] hover:bg-[var(--color-surface-hover)]"
+            className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
           >
             ← {t("Back to main task")}
           </button>
@@ -113,7 +135,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
             {t("Subtask")} {subagentTag(viewing!.toolCallId, run)}: {run.objective}
           </span>
           {(run.view.usage.input > 0 || run.view.usage.output > 0) && (
-            <span className="ml-auto shrink-0 text-[10.5px] text-[var(--color-ink-faint)]">
+            <span className="ml-auto shrink-0 text-[11px] text-[var(--color-ink-faint)]">
               {formatTokens(run.view.usage.input)} / {formatTokens(run.view.usage.output)} {t("tokens")}
             </span>
           )}
@@ -148,6 +170,9 @@ function MainTranscript({
   onAnswer,
   onRetry,
   onAddToChat,
+  sessionId,
+  scrollContainerRef,
+  revealAll: revealAllProp,
 }: TranscriptProps): React.ReactElement {
   // Grouping is O(rows); memoize so it only recomputes when the rows array
   // identity changes, not on every status/activity re-render during streaming.
@@ -161,21 +186,101 @@ function MainTranscript({
     blocksRef.current = { rows, blocks: grouped };
     return grouped;
   }, [rows]);
+ // Per-turn consumption for the footer whisper: cost and model ride the
+ // message's own action row. Usage rows carry one provider
+ // request each — a turn can hold several — so accumulate lane-wise. Buckets
+ // close at the next user message; a user turn whose reply produced no usage
+ // rows forms no bucket, keeping bucket order aligned with the assistant_turn
+ // blocks that actually render.
+  const turnUsages = useMemo(() => {
+    const buckets: Array<{ input: number; output: number; cache: number; costUSD: number }> = [];
+    let open: { input: number; output: number; cache: number; costUSD: number } | null = null;
+    let sawAssistant = false;
+    const close = () => {
+      if (open && sawAssistant) buckets.push(open);
+      open = null;
+      sawAssistant = false;
+    };
+    for (const r of rows) {
+      if (r.kind === "message" && r.msg.role === "user") {
+        close();
+      } else if (r.kind === "message" && r.msg.role === "assistant") {
+        sawAssistant = true;
+      } else if (r.kind === "usage") {
+        if (!open) open = { input: 0, output: 0, cache: 0, costUSD: 0 };
+        const u = r.usage;
+        open.input += u.input ?? 0;
+        open.output += u.output ?? 0;
+        open.cache += (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+        open.costUSD += u.costUSD ?? 0;
+      }
+    }
+    close();
+    return buckets;
+  }, [rows]);
   const rootRef = useRef<HTMLDivElement>(null);
+  const search = useContext(TranscriptSearchContext);
+  const revealAll = revealAllProp === true || Boolean(search?.query);
+  const [mountedCount, setMountedCount] = useState(TRANSCRIPT_TAIL_BLOCKS);
+  const pendingScrollAdjust = useRef<number | null>(null);
+  useEffect(() => {
+    setMountedCount(TRANSCRIPT_TAIL_BLOCKS);
+  }, [sessionId]);
+  const start = revealAll ? 0 : Math.max(0, blocks.length - mountedCount);
+  useEffect(() => {
+    const el = scrollContainerRef?.current;
+    if (!el || revealAll) return;
+    const onScroll = (): void => {
+      if (el.scrollTop > 96) return;
+      setMountedCount((n) => {
+        if (n >= blocks.length) return n;
+        pendingScrollAdjust.current = el.scrollHeight;
+        return Math.min(blocks.length, n + TRANSCRIPT_BACKFILL_BLOCKS);
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollContainerRef, revealAll, blocks.length]);
+  useLayoutEffect(() => {
+    const el = scrollContainerRef?.current;
+    const prev = pendingScrollAdjust.current;
+    if (el && prev != null) {
+      el.scrollTop += el.scrollHeight - prev;
+      pendingScrollAdjust.current = null;
+    }
+    if (!el || revealAll) return;
+    if (el.scrollHeight <= el.clientHeight + 8 && mountedCount < blocks.length) {
+      setMountedCount((n) => Math.min(blocks.length, n + TRANSCRIPT_BACKFILL_BLOCKS));
+    }
+  }, [mountedCount, scrollContainerRef, revealAll, blocks.length]);
   const busy = status !== "idle";
+
   const last = blocks[blocks.length - 1];
   const lastTurn = last?.kind === "assistant_turn" ? last : undefined;
   const toolsRunning =
-    lastTurn?.parts.some((p) => p.kind === "steps" && p.tools.some((x) => x.status === "running")) ?? false;
+    lastTurn?.parts.some((p) => p.kind === "steps" && stepTools(p).some((x) => x.status === "running")) ?? false;
   const answerStreaming =
     lastTurn?.parts.some((p) => p.kind === "message" && p.msg.streaming) ?? false;
   const retrying =
     lastTurn?.parts.some((p) => p.kind === "row" && p.row.kind === "retry") ?? false;
+  // Server activity snapshots go quiet during long foreground commands and
+  // provider-side generation, but the rows themselves carry the truth — a
+  // running tool IS activity. Synthesize the snapshot locally so a five-minute
+  // command never reads as dead air.
+  const effectiveActivity = useMemo(() => {
+    if (activity || !toolsRunning || !lastTurn) return activity;
+    const running = lastTurn.parts.flatMap((p) =>
+      p.kind === "steps" ? stepTools(p).filter((x) => x.status === "running") : [],
+    );
+    if (running.length === 0) return activity;
+    const since = Math.min(...running.map((x) => x.startedAt ?? Date.now()));
+    return { phase: "tools" as const, since, tools: running.map((x) => x.name) };
+  }, [activity, toolsRunning, lastTurn]);
   const showThinking =
     status === "thinking" &&
     !answerStreaming &&
     !retrying &&
-    (!toolsRunning || activity?.phase === "tools");
+    (!toolsRunning || effectiveActivity?.phase === "tools");
   const canRetry = !busy && endsInError(rows);
  // Layouts pass onRetry as an inline arrow — a fresh identity per commit,
  // which would defeat the memoized block renderers below. Forwarding through
@@ -185,27 +290,47 @@ function MainTranscript({
   const stableRetry = useMemo(() => () => onRetryRef.current(), []);
 
   return (
-    <div ref={rootRef} className={`relative flex flex-col ${density === "compact" ? "gap-3" : "gap-4"}`}>
-      {blocks.map((b, i) => (
-        <BlockView
-          key={b.key}
-          block={b}
-          density={density}
-          planInline={planInline}
-          isLast={i === blocks.length - 1}
-          busy={busy}
-          canRetry={canRetry && i === blocks.length - 1}
-          onRetry={stableRetry}
-        />
-      ))}
-      {showThinking && <ActivityRow activity={activity} plan={plan} />}
-      {status === "compacting" && <ThinkingRow label={t("Compacting context")} />}
+    <div ref={rootRef} className="cp-transcript relative flex flex-col">
+      {(() => {
+        let turnOrdinal = -1;
+        for (let i = 0; i < start; i++) {
+          if (blocks[i]!.kind === "assistant_turn") turnOrdinal += 1;
+        }
+        return blocks.slice(start).map((b, vis) => {
+          const i = start + vis;
+          if (b.kind === "assistant_turn") turnOrdinal += 1;
+          const usage = b.kind === "assistant_turn" ? turnUsages[turnOrdinal] : undefined;
+          return (
+            <BlockView
+              key={b.key}
+              block={b}
+              density={density}
+              planInline={planInline}
+              isLast={i === blocks.length - 1}
+              busy={busy}
+              canRetry={canRetry && i === blocks.length - 1}
+              onRetry={stableRetry}
+              turnUsage={usage}
+            />
+          );
+        });
+      })()}
+      {showThinking && (
+        <TrackRow>
+          <ActivityRow activity={effectiveActivity} plan={plan} />
+        </TrackRow>
+      )}
+      {status === "compacting" && (
+        <TrackRow>
+          <ThinkingRow label={t("Compacting context")} />
+        </TrackRow>
+      )}
       {(() => {
         const pendingPermissions = permissions ?? (permission ? [permission] : []);
         return (
           <>
             {pendingPermissions.length > 1 ? (
-              <div className="rounded-xl border border-[var(--color-warn)]/30 bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
+              <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
                 {t("$COUNT approvals are pending; approve each one independently — approved work can start immediately").replace(
                   "$COUNT",
                   String(pendingPermissions.length),
@@ -236,6 +361,7 @@ const BlockView = memo(function BlockView({
   busy,
   canRetry,
   onRetry,
+  turnUsage,
 }: {
   block: Block;
   density: Density;
@@ -244,10 +370,11 @@ const BlockView = memo(function BlockView({
   busy: boolean;
   canRetry: boolean;
   onRetry(): void;
+  turnUsage?: { input: number; output: number; cache: number; costUSD: number };
 }): React.ReactElement | null {
   switch (block.kind) {
     case "message":
-      return <MessageView msg={block.msg} density={density} />;
+      return <MessageView msg={block.msg} density={density} at={block.at} />;
     case "row":
       return <MiscRow row={block.row} canRetry={false} onRetry={onRetry} />;
     case "assistant_turn":
@@ -258,6 +385,7 @@ const BlockView = memo(function BlockView({
           planInline={planInline}
           live={isLast && busy}
           canRetry={canRetry}
+          turnUsage={turnUsage}
           onRetry={onRetry}
         />
       );
@@ -272,6 +400,7 @@ function AssistantTurnView({
   live,
   canRetry,
   onRetry,
+  turnUsage,
 }: {
   parts: TurnPart[];
   density: Density;
@@ -279,6 +408,7 @@ function AssistantTurnView({
   live: boolean;
   canRetry: boolean;
   onRetry(): void;
+  turnUsage?: { input: number; output: number; cache: number; costUSD: number };
 }): React.ReactElement | null {
   const onOpenPath = useContext(OpenPathContext);
   const onInsertCode = useContext(InsertCodeContext);
@@ -292,17 +422,16 @@ function AssistantTurnView({
   const model = [...messages].reverse().find((m) => m.msg.model)?.msg.model;
 
   return (
-    <div className="group flex animate-fade-in gap-3">
-      {density === "comfortable" && <LogoMark size={24} className="mt-0.5 shrink-0" />}
-      <div className={`min-w-0 flex-1 ${density === "compact" ? "space-y-2" : "space-y-3"}`}>
-        {parts.map((p, i) => {
-          switch (p.kind) {
-            case "message": {
-              // Assistant prose always renders in full. Only the reasoning block
-              // above it is collapsible; folding prose by its position in the turn
-              // hides corrections and fresh conclusions behind a one-line preview.
-              return (
-                <div key={p.msg.id}>
+    <div className="group animate-fade-in">
+      {parts.map((p, i) => {
+        switch (p.kind) {
+          case "message": {
+            // Assistant prose always renders in full. Only the reasoning block
+            // above it is collapsible; folding prose by its position in the turn
+            // hides corrections and fresh conclusions behind a one-line preview.
+            return (
+              <TrackRow key={p.msg.id}>
+                <div className="py-0.5">
                   {p.msg.reasoning ? (
                     <ReasoningBlock text={p.msg.reasoning} streaming={p.msg.streaming ?? false} />
                   ) : null}
@@ -311,36 +440,57 @@ function AssistantTurnView({
                     <span className="ml-0.5 inline-block h-4 w-1.5 animate-breathe rounded-sm bg-[var(--color-accent)] align-text-bottom" />
                   )}
                 </div>
-              );
-            }
-            case "steer":
-              return <SteerChip key={`steer-${p.msg.id}`} text={p.msg.text} density={density} />;
-            case "steps":
-              return <StepGroup key={`s-${p.tools[0]?.id ?? i}`} tools={p.tools} live={live} />;
-            case "plan":
-              return p.latest && planInline ? (
-                <PlanCard key={`p-${i}`} steps={p.steps} />
-              ) : (
-                <PlanMarker key={`p-${i}`} steps={p.steps} />
-              );
-            case "row":
-              return (
+              </TrackRow>
+            );
+          }
+          case "steer":
+            return (
+              <TrackRow key={`steer-${p.msg.id}`}>
+                <div className="py-0.5">
+                  <SteerChip text={p.msg.text} density={density} />
+                </div>
+              </TrackRow>
+            );
+          case "steps": {
+            const firstItem = p.items[0];
+            const key = firstItem?.type === "tool" ? firstItem.tool.id : firstItem?.type === "thinking" ? firstItem.key : i;
+            return <StepGroup key={`s-${key}`} items={p.items} live={live} />;
+          }
+          case "plan":
+            return (
+              <TrackRow key={`p-${i}`}>
+                <div className="py-0.5">
+                  {p.latest && planInline ? <PlanCard steps={p.steps} /> : <PlanMarker steps={p.steps} />}
+                </div>
+              </TrackRow>
+            );
+          case "row":
+            return (
+              <TrackRow key={`r-${p.row.kind}-${p.row.at}`}>
                 <MiscRow
-                  key={`r-${p.row.kind}-${p.row.at}`}
                   row={p.row}
                   canRetry={canRetry && i === parts.length - 1}
                   onRetry={onRetry}
                 />
-              );
-          }
-        })}
-        {!streaming && (copyText || model) && (
-          <div className="flex h-5 items-center gap-2 text-[11px] text-[var(--color-ink-faint)] opacity-0 transition-opacity group-hover:opacity-100">
+              </TrackRow>
+            );
+        }
+      })}
+      {!streaming && (copyText || model) && (
+        <TrackRow>
+          <div className="flex h-5 items-center gap-2 text-[11px] text-[var(--color-ink-faint)]">
             {copyText ? <CopyButton text={copyText} /> : null}
-            {model && <span className="font-mono">{model}</span>}
+            {turnUsage && turnUsage.input + turnUsage.output + turnUsage.cache > 0 ? (
+              <span
+                title={`${t("tokens")}: ${t("in")} ${formatTokens(turnUsage.input)} · ${t("out")} ${formatTokens(turnUsage.output)}${turnUsage.cache > 0 ? ` · ${t("cache")} ${formatTokens(turnUsage.cache)}` : ""}${turnUsage.costUSD > 0 ? ` · $${turnUsage.costUSD.toFixed(3)}` : ""}`}
+              >
+                {t("consumed")} ✧{formatTokens(turnUsage.input + turnUsage.output + turnUsage.cache)}
+              </span>
+            ) : null}
+            {model && <span className="font-mono">⚡{model}</span>}
           </div>
-        )}
-      </div>
+        </TrackRow>
+      )}
     </div>
   );
 }

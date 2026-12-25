@@ -123,7 +123,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
     <button
       key={key}
       type="button"
-      className={`rounded px-1.5 py-0.5 text-[10.5px] ${
+      className={`rounded-sm px-1.5 py-0.5 text-[11px] ${
         on
           ? "bg-[var(--color-accent)] text-white"
           : "bg-[var(--color-surface)] text-[var(--color-ink-dim)] ring-1 ring-[var(--color-edge-subtle)] hover:text-[var(--color-ink)]"
@@ -143,7 +143,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
     createPortal(
       <div
         ref={menuRef}
-        className="fixed z-[200] rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-2 shadow-lg"
+        className="fixed z-[200] rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-2 shadow-lg"
         style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}
       >
         <div className="cp-eyebrow px-1 pb-1">{t("Default intensity")}</div>
@@ -186,7 +186,7 @@ export function ThinkingEffortPicker({ cp }: { cp: Codepilot }): React.ReactElem
       <button
         ref={btnRef}
         type="button"
-        className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-lg bg-[var(--color-surface-sunken)] px-2 text-left text-[11.5px] font-medium text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+        className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-sm bg-[var(--color-surface-sunken)] px-2 text-left text-[12px] font-medium text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
         onClick={() => setOpen((v) => !v)}
         title={`${t("Thinking intensity")}: ${effortLabel(effective)}${
           followsDefault ? ` (${t("Default")})` : ""

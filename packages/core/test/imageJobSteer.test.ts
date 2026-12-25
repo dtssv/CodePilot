@@ -99,7 +99,7 @@ describe("image job completion steering", () => {
       type Reg = { toolRegistry: { get(n: string): typeof imageGenTool | undefined } };
       const tool = (session as unknown as Reg).toolRegistry.get("image_gen");
       expect(tool).toBeDefined();
-      await tool!.execute({ prompt: "a cat" }, makeCtx(dir));
+      await tool!.execute({ prompt: "a cat" }, { ...makeCtx(dir), sessionId: session.id });
       const text = await waitForCompletionNotice(session);
       expect(text).toMatch(/Image job [0-9a-f]{8} finished: saved to `generated-images\/image-[^`]+\.png` \(640x480\)/);
       expect(text).toContain("read_image");
@@ -128,7 +128,7 @@ describe("image job completion steering", () => {
       });
       type Reg = { toolRegistry: { get(n: string): typeof imageGenTool | undefined } };
       const tool = (session as unknown as Reg).toolRegistry.get("image_gen");
-      await tool!.execute({ prompt: "a dog" }, makeCtx(dir));
+      await tool!.execute({ prompt: "a dog" }, { ...makeCtx(dir), sessionId: session.id });
       const text = await waitForCompletionNotice(session);
       expect(text).toMatch(/Image job [0-9a-f]{8} \(a dog\) failed:/);
       expect(text).toContain("do not retry on your own");

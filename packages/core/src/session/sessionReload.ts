@@ -156,6 +156,8 @@ export async function reconcileMcpServers(
 }
 
 export async function sessionReload(host: ReloadHost): Promise<ReloadReport> {
+  const machineryReady = (host as ReloadHost & { machineryReady?: Promise<void> }).machineryReady;
+  if (machineryReady) await machineryReady;
   if (host.turns.isBusy()) {
     throw new Error("wait for the current turn to finish before reloading");
   }

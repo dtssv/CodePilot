@@ -12,8 +12,9 @@ import { loadPathRules, partitionPathRules, renderPathRules, renderPullableRules
 import {
   buildSandboxUnavailable,
   detectSandboxEnforcement,
+  formatSandboxOffNote,
   formatSandboxPromptNote,
-  wslEnvironmentProbe,
+  shellEnvironmentNote,
 } from "@codepilot/sandbox/sandbox.js";
 import { sandboxUnavailableNow } from "@codepilot/sandbox/sessionBind.js";
 import { renderCustomAgentsBlock } from "@codepilot/skills/customAgents.js";
@@ -39,6 +40,24 @@ import type { PersistHost } from "./session-rehydrate.js";
  *   this for mid-session grants and end-of-turn refreshes so a git checkout
  *   or memory re-read cannot rewrite the prompt-cache prefix. */
 type SystemPromptRebuildScope = "full" | "volatile";
+
+
+function spTimer(): (phase: string) => void {
+  const enabled = process.env.CODEPILOT_SESSION_TIMING === "1";
+  let last = performance.now();
+  const t0 = last;
+  const marks: string[] = [];
+  return (phase: string) => {
+    if (!enabled) return;
+    const now = performance.now();
+    marks.push(`${phase}=${(now - last).toFixed(0)}`);
+    last = now;
+    if (phase === "sp-done") {
+      process.stderr.write(`[sp-timing] total=${(now - t0).toFixed(0)}ms ${marks.join(" ")}
+`);
+    }
+  };
+}
 
 export async function sessionRebuildSystemPrompt(
   host: PersistHost,
@@ -75,7 +94,9 @@ export async function sessionRebuildSystemPrompt(
     return;
   }
 
+  const mark = spTimer();
   const memory = summariseMemory(await readMemory(host.cwd));
+  mark("memory");
  // Workspace instruction files are the repo's rules: injected verbatim
  // (byte-capped), unlike the agent-written MEMORY.md notes in memory.project,
  // which only advertise their headings.
@@ -84,6 +105,7 @@ export async function sessionRebuildSystemPrompt(
     maxBytes: host.config.memory?.instructionsMaxBytes,
   });
   if (instructions) memory.instructions = instructions;
+  mark("instructions");
  // Progressive memory: prompt gets a fixed-size stub (dir + counts), not the
  // growing MEMORY.md bullet wall. Full index stays on disk; relevant topic
  // bodies arrive via query-time recall / read_file.
@@ -92,6 +114,7 @@ export async function sessionRebuildSystemPrompt(
   if (autoStub) {
     memory.progressive = autoStub;
   }
+  mark("automem");
   const plan = extractPlan(host.events);
  // The system prompt advertises exactly the tool set the provider request
  // will carry this turn — the same filter chain (mode → lazy MCP → lazy plugin
@@ -122,6 +145,7 @@ export async function sessionRebuildSystemPrompt(
   });
   rememberAdvertisedToolNames(host.advertisedToolNames, toolNames);
   const sessionNotes = await buildSessionNotes(host);
+  mark("notes");
   // Plugin-contributed sections resolve here, once per full build: static
   // text passes through, dynamicModule renders in-process under its budget.
   // Evaluation failures omit the section — prompt assembly must not fail
@@ -132,6 +156,7 @@ export async function sessionRebuildSystemPrompt(
         toolNames,
       })
     : undefined;
+  mark("sections");
   host.systemPromptCache = await buildSystemPrompt({
     cwd: host.cwd,
     sessionId: host.id,
@@ -147,6 +172,7 @@ export async function sessionRebuildSystemPrompt(
     deliveryRoots: host.deliveryRoots,
     extra: host.systemPromptExtra ?? "",
     sessionNotes,
+    shellEnvironment: await shellEnvironmentNote(host.config.shellPath),
     pathScopedRules: activePathRulesNote(host),
     model: host.model,
     provider: host.config.provider ?? "anthropic",
@@ -179,6 +205,8 @@ export async function sessionRebuildSystemPrompt(
         cwd: input.cwd,
       }),
   });
+  mark("build");
+  mark("sp-done");
 }
 
 /** Sandbox / resume / custom-agent notes for the volatile `<session_notes>` tail. */
@@ -189,10 +217,9 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
   const sb = host.sandboxResolution;
   const probed = detectSandboxEnforcement();
   const unavailable = sandboxUnavailableNow(host);
-  const wslEnv = probed.backend === "wsl-bwrap" ? await wslEnvironmentProbe() : null;
   const sandboxNote =
     sb.mode === "off"
-      ? `Sandbox: mode=off (no OS confinement).`
+      ? formatSandboxOffNote({ backend: probed.backend, configuredShell: host.config.shellPath })
       : formatSandboxPromptNote({
           mode: sb.mode,
           network: sb.network,
@@ -208,7 +235,6 @@ async function buildSessionNotes(host: PersistHost): Promise<string> {
           unavailableHint: unavailable
             ? buildSandboxUnavailable().hint
             : undefined,
-          wsl: wslEnv,
         });
   const customAgentsBlock = renderCustomAgentsBlock(host.customAgents);
   const checkpoint = await readCheckpoint(host.cwd, host.id);

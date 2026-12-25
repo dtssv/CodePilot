@@ -74,6 +74,15 @@ describe("sessionIndex (SQLite metadata index)", () => {
     expect(i.list().map((s) => s.id)).toEqual(["real"]);
   });
 
+  it("get() returns the last indexed snapshot without requiring another list()", () => {
+    const i = open();
+    writeSession(dir!, "s1", { user: "hello", model: "m-a" });
+    expect(i.get("s1")).toBeUndefined();
+    i.list();
+    expect(i.get("s1")).toMatchObject({ id: "s1", model: "m-a" });
+    expect(i.get("missing")).toBeUndefined();
+  });
+
   it("resolves a forked child's inherited metadata", () => {
     const i = open();
     writeSession(dir!, "parent", { user: "inherited question", model: "m-parent" });

@@ -99,6 +99,52 @@ describe("transcript projection message folding", () => {
       tool: { id: "t1", name: "read_file", status: "ok", result: "done" },
     });
   });
+
+  it("places a late assistant message before the tool rows it produced", () => {
+    const message = {
+      type: "message",
+      id: "a1",
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "inspect the file" },
+        { type: "tool_use", id: "t1", name: "read_file", input: { path: "a.ts" } },
+      ],
+    } as Event;
+    let rows: TestRow[] = [];
+    rows = project(rows, { type: "tool_call", id: "t1", name: "read_file", input: { path: "a.ts" } } as Event, terminal, true).rows;
+    rows = project(rows, { type: "tool_result", toolCallId: "t1", name: "read_file", content: "done" } as Event, terminal, true).rows;
+    rows = project(rows, message, terminal, true).rows;
+    expect(skeletons(rows).map((row) => row.kind)).toEqual(["message", "tool"]);
+    expect(skeletons(rows)[0]).toMatchObject({
+      kind: "message",
+      message: { id: "a1", reasoning: "inspect the file" },
+    });
+
+    rows = project(rows, { type: "tool_result", toolCallId: "t1", name: "read_file", content: "done again" } as Event, terminal, true).rows;
+    const tools = skeletons(rows).filter((row) => row.kind === "tool");
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({ kind: "tool", tool: { id: "t1", result: "done again" } });
+  });
+
+  it("keeps a live reasoning row ahead of the tools sealed under the same message id", () => {
+    let rows: TestRow[] = [];
+    rows = project(rows, {
+      type: "message_delta",
+      messageId: "a1",
+      delta: { type: "reasoning", text: "inspect the file" },
+    } as Event).rows;
+    rows = project(rows, { type: "tool_call", id: "t1", name: "read_file", input: { path: "a.ts" } } as Event).rows;
+    rows = project(rows, {
+      type: "message",
+      id: "a1",
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "inspect the file" },
+        { type: "tool_use", id: "t1", name: "read_file", input: { path: "a.ts" } },
+      ],
+    } as Event).rows;
+    expect(skeletons(rows).map((row) => row.kind)).toEqual(["message", "tool"]);
+  });
 });
 
 describe("transcript projection tool lifecycle", () => {

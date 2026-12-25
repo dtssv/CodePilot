@@ -11,24 +11,18 @@ import {
   planProgress,
   toolTarget,
   toolVerb,
-  touchedFiles,
+  sessionTouchedFiles,
   type TouchedFile,
 } from "../state/selectors.js";
 import { t } from "../i18n.js";
 import { effectiveContextTokens } from "../state/context.js";
 import { Composer, type ComposerProps } from "./Chrome.js";
 import {
-  BookIcon,
-  ChartIcon,
   ExternalIcon,
   FileIcon,
   FolderIcon,
-  GlobeIcon,
-  LogoMark,
-  PencilIcon,
   RocketIcon,
   SpinnerIcon,
-  WrenchIcon,
   XIcon,
 } from "./Icons.js";
 import { parentPath, previewKind } from "../state/paths.js";
@@ -40,49 +34,30 @@ import { HighlightedCode } from "./HighlightedCode.js";
 import { Markdown } from "./Markdown.js";
 import { PlanChecklist, ProgressBar } from "./Transcript.js";
 
-interface Template {
-  title: string;
-  prompt: string;
-  icon: (p: { className?: string }) => React.ReactElement;
-  tint: string;
-}
-
-const TEMPLATES: Template[] = [
+const TEMPLATES: Array<{ title: string; prompt: string }> = [
   {
     title: "Organize a folder",
     prompt: "Sort the files in this folder into sensible subfolders and give me a summary of what moved.",
-    icon: FolderIcon,
-    tint: "from-[#8b7cff]/25 to-[#8b7cff]/5 text-[#8b7cff]",
   },
   {
     title: "Write a weekly report",
     prompt: "Read the git log of the last 7 days and write a concise weekly report grouped by theme.",
-    icon: PencilIcon,
-    tint: "from-[#3fc6ff]/25 to-[#3fc6ff]/5 text-[#29a8db]",
   },
   {
     title: "Analyze data",
     prompt: "Find the CSV/Excel files here, analyze them and summarize the key findings with numbers.",
-    icon: ChartIcon,
-    tint: "from-[#3fb97f]/25 to-[#3fb97f]/5 text-[#2f9e6a]",
   },
   {
     title: "Fix failing tests",
     prompt: "Run the test suite, find the failing tests and fix them. Explain each fix.",
-    icon: WrenchIcon,
-    tint: "from-[#e8b04a]/25 to-[#e8b04a]/5 text-[#c48a1f]",
   },
   {
     title: "Write documentation",
     prompt: "Write a README for this project: what it does, how to run it, and the main modules.",
-    icon: BookIcon,
-    tint: "from-[#f0616d]/20 to-[#f0616d]/5 text-[#d94a57]",
   },
   {
     title: "Research a topic",
     prompt: "Research the topic I describe next on the web and write a sourced summary.",
-    icon: GlobeIcon,
-    tint: "from-[#5b8dff]/25 to-[#5b8dff]/5 text-[#4a7ae8]",
   },
 ];
 
@@ -98,41 +73,28 @@ export function AgentHome({
 }): React.ReactElement {
   return (
     <div className="relative flex min-h-full flex-col items-center justify-center px-6 py-10">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-72 opacity-70 [background:radial-gradient(50%_60%_at_50%_0%,var(--color-accent-dim),transparent)]" />
       <div className="relative w-full max-w-2xl">
         <div className="mb-7 flex flex-col items-center text-center">
-          <LogoMark size={52} className="mb-4 drop-shadow-[0_8px_24px_rgba(109,91,246,0.35)]" />
-          <h1 className="text-[24px] font-semibold tracking-tight text-[var(--color-ink)]">
+          <h1 className="text-[28px] font-semibold tracking-tight text-[var(--color-ink)]">
             {t("What should we get done today?")}
           </h1>
-          <p className="mt-2 max-w-md text-[13px] leading-5 text-[var(--color-ink-dim)]">
-            {t("CodePilot plans the work, carries it out step by step and reports back.")}
-          </p>
         </div>
         <Composer {...composer} size="lg" autoFocus />
         {cwd && (
-          <div className="mt-2 flex items-center justify-center gap-1.5 text-[11.5px] text-[var(--color-ink-faint)]">
+          <div className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-[var(--color-ink-faint)]">
             <FolderIcon className="h-3 w-3" />
             <span className="truncate font-mono">{cwd}</span>
           </div>
         )}
-        <div className="mt-8 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-6 flex flex-col gap-1">
           {TEMPLATES.map((tpl) => (
             <button
               key={tpl.title}
               type="button"
               onClick={() => onPickTemplate(t(tpl.prompt))}
-              className="group flex items-start gap-3 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] p-3 text-left transition-all hover:-translate-y-0.5 hover:border-[var(--color-edge)] hover:shadow-md"
+              className="rounded-[10px] px-3 py-2 text-left text-[13px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
             >
-              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br ${tpl.tint}`}>
-                <tpl.icon className="h-4 w-4" />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[12.5px] font-medium text-[var(--color-ink)]">{t(tpl.title)}</span>
-                <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-4 text-[var(--color-ink-faint)]">
-                  {t(tpl.prompt)}
-                </span>
-              </span>
+              {t(tpl.title)}
             </button>
           ))}
         </div>
@@ -154,7 +116,7 @@ export function TaskPanel({
   sessionId?: string;
 }): React.ReactElement {
   const progress = planProgress(state.plan);
-  const files = touchedFiles(state.rows);
+  const files = sessionTouchedFiles(state.touchedFiles, state.rows);
   const activity = currentActivity(state.rows);
   const busy = state.status !== "idle";
 
@@ -178,7 +140,7 @@ export function TaskPanel({
           <div className="flex items-center gap-2 text-[12px]">
             <SpinnerIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
             <span className="shrink-0 text-[var(--color-ink-dim)]">{t(toolVerb(activity.name, activity.input))}</span>
-            <span className="min-w-0 truncate font-mono text-[11.5px] text-[var(--color-ink)]">
+            <span className="min-w-0 truncate font-mono text-[12px] text-[var(--color-ink)]">
               {toolTarget(activity.input, activity.name)}
             </span>
           </div>
@@ -250,16 +212,16 @@ function DeliverableItem({ file, onOpen }: { file: TouchedFile; onOpen(): void }
         type="button"
         onClick={onOpen}
         title={file.path}
-        className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
+        className="flex w-full items-center gap-2 rounded-sm px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
       >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent-dim)] text-[var(--color-accent)]">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]">
           <FileIcon className="h-3.5 w-3.5" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12.5px] text-[var(--color-ink)]">{name}</span>
-          <span className="block truncate font-mono text-[10.5px] text-[var(--color-ink-faint)]">{file.path}</span>
+          <span className="block truncate text-[13px] text-[var(--color-ink)]">{name}</span>
+          <span className="block truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{file.path}</span>
         </span>
-        <span className="shrink-0 text-right font-mono text-[10.5px]">
+        <span className="shrink-0 text-right font-mono text-[11px]">
           {file.added > 0 && <span className="text-[var(--color-add)]">+{file.added}</span>}
           {file.removed > 0 && <span className="ml-1 text-[var(--color-remove)]">−{file.removed}</span>}
         </span>
@@ -278,7 +240,7 @@ function Section({
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <section className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+    <section className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
       <div className="mb-2.5 flex items-center">
         <span className="text-[12px] font-semibold text-[var(--color-ink)]">{title}</span>
         {right && <span className="ml-auto text-[11px] text-[var(--color-ink-faint)]">{right}</span>}
@@ -471,7 +433,7 @@ function DirectoryListing({
   onUp(): void;
 }): React.ReactElement {
   const rowClass =
-    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left font-mono text-[12px] transition-colors hover:bg-[var(--color-surface-hover)]";
+    "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left font-mono text-[12px] transition-colors hover:bg-[var(--color-surface-hover)]";
   return (
     <div>
       {parent && (
@@ -486,7 +448,7 @@ function DirectoryListing({
         entries.map((e) => (
           <button key={e.path} type="button" className={rowClass} onClick={() => onOpen(e.path)} title={e.path}>
             {e.kind === "directory" ? (
-              <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+              <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-faint)]" />
             ) : (
               <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-faint)]" />
             )}
@@ -495,7 +457,7 @@ function DirectoryListing({
               {e.kind === "directory" ? "/" : ""}
             </span>
             {e.kind === "file" && e.size !== undefined && (
-              <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-[var(--color-ink-faint)]">
+              <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--color-ink-faint)]">
                 {formatBytes(e.size)}
               </span>
             )}
@@ -605,18 +567,18 @@ export function FilePreview({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm sm:p-6" onClick={onClose}>
       <div
-        className="relative flex max-h-full w-full max-w-4xl animate-fade-in flex-col overflow-hidden rounded-2xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+        className="relative flex max-h-full w-full max-w-4xl animate-fade-in flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-[var(--color-edge-subtle)] px-4 py-2.5">
           {payload?.kind === "directory" ? (
-            <FolderIcon className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
+            <FolderIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-faint)]" />
           ) : (
-            <FileIcon className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
+            <FileIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-faint)]" />
           )}
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-medium text-[var(--color-ink)]">{name}</div>
-            <div className="truncate font-mono text-[10.5px] text-[var(--color-ink-faint)]">{resolvedPath}</div>
+            <div className="truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{resolvedPath}</div>
           </div>
           <div className="ml-auto flex items-center gap-1">
             {onOpenExternally && (
@@ -632,12 +594,12 @@ export function FilePreview({
         <div ref={contentRef} className="min-h-40 flex-1 overflow-auto p-4">
           {error ? (
             /ENOENT|no such file/i.test(error) ? (
-              <div className="flex flex-col gap-1 text-[12.5px]">
+              <div className="flex flex-col gap-1 text-[13px]">
                 <span className="text-[var(--color-ink-dim)]">{t("File not found — it may have been moved or deleted since it was referenced.")}</span>
                 <span className="font-mono text-[11px] text-[var(--color-ink-faint)]">{resolvedPath}</span>
               </div>
             ) : (
-              <div className="text-[12.5px] text-[var(--color-remove)]">{error}</div>
+              <div className="text-[13px] text-[var(--color-remove)]">{error}</div>
             )
           ) : payload === null ? (
             <SpinnerIcon className="h-4 w-4 text-[var(--color-accent)]" />
@@ -653,7 +615,7 @@ export function FilePreview({
               <img
                 src={`data:${payload.mediaType ?? "image/png"};base64,${payload.content}`}
                 alt={name}
-                className="max-h-[70vh] max-w-full rounded-lg border border-[var(--color-edge-subtle)] object-contain"
+                className="max-h-[70vh] max-w-full rounded-sm border border-[var(--color-edge-subtle)] object-contain"
               />
             </div>
           ) : kind === "markdown" ? (
@@ -662,8 +624,8 @@ export function FilePreview({
             <HighlightedCode
               code={payload.content}
               lang={langFromPath(resolvedPath)}
-              className="overflow-x-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-3 text-[12px] leading-5 [&>pre]:m-0 [&>pre]:whitespace-pre-wrap"
-              preClassName="overflow-x-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-3 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]"
+              className="overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-3 text-[12px] leading-5 [&>pre]:m-0 [&>pre]:whitespace-pre-wrap"
+              preClassName="overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-3 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]"
             />
           )}
           {payload?.kind === "file" && payload.truncated && (

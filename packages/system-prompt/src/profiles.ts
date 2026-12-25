@@ -19,7 +19,6 @@ export const PARENT_BLOCKS: readonly BlockId[] = [
   "evidence",
   "code-conventions",
   "planning",
-  "goals",
   "testing",
   "safety",
   "git",
@@ -27,7 +26,6 @@ export const PARENT_BLOCKS: readonly BlockId[] = [
   "tool-use",
   "mcp",
   "tone",
-  "memory",
   "project-notes",
 ] as const;
 

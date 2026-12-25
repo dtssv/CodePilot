@@ -42,7 +42,8 @@ describe("PermissionCard approval profile presentation", () => {
       },
     });
     expect(text).toContain("Allow 3 listed hosts this session");
-    expect(text).toContain("Always allow 3 listed hosts (project)");
+    expect(text).toContain("Allow once");
+    expect(text).toContain("Deny");
     expect(text).toContain("web_search(domain:google.serper.dev)");
   });
 

@@ -268,9 +268,20 @@ export function App(props: AppProps): React.ReactElement {
       }
     });
     eventCoalescerRef.current = coalescer;
+    // `subscribe` replays history synchronously before returning. Fold that
+    // burst as replay so past system notices do not toast again, and so the
+    // first paint is one commit instead of one per historical event.
+    const replayed: Event[] = [];
+    let replaying = true;
     const unsubscribe = session.subscribe((ev: Event) => {
+      if (replaying) {
+        replayed.push(ev);
+        return;
+      }
       coalescer.push(ev);
     });
+    replaying = false;
+    if (replayed.length > 0) dispatch({ type: "events", events: replayed, replay: true });
     return () => {
       unsubscribe();
  // Discard, not flush: the re-run of this effect replays the history from

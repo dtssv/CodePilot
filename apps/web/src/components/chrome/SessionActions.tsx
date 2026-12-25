@@ -74,7 +74,7 @@ export function SessionActions({
           onClick={() => setBranchOpen(false)}
         >
           <div
-            className="flex max-h-[70vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-xl"
+            className="flex max-h-[70vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[var(--color-edge-subtle)] px-4 py-3">
@@ -85,7 +85,7 @@ export function SessionActions({
             </div>
             <div className="min-h-0 flex-1 overflow-auto p-2">
               {branchError && (
-                <div className="px-2 py-2 text-[12px] text-[var(--color-danger,#e5484d)]">{branchError}</div>
+                <div className="px-2 py-2 text-[12px] text-[var(--color-remove)]">{branchError}</div>
               )}
               {!branchError && branchNodes === null && (
                 <div className="px-2 py-2 text-[12px] text-[var(--color-ink-dim)]">{t("Loading…")}</div>
@@ -98,7 +98,7 @@ export function SessionActions({
                   onClick={() => {
                     void onBranchTo(node.id).then(() => setBranchOpen(false));
                   }}
-                  className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+                  className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-[12px] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                 >
                   <span className="w-12 shrink-0 tabular-nums text-[var(--color-ink-faint)]">
                     {node.index + 1}

@@ -39,6 +39,15 @@ export interface TuiPalette {
   diffAddedBg: string;
   diffRemovedBg: string;
   diffHunk: string;
+  /** "Your move" signal — approvals, questions, anything waiting on the user.
+   * Derived from `warn` when a theme does not define it; the two-signal
+   * discipline means this hue appears ONLY where the session is blocked on
+   * a human decision. */
+  signal: string;
+  /** The track line running down the transcript's left edge. Derived from
+   * `edge` when undefined; should sit visibly above the background (~3:1)
+   * without competing with text. */
+  track: string;
 }
 
 /** Base colours a theme must specify; semantic roles are optional overrides. */
@@ -58,6 +67,8 @@ export type ThemeDefinition = Pick<
       | "diffAddedBg"
       | "diffRemovedBg"
       | "diffHunk"
+      | "signal"
+      | "track"
     >
   >;
 
@@ -92,6 +103,8 @@ export function defineTheme(def: ThemeDefinition): TuiPalette {
     diffAddedBg: def.diffAddedBg ?? blendHex(def.edge, def.add, 0.28),
     diffRemovedBg: def.diffRemovedBg ?? blendHex(def.edge, def.remove, 0.28),
     diffHunk: def.diffHunk ?? def.info,
+    signal: def.signal ?? def.warn,
+    track: def.track ?? def.edge,
   };
 }
 
@@ -119,18 +132,21 @@ export const THEME_NAMES: readonly ThemeName[] = [
 
 export const THEMES: Record<ThemeName, TuiPalette> = {
   default: defineTheme({
-    accent: "#8b7cff",
-    accentStrong: "#6d5bf6",
-    info: "#4ba3ff",
-    add: "#3fb97f",
-    remove: "#f0616d",
+    accent: "#4cc9e8",
+    accentStrong: "#2fb3d9",
+    info: "#93b7db",
+    add: "#6bcb9b",
+    remove: "#f47c74",
     warn: "#e8b04a",
-    faint: "#6b7386",
-    edge: "#2a3142",
+    faint: "#8d929c",
+    edge: "#32363d",
     // Explicit: the derivation lands too close to common dark terminal
-    // backgrounds for the panel bands to read.
-    surface: "#252b3d",
-    selection: "#3d3654",
+    // backgrounds for the panel bands to read. Values mirror the web's
+    // near-black default tokens.
+    surface: "#1a1c20",
+    selection: "#2a2e34",
+    signal: "#ffb224",
+    track: "#6e7480",
   }),
   nord: defineTheme({
     accent: "#88c0d0",
@@ -258,6 +274,8 @@ const SEMANTIC_KEYS = [
   "diffAddedBg",
   "diffRemovedBg",
   "diffHunk",
+  "signal",
+  "track",
 ] as const;
 
 export interface CustomThemeLoadResult {

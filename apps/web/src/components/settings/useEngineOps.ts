@@ -9,6 +9,12 @@ import type { Codepilot } from "../../state/useCodepilot.js";
 import { describeError } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
 import { resolveServeUrl } from "./helpers.js";
+
+/** Default title for an idle-task draft: user data, so it is minted through
+ * the locale channel rather than pinned to either natural language. */
+function defaultIdleTitle(): string {
+  return t("Idle task");
+}
 import type { ScheduleModelOpt, Task } from "./types.js";
 
 export type UseEngineOpsParams = {
@@ -34,7 +40,7 @@ export function useEngineOps({ cp, section, setBusy, setError, setNotice }: UseE
   const [pairCwds, setPairCwds] = useState<string[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [idlePrompt, setIdlePrompt] = useState("");
-  const [idleTitle, setIdleTitle] = useState("闲时任务");
+  const [idleTitle, setIdleTitle] = useState(defaultIdleTitle());
   const [taskKind, setTaskKind] = useState<"idle" | "once" | "daily" | "weekly" | "interval" | "cron">("idle");
   const [taskAt, setTaskAt] = useState("09:00");
   const [taskOnceAt, setTaskOnceAt] = useState(""); // datetime-local value for one-time tasks
@@ -119,7 +125,7 @@ export function useEngineOps({ cp, section, setBusy, setError, setNotice }: UseE
 
   const cancelEditIdle = (): void => {
     setEditingTaskId(null);
-    setIdleTitle("闲时任务");
+    setIdleTitle(defaultIdleTitle());
     setIdlePrompt("");
     setIdleModelKey("");
     setIdleAgentMode("agent");
@@ -207,7 +213,7 @@ export function useEngineOps({ cp, section, setBusy, setError, setNotice }: UseE
     try {
       const { model, providerId } = parseIdleModel();
       await client.updateScheduledTask(editingTaskId, {
-        title: idleTitle.trim() || "闲时任务",
+        title: idleTitle.trim() || defaultIdleTitle(),
         prompt: idlePrompt.trim(),
         ...(taskKind === "idle" ? { idleAfterMs: 10 * 60 * 1000 } : {}),
         ...(taskKind === "once" ? { runAt: taskOnceAt ? new Date(taskOnceAt).getTime() : Date.now() } : {}),

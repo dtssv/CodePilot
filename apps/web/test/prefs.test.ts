@@ -13,6 +13,10 @@ import {
   replaceWorkspaces,
   loadDefaultReasoningEffort,
   saveDefaultReasoningEffort,
+  loadFontScale,
+  saveFontScale,
+  loadSendKey,
+  saveSendKey,
   loadReasoningEffort,
   loadReasoningEffortChoice,
   saveReasoningEffort,
@@ -231,5 +235,23 @@ describe("reasoning effort prefs", () => {
   it("ignores a stale stored tier instead of surfacing it", () => {
     local.setItem("codepilot.defaultReasoningEffort", "turbo");
     expect(loadDefaultReasoningEffort()).toBeUndefined();
+  });
+});
+
+describe("interface prefs", () => {
+  it("remembers font scale and falls back to default", () => {
+    expect(loadFontScale()).toBe("default");
+    saveFontScale("large");
+    expect(loadFontScale()).toBe("large");
+    saveFontScale("default");
+    expect(loadFontScale()).toBe("default");
+  });
+
+  it("remembers the send shortcut", () => {
+    expect(loadSendKey()).toBe("enter");
+    saveSendKey("mod-enter");
+    expect(loadSendKey()).toBe("mod-enter");
+    saveSendKey("enter");
+    expect(loadSendKey()).toBe("enter");
   });
 });

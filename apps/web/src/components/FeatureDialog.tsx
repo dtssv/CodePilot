@@ -123,7 +123,7 @@ function FeatureShell({
         className={
           fill
             ? "flex h-full w-full flex-col overflow-hidden bg-[var(--color-surface)]"
-            : "flex h-[min(720px,90vh)] w-full max-w-3xl animate-fade-in flex-col overflow-hidden rounded-2xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+            : "flex h-[min(720px,90vh)] w-full max-w-3xl animate-fade-in flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
         }
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -131,7 +131,7 @@ function FeatureShell({
         aria-label={title}
       >
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 sm:px-4">
-          <div className="min-w-0 flex-1 text-[13.5px] font-semibold text-[var(--color-ink)]">{title}</div>
+          <div className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--color-ink)]">{title}</div>
           <button type="button" className="cp-icon-btn" title={t("Close")} onClick={onClose}>
             <XIcon className="h-4 w-4" />
           </button>
@@ -142,9 +142,9 @@ function FeatureShell({
               <button
                 key={tab.id}
                 type="button"
-                className={`shrink-0 rounded-lg px-2.5 py-1 text-[12px] ${
+                className={`shrink-0 rounded-sm px-2.5 py-1 text-[12px] ${
                   activeTab === tab.id
-                    ? "bg-[var(--color-accent-dim)] text-[var(--color-ink)]"
+                    ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
                     : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
                 }`}
                 onClick={() => onTab(tab.id)}

@@ -122,14 +122,15 @@ function executeGoalStatus(input: {
 
 export const goalTool: GoalTool = {
   name: "goal",
-  exposure: "direct",
+  exposure: "deferred",
   concurrencySafe: () => false,
   description:
     "`action: \"start\"` with `objective` (optional maxRounds/reason) begins a host-driven " +
     "multi-round plan+verify loop (default maxRounds: 50). " +
     "`action: \"status\"` with `status: completed|blocked` (optional reason) ends it — at most " +
     "once per round; no-op outside a goal loop. " +
-    "When to escalate vs `plan`: system Long-horizon goals section.",
+    "Start one only for multi-round work with a clear acceptance bar that needs repeated " +
+    "plan→verify loops; ordinary refactors, bugfixes and few-step tasks stay on `plan`.",
   inputSchema: schema,
   permission: "read",
   permissionDomain: { kind: "content" },

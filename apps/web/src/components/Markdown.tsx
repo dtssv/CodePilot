@@ -29,7 +29,7 @@ function PathRef({
   const proven = useProvenPath(code);
 
   const plain = (
-    <code className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)]">
+    <code className="rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-ink-dim)]">
       {code}
     </code>
   );
@@ -43,7 +43,7 @@ function PathRef({
         type="button"
         title={t("Preview")}
         onClick={() => onOpenPath(proven.path + anchor)}
-        className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)] underline-offset-2 hover:underline"
+        className="rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-ink-dim)] underline-offset-2 hover:underline"
       >
         {code}
       </button>
@@ -55,7 +55,7 @@ function PathRef({
         type="button"
         title={t("Preview")}
         onClick={() => onOpenPath(code)}
-        className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)] underline-offset-2 hover:underline"
+        className="rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-ink-dim)] underline-offset-2 hover:underline"
       >
         {code}
       </button>
@@ -77,10 +77,10 @@ export function Markdown({
 }): React.ReactElement {
   const segments = useMemo(() => splitThinking(text, { final }), [text, final]);
   if (segments.length === 0) {
-    return <div className="cp-md text-[13.5px] leading-[1.7] text-[var(--color-ink-faint)]" />;
+    return <div className="cp-md text-[13px] leading-[1.7] text-[var(--color-ink-faint)]" />;
   }
   return (
-    <div className="cp-md space-y-2.5 text-[13.5px] leading-[1.7] break-words text-[var(--color-ink)]">
+    <div className="cp-md space-y-2.5 text-[13px] leading-[1.7] break-words text-[var(--color-ink)]">
       {segments.map((seg, i) =>
         seg.kind === "think" ? (
           <ThinkingFold key={i} text={seg.text} incomplete={seg.incomplete} />
@@ -127,13 +127,13 @@ function ThinkingFold({ text, incomplete }: { text: string; incomplete?: boolean
         aria-expanded={open}
         title={open ? t("Hide thinking") : t("Show thinking")}
         onClick={() => setOpen((v) => !v)}
-        className="group/think inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--color-ink-faint)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink-dim)]"
+        className="group/think inline-flex items-center gap-1 py-0.5 text-[13px] text-[var(--color-ink-faint)] transition-colors hover:text-[var(--color-ink-dim)]"
       >
-        <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-70" />
         <span className={incomplete ? "animate-pulse" : undefined}>{label}</span>
+        <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-50" />
       </button>
       {open && (
-        <div className="mt-1 border-l-2 border-[var(--color-edge)] pl-3 text-[12.5px] leading-[1.65] whitespace-pre-wrap text-[var(--color-ink-faint)]">
+        <div className="mt-1 text-[13px] leading-[1.65] whitespace-pre-wrap text-[var(--color-ink-faint)]">
           {text.trim() || (incomplete ? "…" : "")}
         </div>
       )}
@@ -252,7 +252,7 @@ export function normalizeSectionNumbers(blocks: Block[]): Block[] {
 
 // ----- rendering -------------------------------------------------------------
 
-const HEADING_SIZE = ["text-[17px]", "text-[15.5px]", "text-[14px]", "text-[13.5px]"];
+const HEADING_SIZE = ["text-[20px]", "text-[15px]", "text-[15px]", "text-[13px]"];
 
 function renderBlock(
   b: Block,
@@ -274,7 +274,7 @@ function renderBlock(
         <li key={j} className={it.task ? "flex list-none items-start gap-2 -ml-5" : "pl-0.5"}>
           {it.task && (
             <span
-              className={`mt-[5px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+              className={`mt-[5px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${
                 it.done ? "border-[var(--color-add)] bg-[var(--color-add)] text-white" : "border-[var(--color-edge)]"
               }`}
             >
@@ -296,14 +296,14 @@ function renderBlock(
     }
     case "quote":
       return (
-        <blockquote key={i} className="border-l-[3px] border-[var(--color-accent)]/50 pl-3 whitespace-pre-wrap text-[var(--color-ink-dim)]">
+        <blockquote key={i} className="border-l-[3px] border-[var(--color-edge)] pl-3 whitespace-pre-wrap text-[var(--color-ink-dim)]">
           {inline(b.text, onOpenPath)}
         </blockquote>
       );
     case "table":
       return (
-        <div key={i} className="overflow-x-auto rounded-lg border border-[var(--color-edge-subtle)]">
-          <table className="w-full border-collapse text-[12.5px]">
+        <div key={i} className="overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)]">
+          <table className="w-full border-collapse text-[13px]">
             <thead className="bg-[var(--color-surface-sunken)]">
               <tr>
                 {b.header.map((h, j) => (
@@ -354,9 +354,9 @@ function CodeBlock({
   const [copied, setCopied] = useState(false);
   const [inserted, setInserted] = useState(false);
   return (
-    <div className="group/code overflow-hidden rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]">
-      <div className="flex items-center gap-1 border-b border-[var(--color-edge-subtle)] px-3 py-1">
-        <span className="font-mono text-[10.5px] tracking-wide text-[var(--color-ink-faint)] lowercase">{lang || "text"}</span>
+    <div className="group/code overflow-hidden rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]">
+      <div className="flex items-center gap-1 px-3 pt-1.5 pb-0.5">
+        <span className="font-mono text-[11px] tracking-wide text-[var(--color-ink-faint)] lowercase">{lang || "text"}</span>
         {onInsertCode && (
           <button
             type="button"
@@ -366,7 +366,7 @@ function CodeBlock({
                 setTimeout(() => setInserted(false), 1200);
               }
             }}
-            className="ml-auto flex items-center gap-1 rounded px-1 text-[10.5px] text-[var(--color-ink-faint)] opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-[var(--color-ink)]"
+            className="ml-auto flex items-center gap-1 rounded-sm px-1 text-[11px] text-[var(--color-ink-faint)] opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-[var(--color-ink)]"
             title={t("Insert at cursor")}
           >
             {inserted ? <CheckIcon className="h-3 w-3" /> : t("Insert")}
@@ -380,7 +380,7 @@ function CodeBlock({
               setTimeout(() => setCopied(false), 1200);
             });
           }}
-          className={`flex items-center gap-1 rounded px-1 text-[10.5px] text-[var(--color-ink-faint)] opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-[var(--color-ink)] ${onInsertCode ? "" : "ml-auto"}`}
+          className={`flex items-center gap-1 rounded-sm px-1 text-[11px] text-[var(--color-ink-faint)] opacity-0 transition-opacity group-hover/code:opacity-100 hover:text-[var(--color-ink)] ${onInsertCode ? "" : "ml-auto"}`}
           title="Copy"
         >
           {copied ? <CheckIcon className="h-3 w-3" /> : <CopyIcon className="h-3 w-3" />}
@@ -420,7 +420,7 @@ function inline(text: string, onOpenPath?: (path: string) => void): ReactNode {
         out.push(<PathRef key={k++} code={code} onOpenPath={onOpenPath} />);
       } else {
         out.push(
-          <code key={k++} className="rounded-md bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-accent)]">
+          <code key={k++} className="rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--color-ink-dim)]">
             {code}
           </code>,
         );
@@ -459,7 +459,7 @@ function Link({ href, children }: { href: string; children: ReactNode }): React.
       target="_blank"
       rel="noreferrer noopener"
       onClick={openInApp}
-      className="text-[var(--color-accent)] underline decoration-[var(--color-accent)]/30 underline-offset-2 hover:decoration-[var(--color-accent)]"
+      className="text-[var(--color-ink)] underline decoration-[var(--color-edge)] underline-offset-2 hover:decoration-[var(--color-ink-dim)]"
     >
       {children}
     </a>

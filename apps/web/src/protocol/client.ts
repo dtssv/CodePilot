@@ -1083,6 +1083,18 @@ export class CodepilotClient {
     return clientSession.searchSessions(this.rpcHost(), query, cwd);
   }
 
+  /** Cross-session attention: sessions sitting on an unanswered
+   * permission/question prompt right now. Drives the waiting badge on the
+   * session list — absent on hosts without the method (degrade to empty). */
+  async listWaitingSessions(): Promise<{ sessionId: string; kinds: ("permission" | "question")[] }[]> {
+    try {
+      const res = await this.call<{ waiting: { sessionId: string; kinds: ("permission" | "question")[] }[] }>("session/waiting");
+      return res.waiting;
+    } catch {
+      return [];
+    }
+  }
+
  /**
  * Re-run `initialize` with a new default cwd (workspace focus) without
  * dropping the WebSocket. Used when the user opens / switches folders.

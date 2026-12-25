@@ -1,10 +1,24 @@
 import type { AgentMode, PermissionMode } from "@codepilot/core";
+import { Toggle } from "../Toggle.js";
+import { useState } from "react";
 import type React from "react";
 import type { SearchEngineInfo } from "../../protocol/client.js";
 import type { SandboxStatusInfo } from "../../protocol/clientTypes.js";
 import { sandboxStatusHint } from "../../sandboxStatus.js";
 import { getLocale, t, type Locale } from "../../i18n.js";
-import { saveDefaultAgentMode, savePermissionMode } from "../../prefs.js";
+import {
+  loadDefaultReasoningEffort,
+  loadFontScale,
+  loadSendKey,
+  saveDefaultAgentMode,
+  saveFontScale,
+  savePermissionMode,
+  saveSendKey,
+  type FontScale,
+  type SendKey,
+} from "../../prefs.js";
+import { REASONING_EFFORTS, type ReasoningEffort } from "../../reasoningEffort.js";
+import { effortLabel } from "../thinkingEffortChoices.js";
 import {
   THEME_NAMES,
   type Layout,
@@ -18,7 +32,10 @@ import { THEME_NAME_LABELS } from "./types.js";
 
 export type PanelPosition = "left" | "right" | "top" | "bottom";
 
+export type GeneralPane = "general" | "appearance" | "conversation" | "search";
+
 export type GeneralSectionProps = {
+  pane: GeneralPane;
   cp: Codepilot;
   state: Codepilot["state"];
   themePreference: ThemePreference;
@@ -73,6 +90,7 @@ export type GeneralSectionProps = {
 };
 
 export function GeneralSection({
+  pane,
   cp,
   state,
   themePreference,
@@ -107,12 +125,17 @@ export function GeneralSection({
   saveWebSearch,
   busy,
 }: GeneralSectionProps): React.ReactElement {
+  const [fontScale, setFontScale] = useState<FontScale>(() => loadFontScale());
+  const [sendKey, setSendKey] = useState<SendKey>(() => loadSendKey());
+  const [defaultEffort, setDefaultEffort] = useState<ReasoningEffort | "">(() => loadDefaultReasoningEffort() ?? "");
+  const card = "divide-y divide-[var(--color-edge-subtle)] overflow-hidden rounded-[12px] border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]";
   return (
-        <div className="space-y-3">
-          <div className="divide-y divide-[var(--color-edge-subtle)] overflow-hidden rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
-            <GeneralRow title={t("Language")}>
+        <div className="space-y-4">
+          {pane === "general" && (
+          <div className={card}>
+            <GeneralRow title={t("Language")} detail={t("Interface language")}>
               <select
-                className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
+                className="cp-input cp-select py-1.5 text-[13px]"
                 value={getLocale()}
                 aria-label={t("Language")}
                 onChange={(e) => onLocale(e.target.value as Locale)}
@@ -121,22 +144,10 @@ export function GeneralSection({
                 <option value="en">{t("English")}</option>
               </select>
             </GeneralRow>
-            <GeneralRow title={t("Theme")}>
-              <select
-                className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
-                value={themePreference}
-                aria-label={t("Theme")}
-                onChange={(e) => onTheme(e.target.value as ThemePreference)}
-              >
-                <option value="system">{t("System")}</option>
-                <option value="light">{t("Light")}</option>
-                <option value="dark">{t("Dark")}</option>
-              </select>
-            </GeneralRow>
             {layout === "embedded" && onPanelPosition && (
               <GeneralRow title={t("Panel position")}>
                 <select
-                  className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
+                  className="cp-input cp-select py-1.5 text-[13px]"
                   value={panelPosition ?? "left"}
                   aria-label={t("Panel position")}
                   onChange={(e) => onPanelPosition(e.target.value as PanelPosition)}
@@ -148,9 +159,38 @@ export function GeneralSection({
                 </select>
               </GeneralRow>
             )}
-            <GeneralRow title={t("Palette")}>
+            {layout !== "embedded" && (
+              <GeneralRow title={t("Layout")} detail={t("Choose the workspace layout")}>
+                <select
+                  className="cp-input cp-select py-1.5 text-[13px]"
+                  value={layout}
+                  aria-label={t("Layout")}
+                  onChange={(e) => onLayout(e.target.value as Layout)}
+                >
+                  <option value="web">{t("Code view")}</option>
+                  <option value="agent">{t("Agent view")}</option>
+                </select>
+              </GeneralRow>
+            )}
+          </div>
+          )}
+          {pane === "appearance" && (
+          <div className={card}>
+            <GeneralRow title={t("Theme")} detail={t("Light, dark, or follow the system")}>
               <select
-                className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
+                className="cp-input cp-select py-1.5 text-[13px]"
+                value={themePreference}
+                aria-label={t("Theme")}
+                onChange={(e) => onTheme(e.target.value as ThemePreference)}
+              >
+                <option value="system">{t("System")}</option>
+                <option value="light">{t("Light")}</option>
+                <option value="dark">{t("Dark")}</option>
+              </select>
+            </GeneralRow>
+            <GeneralRow title={t("Palette")} detail={t("Named color palette")}>
+              <select
+                className="cp-input cp-select py-1.5 text-[13px]"
                 value={themeName}
                 aria-label={t("Palette")}
                 onChange={(e) => onThemeName(e.target.value as ThemeName)}
@@ -162,22 +202,29 @@ export function GeneralSection({
                 ))}
               </select>
             </GeneralRow>
-            {layout !== "embedded" && (
-              <GeneralRow title={t("Layout")}>
-                <select
-                  className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
-                  value={layout}
-                  aria-label={t("Layout")}
-                  onChange={(e) => onLayout(e.target.value as Layout)}
-                >
-                  <option value="web">{t("Code view")}</option>
-                  <option value="agent">{t("Agent view")}</option>
-                </select>
-              </GeneralRow>
-            )}
-            <GeneralRow title={t("Permission mode")}>
+            <GeneralRow title={t("Font size")} detail={t("Scales the interface text")}>
               <select
-                className="cp-input w-auto min-w-[9.5rem] shrink-0 py-1.5 text-[12.5px]"
+                className="cp-input cp-select py-1.5 text-[13px]"
+                value={fontScale}
+                aria-label={t("Font size")}
+                onChange={(e) => {
+                  const next = e.target.value as FontScale;
+                  setFontScale(next);
+                  saveFontScale(next);
+                }}
+              >
+                <option value="small">{t("Small")}</option>
+                <option value="default">{t("Default")}</option>
+                <option value="large">{t("Large")}</option>
+              </select>
+            </GeneralRow>
+          </div>
+          )}
+          {pane === "conversation" && (
+          <div className={card}>
+            <GeneralRow title={t("Permission mode")} detail={t("How tool calls are approved")}>
+              <select
+                className="cp-input cp-select py-1.5 text-[13px]"
                 value={permissionMode}
                 aria-label={t("Permission mode")}
                 onChange={(e) => {
@@ -194,9 +241,9 @@ export function GeneralSection({
                 <option value="yolo">{t("Full access (YOLO)")}</option>
               </select>
             </GeneralRow>
-            <GeneralRow title={t("Default mode")}>
+            <GeneralRow title={t("Default mode")} detail={t("Mode used when a session starts")}>
               <select
-                className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
+                className="cp-input cp-select py-1.5 text-[13px]"
                 value={state.agentMode}
                 aria-label={t("Default mode")}
                 onChange={(e) => {
@@ -210,23 +257,45 @@ export function GeneralSection({
                 <option value="agent">{t("Agent")}</option>
               </select>
             </GeneralRow>
-            {lanAccess !== null && (
-              <GeneralRow title={t("Allow phone access (same Wi‑Fi)")}>
-                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-[var(--color-ink-dim)]">
-                  <input
-                    type="checkbox"
-                    checked={lanAccess}
-                    disabled={lanBusy}
-                    onChange={(e) => void toggleLanAccess(e.target.checked)}
-                  />
-                  {lanBusy ? `${t("Applying")}…` : lanAccess ? t("On") : t("Off")}
-                </label>
-              </GeneralRow>
-            )}
+            <GeneralRow title={t("Default intensity")} detail={t("Thinking intensity used when a model has no override")}>
+              <select
+                className="cp-input cp-select py-1.5 text-[13px]"
+                value={defaultEffort}
+                aria-label={t("Default intensity")}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const next = raw === "" ? undefined : (raw as ReasoningEffort);
+                  setDefaultEffort(next ?? "");
+                  void cp.setDefaultReasoningEffort(next);
+                }}
+              >
+                <option value="">{t("Not set")}</option>
+                {REASONING_EFFORTS.map((tier) => (
+                  <option key={tier} value={tier}>
+                    {effortLabel(tier)}
+                  </option>
+                ))}
+              </select>
+            </GeneralRow>
+            <GeneralRow title={t("Send shortcut")} detail={t("Which key sends the message")}>
+              <select
+                className="cp-input cp-select py-1.5 text-[13px]"
+                value={sendKey}
+                aria-label={t("Send shortcut")}
+                onChange={(e) => {
+                  const next = e.target.value as SendKey;
+                  setSendKey(next);
+                  saveSendKey(next);
+                }}
+              >
+                <option value="enter">{t("Enter to send")}</option>
+                <option value="mod-enter">{t("Ctrl+Enter to send")}</option>
+              </select>
+            </GeneralRow>
             {sandboxMode !== null && (
-              <GeneralRow title={t("Tool sandbox")} hint={sandboxStatusHint(sandboxStatus)}>
+              <GeneralRow title={t("Tool sandbox")} hint={sandboxStatusHint(sandboxStatus)} detail={t("Limits where tools can write")}>
                 <select
-                  className="cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]"
+                  className="cp-input cp-select py-1.5 text-[13px]"
                   value={sandboxMode}
                   aria-label={t("Tool sandbox")}
                   disabled={sandboxBusy}
@@ -243,8 +312,25 @@ export function GeneralSection({
               </GeneralRow>
             )}
           </div>
+          )}
+          {pane === "general" && (
+          <>
+            {lanAccess !== null && (
+              <div className={card}>
+                <GeneralRow title={t("Allow phone access (same Wi‑Fi)")}>
+                  <span className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--color-ink-faint)]">
+                    {lanBusy ? `${t("Applying")}…` : undefined}
+                    <Toggle
+                      checked={lanAccess}
+                      disabled={lanBusy}
+                      onChange={(next) => void toggleLanAccess(next)}
+                    />
+                  </span>
+                </GeneralRow>
+              </div>
+            )}
 
-          <div className="overflow-hidden rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
+          <div className="overflow-hidden rounded-[12px] border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
             <GeneralRow title={t("Engine updates")} hint={updateInfo ? `${t("Current")}: ${updateInfo.current}${updateInfo.available ? ` → ${updateInfo.latest ?? ""}` : ` · ${t("up to date")}`}` : t("Check for a newer engine")}>
               <div className="flex shrink-0 items-center gap-2">
                 {updateInfo?.available && updateInfo.canAutoApply && (
@@ -258,24 +344,24 @@ export function GeneralSection({
               </div>
             </GeneralRow>
           </div>
+          </>
+          )}
 
-          <div className="overflow-hidden rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+          {pane === "search" && (
+          <>
+          <div className="overflow-hidden rounded-[12px] border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-4">
             <div className="flex items-center justify-between">
               <div className="text-[13px] font-medium text-[var(--color-ink)]">{t("Image generation")}</div>
-              <label className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--color-ink-dim)]">
-                <input
-                  type="checkbox"
-                  checked={imgGen.enabled}
-                  onChange={(e) => setImgGen((p) => ({ ...p, enabled: e.target.checked }))}
-                />
-                {t("Enabled")}
-              </label>
+              <Toggle
+                checked={imgGen.enabled}
+                onChange={(next) => setImgGen((p) => ({ ...p, enabled: next }))}
+              />
             </div>
             <div className="mt-2 space-y-2">
               <label className="block">
                 <span className="cp-eyebrow">{t("Base URL")}</span>
                 <input
-                  className="cp-input mt-0.5 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 w-full text-[13px]"
                   placeholder="https://api.openai.com/v1"
                   value={imgGen.baseURL}
                   onChange={(e) => setImgGen((p) => ({ ...p, baseURL: e.target.value }))}
@@ -285,7 +371,7 @@ export function GeneralSection({
                 <span className="cp-eyebrow">{t("API key")}</span>
                 <input
                   type="password"
-                  className="cp-input mt-0.5 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 w-full text-[13px]"
                   placeholder={imgGen.hasApiKey ? "••••••• (" + t("saved") + ")" : ""}
                   value={imgGen.apiKey}
                   onChange={(e) => setImgGen((p) => ({ ...p, apiKey: e.target.value }))}
@@ -294,7 +380,7 @@ export function GeneralSection({
               <label className="block">
                 <span className="cp-eyebrow">{t("Model")}</span>
                 <input
-                  className="cp-input mt-0.5 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 w-full text-[13px]"
                   placeholder="gpt-image-1"
                   value={imgGen.model}
                   onChange={(e) => setImgGen((p) => ({ ...p, model: e.target.value }))}
@@ -311,13 +397,13 @@ export function GeneralSection({
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+          <div className="overflow-hidden rounded-[12px] border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-4">
             <div className="text-[13px] font-medium text-[var(--color-ink)]">{t("Web search")}</div>
             <div className="mt-2 space-y-2">
               <label className="block">
                 <span className="cp-eyebrow">{t("Search engine")}</span>
                 <select
-                  className="cp-input mt-0.5 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 w-full text-[13px]"
                   value={search.choice}
                   aria-label={t("Search engine")}
                   onChange={(e) => {
@@ -365,7 +451,7 @@ export function GeneralSection({
                   <span className="cp-eyebrow">{t("API key")}</span>
                   <input
                     type="password"
-                    className="cp-input mt-0.5 w-full text-[12.5px]"
+                    className="cp-input mt-0.5 w-full text-[13px]"
                     placeholder={search.hasApiKey ? "••••••• (" + t("saved") + ")" : selectedEngine.keyEnvVar ?? ""}
                     value={search.apiKey}
                     onChange={(e) => setSearch((p) => ({ ...p, apiKey: e.target.value }))}
@@ -384,7 +470,7 @@ export function GeneralSection({
                     <label key={varName} className="block">
                       <span className="cp-eyebrow">{varName}</span>
                       <input
-                        className="cp-input mt-0.5 w-full text-[12.5px]"
+                        className="cp-input mt-0.5 w-full text-[13px]"
                         placeholder={`\${${varName}}`}
                         value={search.env[varName] ?? ""}
                         onChange={(e) =>
@@ -402,7 +488,7 @@ export function GeneralSection({
                 </div>
               )}
               {search.choice === "__custom__" && (
-                <div className="space-y-2 rounded-lg border border-[var(--color-edge-subtle)] p-2">
+                <div className="space-y-2 rounded-sm border border-[var(--color-edge-subtle)] p-2">
                   <label className="block">
                     <span className="cp-eyebrow">{t("URL template")}</span>
                     <input
@@ -423,7 +509,7 @@ export function GeneralSection({
                   <label className="block">
                     <span className="cp-eyebrow">{t("Method")}</span>
                     <select
-                      className="cp-input mt-0.5 w-auto min-w-[6rem] text-[12.5px]"
+                      className="cp-input mt-0.5 w-full text-[13px]"
                       value={search.customDraft.method}
                       onChange={(e) =>
                         setSearch((p) => ({
@@ -512,7 +598,7 @@ export function GeneralSection({
                     <span className="cp-eyebrow">{t("API key (fills ${ENV} when unset)")}</span>
                     <input
                       type="password"
-                      className="cp-input mt-0.5 w-full text-[12.5px]"
+                      className="cp-input mt-0.5 w-full text-[13px]"
                       placeholder={search.hasApiKey ? "••••••• (" + t("saved") + ")" : ""}
                       value={search.apiKey}
                       onChange={(e) => setSearch((p) => ({ ...p, apiKey: e.target.value }))}
@@ -526,7 +612,7 @@ export function GeneralSection({
                     <label key={varName} className="block">
                       <span className="cp-eyebrow">{varName}</span>
                       <input
-                        className="cp-input mt-0.5 w-full text-[12.5px]"
+                        className="cp-input mt-0.5 w-full text-[13px]"
                         placeholder={`\${${varName}}`}
                         value={search.env[varName] ?? ""}
                         onChange={(e) =>
@@ -550,6 +636,8 @@ export function GeneralSection({
               </button>
             </div>
           </div>
+          </>
+          )}
         </div>
   );
 }

@@ -48,7 +48,7 @@ describe("context gauge branch matrix", () => {
   it("severity colours map to their CSS variables", () => {
     expect(severityColor("critical")).toBe("var(--color-remove)");
     expect(severityColor("warn")).toContain("warn");
-    expect(severityColor("ok")).toBe("var(--color-accent)");
+    expect(severityColor("ok")).toBe("var(--color-ink-dim)");
   });
 });
 

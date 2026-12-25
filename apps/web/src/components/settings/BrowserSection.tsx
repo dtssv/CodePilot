@@ -122,18 +122,18 @@ export function BrowserSection({ cp }: { cp: Codepilot }): React.ReactElement {
     return <div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{error ?? t("Loading…")}</div>;
   }
 
-  const sel = "cp-input w-auto min-w-[8rem] shrink-0 py-1.5 text-[12.5px]";
+  const sel = "cp-input cp-select py-1.5 text-[13px]";
 
   return (
     <div className="space-y-3">
       {error ? (
-        <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       ) : null}
 
-      <div className="divide-y divide-[var(--color-edge-subtle)] overflow-hidden rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
-        <GeneralRow title={t("Enable browser control")} hint={t("Master switch for the controlled browser — off registers no browser tools at all")}>
+      <div className="divide-y divide-[var(--color-edge-subtle)] overflow-hidden rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
+        <GeneralRow title={t("Enable browser control")} hint={t("When off, the agent gets no browser tools at all")}>
           <select
             className={sel}
             value={snap.enabled ? "on" : "off"}
@@ -149,8 +149,8 @@ export function BrowserSection({ cp }: { cp: Codepilot }): React.ReactElement {
         {sources && sources.length > 0 ? (
           <div className="px-4 py-3">
             <div className="text-[13px] font-medium text-[var(--color-ink)]">{t("Import sign-in state")}</div>
-            <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--color-ink-faint)]">
-              {t("Copy cookies from a browser you already use — imported state is encrypted at rest and seeds every later browser session. macOS asks for keychain access once and requires Full Disk Access for the browser profile.")}
+            <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-ink-faint)]">
+              {t("Imported cookies are encrypted at rest. macOS asks for keychain access once and requires Full Disk Access for the browser profile.")}
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {sources.map((source) => (
@@ -159,17 +159,17 @@ export function BrowserSection({ cp }: { cp: Codepilot }): React.ReactElement {
                   type="button"
                   disabled={importing !== null}
                   onClick={() => void runImport(source)}
-                  className="rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-3 py-1.5 text-[12px] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+                  className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-3 py-1.5 text-[12px] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                 >
                   {importing === source.id ? t("Importing…") : t("Import from {name}").replace("{name}", source.name)}
                 </button>
               ))}
             </div>
-            {importResult ? <p className="mt-2 text-[11.5px] text-[var(--color-add)]">{importResult}</p> : null}
+            {importResult ? <p className="mt-2 text-[12px] text-[var(--color-add)]">{importResult}</p> : null}
           </div>
         ) : null}
 
-        <GeneralRow title={t("Open links in")} hint={t("Where transcript links open — the in-app browser panel keeps them visible and agent-reachable")}>
+        <GeneralRow title={t("Open links in")} hint={t("Where transcript links open")}>
           <select
             className={sel}
             value={snap.openLinksIn}
@@ -184,20 +184,20 @@ export function BrowserSection({ cp }: { cp: Codepilot }): React.ReactElement {
 
         <div className="px-4 py-3">
           <div className="text-[13px] font-medium text-[var(--color-ink)]">{t("Extensions")}</div>
-          <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--color-ink-faint)]">
-            {t("Unpacked extensions loaded into the controlled browser. Pick folders with the native chooser — typing paths by hand is how typos silently break loading.")}
+          <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-ink-faint)]">
+            {t("Unpacked extensions loaded into the controlled browser")}
           </p>
           {snap.extensions.length > 0 ? (
             <ul className="mt-2 space-y-1">
               {snap.extensions.map((path) => (
-                <li key={path} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-2.5 py-1.5">
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--color-ink-muted)]" title={path}>{path}</span>
+                <li key={path} className="flex items-center justify-between gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-2.5 py-1.5">
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-ink-muted)]" title={path}>{path}</span>
                   <button
                     type="button"
                     disabled={busy}
                     aria-label={t("Remove extension")}
                     onClick={() => void patch({ extensions: snap.extensions.filter((e) => e !== path) })}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[12px] text-[var(--color-ink-faint)] transition-colors hover:bg-[var(--color-remove)]/10 hover:text-[var(--color-remove)] disabled:opacity-50"
+                    className="shrink-0 rounded-sm px-1.5 py-0.5 text-[12px] text-[var(--color-ink-faint)] transition-colors hover:bg-[var(--color-remove)]/10 hover:text-[var(--color-remove)] disabled:opacity-50"
                   >
                     ×
                   </button>
@@ -221,18 +221,18 @@ export function BrowserSection({ cp }: { cp: Codepilot }): React.ReactElement {
                 .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
                 .finally(() => setPickingExtension(false));
             }}
-            className="mt-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-3 py-1.5 text-[12px] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+            className="mt-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-3 py-1.5 text-[12px] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
           >
             {pickingExtension ? t("Choosing…") : t("Add extension folder…")}
           </button>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
+      <div className="overflow-hidden rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
         <button
           type="button"
           onClick={() => setAdvancedOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[12.5px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface-hover)]"
+          className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface-hover)]"
         >
           <span>{t("Advanced")}</span>
           <span className="text-[11px] text-[var(--color-ink-faint)]">{advancedOpen ? "▾" : "▸"}</span>
@@ -251,7 +251,7 @@ export function BrowserSection({ cp }: { cp: Codepilot }): React.ReactElement {
                 <option value="on">{t("Headless")}</option>
               </select>
             </GeneralRow>
-            <GeneralRow title={t("Profile")} hint={t("Persistent reuses cookies and login state across sessions — a conscious choice")}>
+            <GeneralRow title={t("Profile")} hint={t("Persistent reuses cookies and login state across sessions")}>
               <select
                 className={sel}
                 value={snap.profile}

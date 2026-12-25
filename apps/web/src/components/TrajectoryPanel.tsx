@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Event, PlanStep, UsageInfo } from "@codepilot/core";
+import { attemptRowCopy, formatCopy } from "@codepilot/ui-kit";
 import type { Row, ToolRow } from "../state/rows.js";
 import {
   assistantTtftMs,
@@ -8,11 +9,10 @@ import {
   formatCacheRatio,
   toolTarget,
   toolVerb,
-  touchedFiles,
+  sessionTouchedFiles,
   type TouchedFile,
 } from "../state/selectors.js";
 import { t } from "../i18n.js";
-import { attemptSummaryBits } from "../state/attemptBits.js";
 import { formatToolResultForDisplay } from "../state/toolResultDisplay.js";
 import { formatInput } from "./transcript/Steps.js";
 import { FileIcon, ListIcon, XIcon } from "./Icons.js";
@@ -27,15 +27,22 @@ export function TrajectoryPanel({
   usage,
   onClose,
   onOpenPath,
+  filesTouched,
 }: {
   rows: Row[];
   sessionId: string;
   usage: UsageInfo;
   onClose(): void;
   onOpenPath?(path: string): void;
+  /** Authoritative whole-session ledger from the server (restart-proof);
+   * absent falls back to the rows-derived projection. */
+  filesTouched?: import("@codepilot/filechange/touchedFiles.js").TouchedFile[];
 }): React.ReactElement {
   const steps = useMemo(() => buildSteps(rows), [rows]);
-  const deliverables = useMemo(() => touchedFiles(rows), [rows]);
+  const deliverables = useMemo(
+    () => sessionTouchedFiles(filesTouched, rows),
+    [filesTouched, rows],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const prevLen = useRef(0);
   // Two independent views in one panel: the chronological request trajectory
@@ -55,11 +62,11 @@ export function TrajectoryPanel({
   }, [steps.length, tab]);
 
   return (
-    <aside className="flex w-[22rem] shrink-0 flex-col border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3">
-        <ListIcon className="h-4 w-4 text-[var(--color-accent)]" />
-        <span className="text-[13px] font-semibold text-[var(--color-ink)]">{t("Trajectory")}</span>
-        <span className="ml-1 truncate font-mono text-[10.5px] text-[var(--color-ink-faint)]">
+    <aside className="flex w-[22rem] min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
+      <div className={`flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--color-edge-subtle)] px-3 ${typeof window !== "undefined" && window.codepilotDesktop?.platform === "win32" ? "pr-[140px]" : ""}`}>
+        <ListIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-dim)]" />
+        <span className="shrink-0 text-[13px] font-semibold text-[var(--color-ink)]">{t("Trajectory")}</span>
+        <span className="min-w-0 truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
           {sessionId.slice(0, 8)}
         </span>
         <button type="button" className="cp-icon-btn ml-auto" title={t("Close")} onClick={onClose}>
@@ -89,7 +96,7 @@ export function TrajectoryPanel({
       </div>
 
       {tab === "files" ? (
-        <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
+        <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3">
           {deliverables.length === 0 ? (
             <div className="text-[12px] leading-5 text-[var(--color-ink-faint)]">
               {t("No files changed yet this session.")}
@@ -103,15 +110,15 @@ export function TrajectoryPanel({
           )}
         </div>
       ) : (
-        <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-3 py-3">
+        <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-1">
           {steps.length === 0 ? (
-            <div className="text-[12px] leading-5 text-[var(--color-ink-faint)]">
+            <div className="py-2 text-[12px] leading-5 text-[var(--color-ink-faint)]">
               {t("No steps yet — send a message to start this session’s trajectory.")}
             </div>
           ) : (
-            <ol className="space-y-2">
+            <ol>
               {steps.map((step, i) => (
-                <li key={step.id}>
+                <li key={`${sessionId}:${i}:${step.id}`} className="min-w-0">
                   <StepCard step={step} index={i + 1} />
                 </li>
               ))}
@@ -141,12 +148,12 @@ function TabButton({
       onClick={onClick}
       className={`flex flex-1 items-center justify-center gap-1.5 px-2 py-2 font-medium transition-colors ${
         active
-          ? "border-b-2 border-[var(--color-accent)] text-[var(--color-ink)]"
+          ? "border-b-2 border-[var(--color-ink)] text-[var(--color-ink)]"
           : "border-b-2 border-transparent text-[var(--color-ink-faint)] hover:text-[var(--color-ink-dim)]"
       }`}
     >
       <span>{label}</span>
-      <span className="font-mono text-[10.5px] text-[var(--color-ink-faint)]">{count}</span>
+      <span className="font-mono text-[11px] text-[var(--color-ink-faint)]">{count}</span>
     </button>
   );
 }
@@ -161,16 +168,16 @@ function DeliverableRow({ file, onOpen }: { file: TouchedFile; onOpen?(): void }
         onClick={onOpen}
         disabled={!onOpen}
         title={file.path}
-        className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)] disabled:cursor-default disabled:hover:bg-transparent"
+        className="flex w-full items-center gap-2 rounded-sm px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-hover)] disabled:cursor-default disabled:hover:bg-transparent"
       >
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--color-accent-dim)] text-[var(--color-accent)]">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-[var(--color-surface-sunken)] text-[var(--color-ink-dim)]">
           <FileIcon className="h-3 w-3" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[12px] text-[var(--color-ink)]">{name}</span>
-          <span className="block truncate font-mono text-[10px] text-[var(--color-ink-faint)]">{file.path}</span>
+          <span className="block truncate font-mono text-[11px] text-[var(--color-ink-faint)]">{file.path}</span>
         </span>
-        <span className="shrink-0 text-right font-mono text-[10px]">
+        <span className="shrink-0 text-right font-mono text-[11px]">
           {file.added > 0 && <span className="text-[var(--color-add)]">+{file.added}</span>}
           {file.removed > 0 && <span className="ml-1 text-[var(--color-remove)]">−{file.removed}</span>}
         </span>
@@ -315,9 +322,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
           tone="info"
           right={formatClock(step.at)}
         >
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-4 text-[var(--color-ink)]">
-            {step.text || "(empty)"}
-          </pre>
+          <ClipText text={step.text || "(empty)"} />
         </Block>
       );
     case "assistant": {
@@ -332,11 +337,9 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
             .join(" · ")}
         >
           {step.model && (
-            <div className="mb-1 font-mono text-[10.5px] text-[var(--color-ink-faint)]">{step.model}</div>
+            <div className="mb-1 font-mono text-[11px] text-[var(--color-ink-faint)]">{step.model}</div>
           )}
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-4 text-[var(--color-ink)]">
-            {step.text || (step.streaming ? "…" : "(empty)")}
-          </pre>
+          <ClipText text={step.text || (step.streaming ? "…" : "(empty)")} />
         </Block>
       );
     }
@@ -356,17 +359,13 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
           tone="error"
           right={formatClock(step.at)}
         >
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-4 text-[var(--color-ink)]">
-            {step.message}
-          </pre>
+          <ClipText text={step.message} />
         </Block>
       );
     case "system_notice":
       return (
         <Block index={index} label={step.noticeKind === "background_subagent_completion" ? t("Background sub-agent") : t("System notice")} tone="info" right={formatClock(step.at)}>
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-4 text-[var(--color-ink)]">
-            {step.text}
-          </pre>
+          <ClipText text={step.text} />
         </Block>
       );
     case "plan":
@@ -384,9 +383,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
     case "compaction":
       return (
         <Block index={index} label={t("Compaction")} tone="info" right={formatClock(step.at)}>
-          <pre className="max-h-28 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--color-ink-dim)]">
-            {step.summary}
-          </pre>
+          <ClipText text={step.summary} tone="dim" />
         </Block>
       );
     case "mode":
@@ -396,9 +393,10 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
         </Block>
       );
     case "attempt": {
+      const copy = attemptRowCopy(step.attempt);
       return (
         <Block index={index} label={t("Provider attempt")} tone="info" right={formatClock(step.at)}>
-          <span className="text-[11px] text-[var(--color-ink-dim)]">{attemptSummaryBits(step.attempt).join(" · ")}</span>
+          <span className="text-[11px] text-[var(--color-ink-dim)]">{formatCopy(t(copy.template), copy.params)}</span>
         </Block>
       );
     }
@@ -416,9 +414,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
           right={formatClock(step.at)}
         >
           {showReason ? (
-            <pre className="whitespace-pre-wrap font-mono text-[11px] text-[var(--color-ink-dim)]">
-              {step.reason}
-            </pre>
+            <ClipText text={step.reason} tone="dim" />
           ) : (
             <span className="text-[11px] text-[var(--color-ink-dim)]">{t("Connection hiccup, retrying")}</span>
           )}
@@ -433,9 +429,7 @@ function StepCard({ step, index }: { step: Step; index: number }): React.ReactEl
           tone="info"
           right={formatClock(step.at)}
         >
-          <pre className="max-h-28 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[var(--color-ink)]">
-            {step.text}
-          </pre>
+          <ClipText text={step.text} />
         </Block>
       );
   }
@@ -479,15 +473,13 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
         .filter(Boolean)
         .join(" · ")}
     >
-      <div className="font-mono text-[11px] text-[var(--color-ink)] whitespace-pre-wrap">{primary}</div>
+      <ClipText text={primary} />
       {tool.input !== undefined && !showingFormatted && (
         <details className="mt-1">
-          <summary className="cursor-pointer text-[10.5px] text-[var(--color-ink-faint)]">
+          <summary className="cursor-pointer text-[11px] text-[var(--color-ink-faint)]">
             {t("Input")}
           </summary>
-          <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap font-mono text-[10.5px] text-[var(--color-ink-dim)]">
-            {formatInput(tool.input)}
-          </pre>
+          <ClipText text={formatInput(tool.input)} tone="dim" />
         </details>
       )}
       {tool.status === "streaming" && tool.inputStream && (
@@ -495,17 +487,13 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
         // executed. The growing content is the progress — char/line counts
         // plus the tail of the largest string member.
         <div className="mt-1">
-          <div className="text-[10.5px] text-[var(--color-ink-faint)]">
-            {t("generating input")}
-            {" — "}
-            {(tool.inputStream.content?.chars ?? tool.inputStream.bytes).toLocaleString()}
-            {" chars"}
-            {tool.inputStream.content ? ` · ${tool.inputStream.content.lines} lines` : ""}
+          <div className="text-[11px] text-[var(--color-ink-faint)]">
+            {tool.inputStream.content
+              ? t("writing — {lines} lines so far").replace("{lines}", String(tool.inputStream.content.lines))
+              : t("writing — {chars} chars so far").replace("{chars}", tool.inputStream.bytes.toLocaleString())}
           </div>
           {tool.inputStream.content && tool.inputStream.content.tail.trim().length > 0 && (
-            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] p-1.5 font-mono text-[10.5px] text-[var(--color-ink-dim)]">
-              {tool.inputStream.content.tail}
-            </pre>
+            <ClipText text={tool.inputStream.content.tail} tone="dim" />
           )}
         </div>
       )}
@@ -513,17 +501,20 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
         // Live output streamed from the running foreground bash call —
         // newest-last tail slice, replaced wholesale per emission. The
         // authoritative result supersedes it on completion.
-        <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--color-bg)] p-1.5 font-mono text-[10.5px] text-[var(--color-ink-dim)]">
-          {(tool.liveOutput.truncated ? "(output truncated — showing end)\n" : "") +
-            tool.liveOutput.tail.replace(/\n+$/, "").split("\n").slice(-12).join("\n")}
-        </pre>
+        <ClipText
+          text={
+            (tool.liveOutput.truncated ? "(output truncated — showing end)\n" : "") +
+            tool.liveOutput.tail.replace(/\n+$/, "").split("\n").slice(-12).join("\n")
+          }
+          tone="dim"
+        />
       )}
       {tool.result !== undefined && (
         <div className="mt-1">
           {tool.status !== "error" && (
             <button
               type="button"
-              className="text-[10.5px] text-[var(--color-accent)] hover:underline"
+              className="text-[11px] text-[var(--color-ink-dim)] hover:underline"
               onClick={() => setShowResult((v) => !v)}
             >
               {showResult ? t("Hide result") : t("Show result")}
@@ -532,7 +523,7 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
           )}
           {tool.status === "error" && (
             <div
-              className={`mb-0.5 text-[10px] font-semibold tracking-wide uppercase ${
+              className={`mb-0.5 text-[11px] font-semibold tracking-wide uppercase ${
                 interrupted ? "text-[var(--color-ink-dim)]" : "text-[var(--color-remove)]"
               }`}
             >
@@ -540,17 +531,10 @@ function ToolStep({ index, tool, at }: { index: number; tool: ToolRow; at: numbe
             </div>
           )}
           {resultOpen && (
-            <pre
-              className={`mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md p-1.5 font-mono text-[10.5px] ${
-                interrupted
-                  ? "bg-[var(--color-bg)] text-[var(--color-ink-dim)]"
-                  : tool.status === "error"
-                    ? "bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
-                    : "bg-[var(--color-bg)] text-[var(--color-ink-dim)]"
-              }`}
-            >
-              {display.text}
-            </pre>
+            <ClipText
+              text={display.text}
+              tone={tool.status === "error" && !interrupted ? "error" : "dim"}
+            />
           )}
         </div>
       )}
@@ -580,18 +564,57 @@ function Block({
           ? "bg-[var(--color-add)]"
           : "bg-[var(--color-ink-faint)]";
   return (
-    <div className="rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-2 py-1.5">
-      <div className="mb-1 flex items-center gap-1.5">
-        <span className="w-5 shrink-0 text-right font-mono text-[10px] text-[var(--color-ink-faint)]">
+    <div className="min-w-0 overflow-hidden border-b border-[var(--color-edge-subtle)] py-2">
+      <div className="mb-1 flex min-w-0 items-center gap-1.5">
+        <span className="w-5 shrink-0 text-right font-mono text-[11px] text-[var(--color-ink-faint)]">
           {index}
         </span>
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
-        <span className="text-[11px] font-medium text-[var(--color-ink-dim)]">{label}</span>
+        <span className="min-w-0 truncate text-[11px] font-medium text-[var(--color-ink-dim)]">{label}</span>
         {right && (
-          <span className="ml-auto font-mono text-[10.5px] text-[var(--color-ink-faint)]">{right}</span>
+          <span className="ml-auto shrink-0 font-mono text-[11px] text-[var(--color-ink-faint)]">{right}</span>
         )}
       </div>
-      {children}
+      <div className="min-w-0 pl-6">{children}</div>
+    </div>
+  );
+}
+
+/** Keep long commands and paths inside the panel. Collapsed rows show the
+ * opening lines; Expand reveals the rest inside the same clipped column. */
+function ClipText({
+  text,
+  tone = "ink",
+}: {
+  text: string;
+  tone?: "ink" | "dim" | "error";
+}): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 220 || text.split("\n").length > 4;
+  const color =
+    tone === "error"
+      ? "text-[var(--color-remove)]"
+      : tone === "dim"
+        ? "text-[var(--color-ink-dim)]"
+        : "text-[var(--color-ink)]";
+  return (
+    <div className="min-w-0 max-w-full">
+      <pre
+        className={`max-w-full whitespace-pre-wrap break-all font-mono text-[11px] leading-4 ${color} ${
+          open || !long ? "max-h-48 overflow-auto" : "max-h-[4.5rem] overflow-hidden"
+        }`}
+      >
+        {text}
+      </pre>
+      {long ? (
+        <button
+          type="button"
+          className="mt-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? t("Show less") : t("Expand")}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -599,7 +622,7 @@ function Block({
 function TokenGrid({ usage }: { usage: UsageInfo }): React.ReactElement {
   const m = deriveUsageMetrics(usage);
   return (
-    <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-[10.5px] text-[var(--color-ink-dim)]">
+    <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-[11px] text-[var(--color-ink-dim)]">
       <span>{t("Total tokens")}</span>
       <span className="text-right text-[var(--color-ink)]">{m.total.toLocaleString()}</span>
       <span>{t("Input tokens")}</span>

@@ -38,8 +38,8 @@ export const memoryWriteTool: ToolDef<typeof schema> & { sink?: MemorySink } = {
   exposure: "deferred",
   description:
     "Append one durable memory note (`section`/`topic`, short title). Default `scope=project`; " +
-    "`scope=user` only for lasting cross-repo preferences. When to write: system Memory section; " +
-    "writes ask for confirmation unless yolo.",
+    "`scope=user` only for lasting cross-repo preferences. Call **only** when the user explicitly asked " +
+    "this turn to remember/forget/persist; store lasting conventions, never one-off task decisions or secrets.",
   inputSchema: schema,
   // Read tier is deliberate: plan mode may leave notes, chat mode denies the
   // tool, and concurrent writes serialize on the memory write lock rather than

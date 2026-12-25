@@ -23,7 +23,10 @@ export type SettingsExtraSection =
   | "gateway"
   | "permissions"
   | "browser"
-  | "general";
+  | "general"
+  | "appearance"
+  | "conversation"
+  | "search";
 
 export type ConnectorStatus = {
   id: string;

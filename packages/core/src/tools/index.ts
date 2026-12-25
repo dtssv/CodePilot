@@ -22,6 +22,7 @@ export { bashTool } from "@codepilot/tools/bash.js";
 export { bashOutputTool } from "@codepilot/tools/bash_output.js";
 export { bashKillTool } from "@codepilot/tools/bash_kill.js";
 export { killAllJobs, killJob, listJobs } from "@codepilot/tools/bashJobs.js";
+export { reapOrphanedBashProcesses } from "@codepilot/tools/bashProcessLedger.js";
 export { writeStdinTool } from "@codepilot/tools/write_stdin.js";
 export { notebookEditTool } from "@codepilot/tools/notebook_edit.js";
 export type { Notebook, NotebookCell } from "@codepilot/tools/notebook_edit.js";

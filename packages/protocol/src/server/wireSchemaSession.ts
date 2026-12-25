@@ -117,7 +117,9 @@ export const SessionNewParamsSchema = z.object({
 
 export type SessionNewParams = z.infer<typeof SessionNewParamsSchema>;
 
-export const DEFAULT_RESUME_HISTORY_LIMIT = 250;
+/** Newest-page size for resume and history backfill. The first paint only
+ * needs a recent window; older events arrive through `session/history`. */
+export const DEFAULT_RESUME_HISTORY_LIMIT = 80;
 
 export const SessionResumeParamsSchema = z.object({
   sessionId: SessionId,
@@ -133,6 +135,20 @@ export const SessionResumeResultSchema = z.object({
   readOnly: z.boolean().optional(),
   historyTruncated: z.boolean().optional(),
   historyBefore: z.number().int().optional(),
+  usageTotal: zUsageInfo.optional(),
+  // Authoritative whole-session touched-files ledger, computed server-side at
+  // resume where the full event list is already in memory. The replay tail is
+  // a slice — rows-derived file lists miss everything older than it until the
+  // user scrolls, which read as "earlier changes vanished after a restart".
+  filesTouched: z.array(z.object({
+    path: z.string(),
+    kind: z.enum(["written", "edited"]),
+    edits: z.number().int(),
+    added: z.number(),
+    removed: z.number(),
+    lastAt: z.number(),
+    wholeFile: z.boolean().optional(),
+  })).optional(),
 });
 
 export type SessionResumeResult = z.infer<typeof SessionResumeResultSchema>;

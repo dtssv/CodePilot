@@ -39,6 +39,28 @@ describe("write_stdin tool", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("an interactive background job puts write_stdin on the wire; a plain one does not", async () => {
+    const activated: string[] = [];
+    const ctx: ToolContext = {
+      ...sandboxOffCtx(),
+      activateDiscoveredTools: async (names) => {
+        activated.push(...names);
+        return [...names];
+      },
+    };
+    const command = "node -e \"setTimeout(() => {}, 200)\"";
+    const plain = await bashTool.execute({ command, run_in_background: true }, ctx);
+    expect(plain.isError).toBeFalsy();
+    expect(activated).toEqual([]);
+    expect(plain.content).not.toContain("write_stdin");
+
+    const interactive = await bashTool.execute({ command, run_in_background: true, tty: true }, ctx);
+    expect(interactive.isError).toBeFalsy();
+    expect(activated).toEqual(["write_stdin"]);
+    expect(interactive.content).toContain("write_stdin to send input");
+    await new Promise((r) => setTimeout(r, 1_000));
+  });
+
   it("refuses to write to a job owned by a different session (cross-agent injection guard)", async () => {
     // A background job started by session "A" must not accept stdin from a
     // tool call whose context identifies as session "B" — the scenario where

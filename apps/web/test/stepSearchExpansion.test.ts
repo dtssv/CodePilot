@@ -32,7 +32,7 @@ function renderGroup(search: { query: string; caseSensitive: boolean } | undefin
     React.createElement(
       TranscriptSearchContext.Provider,
       { value: search },
-      React.createElement(StepGroup, { tools: group(), live: false }),
+      React.createElement(StepGroup, { items: group().map((tool) => ({ type: "tool" as const, tool })), live: false }),
     ),
   );
 }

@@ -3,14 +3,13 @@
 // loopback complement at kernel depth; this layer is what actually denies the
 // account's general egress, because WFP block filters cannot outrank the
 // third-party allow rules a machine accumulates, while Windows Firewall block
-// semantics evaluate before allows inside the firewall rule hierarchy. codex's
-// setup reaches the same shape through the COM API; the one-time elevated
-// provisioning bridge here is PowerShell, which is inbox on every supported
-// Windows and passes the identical SDDL contract to the same underlying store.
+// semantics evaluate before allows inside the firewall rule hierarchy. The
+// one-time elevated provisioning bridge here is PowerShell, which is inbox on
+// every supported Windows and passes the identical SDDL contract to the same
+// underlying store.
 //
-// Transition ordering follows codex's fail-closed discipline: broad loopback
-// blocks first, narrowing last — a failure mid-sequence leaves the account
-// more confined, never less.
+// Transition ordering is fail-closed: broad loopback blocks first, narrowing
+// last — a failure mid-sequence leaves the account more confined, never less.
 
 package main
 
@@ -29,7 +28,7 @@ const (
 	fwRuleLoopbackTCP   = "cp_sandbox_block_loopback_tcp"
 )
 
-// The non-loopback remote space, expressed as the complement codex uses:
+// The non-loopback remote space, expressed as a complement:
 // firewall rules have no "not loopback" operator, so the remote scope is the
 // literal complement ranges.
 const fwNonLoopbackRemotes = "0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"

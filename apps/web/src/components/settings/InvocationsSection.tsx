@@ -56,7 +56,7 @@ function time(ts: number | undefined): string {
 function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }): React.ReactElement {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">{t(label)}</div>
+      <div className="text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">{t(label)}</div>
       <div className={`mt-0.5 break-all text-[12px] text-[var(--color-ink-dim)] ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );
@@ -133,26 +133,26 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
           value={queryText}
           onChange={(e) => setQueryText(e.target.value)}
           placeholder={t("Filter: --interrupted write_file · --limit 50 · --all")}
-          className="w-full rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-3 py-2 font-mono text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+          className="w-full rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-3 py-2 font-mono text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)]"
         />
         <button
           type="button"
           onClick={() => void load()}
-          className="shrink-0 rounded-lg border border-[var(--color-edge)] px-3 py-2 text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+          className="shrink-0 rounded-sm border border-[var(--color-edge)] px-3 py-2 text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
         >
           {busy ? t("Refreshing…") : t("Refresh")}
         </button>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       )}
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
         {(["ok", "error", "rejected", "interrupted", "unknown_outcome", "incomplete"] as const).map((outcome) => (
-          <span key={outcome} className={`rounded-full border px-2 py-0.5 ${outcomeClass(outcome)}`}>
+          <span key={outcome} className={`rounded-sm border px-2 py-0.5 ${outcomeClass(outcome)}`}>
             {outcome} {counts.get(outcome) ?? 0}
           </span>
         ))}
@@ -160,7 +160,7 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
       </div>
 
       {interrupted.length > 0 && (
-        <div className="rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-2 text-[12px] text-[var(--color-ink-dim)]">
+        <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-2 text-[12px] text-[var(--color-ink-dim)]">
           <span className="font-semibold">{t("Recovery attention")}: </span>
           {verify.length > 0 && <span>{verify.length} {t("verify before replay")}</span>}
           {verify.length > 0 && retry.length > 0 && <span> · </span>}
@@ -171,7 +171,7 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
       {!entries && !error && <div className="text-[12px] text-[var(--color-ink-dim)]">{t("Loading invocations…")}</div>}
       {entries && (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_19rem]">
-          <div className="min-h-0 overflow-auto rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
+          <div className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]">
             {visible.length === 0 && <div className="p-3 text-[12px] text-[var(--color-ink-dim)]">{t("No matching invocations.")}</div>}
             {visible.map((causal) => {
               const row = causal.entry;
@@ -200,10 +200,10 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
                       setSelectedKey(key);
                     }
                   }}
-                  className={`flex w-full items-center gap-2 border-b border-[var(--color-edge-subtle)] py-2 pr-3 text-left last:border-b-0 ${active ? "bg-[var(--color-accent-dim)]" : "hover:bg-[var(--color-surface-hover)]"} ${causal.matched ? "" : "opacity-55"}`}
+                  className={`flex w-full items-center gap-2 border-b border-[var(--color-edge-subtle)] py-2 pr-3 text-left last:border-b-0 ${active ? "bg-[var(--color-surface-hover)]" : "hover:bg-[var(--color-surface-hover)]"} ${causal.matched ? "" : "opacity-55"}`}
                   style={{ paddingLeft: `${12 + causal.depth * 16}px` }}
                 >
-                  <span className={`w-20 shrink-0 rounded-full border px-1.5 py-0.5 text-center text-[10px] ${outcomeClass(row.outcome)}`}>
+                  <span className={`w-20 shrink-0 rounded-sm border px-1.5 py-0.5 text-center text-[11px] ${outcomeClass(row.outcome)}`}>
                     {t(row.outcome)}
                   </span>
                   {branch && <span className="shrink-0 font-mono text-[12px] text-[var(--color-ink-faint)]">{branch}</span>}
@@ -216,15 +216,15 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
                     {row.name}
                   </span>
                   {causal.childCount > 0 && (
-                    <span className="shrink-0 rounded-full border border-[var(--color-edge)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-faint)]">
+                    <span className="shrink-0 rounded-sm border border-[var(--color-edge)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
                       {t("$1 children").replace("$1", String(causal.collapsed ? `+${causal.hiddenDescendants}` : causal.childCount))}
                     </span>
                   )}
-                  {!causal.matched && <span className="shrink-0 text-[10px] uppercase text-[var(--color-ink-faint)]">{t("context")}</span>}
+                  {!causal.matched && <span className="shrink-0 text-[11px] uppercase text-[var(--color-ink-faint)]">{t("context")}</span>}
                   {segment && (
                     <span className="relative hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--color-edge-subtle)] md:inline-block">
                       <span
-                        className="absolute top-0 h-full rounded-full"
+                        className="absolute top-0 h-full rounded-sm"
                         style={{
                           left: `${segment.leftPct}%`,
                           width: `${segment.widthPct}%`,
@@ -241,12 +241,12 @@ export function InvocationsSection({ cp, initialQuery }: { cp: Codepilot; initia
             })}
           </div>
 
-          <aside className="min-h-0 overflow-auto rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+          <aside className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
             {selected ? (
               <div className="flex flex-col gap-3">
                 <div>
                   <div className="text-[13px] font-semibold text-[var(--color-ink)]">{selected.entry.name}</div>
-                  <div className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] ${outcomeClass(selected.entry.outcome)}`}>
+                  <div className={`mt-1 inline-block rounded-sm border px-2 py-0.5 text-[11px] ${outcomeClass(selected.entry.outcome)}`}>
                     {selected.entry.outcome}
                   </div>
                 </div>

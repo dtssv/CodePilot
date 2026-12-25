@@ -51,15 +51,14 @@ const schema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Detach as a background job; returns job id. Poll `bash_output`, send input with " +
-        "`write_stdin`, stop with `bash_kill`.",
+      "Detach as a background job; returns job id. Poll `bash_output`, stop with `bash_kill`.",
     ),
   tty: z
     .boolean()
     .optional()
     .describe(
       "Background only. Allocate a PTY (default false). Set true for " +
-        "interactive prompts that need a TTY; pair with write_stdin.",
+        "interactive prompts; `write_stdin` becomes callable once the job starts.",
     ),
   escalate_sandbox: z
     .boolean()
@@ -136,8 +135,8 @@ export const bashTool: ToolDef<typeof schema> = {
     "cat/head/tail or grep/rg/find/fd. Prefer edit_file/apply_patch over " +
     "sed/awk and write_file over echo>/heredoc. Most bash calls serialize with " +
     "write/execute tools; read-only `git status`/`git diff`/`pwd` may share a turn with " +
-    "file reads. Interactive → run_in_background + write_stdin (set `tty: true` when a " +
-    "PTY is required). Do not foreground-`sleep` ≥2s to poll — use run_in_background " +
+    "file reads. Interactive → run_in_background + `tty: true`, then " +
+    "write_stdin. Do not foreground-`sleep` ≥2s to poll — use run_in_background " +
     "instead. Default timeout 60s (max 10m); on timeout continues as a background job " +
     "(bash_output / bash_kill). Avoid piping test/build commands through `| tail` or `| head` " +
     "(hides non-zero exit codes; output truncation and artifact spill are automatic). " +
@@ -208,6 +207,9 @@ export const bashTool: ToolDef<typeof schema> = {
         // tty defaults false; opt in for interactive write_stdin.
         tty: input.tty === true,
       });
+      // Interactive jobs are the only ones that need stdin, so the tool joins
+      // the wire here instead of costing every session its schema.
+      if (input.tty === true) await ctx.activateDiscoveredTools?.(["write_stdin"]);
       const ptyNote =
         input.tty === true && !job.pty
           ? "\n[pty unavailable — pipe mode]"
@@ -217,7 +219,7 @@ export const bashTool: ToolDef<typeof schema> = {
           `started background job ${job.meta.id} (pid ${job.meta.pid ?? "?"})` +
           `${wrapped.sandboxed ? ` [sandboxed: ${wrapped.backend}]` : escalated ? ` [UNSANDBOXED — escalated]` : ""}` +
           `${ptyNote}\n` +
-          `Use bash_output(job_id="${job.meta.id}") to read output, write_stdin to send input, bash_kill to stop it.`,
+          `Use bash_output(job_id="${job.meta.id}") to read output, ${input.tty === true ? "write_stdin to send input, " : ""}bash_kill to stop it.`,
         structuredContent: { backgroundJobId: job.meta.id },
       };
     }

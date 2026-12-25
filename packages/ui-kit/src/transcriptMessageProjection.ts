@@ -7,6 +7,7 @@ import {
   findLastMessageIndex,
   findLastToolIndex,
   finishToolSkeleton,
+  insertSkeleton,
   prepareRows,
   skeletonAt,
   writeSkeleton,
@@ -18,6 +19,20 @@ import type {
   TranscriptProjectionAdapter,
 } from "./transcriptProjectionTypes.js";
 import { createToolInputStream, feedToolInputStream } from "./toolInputStream.js";
+
+/** Earliest already-projected tool row named by this assistant message. */
+function firstToolIndexForMessage<R, P>(
+  rows: R[],
+  event: Extract<Event, { type: "message" }>,
+  adapter: TranscriptProjectionAdapter<R, P>,
+): number {
+  let first = -1;
+  for (const use of toolUseBlocks(event.content)) {
+    const index = findLastToolIndex(rows, use.id, adapter);
+    if (index >= 0 && (first < 0 || index < first)) first = index;
+  }
+  return first;
+}
 
 /** Fold one partial-input fragment into the tool row it belongs to, creating
  * a pre-seal streaming row when the first fragment arrives. Rows already
@@ -179,7 +194,13 @@ export function projectMessage<R, P>(
       (event.images?.length ?? 0) > 0 ||
       (event.files?.length ?? 0) > 0
     ) {
-      next = appendSkeleton(next, { kind: "message", message: base }, adapter, context);
+      // Durable logs persist tool_call while the stream is open and the
+      // assistant message only after it ends. Replay therefore sees the
+      // tools first; place the message that produced them back in front.
+      const insertAt = firstToolIndexForMessage(next, event, adapter);
+      next = insertAt >= 0
+        ? insertSkeleton(next, insertAt, { kind: "message", message: base }, adapter, context)
+        : appendSkeleton(next, { kind: "message", message: base }, adapter, context);
       projected = base;
     }
   }

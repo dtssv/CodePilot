@@ -7,6 +7,7 @@ import type { LifecycleHost } from "./sessionLifecycleTypes.js";
 
 export async function sessionDispose(host: LifecycleHost): Promise<void> {
   host.disposed = true;
+  await host.machineryReady.catch(() => undefined);
   // SessionEnd hooks run before any teardown so prompt/agent handlers still
   // have a live provider, and a hook failure can never interrupt disposal.
   try {

@@ -4,7 +4,7 @@ import type { SessionSummary } from "@codepilot/core";
 
 import { dateBucket, type DateBucket } from "../../state/selectors.js";
 import { t } from "../../i18n.js";
-import { ChatIcon, SearchIcon } from "../Icons.js";
+import { SearchIcon } from "../Icons.js";
 
 export const DEFAULT_SESSION_PREVIEW = 5;
 export const SESSION_PAGE_SIZE = 10;
@@ -41,7 +41,7 @@ export function SessionList({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {sessions.length > 6 && (
-        <label className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5">
+        <label className="mx-3 mb-2 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5">
           <SearchIcon className="h-3.5 w-3.5 text-[var(--color-ink-faint)]" />
           <input
             value={query}
@@ -62,15 +62,15 @@ export function SessionList({
                 type="button"
                 onClick={() => onResume(s.id)}
                 title={`${s.title || s.id}\n${s.cwd}`}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                className={`flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left transition-colors ${
                   s.id === activeId
                     ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
                     : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                 }`}
               >
-                <span className="shrink-0 text-[var(--color-ink-faint)]">{icon ?? <ChatIcon className="h-3.5 w-3.5" />}</span>
-                <span className="min-w-0 flex-1 truncate text-[12.5px]">{s.title || s.id}</span>
-                <span className="shrink-0 text-[10.5px] text-[var(--color-ink-faint)]">{shortTime(s.updatedAt)}</span>
+                {icon ? <span className="shrink-0 text-[var(--color-ink-faint)]">{icon}</span> : null}
+                <span className="min-w-0 flex-1 truncate text-[13px]">{s.title || s.id}</span>
+                <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{shortTime(s.updatedAt)}</span>
               </button>
             ))}
           </div>
@@ -85,6 +85,7 @@ export function SessionList({
 export function SessionRow({
   s,
   active,
+  waiting,
   sessionIcon,
   menuOpen,
   onToggleMenu,
@@ -97,6 +98,8 @@ export function SessionRow({
   s: SessionSummary;
   ws: string;
   active: boolean;
+  /** Blocked on an unanswered permission/question — the attention badge. */
+  waiting?: ("permission" | "question")[];
   sessionIcon?: React.ReactNode;
   menuOpen: boolean;
   onToggleMenu(): void;
@@ -109,29 +112,46 @@ export function SessionRow({
   const hasMenu = !!(onPin || onArchive || onUnarchive);
   return (
     <div
-      className={`group/row relative flex w-full items-center gap-2 rounded-lg px-2 py-1.5 transition-colors ${
+      className={`group/row relative flex w-full cursor-pointer items-stretch gap-1 rounded-sm transition-colors ${
         active
           ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
           : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
       }`}
+      onClick={onResume}
       onContextMenu={onContextMenu}
     >
       <button
         type="button"
-        onClick={onResume}
+        onClick={(e) => {
+          e.stopPropagation();
+          onResume();
+        }}
         title={`${s.title || s.id}\n${s.cwd}`}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        className="flex min-h-[32px] min-w-0 flex-1 items-center gap-2 self-stretch px-2 py-1.5 text-left"
       >
-        <span className="shrink-0 text-[var(--color-ink-faint)]">
-          {s.pinned ? <span className="text-[var(--color-accent)]">★</span> : (sessionIcon ?? <ChatIcon className="h-3.5 w-3.5" />)}
-        </span>
+        {s.pinned ? (
+          <span className="shrink-0 text-[var(--color-ink-faint)]">★</span>
+        ) : sessionIcon ? (
+          <span className="shrink-0 text-[var(--color-ink-faint)]">{sessionIcon}</span>
+        ) : null}
         <span className="min-w-0 flex-1 truncate text-[12px]">{s.title || s.id}</span>
+        {waiting && waiting.length > 0 && (
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-signal)]"
+            title={waiting.includes("permission") ? t("Waiting for your approval") : t("Waiting for your answer")}
+          />
+        )}
+        <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">{shortTime(s.updatedAt)}</span>
       </button>
       {hasMenu && (
-        <div className="relative shrink-0">
+        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
-            className={`cp-icon-btn ${menuOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100"}`}
+            className={`cp-icon-btn ${
+              menuOpen
+                ? "pointer-events-auto opacity-100"
+                : "pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100"
+            }`}
             title={t("More")}
             aria-label={t("More")}
             onClick={(e) => {
@@ -143,7 +163,7 @@ export function SessionRow({
           </button>
           {menuOpen && (
             <div
-              className="absolute right-0 z-20 mt-1 min-w-[132px] rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
+              className="absolute right-0 z-20 mt-1 min-w-[132px] rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
               role="menu"
             >
               {onPin && (
@@ -177,8 +197,6 @@ export function SessionRow({
           )}
         </div>
       )}
-      {/* Timestamp is always shown; the ··· menu sits to its left on hover. */}
-      <span className="shrink-0 text-[10px] text-[var(--color-ink-faint)]">{shortTime(s.updatedAt)}</span>
     </div>
   );
 }

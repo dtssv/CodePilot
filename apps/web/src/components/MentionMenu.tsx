@@ -6,6 +6,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { t } from "../i18n.js";
 
 export type CompletionKind = "file" | "dir" | "mcp" | "git" | "skill";
 
@@ -190,8 +191,8 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
             (c) => !q || c.kind.startsWith(q) || c.label.toLowerCase().startsWith(q),
           ).map<Row>((c) => ({
             insert: `@${c.kind}:`,
-            primary: c.label,
-            secondary: c.detail,
+            primary: t(c.label),
+            secondary: t(c.detail),
             badge: c.kind,
             keepOpen: true,
           }));
@@ -207,7 +208,7 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
               return {
                 insert: `@${atKind}:${path}`,
                 primary: c.label,
-                secondary: c.detail ?? "open folder",
+                secondary: c.detail ?? t("open folder"),
                 badge: KIND_BADGE.dir,
                 keepOpen: true,
               };
@@ -222,7 +223,7 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
           if (truncated) {
             mapped.push({
               insert: "",
-              primary: "More matches — keep typing or open a folder",
+              primary: t("More matches — keep typing or open a folder"),
               disabled: true,
             });
           }
@@ -282,7 +283,7 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
   const menu = (
     <div
       ref={listRef}
-      className="fixed z-[200] max-h-64 overflow-auto rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface)] py-1 shadow-lg"
+      className="fixed z-[200] max-h-64 overflow-auto rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] py-1 shadow-lg"
       style={{
         left: anchorRect.left + 8,
         width: Math.max(120, anchorRect.width - 16),
@@ -311,13 +312,13 @@ export function MentionMenu({ trigger, provider, onPick, onClose, anchorRef }: M
               onPick({ insert: r.insert, keepOpen: r.keepOpen });
             }}
             onMouseEnter={() => setActive(i)}
-            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] ${
+            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] ${
               i === active ? "bg-[var(--color-surface-sunken)]" : ""
             }`}
           >
             <span className="truncate font-medium text-[var(--color-ink)]">{r.primary}</span>
             {r.badge && (
-              <span className="shrink-0 rounded bg-[var(--color-surface-sunken)] px-1 text-[10px] text-[var(--color-ink-dim)]">
+              <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1 text-[11px] text-[var(--color-ink-dim)]">
                 {r.badge}
               </span>
             )}

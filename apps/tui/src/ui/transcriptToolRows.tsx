@@ -286,7 +286,7 @@ function ToolBody({
     const tailLines = stream.content?.tail.split("\n").filter((l) => l.length > 0) ?? [];
     return (
       <Result>
-        <Text color={color.faint}>generating input — {size}</Text>
+        <Text color={color.faint}>writing — {size} so far</Text>
         {tailLines.map((line, i) => (
           <Text key={i} color={color.textMuted} wrap="truncate-end">
             {line}

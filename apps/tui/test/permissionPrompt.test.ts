@@ -46,8 +46,9 @@ describe("PermissionPrompt layout", () => {
       }),
     );
     expect(text).toContain("Allow listed domains");
-    expect(text).toContain("3 listed fallback hosts");
-    expect(text).toContain("unlisted host");
+    expect(text).toContain("has 2 backup hosts");
+    expect(text).toContain("always covers all 3");
+    expect(text).toContain("any other host still asks");
     expect(text).toContain("web_search(domain:google.serper.dev)");
   });
   it.skipIf(!!process.env.CI)("renders three primary buttons and the secondary hint line", () => {

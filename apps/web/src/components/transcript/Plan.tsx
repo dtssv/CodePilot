@@ -4,13 +4,12 @@ import { planProgress } from "../../state/selectors.js";
 import { t } from "../../i18n.js";
 import { ListIcon } from "../Icons.js";
 import { StepMark } from "./icons.js";
-import { Divider } from "./MessageViews.js";
 
 export function PlanChecklist({ steps, dense = false }: { steps: PlanStep[]; dense?: boolean }): React.ReactElement {
   return (
     <ol className={dense ? "space-y-1" : "space-y-1.5"}>
       {steps.map((s) => (
-        <li key={s.id} className="flex items-start gap-2 text-[12.5px] leading-5">
+        <li key={s.id} className="flex items-start gap-2 text-[13px] leading-5">
           <StepMark status={s.status} />
           <span
             className={
@@ -32,8 +31,8 @@ export function PlanChecklist({ steps, dense = false }: { steps: PlanStep[]; den
 export function ProgressBar({ done, total }: { done: number; total: number }): React.ReactElement {
   const pct = total === 0 ? 0 : Math.round((done / total) * 100);
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-sunken)]">
-      <div className="cp-brand-gradient h-full rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+    <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--color-surface-sunken)]">
+      <div className="h-full bg-[var(--color-accent)] transition-all duration-500" style={{ width: `${pct}%` }} />
     </div>
   );
 }
@@ -41,9 +40,9 @@ export function ProgressBar({ done, total }: { done: number; total: number }): R
 export function PlanCard({ steps }: { steps: PlanStep[] }): React.ReactElement {
   const p = planProgress(steps);
   return (
-    <div className="animate-fade-in rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+    <div className="animate-fade-in py-1">
       <div className="mb-2.5 flex items-center gap-2">
-        <ListIcon className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+        <ListIcon className="h-3.5 w-3.5 text-[var(--color-ink-dim)]" />
         <span className="text-[12px] font-semibold text-[var(--color-ink)]">{t("Plan")}</span>
         <span className="text-[11px] text-[var(--color-ink-faint)]">
           {p.done} {t("of")} {p.total}
@@ -60,9 +59,12 @@ export function PlanCard({ steps }: { steps: PlanStep[] }): React.ReactElement {
 export function PlanMarker({ steps }: { steps: PlanStep[] }): React.ReactElement {
   const p = planProgress(steps);
   return (
-    <Divider icon={<ListIcon className="h-3 w-3" />}>
-      {t("Plan updated")} · {p.done}/{p.total}
-      {p.current ? ` · ${p.current.title}` : ""}
-    </Divider>
+    <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--color-ink-faint)]">
+      <ListIcon className="h-3 w-3 shrink-0" />
+      <span className="truncate">
+        {t("Plan updated")} · {p.done}/{p.total}
+        {p.current ? ` · ${p.current.title}` : ""}
+      </span>
+    </div>
   );
 }

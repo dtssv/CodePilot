@@ -1,7 +1,7 @@
 {
   "name": "@codepilot/ui-kit",
   "version": "1.0.0",
-  "description": "Shared UI logic for CodePilot faces (TUI/web) \u2014 pure rendering-agnostic primitives.",
+  "description": "Shared UI logic for CodePilot faces (TUI/web) — pure rendering-agnostic primitives.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@codepilot/contracts": "workspace:*",
+    "@codepilot/filechange": "workspace:*",
     "@codepilot/jsonstream": "workspace:*"
   },
   "scripts": {

@@ -41,8 +41,8 @@ describe("compat skill dirs", () => {
   });
 
   it("discovers .opencode/skills (compat root)", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "sk-oc-"));
-    writeSkill(join(cwd, ".opencode", "skills"), "from-eco", "body", "name: from-eco\ndescription: oc");
+    const cwd = mkdtempSync(join(tmpdir(), "sk-eco-"));
+    writeSkill(join(cwd, ".opencode", "skills"), "from-eco", "body", "name: from-eco\ndescription: eco");
     const skills = await discoverSkills(cwd, { includeCompatDirs: true, builtinDir: join(cwd, "_nobuiltin") });
     expect(skills.find((s) => s.name === "from-eco")?.source).toBe("compat");
     rmSync(cwd, { recursive: true, force: true });

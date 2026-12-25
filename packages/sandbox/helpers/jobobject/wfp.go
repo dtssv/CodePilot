@@ -1,13 +1,13 @@
-// WFP network confinement for the sandbox account. Architecture translated
-// from codex's windows-sandbox-rs (file:line evidence in the design record):
-// persistent provider/sublayer/filters under cp-owned fixed GUIDs so the Base
+// WFP network confinement for the sandbox account: persistent
+// provider/sublayer/filters under cp-owned fixed GUIDs so the Base
 // Filtering Engine enforces them across reboots without any cp service; the
 // whole policy is replaced atomically inside one transaction on every setup;
 // confinement binds FWPM_CONDITION_ALE_USER_ID — the account SID is the anchor,
 // which is exactly why the confined identity must be a dedicated account
 // rather than a restricted token of the main user. Filter shapes and the
-// loopback-exceptions-as-blocked-complement construction follow codex; the
-// x64 struct layouts follow wireguard-windows' production-proven definitions.
+// loopback-exceptions-as-blocked-complement construction are expressed with
+// blocked complement ranges; the x64 struct layouts follow wireguard-windows'
+// production-proven definitions.
 //
 // Policy semantics: default-deny for the sandbox account. ICMP, DNS (53/853),
 // and SMB (445/139) are blocked outright on connect+assign layers; loopback is
@@ -377,8 +377,8 @@ func lookupAccountSID(account string) (*windows.SID, error) {
 
 // wfpUserMatchBlob builds the security-descriptor blob ALE_USER_ID matches on:
 // a DACL granting the sandbox account's SID FWP_ACTRL_MATCH_FILTER. Built with
-// the x/sys ACL helpers rather than raw advapi FFI — same blob shape codex
-// produces with BuildSecurityDescriptorW.
+// the x/sys ACL helpers rather than raw advapi FFI — the same blob shape
+// BuildSecurityDescriptorW produces.
 func wfpUserMatchBlob(account string) (*fwpByteBlob, error) {
 	sid, err := lookupAccountSID(account)
 	if err != nil {
@@ -538,7 +538,7 @@ func wfpAddFilter(engine uintptr, spec wfpFilterSpec, userBlob *fwpByteBlob, pro
 		engine, uintptr(unsafe.Pointer(&filter)), 0)
 }
 
-// wfpInstallLoopback mirrors codex's loopback.rs: UDP loopback is blocked
+// wfpInstallLoopback enforces the loopback policy: UDP loopback is blocked
 // unconditionally; TCP loopback is blocked in complement ranges around the
 // explicitly proxied ports. The filters stay provider-less on purpose — with
 // no cp service guaranteed to run at boot, ownership must not gate BFE's

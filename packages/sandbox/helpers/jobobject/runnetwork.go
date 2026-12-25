@@ -3,9 +3,9 @@
 // must run AS that account — but CreateProcessWithLogonW cannot apply a
 // restricted token (the secondary-logon service owns token creation), and
 // LogonUserW would demand TCB privilege the launcher does not have. The shape
-// that works without either (the same one codex's runner architecture uses):
-// this outer stage, running as the main user, spawns a second copy of this
-// helper as the sandbox account; the inner copy is the ordinary `run` verb,
+// that works without either: this outer stage, running as the main user,
+// spawns a second copy of this helper as the sandbox account; the inner copy
+// is the ordinary `run` verb,
 // which applies the restricted-token filesystem confinement to itself and the
 // command. Network confinement rides the account identity; filesystem
 // confinement rides the token, exactly the orthogonal split in the evidence.

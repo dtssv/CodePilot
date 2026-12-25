@@ -106,7 +106,7 @@ describe("compaction keeps the dropped turns reachable", () => {
     expect(compactEv?.type).toBe("compaction");
     const archive = historyArchivePath(id);
     expect(compactEv && compactEv.type === "compaction" && compactEv.summary).toContain(archive);
-    // Hot paths are listed only — bodies are not re-embedded (industry practice).
+    // Hot paths are listed only — bodies are not re-embedded.
     const summary = compactEv && compactEv.type === "compaction" ? compactEv.summary : "";
     expect(summary).toContain("<restored_files>");
     expect(summary).toContain(`- \`${join(workDir, "retry.ts")}\``);

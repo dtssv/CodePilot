@@ -179,7 +179,7 @@ export function InteractiveTerminal({
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#0d1117]">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#161b22] px-3 py-1.5">
-        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/70">
+        <span className="rounded-sm bg-white/10 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-white/70">
           {platformLabel(platform)}
         </span>
         <select
@@ -199,7 +199,7 @@ export function InteractiveTerminal({
         {status === "running" || status === "starting" ? (
           <button
             type="button"
-            className="rounded px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white"
+            className="rounded-sm px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white"
             onClick={() => {
               disposeTerm();
               setStatus("idle");
@@ -211,7 +211,7 @@ export function InteractiveTerminal({
         ) : (
           <button
             type="button"
-            className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-white disabled:opacity-40"
+            className="rounded-sm bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-white disabled:opacity-40"
             disabled={!connected || !shellId}
             onClick={() => void start()}
           >
@@ -219,11 +219,11 @@ export function InteractiveTerminal({
           </button>
         )}
         {shellPath && (
-          <span className="truncate font-mono text-[10px] text-white/40" title={shellPath}>
+          <span className="truncate font-mono text-[11px] text-white/40" title={shellPath}>
             {shellPath}
           </span>
         )}
-        <span className="ml-auto text-[10px] text-white/40">
+        <span className="ml-auto text-[11px] text-white/40">
           {status === "running"
             ? t("Interactive — Tab completes in the shell")
             : status === "starting"

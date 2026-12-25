@@ -346,13 +346,11 @@ export function skillsPromptSection(
   const budget = opts?.budgetChars ?? SKILL_CATALOG_DEFAULT_BUDGET_CHARS;
   const descMax = opts?.descMaxChars ?? SKILL_DESC_MAX_CHARS;
   const header =
-    "The following skills are available. Each one is a reusable instruction " +
-    "set you can load on demand by calling the `skill` tool with the skill " +
-    "name. Load when the user request matches a description — pick the **single " +
-    "best** match (load a second only if scopes do not overlap); **no match → do not load**. The tool returns " +
-    "the full body: **append** it (replaces only the one-line blurb above). Core " +
-    "Safety / Evidence / Git always win over any skill; if two loaded skills " +
-    "conflict, the later load wins for workflow steps only.";
+    "Reusable instruction sets, loaded on demand with the `skill` tool (if it is not in your tool list: " +
+    '`code_mode` → `tools.call("skill", { name })`). Load when the user request matches a description — pick the ' +
+    "**single best** match (a second only if scopes do not overlap); **no match → do not load**. The tool returns " +
+    "the full body: **append** it to your instructions. Core Safety / Evidence / Git always win over any skill; " +
+    "if two loaded skills conflict, the later load wins for workflow steps only.";
   const lines: string[] = [`<skills>`, header];
   let used = 0;
   for (const s of advertised) {

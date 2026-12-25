@@ -18,6 +18,7 @@ import {
   type RemoteGrant,
   redactProviderPreset,
   remoteGrantAllows,
+  reapOrphanedBashProcesses,
   syncModelCostCatalog,
   syncModelReasoningCatalog,
 } from "@codepilot/core";
@@ -615,6 +616,7 @@ export async function startServer(
   // tiers/prices. A failed fetch keeps the cached (or bundled) data.
   await syncModelReasoningCatalog().catch(() => undefined);
   await syncModelCostCatalog().catch(() => undefined);
+  await reapOrphanedBashProcesses().catch(() => {});
   const transport = new StdioTransport();
   const peer = new Peer({ transport, debug: false });
   const handle = registerServer(peer, opts);

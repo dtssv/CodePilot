@@ -6,6 +6,7 @@
 // agent-mode only.
 
 import { z } from "zod";
+import type { ContentBlock } from "@codepilot/contracts/blocks.js";
 import type { ToolDef, ToolContext, ToolRegistry, ToolResult } from "@codepilot/toolkernel/types.js";
 import { zodToJsonSchema } from "@codepilot/toolkernel/types.js";
 import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
@@ -115,6 +116,24 @@ function recordWrite(
   written.push({ tool, input: snapshot });
 }
 
+/** Result blocks the agent loop turns into session events. A nested call has
+ * no transcript row of its own, so these must travel out on the container's
+ * result — otherwise the tool reports success while the session never acts. */
+const CONTROL_BLOCK_TYPES = new Set(["plan", "goal_request", "goal_status", "mode_request"]);
+
+function recordControlBlocks(control: ContentBlock[] | undefined, r: ToolResult): void {
+  if (!control || r.isError || !r.blocks) return;
+  for (const block of r.blocks) {
+    if (block.type !== "text") continue;
+    try {
+      const type = (JSON.parse(block.text) as { type?: unknown } | null)?.type;
+      if (typeof type === "string" && CONTROL_BLOCK_TYPES.has(type)) control.push(block);
+    } catch {
+      // Prose block: nothing for the loop to act on.
+    }
+  }
+}
+
 /**
  * Run a curated helper through the nested leaf path when available.
  * The agent loop always wires `callDeferredTool` (permission + hooks) — that is
@@ -216,6 +235,7 @@ function buildDeferredToolsApi(
   ctx: ToolContext,
   getRegistry: () => ToolRegistry,
   written?: FileWriteManifestEntry[],
+  control?: ContentBlock[],
 ): NonNullable<CodeModeApi["tools"]> {
   const deferred = () => getRegistry().all().filter(isDeferredWireTool);
   const callable = () => getRegistry().all().filter(isCodeModeCallableTool);
@@ -376,6 +396,7 @@ function buildDeferredToolsApi(
         r = await tool.execute((args ?? {}) as never, ctx);
       }
       recordWrite(written, n, args ?? {}, r);
+      recordControlBlocks(control, r);
       if (r.isError) throw new Error(`${n} failed: ${r.content}`);
       return r.content;
     },
@@ -387,6 +408,7 @@ function buildApi(
   getRegistry?: () => ToolRegistry,
   orchestration?: CodeModeOrchestration,
   written?: FileWriteManifestEntry[],
+  control?: ContentBlock[],
 ): CodeModeApi {
   const run = (spec: HelperSpec): Promise<string> => runHelper(ctx, spec, written);
   const api: CodeModeApi = {
@@ -457,7 +479,7 @@ function buildApi(
     },
   };
   if (getRegistry) {
-    api.tools = buildDeferredToolsApi(ctx, getRegistry, written);
+    api.tools = buildDeferredToolsApi(ctx, getRegistry, written, control);
   }
   // Resolve the runner eagerly here: buildApi runs at script-execution time,
   // long after session wiring completes, so absence of the runner truly means
@@ -773,7 +795,8 @@ export function makeCodeModeTool(
       // through this nested channel. Writes survive in the manifest even when
       // the script itself errors afterwards — they happened either way.
       const filesWritten: FileWriteManifestEntry[] = [];
-      const api = buildApi(ctx, getRegistry, orchestration, filesWritten);
+      const controlBlocks: ContentBlock[] = [];
+      const api = buildApi(ctx, getRegistry, orchestration, filesWritten, controlBlocks);
       const runtime = ctx.config?.codeMode?.runtime ?? "subprocess";
       const maxToolCalls = ctx.config?.codeMode?.maxToolCalls;
       // The script store is scoped to the owning session. Contexts without a
@@ -802,7 +825,8 @@ export function makeCodeModeTool(
           outcome.storeWrites?.delete ?? [],
         );
       }
-      return assembleCodeModeResult(outcome, input.code.slice(0, 80), ctx, filesWritten);
+      const assembled = await assembleCodeModeResult(outcome, input.code.slice(0, 80), ctx, filesWritten);
+      return controlBlocks.length > 0 ? { ...assembled, blocks: controlBlocks } : assembled;
     },
   };
 }

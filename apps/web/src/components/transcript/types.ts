@@ -41,15 +41,26 @@ export interface TranscriptProps {
   onInsertCode?: (text: string) => boolean;
   /** Quote selected transcript text into the composer. */
   onAddToChat?: (text: string) => void;
-  /** Fork the session right before the given user message and switch into
-   * the copy. Absent where forking is unsupported — no affordance renders. */
+  /** Create a new session from the given user message and switch into it.
+   * The original session stays untouched. Absent where this is unsupported. */
   onForkUserMessage?: (messageId: string) => void;
+  /** Edit a sent user message: fork the session so the copy ends right
+   * before that message, then refill the composer with the original text.
+   * The original session stays untouched; sending replaces the prompt in
+   * the copy. Absent where forking is unsupported. */
+  onEditUserMessage?: (messageId: string, text: string) => void;
+  /** Revert the file edits of the latest turn (snapshot undo). The button
+   * anchors to the last real user message — the only spot where "undo this
+   * turn" is an honest description of what the machinery pops. */
+  onUndoUserTurn?: () => void;
   /** The scroll container that wraps this transcript. When provided, drilling
    * into a sub-agent and back restores each view's own scroll position instead
    * of leaking the sub-agent's scroll offset onto the main task view. */
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   /** Active session — scopes sub-agent scroll restore so A→B does not leak. */
   sessionId?: string;
+  /** Mount the full transcript (find bar open) instead of the recent tail. */
+  revealAll?: boolean;
 }
 
 export interface SubagentNav {

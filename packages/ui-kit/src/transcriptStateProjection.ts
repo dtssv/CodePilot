@@ -32,8 +32,13 @@ export function projectTranscriptIntoState<
   if (!projection.handled) return undefined;
   let next = { ...state, rows: projection.rows };
   next = applyProjectionStateEffect(next, projection.effect);
-  const notice = formatProjectionNotice(projection.notice, noticeCopy);
-  if (notice !== undefined) next.notice = notice;
+  // History replay rebuilds rows; toast copy is for live arrivals only.
+  // Replaying a session would otherwise re-surface every past system_notice
+  // (and mode/model banners) as a fresh notification.
+  if (options.replay !== true) {
+    const notice = formatProjectionNotice(projection.notice, noticeCopy);
+    if (notice !== undefined) next.notice = notice;
+  }
   return { state: next, projection };
 }
 

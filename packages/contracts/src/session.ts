@@ -112,6 +112,11 @@ export interface SessionOptions {
   * redirected to attach to this owner as a subscriber. A daemon passes its
   * discovery url + token here. Ignored for read-only opens. */
   lockIdentity?: { host?: string; url?: string; token?: string };
+  /** Resume paint path: return after the transcript is loaded. Hooks, skills,
+   * custom agents, and the system prompt assemble in the background; the first
+   * prompt waits for that work. Default false so embedders keep a fully
+   * initialized session when `createSession` resolves. */
+  deferMachinery?: boolean;
 }
 
 /** Owner recorded in a session's write-lease lock file, re-exported on the

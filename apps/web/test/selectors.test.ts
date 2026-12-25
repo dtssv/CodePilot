@@ -17,6 +17,7 @@ import {
   toolFilePaths,
   toolTarget,
   toolVerb,
+  sessionTouchedFiles,
   touchedFiles,
 } from "../src/state/selectors.js";
 
@@ -35,6 +36,12 @@ const assistant = (id: string, text: string): Event => ({
   id,
   role: "assistant",
   content: text ? [{ type: "text", text }] : [],
+});
+const carrier = (id: string, reasoning: string): Event => ({
+  type: "message",
+  id,
+  role: "assistant",
+  content: [{ type: "reasoning", text: reasoning } as never],
 });
 const call = (id: string, name: string, input: unknown): Event => ({ type: "tool_call", id, name, input });
 const result = (id: string, name: string, content: string, isError = false): Event => ({
@@ -63,7 +70,71 @@ describe("groupRows", () => {
     if (turn?.kind !== "assistant_turn") return;
     expect(turn.parts.map((p) => p.kind)).toEqual(["steps", "message"]);
     const steps = turn.parts[0];
-    expect(steps?.kind === "steps" && steps.tools.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(steps?.kind === "steps" && steps.items.map((it) => it.type === "tool" ? it.tool.id : "?")).toEqual(["t1", "t2"]);
+  });
+
+  it("keeps reasoning-only carrier messages as interleaved thinking instead of dropping them", () => {
+    const s = play([
+      user("u1", "go"),
+      carrier("a1", "first I should inspect the layout"),
+      call("t1", "read_file", { path: "a.ts" }),
+      result("t1", "read_file", "x"),
+      carrier("a2", "now the config makes sense"),
+      call("t2", "read_file", { path: "b.ts" }),
+      result("t2", "read_file", "y"),
+      assistant("a3", "all done"),
+    ]);
+    const blocks = groupRows(s.rows);
+    const turn = blocks[1];
+    expect(turn?.kind).toBe("assistant_turn");
+    if (turn?.kind !== "assistant_turn") return;
+    // One unbroken steps run: thinking interleaves with the tools it produced.
+    expect(turn.parts.map((p) => p.kind)).toEqual(["steps", "message"]);
+    const steps = turn.parts[0];
+    if (steps?.kind !== "steps") throw new Error("expected steps");
+    expect(steps.items.map((it) => it.type)).toEqual(["thinking", "tool", "thinking", "tool"]);
+    const first = steps.items[0];
+    expect(first?.type === "thinking" && first.text).toBe("first I should inspect the layout");
+  });
+
+  it("shows thinking before the commands when the durable log stored the tool calls first", () => {
+    const carrierWithTool = (id: string, reasoning: string, toolId: string): Event => ({
+      type: "message",
+      id,
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: reasoning },
+        { type: "tool_use", id: toolId, name: "read_file", input: { path: "a.ts" } },
+      ],
+    });
+    const s = play([
+      user("u1", "go"),
+      call("t1", "read_file", { path: "a.ts" }),
+      result("t1", "read_file", "x"),
+      carrierWithTool("a1", "first I should inspect the layout", "t1"),
+      call("t2", "read_file", { path: "b.ts" }),
+      result("t2", "read_file", "y"),
+      carrierWithTool("a2", "now the config makes sense", "t2"),
+      assistant("a3", "all done"),
+    ]);
+    const blocks = groupRows(s.rows);
+    const turn = blocks[1];
+    expect(turn?.kind).toBe("assistant_turn");
+    if (turn?.kind !== "assistant_turn") return;
+    const steps = turn.parts[0];
+    if (steps?.kind !== "steps") throw new Error("expected steps");
+    expect(steps.items.map((it) => it.type)).toEqual(["thinking", "tool", "thinking", "tool"]);
+    const first = steps.items[0];
+    expect(first?.type === "thinking" && first.text).toBe("first I should inspect the layout");
+  });
+
+  it("still drops assistant messages that carry neither prose nor reasoning", () => {
+    const s = play([user("u1", "go"), assistant("a1", ""), assistant("a2", "done")]);
+    const blocks = groupRows(s.rows);
+    const turn = blocks[1];
+    expect(turn?.kind).toBe("assistant_turn");
+    if (turn?.kind !== "assistant_turn") return;
+    expect(turn.parts.map((p) => p.kind)).toEqual(["message"]);
   });
 
   it("keeps system notices inside the assistant turn instead of splitting it", () => {
@@ -279,6 +350,18 @@ describe("derived views", () => {
     const b = files.find((f) => f.path === "src/b.ts");
     expect(a).toMatchObject({ kind: "written", added: 2 });
     expect(b).toMatchObject({ kind: "edited", added: 2, removed: 1 });
+  });
+
+  it("sessionTouchedFiles prefers the authoritative ledger over loaded rows", () => {
+    const s = play([
+      call("w1", "write_file", { path: "tail.md", content: "a\n" }),
+      result("w1", "write_file", "ok"),
+    ]);
+    const ledger = [
+      { path: "old.md", kind: "written" as const, edits: 1, added: 1, removed: 0, lastAt: 1 },
+    ];
+    expect(sessionTouchedFiles(ledger, s.rows).map((f) => f.path)).toEqual(["old.md"]);
+    expect(sessionTouchedFiles(undefined, s.rows).map((f) => f.path)).toEqual(["tail.md"]);
   });
 
   it("lastUserPrompt, currentActivity and endsInError read the tail", () => {

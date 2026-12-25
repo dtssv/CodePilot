@@ -17,6 +17,16 @@ export interface ToolResultDisplay {
   labelKey: "interrupted" | "error" | "result";
 }
 
+/** Parse `exit_code: N` from a shell tool result so the error badge can
+ * show a compact `exit code 1` line. */
+export function toolExitCode(result: string | undefined): number | undefined {
+  if (!result) return undefined;
+  const m = /(?:^|\n)exit_code:\s*(-?\d+)/.exec(result);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 /** Match prefixes of the stubs in packages/core agent-messages / agent-barrier. */
 export function classifyInterruptedResult(content: string | undefined): InterruptedKind | null {
   if (!content || !content.startsWith("[interrupted:")) return null;
@@ -617,6 +627,24 @@ export function formatToolResultForDisplay(
       text: t(interruptedResultKey(interrupted)),
       kind: "interrupted",
       labelKey: "interrupted",
+    };
+  }
+
+  // Mechanism-facing guidance rewritten for the user: the full English text
+  // is for the model (it steers behavior); the user needs a one-line,
+  // localized account of what happened to THEIR command.
+  if (raw.startsWith("doom_loop:")) {
+    return {
+      text: t("Repetition detected — the model was reminded to use the results it already has and move on"),
+      kind: "harness_error",
+      labelKey: "error",
+    };
+  }
+  if (raw.startsWith("This tool call never started: an earlier write/execute call")) {
+    return {
+      text: t("This call never ran: an earlier write in the same batch failed, so the remaining calls were cancelled for safety. The agent has been told to re-issue what still matters."),
+      kind: "harness_error",
+      labelKey: "error",
     };
   }
 

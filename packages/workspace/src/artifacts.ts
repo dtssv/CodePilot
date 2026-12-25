@@ -39,9 +39,34 @@ export class ArtifactStore {
  // sessions, so a reader resolving a ref must never observe a torn write.
  // tmp+rename makes the hash-named file appear whole or not at all.
     const target = this.pathFor(hash);
+ // Content-addressed: an existing target already holds exactly these bytes
+ // (rename is atomic, so presence implies completeness). Publishing again is
+ // a no-op — and on Windows rename-over-existing fails outright with EPERM,
+ // so the skip is what makes concurrent or repeated stores of the same
+ // content correct there.
+    try {
+      await stat(target);
+      return `art_${hash}`;
+    } catch {
+      /* absent — publish below */
+    }
     const tmp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
     await writeFile(tmp, buf);
-    await rename(tmp, target);
+    try {
+      await rename(tmp, target);
+    } catch (err) {
+ // Lost a concurrent publish race: the winner's rename landed first, and
+ // content addressing makes its bytes identical to ours. Drop the tmp and
+ // treat the store as written; any other failure rethrows.
+      try {
+        await stat(target);
+        await unlink(tmp).catch(() => undefined);
+        return `art_${hash}`;
+      } catch {
+        await unlink(tmp).catch(() => undefined);
+        throw err;
+      }
+    }
  // Store metadata sidecar (best-effort).
     if (hint) {
       try {

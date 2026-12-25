@@ -5,6 +5,11 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("codepilotDesktop", {
   platform: process.platform,
+  /** Keep the native window-control overlay colors in step with the app's
+   * own resolved theme (the OS theme is irrelevant to in-app dark/light). */
+  setTitleBarTheme: (mode: "light" | "dark"): void => {
+    void ipcRenderer.invoke("codepilot:titlebar-theme", mode);
+  },
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke("codepilot:pick-folder"),
   openPath: (path: string): void => {
     void ipcRenderer.invoke("codepilot:open-path", path);

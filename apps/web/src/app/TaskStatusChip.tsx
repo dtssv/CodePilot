@@ -9,7 +9,7 @@ export function TaskStatusChip({ cp }: { cp: Codepilot }): React.ReactElement {
     s.status === "waiting_permission"
       ? [t("Waiting for approval"), "bg-[var(--color-warn-dim)] text-[var(--color-warn)]"]
       : s.status === "waiting_question"
-        ? [t("Waiting for your answer"), "bg-[var(--color-accent-dim)] text-[var(--color-accent)]"]
+        ? [t("Waiting for your answer"), "bg-[var(--color-signal-dim)] text-[var(--color-signal)]"]
         : s.status !== "idle"
           ? [t("Working"), "bg-[var(--color-accent-dim)] text-[var(--color-accent)]"]
           : failed
@@ -18,7 +18,7 @@ export function TaskStatusChip({ cp }: { cp: Codepilot }): React.ReactElement {
               ? [t("done"), "bg-[var(--color-add-dim)] text-[var(--color-add)]"]
               : [t("Ready"), "bg-[var(--color-surface-hover)] text-[var(--color-ink-dim)]"];
   return (
-    <span className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${tone}`}>
+    <span className={`flex shrink-0 items-center gap-1.5 rounded-sm px-2 py-0.5 text-[11px] font-medium ${tone}`}>
       {s.status !== "idle" && <span className="h-1.5 w-1.5 animate-breathe rounded-full bg-current" />}
       {label}
     </span>

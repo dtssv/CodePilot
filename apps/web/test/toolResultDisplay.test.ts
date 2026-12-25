@@ -135,7 +135,7 @@ describe("formatToolResultForDisplay", () => {
       "### Task 6 (20 steps)",
       "",
       "```json",
-      '{ "repo": "codex", "dimensions": [], "strongestIdeas": ["b"] }',
+      '{ "repo": "alpha", "dimensions": [], "strongestIdeas": ["b"] }',
       "```",
     ].join("\n");
     const d = formatToolResultForDisplay(raw, {
@@ -144,7 +144,7 @@ describe("formatToolResultForDisplay", () => {
       toolName: "task",
     });
     expect(d.text).toContain("repo: cursor-docs");
-    expect(d.text).toContain("repo: codex");
+    expect(d.text).toContain("repo: alpha");
     expect(d.text).toContain("dimensions: (empty)");
     expect(d.text).toContain("### Task 1 (47 steps)");
     expect(d.text).not.toContain("```");
@@ -167,14 +167,14 @@ describe("formatToolResultForDisplay", () => {
       "",
       "```json",
       "{",
-      '  "repo": "codex",',
+      '  "repo": "alpha",',
       '  "dimensions": [',
       "    {",
       '      "name": "loop",',
       "      [... 139,330 chars omitted; full output in artifact art_3eba9957",
     ].join("\n");
     const out = formatToolResultForDisplay(raw, { status: "ok", translate: identity, toolName: "task" }).text;
-    expect(out).toContain("repo: codex");
+    expect(out).toContain("repo: alpha");
     expect(out).toContain("name: loop");
     expect(out).toContain("dimensions:");
     // Still a pointer to the full output.

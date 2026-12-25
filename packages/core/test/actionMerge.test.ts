@@ -172,8 +172,8 @@ describe("task control actions", () => {
 });
 
 describe("direct wire", () => {
-  it("wires plan and goal", () => {
+  it("wires plan, and leaves goal to discovery", () => {
     expect(isDirectWireTool(planTool as never)).toBe(true);
-    expect(isDirectWireTool(goalTool as never)).toBe(true);
+    expect(isDirectWireTool(goalTool as never)).toBe(false);
   });
 });

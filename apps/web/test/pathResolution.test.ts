@@ -3,7 +3,11 @@
 
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 
-import { clearPathResolutionCache, resolveWorkspacePathCached } from "../src/state/pathResolution.js";
+import {
+  clearPathResolutionCache,
+  resetPathResolutionScope,
+  resolveWorkspacePathCached,
+} from "../src/state/pathResolution.js";
 import type { CodepilotClient } from "../src/protocol/client.js";
 
 function fakeClient(impl: (path: string) => Promise<{ path: string; absolute: string; exists: boolean }>) {
@@ -78,6 +82,58 @@ describe("resolveWorkspacePathCached", () => {
     const again = await resolveWorkspacePathCached(client, "/ws", "src/a.ts");
     expect(calls).toHaveLength(1);
     expect(again?.exists).toBe(true);
+  });
+
+  it("caps concurrent distinct lookups so a transcript open cannot flood the server", async () => {
+    let active = 0;
+    let peak = 0;
+    const client = {
+      resolveWorkspace: vi.fn(async (path: string) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((r) => setTimeout(r, 20));
+        active -= 1;
+        return { path, absolute: `/ws/${path}`, exists: true };
+      }),
+    } as unknown as CodepilotClient;
+    await Promise.all(
+      Array.from({ length: 12 }, (_, i) => resolveWorkspacePathCached(client, "/ws", `src/f${i}.ts`)),
+    );
+    expect(peak).toBeLessThanOrEqual(6);
+    expect(client.resolveWorkspace).toHaveBeenCalledTimes(12);
+  });
+
+  it("drops queued lookups from a previous transcript after a session switch", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started: string[] = [];
+    const client = {
+      resolveWorkspace: vi.fn(async (path: string) => {
+        started.push(path);
+        await gate;
+        return { path, absolute: `/ws/${path}`, exists: true };
+      }),
+    } as unknown as CodepilotClient;
+    const pending = Array.from({ length: 8 }, (_, i) =>
+      resolveWorkspacePathCached(client, "/ws", `old/${i}.ts`),
+    );
+    await vi.waitFor(() => expect(started.length).toBe(6));
+    resetPathResolutionScope();
+    release();
+    await Promise.all(pending);
+    expect(started.length).toBe(6);
+
+    const restarted: string[] = [];
+    const next = {
+      resolveWorkspace: vi.fn(async (path: string) => {
+        restarted.push(path);
+        return { path, absolute: `/ws/${path}`, exists: true };
+      }),
+    } as unknown as CodepilotClient;
+    await resolveWorkspacePathCached(next, "/ws", "old/0.ts");
+    expect(restarted).toEqual(["old/0.ts"]);
   });
 
   it("does not cache RPC failures — a momentary error retries next time", async () => {

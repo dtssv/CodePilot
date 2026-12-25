@@ -68,18 +68,18 @@ export function OnboardingGuide({
       aria-modal="true"
       aria-label={t("Welcome to CodePilot")}
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-5 shadow-xl">
+      <div className="w-full max-w-md rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-5 shadow-xl">
         <div className="text-[15px] font-semibold text-[var(--color-ink)]">
           {t("Welcome to CodePilot")}
         </div>
-        <div className="mt-2 space-y-2 text-[12.5px] leading-5 text-[var(--color-ink-dim)]">
+        <div className="mt-2 space-y-2 text-[13px] leading-5 text-[var(--color-ink-dim)]">
           <p>{t("Let's get you set up. These are optional and can be changed anytime in Settings:")}</p>
           <ul className="list-disc space-y-1 pl-5 text-[var(--color-ink-faint)]">
             <li>{t("Provider — connect a model (needed to chat)")}</li>
             <li>{t("Web search — automatic keyless pool, or pick a stronger engine")}</li>
             <li>{t("Image generation — off by default, opt in here")}</li>
           </ul>
-          <p className="text-[11.5px] text-[var(--color-ink-faint)]">
+          <p className="text-[12px] text-[var(--color-ink-faint)]">
             {t("Settings are shared across all CodePilot clients on this machine.")}
           </p>
         </div>

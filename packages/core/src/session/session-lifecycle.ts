@@ -71,9 +71,30 @@ function sessionEnsureAuditLogger(host: LifecycleHost): void {
   host.listeners.add(logger.onEvent);
 }
 
+
+function lcTimer(): (phase: string) => void {
+  const enabled = process.env.CODEPILOT_SESSION_TIMING === "1";
+  let last = performance.now();
+  const t0 = last;
+  const marks: string[] = [];
+  return (phase: string) => {
+    if (!enabled) return;
+    const now = performance.now();
+    marks.push(`${phase}=${(now - last).toFixed(0)}`);
+    last = now;
+    if (phase === "lc-done") {
+      process.stderr.write(`[lc-timing] total=${(now - t0).toFixed(0)}ms ${marks.join(" ")}
+`);
+    }
+  };
+}
+
 async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
+  const mark = lcTimer();
   await ensureProjectState(host.cwd, { sessionId: host.id });
+  mark("project-state");
   await host.artifacts.init();
+  mark("artifacts");
   await sessionStartNetProxyIfConfigured(host, (e) => {
     if (host.disposed) return;
     const ev: Event = {
@@ -91,6 +112,7 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
     void sessionPersistEventImpl(host, ev).catch(() => undefined);
     host.notify(ev);
   });
+  mark("netproxy");
   sessionRegisterBuiltins(host);
   // A fresh fork must persist its parent reference before the first load:
   // fork-prefix composition is discovered from the format header on disk,
@@ -100,10 +122,13 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
     await ensureSessionFormatHeader(host);
   }
   await host.loadFromDisk();
+  mark("load-from-disk");
   await restoreInboxState(host);
   sessionEnsureAuditLogger(host);
   await sessionReconcileStaleStatus(host);
+  mark("reconcile-stale");
   await sessionReconcileBackgroundSubagents(host);
+  mark("reconcile-bg");
   // Fresh drafts skip the sidecar: with lazy materialization the file does
   // not exist yet, and a never-prompted session must leave no on-disk trace.
   // The sidecar is written when the first substantive event materializes the
@@ -127,7 +152,13 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
         return null;
       }
       host.mcp = mcp;
-      await host.rebuildSystemPrompt().catch(() => undefined);
+      // The prompt rebuild exists to pick up MCP-contributed tools and
+      // instructions — with zero live servers nothing about the prompt
+      // changes, and a full rebuild is a second assembly fee paid for nothing
+      // (system-prompt construction is the most expensive init phase).
+      if (mcp && mcp.liveServerNames().length > 0) {
+        await host.rebuildSystemPrompt().catch(() => undefined);
+      }
       return mcp;
     })
     .catch((err) => {
@@ -136,46 +167,66 @@ async function sessionInitAfterLease(host: LifecycleHost): Promise<void> {
       );
       return null;
     });
-  await host.hooks.loadTrustedHashes();
-  host.customAgents = await discoverCustomAgents(host.cwd, {
-    extraDirs: host.pluginAgentDirs,
-  }).catch(() => new Map<string, CustomAgent>());
-  const skillsCfg = host.config.skills;
-  if (skillsCfg?.enabled === false) {
-    host.discoveredSkills = [];
-  } else {
-    const configuredDirs = (skillsCfg?.dirs ?? []).filter(
-      (d): d is string => typeof d === "string" && d.trim().length > 0,
-    );
-    host.discoveredSkills = await discoverSkills(host.cwd, {
-      extraDirs: [...host.pluginSkillDirs, ...configuredDirs],
-      ...(skillsCfg?.disabled ? { disabledNames: skillsCfg.disabled } : {}),
-    }).catch(() => []);
-  }
-  host.skillToolHandle?.setStore(new StaticSkillStore(host.discoveredSkills));
-  await host.rebuildSystemPrompt();
-  host.checkpointHook = makeCheckpointHook(host.cwd, host.id);
-  if (host.events.length > 0) {
-    host.checkpointHook.lastCheckpointAt = host.events.length;
-  }
-  const existing = await readCheckpoint(host.cwd, host.id);
-  if (existing) {
-    const headerMatch = existing.match(/^#\s+(.+)$/m);
-    if (headerMatch) {
-      const candidate = headerMatch[1]!.replace(/^Checkpoint for\s+/, "").trim();
-      if (candidate) host.title = candidate;
+  const assemble = async (): Promise<void> => {
+    await host.hooks.loadTrustedHashes();
+    mark("hooks");
+    host.customAgents = await discoverCustomAgents(host.cwd, {
+      extraDirs: host.pluginAgentDirs,
+    }).catch(() => new Map<string, CustomAgent>());
+    mark("agents");
+    const skillsCfg = host.config.skills;
+    if (skillsCfg?.enabled === false) {
+      host.discoveredSkills = [];
+    } else {
+      const configuredDirs = (skillsCfg?.dirs ?? []).filter(
+        (d): d is string => typeof d === "string" && d.trim().length > 0,
+      );
+      host.discoveredSkills = await discoverSkills(host.cwd, {
+        extraDirs: [...host.pluginSkillDirs, ...configuredDirs],
+        ...(skillsCfg?.disabled ? { disabledNames: skillsCfg.disabled } : {}),
+      }).catch(() => []);
     }
+    mark("skills");
+    host.skillToolHandle?.setStore(new StaticSkillStore(host.discoveredSkills));
+    await host.rebuildSystemPrompt();
+    mark("system-prompt");
+    host.checkpointHook = makeCheckpointHook(host.cwd, host.id);
+    if (host.events.length > 0) {
+      host.checkpointHook.lastCheckpointAt = host.events.length;
+    }
+    const existing = await readCheckpoint(host.cwd, host.id);
+    if (existing) {
+      const headerMatch = existing.match(/^#\s+(.+)$/m);
+      if (headerMatch) {
+        const candidate = headerMatch[1]!.replace(/^Checkpoint for\s+/, "").trim();
+        if (candidate) host.title = candidate;
+      }
+    }
+    const resumed = host.events.length > 0;
+    if (host.hooks.hasHooks("Setup")) {
+      await host.hooks
+        .runSetup({ resumed, sessionId: host.id })
+        .catch(() => undefined);
+    }
+    const source = resumed ? "resume" : "startup";
+    await host.hooks.runSessionStart(source).catch(() => undefined);
+    await wireJobCompletionNoticeRecovery(host);
+    mark("job-recovery");
+    sessionEnsureAuditLogger(host);
+    mark("lc-done");
+  };
+  if (host.deferMachinery) {
+    // History is already in memory, so resume can paint. Prompt/reload wait
+    // on machineryReady before they need skills, hooks, or the system prompt.
+    host.machineryReady = assemble().catch((err) => {
+      process.stderr.write(`[session] machinery failed: ${(err as Error).message}\n`);
+      throw err;
+    });
+    void host.machineryReady.catch(() => undefined);
+    return;
   }
-  const resumed = host.events.length > 0;
-  if (host.hooks.hasHooks("Setup")) {
-    await host.hooks
-      .runSetup({ resumed, sessionId: host.id })
-      .catch(() => undefined);
-  }
-  const source = resumed ? "resume" : "startup";
-  await host.hooks.runSessionStart(source).catch(() => undefined);
-  await wireJobCompletionNoticeRecovery(host);
-  sessionEnsureAuditLogger(host);
+  host.machineryReady = assemble();
+  await host.machineryReady;
 }
 
 
@@ -189,19 +240,27 @@ export async function sessionInit(host: LifecycleHost): Promise<void> {
   }
   try {
     await sessionInitAfterLease(host);
-    adoptDetachedOnInit(host);
-    // Opt-in auto-Continue after crash recovery (default off). Respects the
-    // restart-limit crash-loop guard; manual resumeInterrupted() still works.
-    if (
-      host.config.resumeInterruptedTurns === true &&
-      host.lifecycle.canResumeInterrupted() &&
-      host.interruptedRecovery?.restartLimited !== true
-    ) {
-      void host.lifecycle.resumeInterrupted().catch((err) => {
-        process.stderr.write(
-          `[session] resumeInterrupted auto-continue failed: ${(err as Error).message}\n`,
-        );
-      });
+    const afterMachinery = (): void => {
+      if (host.disposed) return;
+      void adoptDetachedOnInit(host);
+      // Opt-in auto-Continue after crash recovery (default off). Respects the
+      // restart-limit crash-loop guard; manual resumeInterrupted() still works.
+      if (
+        host.config.resumeInterruptedTurns === true &&
+        host.lifecycle.canResumeInterrupted() &&
+        host.interruptedRecovery?.restartLimited !== true
+      ) {
+        void host.lifecycle.resumeInterrupted().catch((err) => {
+          process.stderr.write(
+            `[session] resumeInterrupted auto-continue failed: ${(err as Error).message}\n`,
+          );
+        });
+      }
+    };
+    if (host.deferMachinery) {
+      void host.machineryReady.then(afterMachinery, afterMachinery);
+    } else {
+      afterMachinery();
     }
   } catch (err) {
     try {

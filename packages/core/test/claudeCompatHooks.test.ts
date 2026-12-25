@@ -13,13 +13,13 @@ import { loadConfigWithSources } from "../src/config/load.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "cc-hooks-"));
+  dir = mkdtempSync(join(tmpdir(), "compat-hooks-"));
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const TYPICAL_CC_CONFIG = {
+const TYPICAL_COMPAT_CONFIG = {
   hooks: {
     PreToolUse: [
       {
@@ -42,8 +42,8 @@ const TYPICAL_CC_CONFIG = {
 };
 
 describe("claude settings hooks adapter", () => {
-  it("maps a typical cc config: command/http types, matcher rewrite, seconds→ms", () => {
-    const r = mapClaudeSettingsHooks(TYPICAL_CC_CONFIG, "test");
+  it("maps a typical settings-file config: command/http types, matcher rewrite, seconds→ms", () => {
+    const r = mapClaudeSettingsHooks(TYPICAL_COMPAT_CONFIG, "test");
     expect(r.warnings).toEqual([]);
     expect(r.mapped).toBe(3);
     // Source tool names rewritten to CP names inside the matcher regex.
@@ -52,7 +52,7 @@ describe("claude settings hooks adapter", () => {
     expect(r.hooks.SessionStart![0]).toMatchObject({ http: "https://example.com/hook", httpHeaders: { Authorization: "x" } });
   });
 
-  it("refuses cc-only features explicitly: async/if/once/shell", () => {
+  it("refuses format-only features explicitly: async/if/once/shell", () => {
     const r = mapClaudeSettingsHooks({
       hooks: {
         PreToolUse: [
@@ -90,7 +90,7 @@ describe("claude settings hooks adapter", () => {
   it("project settings load only for trusted projects; user settings always load", () => {
     const proj = join(dir, "proj");
     mkdirSync(join(proj, ".claude"), { recursive: true });
-    writeFileSync(join(proj, ".claude", "settings.json"), JSON.stringify(TYPICAL_CC_CONFIG));
+    writeFileSync(join(proj, ".claude", "settings.json"), JSON.stringify(TYPICAL_COMPAT_CONFIG));
     const home = join(dir, "home");
     mkdirSync(join(home, ".claude"), { recursive: true });
     writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({
@@ -108,7 +108,7 @@ describe("claude settings hooks adapter", () => {
     const proj = join(dir, "proj2");
     mkdirSync(join(proj, ".claude"), { recursive: true });
     mkdirSync(join(proj, ".codepilot"), { recursive: true });
-    writeFileSync(join(proj, ".claude", "settings.json"), JSON.stringify(TYPICAL_CC_CONFIG));
+    writeFileSync(join(proj, ".claude", "settings.json"), JSON.stringify(TYPICAL_COMPAT_CONFIG));
     const home = join(dir, "home2");
     mkdirSync(home, { recursive: true });
     const { config } = await loadConfigWithSources(proj, {}, { homeDir: home, trustOverride: true });
@@ -125,7 +125,7 @@ describe("claude settings hooks adapter", () => {
     const proj = join(dir, "proj3");
     mkdirSync(join(proj, ".claude"), { recursive: true });
     mkdirSync(join(proj, ".codepilot"), { recursive: true });
-    writeFileSync(join(proj, ".claude", "settings.json"), JSON.stringify(TYPICAL_CC_CONFIG));
+    writeFileSync(join(proj, ".claude", "settings.json"), JSON.stringify(TYPICAL_COMPAT_CONFIG));
     writeFileSync(join(proj, ".codepilot", "config.json"), JSON.stringify({
       hooks: { PreToolUse: [{ matcher: "grep", command: "native-first" }] },
     }));

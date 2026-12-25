@@ -285,21 +285,25 @@ const RESOLVE_IGNORED_DIRS = new Set([
   ".codepilot",
 ]);
 
-/** Best-effort fallback: search the workspace for a file whose path ends with
- * the requested suffix, returning the shallowest unique match. Returns null on
- * no match or ambiguity. Skips noise dirs; stays inside `root`. */
-async function resolveByBasename(root: string, requested: string | undefined): Promise<string | null> {
-  if (!requested) return null;
-  const want = parseReference(requested).path.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/+$/, "");
-  if (!want || want.includes("..")) return null;
-  const base = want.split("/").pop() ?? want;
-  if (!base) return null;
-  // Candidates ranked by: exact relative-suffix match first, then basename;
-  // within a rank, shallowest path. Breadth-first and bounded so a huge tree
-  // can't hang — and so running out of budget costs only the deep end, which
-  // is the end the ranking already treats as least likely.
-  const suffixMatches: string[] = [];
-  const baseMatches: string[] = [];
+interface WorkspaceFileRecord {
+  abs: string;
+  rel: string;
+  base: string;
+}
+
+interface WorkspaceFileIndex {
+  at: number;
+  files: WorkspaceFileRecord[];
+}
+
+/** Short TTL so a burst of transcript path lookups shares one tree walk,
+ * while a file the agent just wrote still becomes resolvable promptly. */
+const WORKSPACE_FILE_INDEX_TTL_MS = 3_000;
+const workspaceFileIndex = new Map<string, WorkspaceFileIndex>();
+const workspaceFileIndexInflight = new Map<string, Promise<WorkspaceFileRecord[]>>();
+
+async function walkWorkspaceFiles(root: string): Promise<WorkspaceFileRecord[]> {
+  const files: WorkspaceFileRecord[] = [];
   let visited = 0;
   const MAX_VISIT = 20_000;
   const queue: string[] = [root];
@@ -326,11 +330,52 @@ async function resolveByBasename(root: string, requested: string | undefined): P
       if (info.isDirectory()) {
         queue.push(abs);
       } else if (info.isFile()) {
-        const relPath = relative(root, abs).replace(/\\/g, "/");
-        if (relPath === want || relPath.endsWith("/" + want)) suffixMatches.push(abs);
-        else if (name === base) baseMatches.push(abs);
+        files.push({
+          abs,
+          rel: relative(root, abs).replace(/\\/g, "/"),
+          base: name,
+        });
       }
     }
+  }
+  return files;
+}
+
+async function workspaceFiles(root: string): Promise<WorkspaceFileRecord[]> {
+  const hit = workspaceFileIndex.get(root);
+  if (hit && Date.now() - hit.at < WORKSPACE_FILE_INDEX_TTL_MS) return hit.files;
+  const pending = workspaceFileIndexInflight.get(root);
+  if (pending) return pending;
+  const task = walkWorkspaceFiles(root)
+    .then((files) => {
+      workspaceFileIndex.set(root, { at: Date.now(), files });
+      return files;
+    })
+    .finally(() => {
+      workspaceFileIndexInflight.delete(root);
+    });
+  workspaceFileIndexInflight.set(root, task);
+  return task;
+}
+
+/** Best-effort fallback: search the workspace for a file whose path ends with
+ * the requested suffix, returning the shallowest unique match. Returns null on
+ * no match or ambiguity. Skips noise dirs; stays inside `root`. */
+async function resolveByBasename(root: string, requested: string | undefined): Promise<string | null> {
+  if (!requested) return null;
+  const want = parseReference(requested).path.replace(/\\/g, "/").replace(/^\.?\//, "").replace(/\/+$/, "");
+  if (!want || want.includes("..")) return null;
+  const base = want.split("/").pop() ?? want;
+  if (!base) return null;
+  // Candidates ranked by: exact relative-suffix match first, then basename;
+  // within a rank, shallowest path. The walk is cached briefly so opening a
+  // transcript that mentions many paths does not restat the tree per mention.
+  const files = await workspaceFiles(root);
+  const suffixMatches: string[] = [];
+  const baseMatches: string[] = [];
+  for (const file of files) {
+    if (file.rel === want || file.rel.endsWith("/" + want)) suffixMatches.push(file.abs);
+    else if (file.base === base) baseMatches.push(file.abs);
   }
   const pick = (list: string[]): string | null => {
     if (list.length === 0) return null;

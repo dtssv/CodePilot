@@ -108,11 +108,11 @@ export function GitPanel({
   return (
     <aside className="flex w-[26rem] min-w-[20rem] shrink-0 flex-col border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3">
-        <GitIcon className="h-4 w-4 text-[var(--color-accent)]" />
+        <GitIcon className="h-4 w-4 text-[var(--color-ink-dim)]" />
         <span className="text-[13px] font-semibold text-[var(--color-ink)]">{t("Git")}</span>
         <button
           type="button"
-          className="ml-1 flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+          className="ml-1 flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
           onClick={() => setShowBranches((v) => !v)}
           disabled={notRepo}
           title={t("Switch branch")}
@@ -129,12 +129,12 @@ export function GitPanel({
         </div>
       </div>
 
-      {error && <div className="mx-3 mt-2 shrink-0 rounded-md bg-[var(--color-remove-dim)] px-2 py-1 text-[11px] text-[var(--color-remove)]">{error}</div>}
-      {notice && <div className="mx-3 mt-2 shrink-0 rounded-md bg-[var(--color-add-dim)] px-2 py-1 text-[11px] text-[var(--color-add)]">{notice}</div>}
+      {error && <div className="mx-3 mt-2 shrink-0 rounded-sm bg-[var(--color-remove-dim)] px-2 py-1 text-[11px] text-[var(--color-remove)]">{error}</div>}
+      {notice && <div className="mx-3 mt-2 shrink-0 rounded-sm bg-[var(--color-add-dim)] px-2 py-1 text-[11px] text-[var(--color-add)]">{notice}</div>}
 
       {notRepo ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <div className="text-[12.5px] text-[var(--color-ink-dim)]">{t("This folder is not a Git repository.")}</div>
+          <div className="text-[13px] text-[var(--color-ink-dim)]">{t("This folder is not a Git repository.")}</div>
           <button type="button" className="cp-btn" disabled={busy === "init"} onClick={() => void run("init", () => client.gitInit(cwd))}>
             {busy === "init" ? `${t("Initializing")}…` : t("Initialize repository")}
           </button>
@@ -190,7 +190,7 @@ export function GitPanel({
               ) : (
                 <button
                   type="button"
-                  className="mb-2 flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                  className="mb-2 flex w-full items-center gap-1.5 rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                   disabled={!!busy}
                   onClick={() => setCreatingBranch(true)}
                 >
@@ -218,8 +218,8 @@ export function GitPanel({
                     <li key={b.name}>
                       <button
                         type="button"
-                        className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] ${
-                          b.current ? "bg-[var(--color-accent-dim)] text-[var(--color-ink)]" : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+                        className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left font-mono text-[12px] ${
+                          b.current ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]" : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
                         }`}
                         disabled={b.current || !!busy}
                         onClick={() => void run("checkout", async () => {
@@ -228,11 +228,11 @@ export function GitPanel({
                           setBranchQuery("");
                         })}
                       >
-                        {b.current && <span className="shrink-0 text-[var(--color-accent)]">✓</span>}
+                        {b.current && <span className="shrink-0 text-[var(--color-ink-dim)]">✓</span>}
                         <span className="min-w-0 flex-1 truncate">{b.name}</span>
-                        {b.current && <span className="shrink-0 rounded bg-[var(--color-accent)] px-1 text-[9px] text-white">{t("current")}</span>}
-                        {b.ahead ? <span className="shrink-0 text-[10px] text-[var(--color-add)]">↑{b.ahead}</span> : null}
-                        {b.behind ? <span className="shrink-0 text-[10px] text-[var(--color-warn)]">↓{b.behind}</span> : null}
+                        {b.current && <span className="shrink-0 rounded-sm bg-[var(--color-ink)] px-1 text-[11px] text-[var(--color-bg)]">{t("current")}</span>}
+                        {b.ahead ? <span className="shrink-0 text-[11px] text-[var(--color-add)]">↑{b.ahead}</span> : null}
+                        {b.behind ? <span className="shrink-0 text-[11px] text-[var(--color-warn)]">↓{b.behind}</span> : null}
                       </button>
                     </li>
                   ));
@@ -252,7 +252,7 @@ export function GitPanel({
                         <li key={tg}>
                           <button
                             type="button"
-                            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+                            className="flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left font-mono text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
                             disabled={!!busy}
                             onClick={() => void run("checkout", async () => {
                               await client.gitCheckout(tg, false, cwd);
@@ -295,7 +295,7 @@ export function GitPanel({
               <span className="cp-eyebrow">{t("Commit message")}</span>
               <button
                 type="button"
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-accent)] hover:bg-[var(--color-accent-dim)] disabled:opacity-50"
+                className="flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                 disabled={busy === "genmsg"}
                 onClick={() => void genMessage()}
                 title={t("Generate from staged diff")}
@@ -305,7 +305,7 @@ export function GitPanel({
               </button>
             </div>
             <textarea
-              className="cp-input min-h-16 w-full text-[12.5px]"
+              className="cp-input min-h-16 w-full text-[13px]"
               placeholder={t("Describe your changes…")}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
@@ -361,9 +361,9 @@ function GitFileGroup({
     <div className="border-b border-[var(--color-edge-subtle)] p-2">
       <div className="mb-1 flex items-center">
         <span className="cp-eyebrow">{title}</span>
-        <span className="ml-1.5 font-mono text-[10px] text-[var(--color-ink-faint)]">{files.length}</span>
+        <span className="ml-1.5 font-mono text-[11px] text-[var(--color-ink-faint)]">{files.length}</span>
         {onStageAll && (
-          <button type="button" className="ml-auto text-[11px] text-[var(--color-accent)] hover:underline disabled:opacity-50" disabled={busy} onClick={onStageAll}>
+          <button type="button" className="ml-auto text-[11px] text-[var(--color-ink-dim)] hover:underline disabled:opacity-50" disabled={busy} onClick={onStageAll}>
             {actionLabel} {t("all")}
           </button>
         )}
@@ -374,11 +374,11 @@ function GitFileGroup({
         <ul className="space-y-0.5">
           {files.map((f) => (
             <li key={f.path} className="group flex items-center gap-1.5">
-              <span className={`shrink-0 rounded px-1 font-mono text-[10px] ${gitTone(f.status)}`}>{gitLabel(f)}</span>
+              <span className={`shrink-0 rounded-sm px-1 font-mono text-[11px] ${gitTone(f.status)}`}>{gitLabel(f)}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-ink-dim)]" title={f.path}>{f.path}</span>
               <button
                 type="button"
-                className="shrink-0 text-[10.5px] text-[var(--color-accent)] opacity-0 hover:underline group-hover:opacity-100 disabled:opacity-50"
+                className="shrink-0 text-[11px] text-[var(--color-ink-dim)] opacity-0 hover:underline group-hover:opacity-100 disabled:opacity-50"
                 disabled={busy}
                 onClick={() => onAction(f.path)}
               >

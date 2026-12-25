@@ -1146,4 +1146,15 @@ describe("Session async checkpoint", () => {
 
     vi.restoreAllMocks();
   });
+
+  it("deferMachinery returns after history load and finishes the prompt later", async () => {
+    const first = await createSession({ cwd: workDir });
+    const id = first.id;
+    await first.lifecycle.dispose();
+    const resumed = await createSession({ cwd: workDir, sessionId: id, deferMachinery: true });
+    expect(Array.isArray(resumed.history.getHistory())).toBe(true);
+    await resumed.machineryReady;
+    expect(resumed.introspection.getSystemPrompt()?.full.length ?? 0).toBeGreaterThan(0);
+    await resumed.lifecycle.dispose();
+  });
 });

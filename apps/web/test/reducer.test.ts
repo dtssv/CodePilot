@@ -477,6 +477,30 @@ describe("connection and sessions", () => {
     expect(state.usage).toMatchObject({ input: 5, output: 2 });
   });
 
+  it("does not toast historical system notices when replaying a resumed session", () => {
+    const history: Event[] = [
+      { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "hi" }] },
+      {
+        type: "system_notice",
+        id: "n1",
+        kind: "cache_miss_attributed",
+        text: "prompt cache miss attributed: prefix — detail",
+      },
+      { type: "mode", mode: "plan" },
+    ];
+    const live = drive(history);
+    expect(live.notice).toBe("mode → plan");
+
+    const replayed = apply(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s9",
+      agentMode: "agent",
+      history,
+    });
+    expect(replayed.rows.some((r) => r.kind === "system_notice")).toBe(true);
+    expect(replayed.notice).toBeUndefined();
+  });
+
   it("batched replay yields the same rows as driving events one-by-one (O(N) fold stays equivalent)", () => {
     // The resume fast path must produce byte-identical rows to the live path.
     // Stamp every event with an explicit `ts` so both folds derive row
@@ -713,6 +737,52 @@ describe("follow-up queue events", () => {
     expect(s.lastRequest).toBeUndefined();
   });
 
+  it("drops a queued follow-up once its user message is on screen", () => {
+    let s = initialState("/repo");
+    s = drive(
+      [
+        {
+          type: "followup",
+          action: "queued",
+          items: [
+            { id: "fu_sent", text: "already sent", queuedAt: 1 },
+            { id: "fu_wait", text: "still waiting", queuedAt: 2 },
+          ],
+        },
+      ],
+      s,
+    );
+    s = drive(
+      [
+        {
+          type: "message",
+          id: "u_sent",
+          role: "user",
+          content: [{ type: "text", text: "already sent" }],
+          inboxItemId: "fu_sent",
+        },
+      ],
+      s,
+    );
+    expect(s.followUps?.map((f) => f.id)).toEqual(["fu_wait"]);
+
+    // A late queue snapshot must not resurrect the message that already ran.
+    s = drive(
+      [
+        {
+          type: "followup",
+          action: "queued",
+          items: [
+            { id: "fu_sent", text: "already sent", queuedAt: 1 },
+            { id: "fu_wait", text: "still waiting", queuedAt: 2 },
+          ],
+        },
+      ],
+      s,
+    );
+    expect(s.followUps?.map((f) => f.id)).toEqual(["fu_wait"]);
+  });
+
   it("session-opened paints a history tail; history-prepend inserts older rows ahead", () => {
     let s = reducer(initialState("/repo"), {
       type: "session-opened",
@@ -757,6 +827,108 @@ describe("follow-up queue events", () => {
     ]);
     // Prefix usage must merge into the resume-tail totals (not stay on the tail alone).
     expect(s.usage).toEqual({ input: 300, output: 30, cacheRead: 130 });
+  });
+
+  it("session-opened with a server usageTotal settles the footer immediately", () => {
+    let s = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [
+        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+        { type: "usage", usage: { input: 100, output: 10, cacheRead: 50 } },
+      ],
+      historyBefore: 2,
+      // The server scanned the whole stream: 900 input tokens live in the
+      // not-yet-loaded prefix. The footer must show the final total from the
+      // first paint, not the tail-only 100.
+      usageTotal: { input: 1000, output: 40, cacheRead: 500 },
+    });
+    expect(s.usage).toEqual({ input: 1000, output: 40, cacheRead: 500 });
+
+    // Scrolling up must not move the number: the prefix usage is already
+    // inside the authoritative total.
+    s = reducer(s, {
+      type: "history-prepend",
+      events: [
+        { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "earlier" }] },
+        { type: "usage", usage: { input: 900, output: 30, cacheRead: 450 } },
+      ],
+      historyTruncated: false,
+    });
+    expect(s.usage).toEqual({ input: 1000, output: 40, cacheRead: 500 });
+    // Live post-open usage still accumulates on top of the total.
+    s = reducer(s, { type: "event", event: { type: "usage", usage: { input: 7, output: 3 } } as never });
+    expect(s.usage.input).toBe(1007);
+    expect(s.usage.output).toBe(43);
+  });
+
+  it("folds a workspace snapshot into the changed-files ledger", () => {
+    let s = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [],
+      filesTouched: [],
+    });
+    s = reducer(s, {
+      type: "event",
+      event: {
+        type: "workspace_files",
+        files: [{ path: "notes/from-script.md", status: "added", added: 3, removed: 0 }],
+      },
+    });
+    expect(s.touchedFiles?.map((f) => f.path)).toEqual(["notes/from-script.md"]);
+  });
+
+  it("session-opened with a server filesTouched ledger survives a truncated replay tail", () => {
+    const s = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [
+        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+      ],
+      historyBefore: 4,
+      filesTouched: [
+        {
+          path: "old.md",
+          kind: "written",
+          edits: 1,
+          added: 2,
+          removed: 0,
+          lastAt: 1,
+        },
+      ],
+    });
+    expect(s.filesAuthoritative).toBe(true);
+    expect(s.touchedFiles?.map((f) => f.path)).toEqual(["old.md"]);
+  });
+
+  it("a fresh session-opened does not inherit usageAuthoritative from the previous session", () => {
+    let s = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [],
+      usageTotal: { input: 500, output: 20 },
+    });
+    expect(s.usageAuthoritative).toBe(true);
+    // Switching to a session served by an older server (no total) must fall
+    // back to accumulation — the flag must not leak across sessions.
+    s = reducer(s, {
+      type: "session-opened",
+      sessionId: "s2",
+      agentMode: "agent",
+      history: [{ type: "usage", usage: { input: 11, output: 4 } }],
+    });
+    expect(s.usageAuthoritative).toBeUndefined();
+    s = reducer(s, {
+      type: "history-prepend",
+      events: [{ type: "usage", usage: { input: 89, output: 16 } }],
+      historyTruncated: false,
+    });
+    expect(s.usage).toMatchObject({ input: 100, output: 20 });
   });
 });
 

@@ -109,7 +109,7 @@ export type TerminalPlainTranscriptRow =
   | { kind: "branch_summary"; summary: string; at: number }
   | { kind: "error"; message: string; recoverable: boolean; at: number; recoveryHint?: string }
   | { kind: "system"; text: string; at: number }
-  | { kind: "system_notice"; id: string; noticeKind: string; text: string; at: number }
+  | { kind: "system_notice"; id: string; noticeKind: string; text: string; at: number; mediaKind?: "image" | "video" }
   | {
       kind: "goal";
       round: number;
@@ -141,7 +141,10 @@ export function materializeTerminalPlainTranscriptRow(
     case "branch_summary": return { kind: "branch_summary", summary: skeleton.summary, at };
     case "error": return { kind: "error", message: skeleton.message, recoverable: skeleton.recoverable, at, ...(skeleton.recoveryHint ? { recoveryHint: skeleton.recoveryHint } : {}) };
     case "system": return { kind: "system", text: skeleton.text, at };
-    case "system_notice": return { kind: "system_notice", id: skeleton.id, noticeKind: skeleton.noticeKind, text: skeleton.text, at };
+    case "system_notice": return {
+      kind: "system_notice", id: skeleton.id, noticeKind: skeleton.noticeKind, text: skeleton.text, at,
+      ...(skeleton.mediaKind !== undefined ? { mediaKind: skeleton.mediaKind } : {}),
+    };
     case "team": return {
       kind: "team",
       from: skeleton.team.from,

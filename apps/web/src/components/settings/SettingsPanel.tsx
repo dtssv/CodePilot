@@ -82,6 +82,7 @@ export function SettingsPanel({
   const models = useModelsSection(cp, open);
   const { error, reload } = models;
   const [nav, setNav] = useState<SettingsNav>("general");
+  const [navQuery, setNavQuery] = useState("");
   // Embedded sheet width — must stay with other hooks (never after `!open` return).
   const [widePane, setWidePane] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 720px)").matches : true,
@@ -93,9 +94,13 @@ export function SettingsPanel({
       // Capabilities live in FeatureDialog; Settings only keeps config + plugins.
       if (
         section === "general" ||
+        section === "appearance" ||
+        section === "conversation" ||
+        section === "search" ||
         section === "models" ||
         section === "plugins" ||
-        section === "gateway"
+        section === "gateway" ||
+        section === "browser"
       ) {
         setNav(section);
       }
@@ -143,7 +148,7 @@ export function SettingsPanel({
         className={
           fill
             ? "flex h-full w-full flex-col overflow-hidden bg-[var(--color-surface)]"
-            : "flex h-[min(720px,90vh)] w-full max-w-3xl animate-fade-in flex-col overflow-hidden rounded-2xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+            : "flex h-[min(720px,90vh)] w-full max-w-4xl animate-fade-in flex-col overflow-hidden rounded-[14px] border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] shadow-2xl"
         }
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -152,7 +157,7 @@ export function SettingsPanel({
       >
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 sm:px-4">
           <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-semibold text-[var(--color-ink)]">{t("Settings")}</div>
+            <div className="text-[13px] font-semibold text-[var(--color-ink)]">{t("Settings")}</div>
           </div>
           <div className="ml-auto flex items-center gap-1">
             <button type="button" className="cp-icon-btn" title={t("Refresh")} onClick={() => void reload()}>
@@ -164,34 +169,75 @@ export function SettingsPanel({
           </div>
         </div>
 
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--color-edge-subtle)] px-3 py-2">
+        <div className={`flex min-h-0 flex-1 overflow-hidden ${fill && !widePane ? "flex-col" : ""}`}>
+        <nav
+          className={
+            fill && !widePane
+              ? "flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--color-edge-subtle)] px-3 py-2"
+              : "flex w-48 shrink-0 flex-col gap-3 overflow-y-auto border-r border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-3"
+          }
+        >
+          {!(fill && !widePane) && (
+            <input
+              className="cp-input mx-1 py-1.5 text-[12px]"
+              value={navQuery}
+              placeholder={t("Search settings")}
+              aria-label={t("Search settings")}
+              onChange={(e) => setNavQuery(e.target.value)}
+            />
+          )}
           {(
             [
-              ["general", t("General")],
-              ["models", t("Models")],
-              ["gateway", t("Gateway")],
-              ["plugins", t("Plugins")],
-              ["browser", t("Browser")],
+              {
+                group: t("Preferences"),
+                items: [
+                  ["general", t("General")],
+                  ["appearance", t("Appearance")],
+                  ["conversation", t("Conversation")],
+                ],
+              },
+              {
+                group: t("Capabilities"),
+                items: [
+                  ["models", t("Models")],
+                  ["gateway", t("Gateway")],
+                  ["plugins", t("Plugins")],
+                  ["browser", t("Browser")],
+                  ["search", t("Search and images")],
+                ],
+              },
             ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`shrink-0 rounded-lg px-2.5 py-1 text-[12px] ${
-                nav === id
-                  ? "bg-[var(--color-accent-dim)] text-[var(--color-ink)]"
-                  : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
-              }`}
-              onClick={() => setNav(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+          ).map((block) => {
+            const q = navQuery.trim().toLowerCase();
+            const items = block.items.filter(([, label]) => !q || label.toLowerCase().includes(q));
+            if (items.length === 0) return null;
+            return (
+              <div key={block.group} className={fill && !widePane ? "flex shrink-0 gap-1" : "flex flex-col gap-0.5"}>
+                {!(fill && !widePane) && (
+                  <div className="px-3 pb-0.5 text-[11px] font-medium tracking-wide text-[var(--color-ink-faint)]">{block.group}</div>
+                )}
+                {items.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`rounded-[8px] px-3 py-1.5 text-left text-[13px] ${
+                      nav === id
+                        ? "bg-[var(--color-surface-hover)] font-medium text-[var(--color-ink)]"
+                        : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+                    } ${fill && !widePane ? "shrink-0" : "w-full"}`}
+                    onClick={() => setNav(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {error && nav === "models" && (
-          <div className="mx-4 mt-3 shrink-0 rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+          <div className="mx-4 mt-3 shrink-0 rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
             {error}
           </div>
         )}
@@ -219,6 +265,7 @@ export function SettingsPanel({
         ) : (
           <ModelsSection m={models} sheet={sheet} nav={nav} />
         )}
+        </div>
         </div>
       </div>
     </div>

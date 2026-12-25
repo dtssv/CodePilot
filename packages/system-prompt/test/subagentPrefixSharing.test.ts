@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { buildSystemPrompt } from "@codepilot/system-prompt/index.js";
 import { buildSubagentSystemPrompt } from "@codepilot/system-prompt/subagentPrompt.js";
+import { ERROR_CLASSIFY_BOUNDED_PROBES } from "@codepilot/system-prompt/sharedRules.js";
 
 const PARENT_PREFIX =
   "# CodePilot — parent static policy head\n\nShared safety and tooling policy bytes.";
@@ -62,6 +63,40 @@ describe("subagent prefix sharing", () => {
     delete bare.parentStaticPrefix;
     const r = await buildSubagentSystemPrompt(bare as Parameters<typeof buildSubagentSystemPrompt>[0]);
     expect(r.staticPrefix.startsWith("# CodePilot — Explore sub-agent")).toBe(true);
+  });
+
+  it("leaves out rules the parent prefix already states", async () => {
+    const worker = { subagentProfile: "worker", toolNames: ["bash", "edit_file"] };
+    const parent = await buildSystemPrompt(
+      ctx({ ...worker, subagent: false, parentStaticPrefix: undefined }),
+    );
+    const r = await buildSubagentSystemPrompt(
+      ctx({ ...worker, parentStaticPrefix: parent.staticPrefix }),
+    );
+    expect(r.staticPrefix.split(ERROR_CLASSIFY_BOUNDED_PROBES)).toHaveLength(2);
+    const own = r.staticPrefix.slice(parent.staticPrefix.length);
+    expect(own).not.toContain("**Evidence.**");
+    expect(own).not.toContain("**Safety.**");
+    expect(own).toContain("Blocker `permission`");
+    expect(own).toContain("Destructive → Blocker");
+  });
+
+  it("retracts parent rules that do not hold for a sub-agent", async () => {
+    for (const subagentProfile of ["explore", "plan", "worker"]) {
+      const r = await buildSubagentSystemPrompt(ctx({ subagentProfile }));
+      const own = r.staticPrefix.slice(PARENT_PREFIX.length);
+      expect(own).toContain("nothing more to find through `code_mode`");
+      expect(own).toContain("Do not address the user");
+    }
+  });
+
+  it("a standalone template carries its own evidence and safety rules", async () => {
+    for (const subagentProfile of ["explore", "plan", "worker"]) {
+      const r = await buildSubagentSystemPrompt(ctx({ subagentProfile, parentStaticPrefix: undefined }));
+      expect(r.staticPrefix).toContain("**Evidence.**");
+      expect(r.staticPrefix).toContain("**Safety.**");
+      expect(r.staticPrefix).not.toContain("written for the main agent");
+    }
   });
 
   it("buildSystemPrompt delegates with parentStaticPrefix intact", async () => {

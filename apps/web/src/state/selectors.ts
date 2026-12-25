@@ -5,6 +5,7 @@
 import type { PlanStep } from "@codepilot/core";
 import type { MessageRow, Row, ToolRow } from "./rows.js";
 import { hasVisibleAssistantContent } from "./stripThinking.js";
+import { classifyInterruptedResult } from "./toolResultDisplay.js";
 
 // Tool category/verb labels are shared with the TUI and CLI renderers so the
 // three surfaces cannot drift; see toolMeta in @codepilot/protocol.
@@ -74,16 +75,28 @@ export function toolTarget(input: unknown, toolName?: string): string {
   return "";
 }
 
+/** One entry in a steps run: a tool call, or the thinking that preceded it.
+ * Interleaving matters — the reasoning between two tool batches explains why
+ * the next batch exists, so it stays inline at the position it happened. */
+export type StepItem =
+  | { type: "tool"; tool: ToolRow }
+  | { type: "thinking"; key: string; text: string };
+
+/** Tools of a steps part, in order — the thinking entries are not tools. */
+export function stepTools(part: Extract<TurnPart, { kind: "steps" }>): ToolRow[] {
+  return part.items.filter((x): x is Extract<StepItem, { type: "tool" }> => x.type === "tool").map((x) => x.tool);
+}
+
 /** One piece inside an assistant turn (tools, text, plan, …). */
 export type TurnPart =
   | { kind: "message"; msg: MessageRow }
   | { kind: "steer"; msg: MessageRow }
-  | { kind: "steps"; tools: ToolRow[] }
+  | { kind: "steps"; items: StepItem[] }
   | { kind: "plan"; steps: PlanStep[]; latest: boolean }
   | { kind: "row"; row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }> };
 
 export type Block =
-  | { kind: "message"; key: string; msg: MessageRow }
+  | { kind: "message"; key: string; msg: MessageRow; at: number }
   | { kind: "row"; key: string; row: Exclude<Row, { kind: "message" | "tool" | "plan" | "usage" }> }
  /** Everything after a user message until the next one — one avatar, one Q&A. */
   | { kind: "assistant_turn"; key: string; parts: TurnPart[] };
@@ -127,10 +140,24 @@ export function groupRows(rows: Row[]): Block[] {
             return;
           }
           flushTurn();
-          blocks.push({ kind: "message", key: `m-${r.msg.id}`, msg: r.msg });
+          blocks.push({ kind: "message", key: `m-${r.msg.id}`, msg: r.msg, at: r.at });
           return;
         }
-        if (!hasVisibleAssistantContent(r.msg.text)) return;
+        // Carrier messages (reasoning + tool calls, no prose) contribute
+        // their reasoning as a thinking entry inside the surrounding steps
+        // run — interleaved, not as a prose block that splits the run.
+        if (!hasVisibleAssistantContent(r.msg.text)) {
+          if (!r.msg.reasoning) return;
+          if (!turnKey) turnKey = `turn-${r.msg.id}`;
+          const item: StepItem = { type: "thinking", key: r.msg.id, text: r.msg.reasoning };
+          const prev = turnParts[turnParts.length - 1];
+          if (prev && prev.kind === "steps") {
+            prev.items.push(item);
+          } else {
+            turnParts.push({ kind: "steps", items: [item] });
+          }
+          return;
+        }
         if (!turnKey) turnKey = `turn-${r.msg.id}`;
         turnParts.push({ kind: "message", msg: r.msg });
         return;
@@ -139,16 +166,25 @@ export function groupRows(rows: Row[]): Block[] {
         if (!turnKey) turnKey = `turn-s-${r.tool.id}`;
         const prev = turnParts[turnParts.length - 1];
         if (prev && prev.kind === "steps") {
-          prev.tools.push(r.tool);
+          prev.items.push({ type: "tool", tool: r.tool });
         } else {
-          turnParts.push({ kind: "steps", tools: [r.tool] });
+          turnParts.push({ kind: "steps", items: [{ type: "tool", tool: r.tool }] });
         }
         return;
       }
-      case "plan":
+      case "plan": {
         if (!turnKey) turnKey = `turn-p-${i}`;
-        turnParts.push({ kind: "plan", steps: r.steps, latest: i === lastPlanIdx });
+        const planPart = { kind: "plan" as const, steps: r.steps, latest: i === lastPlanIdx };
+        // Consecutive plan updates supersede each other — a pile of stale
+        // progress snapshots is noise. Only the newest survives a run.
+        const prev = turnParts[turnParts.length - 1];
+        if (prev && prev.kind === "plan") {
+          turnParts[turnParts.length - 1] = planPart;
+        } else {
+          turnParts.push(planPart);
+        }
         return;
+      }
       case "system_notice":
  // Background sub-agent completion notices render NOTHING: the wake-up
  // reaction turn reports the outcome in prose and the detail lives in the
@@ -157,6 +193,11 @@ export function groupRows(rows: Row[]): Block[] {
  // evidence about the work in flight, not turn boundaries — flushing here
  // used to manufacture a fresh assistant avatar after every notification.
         if (r.noticeKind === "background_subagent_completion") return;
+        // Shell-job completion notices are the wake-up mechanism leaking into
+        // the transcript — the reaction turn reports the outcome in prose.
+        // Media completions stay: their notice row is what carries the
+        // generated image/video into view.
+        if (r.noticeKind === "background_job_completion" && !r.mediaKind) return;
         if (!turnKey) turnKey = `turn-r-${r.id}`;
         turnParts.push({ kind: "row", row: r });
         return;
@@ -183,10 +224,14 @@ function sameTurnParts(a: TurnPart[], b: TurnPart[]): boolean {
         if (x.msg !== (y as Extract<TurnPart, { kind: "message" }>).msg) return false;
         break;
       case "steps": {
-        const yt = (y as Extract<TurnPart, { kind: "steps" }>).tools;
-        if (x.tools.length !== yt.length) return false;
-        for (let t = 0; t < x.tools.length; t++) {
-          if (x.tools[t] !== yt[t]) return false;
+        const yt = (y as Extract<TurnPart, { kind: "steps" }>).items;
+        if (x.items.length !== yt.length) return false;
+        for (let t = 0; t < x.items.length; t++) {
+          const xi = x.items[t]!;
+          const yi = yt[t]!;
+          if (xi.type !== yi.type) return false;
+          if (xi.type === "tool" && xi.tool !== (yi as Extract<StepItem, { type: "tool" }>).tool) return false;
+          if (xi.type === "thinking" && xi.text !== (yi as Extract<StepItem, { type: "thinking" }>).text) return false;
         }
         break;
       }
@@ -219,7 +264,12 @@ export function reconcileBlocks(prev: readonly Block[] | undefined, next: Block[
     if (!old || old.kind !== block.kind) return block;
     switch (block.kind) {
       case "message":
-        if ((old as Extract<Block, { kind: "message" }>).msg !== block.msg) return block;
+        if (
+          (old as Extract<Block, { kind: "message" }>).msg !== block.msg ||
+          (old as Extract<Block, { kind: "message" }>).at !== block.at
+        ) {
+          return block;
+        }
         break;
       case "row":
         if ((old as Extract<Block, { kind: "row" }>).row !== block.row) return block;
@@ -248,102 +298,55 @@ export function planProgress(steps: PlanStep[]): PlanProgress {
   };
 }
 
-export interface TouchedFile {
-  path: string;
-  kind: "written" | "edited";
- /** How many successful mutations touched it. */
-  edits: number;
- /** Lines this run put in the file (whole-file count when a full write is
-  * known, otherwise the accumulated edit blocks). */
-  added: number;
-  removed: number;
-  lastAt: number;
-}
+export type { TouchedFile } from "@codepilot/filechange/touchedFiles.js";
 
-/** Files the agent created or edited, most recent first. */
-export function touchedFiles(rows: Row[]): TouchedFile[] {
-  // A path can be mutated repeatedly in one run (write → edit → edit …).
-  // Summing each call's raw block counts inflates the stat: a full write
-  // already describes the whole file, and an edit reports its whole
-  // search/replace blocks. Keep one accumulator per path — a full write sets
-  // the line count, later edits move it by their net delta.
-  const byPath = new Map<string, Accumulator>();
+import {
+  accumulateTouchedFiles,
+  seedTouchedFiles,
+  touchedFilesSorted,
+  type TouchedFileMutation,
+} from "@codepilot/filechange/touchedFiles.js";
+
+/** Files the agent created or edited in the loaded rows, most recent first.
+ * Session-authoritative totals come from the resume baseline (server-computed
+ * over the full event log); this row-derived projection covers what is loaded
+ * — live rows after the baseline merge point. */
+export function touchedFiles(rows: Row[]): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
+  const mutations: TouchedFileMutation[] = [];
   for (const r of rows) {
     if (r.kind !== "tool" || !r.tool.change || r.tool.status === "error") continue;
-    const c = r.tool.change;
-    // Composite changes (merged nested-write manifests) carry exact per-file
-    // attribution because the row input cannot expand them; direct mutations
-    // expand from input headers instead — apply_patch may touch many files —
-    // with the even-split approximation, never the joined display path.
-    const expansion: Array<{ path: string; added: number; removed: number; wholeFile: boolean }> =
-      c.files ??
-      (() => {
-        const paths = toolFilePaths(r.tool.input);
-        const list = paths.length > 0 ? paths : [c.path];
-        const perFileAdded = list.length > 0 ? Math.round(c.added / list.length) : c.added;
-        const perFileRemoved = list.length > 0 ? Math.round(c.removed / list.length) : c.removed;
-        // An append carries only the appended body, so it is not a whole-file
-        // snapshot even though the tool reports the write operation.
-        const wholeFile = c.operation === "write" && !isAppendWrite(r.tool.input);
-        return list.map((path) => ({
-          path,
-          added: perFileAdded,
-          removed: perFileRemoved,
-          wholeFile,
-        }));
-      })();
-    for (const { path, added: fileAdded, removed: fileRemoved, wholeFile } of expansion) {
-      const netDelta = fileAdded - fileRemoved;
-      const prev = byPath.get(path);
-      const acc: Accumulator = prev ?? {
-        path,
-        kind: wholeFile ? "written" : "edited",
-        edits: 0,
-        added: 0,
-        removed: 0,
-        lastAt: 0,
-        wholeFile: false,
-      };
-      acc.edits += 1;
-      acc.lastAt = r.at;
-      if (wholeFile) {
-        acc.kind = "written";
-        acc.wholeFile = true;
-        acc.added = fileAdded;
-        acc.removed = 0;
-      } else if (acc.wholeFile) {
-        // File size is known: report its current line count, not a second
-        // copy of the edited blocks.
-        acc.added = Math.max(0, acc.added + netDelta);
-      } else {
-        acc.added += fileAdded;
-        acc.removed += fileRemoved;
-      }
-      if (!prev) byPath.set(path, acc);
-    }
+    mutations.push({ change: r.tool.change, input: r.tool.input, at: r.at });
   }
-  return [...byPath.values()]
-    .sort((a, b) => b.lastAt - a.lastAt)
-    .map(({ path, kind, edits, added, removed, lastAt }) => ({
-      path,
-      kind,
-      edits,
-      added,
-      removed,
-      lastAt,
-    }));
+  const byPath = new Map();
+  accumulateTouchedFiles(byPath, mutations);
+  return touchedFilesSorted(byPath);
 }
 
-/** Touched file plus the "whole content is known" flag (internal only). */
-type Accumulator = TouchedFile & { wholeFile: boolean };
+/** Session touched-files for display: the authoritative ledger when the
+ * server shipped one (whole-session, restart-proof), rows-derived otherwise
+ * (older servers — covers only what has loaded). */
+export function sessionTouchedFiles(
+  authoritative: readonly import("@codepilot/filechange/touchedFiles.js").TouchedFile[] | undefined,
+  rows: Row[],
+): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
+  if (authoritative !== undefined) return [...authoritative];
+  return touchedFiles(rows);
+}
 
-/** `write_file` with `append: true` adds lines instead of defining the body. */
-function isAppendWrite(input: unknown): boolean {
-  return (
-    typeof input === "object" &&
-    input !== null &&
-    (input as Record<string, unknown>).append === true
-  );
+/** Merge helper for consumers holding the authoritative resume baseline:
+ * seed with the baseline, then accumulate the rows' live mutations on top. */
+export function touchedFilesMerged(
+  baseline: readonly import("@codepilot/filechange/touchedFiles.js").TouchedFile[] | undefined,
+  rows: Row[],
+): import("@codepilot/filechange/touchedFiles.js").TouchedFile[] {
+  const byPath = seedTouchedFiles(baseline ?? []);
+  const mutations: TouchedFileMutation[] = [];
+  for (const r of rows) {
+    if (r.kind !== "tool" || !r.tool.change || r.tool.status === "error") continue;
+    mutations.push({ change: r.tool.change, input: r.tool.input, at: r.at });
+  }
+  accumulateTouchedFiles(byPath, mutations);
+  return touchedFilesSorted(byPath);
 }
 
 /** Text of the most recent user prompt — what "Retry" resends. */
@@ -466,4 +469,32 @@ export function dateBucket(ts: number, now = Date.now()): DateBucket {
 function oneLine(s: string, n: number): string {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length <= n ? t : `${t.slice(0, n)}…`;
+}
+
+/** Detect a tail-interrupted transcript: the session's last meaningful
+ * activity is tool rows of which at least one was sealed interrupted (the
+ * daemon died or the turn was cut) and no user/assistant message followed.
+ * Drives the composer-area continue affordance — the user should never have
+ * to know that typing anything at all resumes the work. */
+export function detectTailInterrupted(rows: Row[]): boolean {
+  let sawTool = false;
+  let sawInterrupted = false;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.kind === "tool") {
+      sawTool = true;
+      if (row.tool.status === "error" && classifyInterruptedResult(row.tool.result) !== null) {
+        sawInterrupted = true;
+      }
+      continue;
+    }
+    if (row.kind === "message") {
+      // Any message after the tools — user or assistant — means the turn
+      // moved on; the interruption is history, not the tail.
+      if (row.msg.text.trim() !== "" || row.msg.role === "user") return false;
+      continue;
+    }
+    // Other row kinds (retry notices, team rows…) are transparent to the scan.
+  }
+  return sawTool && sawInterrupted;
 }

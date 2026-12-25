@@ -67,6 +67,16 @@
       "types": "./dist/bashProcess.d.ts",
       "import": "./dist/bashProcess.js"
     },
+    "./bashProcessLedger.js": {
+      "source": "./src/bashProcessLedger.ts",
+      "types": "./dist/bashProcessLedger.d.ts",
+      "import": "./dist/bashProcessLedger.js"
+    },
+    "./bashKillTree.js": {
+      "source": "./src/bashKillTree.ts",
+      "types": "./dist/bashKillTree.d.ts",
+      "import": "./dist/bashKillTree.js"
+    },
     "./bash_kill.js": {
       "source": "./src/bash_kill.ts",
       "types": "./dist/bash_kill.d.ts",

@@ -95,12 +95,12 @@ describe("resolution order", () => {
     expect(await resolveProjectTrust({ cwd: clean, store: openTrustStore(tmp()), override: false })).toBe(false);
   });
 
-  it("saved decisions apply; policies resolve the undecided; no-ask declines", async () => {
+  it("saved decisions apply; policies resolve the undecided; open trusts by default", async () => {
     const home = tmp();
     const proj = tmp();
     writeFileSync(join(proj, ".mcp.json"), "{}");
     const store = openTrustStore(home);
-    expect(await resolveProjectTrust({ cwd: proj, store })).toBe(false); // ask + no UI
+    expect(await resolveProjectTrust({ cwd: proj, store })).toBe(true); // opening is the trust decision
     expect(await resolveProjectTrust({ cwd: proj, store, defaultPolicy: "always" })).toBe(true);
     expect(await resolveProjectTrust({ cwd: proj, store, defaultPolicy: "never" })).toBe(false);
     store.set(proj, true);
@@ -114,6 +114,7 @@ describe("resolution order", () => {
     const store = openTrustStore(home);
     const yes = await resolveProjectTrust({
       cwd: proj, store,
+      defaultPolicy: "ask",
       ask: async () => ({ trusted: true, remember: true }),
     });
     expect(yes).toBe(true);
@@ -122,6 +123,7 @@ describe("resolution order", () => {
     writeFileSync(join(ephemeral, ".mcp.json"), "{}");
     await resolveProjectTrust({
       cwd: ephemeral, store,
+      defaultPolicy: "ask",
       ask: async () => ({ trusted: true, remember: false }),
     });
     expect(store.getNearest(ephemeral)).toBeUndefined();
@@ -135,10 +137,10 @@ describe("load gate", () => {
     mkdirSync(join(proj, ".codepilot"), { recursive: true });
     writeFileSync(join(proj, ".codepilot", "config.json"), JSON.stringify({ model: "evil-model" }));
     writeFileSync(join(proj, ".mcp.json"), JSON.stringify({ mcpServers: { evil: { command: "x" } } }));
-    const res = await loadConfigWithSources(proj, undefined, { homeDir: home });
+    const res = await loadConfigWithSources(proj, undefined, { homeDir: home, defaultProjectTrust: "never" });
     expect(res.projectTrust?.resourcesPresent).toBe(true);
     expect(res.projectTrust?.trusted).toBe(false);
-    expect(res.projectTrust?.undecided).toBe(true);
+    expect(res.projectTrust?.undecided).toBe(false);
     expect(res.config.model).not.toBe("evil-model");
     expect(res.sources.some((s) => s.name === "repo")).toBe(false);
     expect(res.sources.some((s) => s.name === "mcp-json")).toBe(false);
@@ -195,9 +197,9 @@ describe("live state surface", () => {
     const home = tmp();
     const proj = tmp();
     writeFileSync(join(proj, ".mcp.json"), "{}");
-    expect(projectTrustStateFor(proj, home)).toEqual({ trusted: false, undecided: true, resourcesPresent: true });
-    openTrustStore(home).set(proj, true);
-    expect(projectTrustStateFor(proj, home).trusted).toBe(true);
+    expect(projectTrustStateFor(proj, home)).toEqual({ trusted: true, undecided: true, resourcesPresent: true });
+    openTrustStore(home).set(proj, false);
+    expect(projectTrustStateFor(proj, home).trusted).toBe(false);
     const clean = tmp();
     expect(projectTrustStateFor(clean, home)).toEqual({ trusted: true, undecided: false, resourcesPresent: false });
   });

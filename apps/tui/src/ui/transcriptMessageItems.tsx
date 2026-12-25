@@ -6,7 +6,7 @@
 import React from "react";
 import { Box, useStdout } from "ink";
 import { Text } from "./safeText.js";
-import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, hasVisibleAssistantContent } from "@codepilot/ui-kit";
+import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, hasVisibleAssistantContent, formatCopy, attemptRowCopy, retryRowCopy } from "@codepilot/ui-kit";
 import { type PlanStep } from "@codepilot/core";
 import { Markdown } from "./Markdown.js";
 import { type MessageRow, type Row, type ToolRow } from "./state.js";
@@ -251,28 +251,20 @@ export function PlanItem({
 export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "assistant" | "tool" | "plan" | "usage" }>; view?: RowView }): React.ReactElement | null {
   switch (row.kind) {
     case "attempt": {
-      const a = row.attempt;
-      const bits = [
-        `attempt ${a.attemptIndex + 1} ${a.outcome}`,
-        a.failureKind,
-        a.finishReason ? `finish=${a.finishReason}` : undefined,
-        a.sealedToolCalls !== undefined ? `${a.sealedToolCalls} tool${a.sealedToolCalls === 1 ? "" : "s"} kept` : undefined,
-        a.shrinkStep ? `${a.shrinkStep} shrink` : undefined,
-      ].filter((x): x is string => x !== undefined);
+      const copy = attemptRowCopy(row.attempt);
       return (
         <Box marginTop={1}>
-          <Text color={color.faint}>{glyph.dot} provider {bits.join(` ${glyph.dot} `)}</Text>
+          <Text color={color.faint}>{glyph.dot} {formatCopy(copy.template, copy.params)}</Text>
         </Box>
       );
     }
     case "retry": {
-      const wait = row.delayMs > 0 ? ` in ${formatDuration(row.delayMs)}` : "";
+      const copy = retryRowCopy(row);
       return (
         <Box marginTop={1}>
           <Text color={color.warn}>
-            {glyph.retry} Retrying ({row.attempt}/{row.maxAttempts}){wait}
+            {glyph.retry} {formatCopy(copy.template, copy.params)}
           </Text>
-          {row.reason.trim() ? <Text color={color.faint}> {glyph.dot} {oneLine(row.reason, 100)}</Text> : null}
         </Box>
       );
     }
@@ -377,6 +369,10 @@ export function NoticeItem({ row, view }: { row: Exclude<Row, { kind: "user" | "
  // Completion notices are noise next to the wake-up turn's own report —
  // the detail lives in the task center / sub-agent view.
       if (row.noticeKind === "background_subagent_completion") return null;
+      // Shell-job completions are the wake-up mechanism, not user-facing
+      // information — the reaction turn reports the outcome in prose.
+      // Media completions stay: the notice is what carries the result paths.
+      if (row.noticeKind === "background_job_completion" && !row.mediaKind) return null;
       const lines = row.text.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim().length > 0);
       const expanded = view?.open === true;
       const cap = expanded ? 24 : 4;

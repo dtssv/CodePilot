@@ -159,7 +159,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
               title={maximized ? t("Show chat") : t("Workspace only")}
             >
               <PanelRightIcon className="h-3.5 w-3.5" />
-              <span className="ml-1 text-[10.5px]">{maximized ? t("Show chat") : t("Workspace only")}</span>
+              <span className="ml-1 text-[11px]">{maximized ? t("Show chat") : t("Workspace only")}</span>
             </HeaderButton>
           )}
           <HeaderButton
@@ -168,7 +168,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
             title={t("Open terminal")}
           >
             <TerminalIcon className="h-3.5 w-3.5" />
-            <span className="ml-1 text-[10.5px]">{t("Terminal")}</span>
+            <span className="ml-1 text-[11px]">{t("Terminal")}</span>
           </HeaderButton>
           <HeaderButton onClick={() => void load()} title={t("Refresh listing")}>
             <RefreshIcon className="h-3.5 w-3.5" />
@@ -181,28 +181,28 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
         </div>
       </PanelHeader>
 
-      <div className="flex items-center gap-1 border-b border-[var(--color-edge-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--color-ink-faint)]">
+      <div className="flex items-center gap-1 border-b border-[var(--color-edge-subtle)] px-3 py-1.5 font-mono text-[11px] text-[var(--color-ink-faint)]">
         <FolderIcon className="h-3 w-3 shrink-0" />
         <span className="truncate">{path}</span>
       </div>
 
       <button type="button" onClick={() => void client.gitStatus(cwd).then(setGit).catch(err => setError(String(err)))}
-        className="group flex w-full items-center gap-1.5 border-b border-[var(--color-edge-subtle)] px-3 py-1.5 text-left text-[10px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-raised)]">
-        <GitIcon className="h-3 w-3 shrink-0 text-[var(--color-ink-faint)] group-hover:text-[var(--color-accent)]" />
+        className="group flex w-full items-center gap-1.5 border-b border-[var(--color-edge-subtle)] px-3 py-1.5 text-left text-[11px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-raised)]">
+        <GitIcon className="h-3 w-3 shrink-0 text-[var(--color-ink-faint)] group-hover:text-[var(--color-ink-dim)]" />
         <span className="font-mono">{git?.branch ?? t("load status")}</span>
         {git && git.files.length > 0 && (
-          <span className="ml-auto rounded-full bg-[var(--color-accent-dim)] px-1.5 font-mono text-[9px] text-[var(--color-accent)]">{git.files.length}</span>
+          <span className="ml-auto rounded-sm bg-[var(--color-surface-sunken)] px-1.5 font-mono text-[11px] text-[var(--color-ink-dim)]">{git.files.length}</span>
         )}
       </button>
       {git && (
         <div className="max-h-20 shrink-0 overflow-auto border-b border-[var(--color-edge-subtle)]">
           {git.files.length ? git.files.map(f => (
             <button type="button" key={f.path} onClick={() => { void diffController.load(f.path, diffStaged); }}
-              className="group flex w-full items-center gap-1.5 px-3 py-1 text-left text-[10px] transition-colors hover:bg-[var(--color-surface-raised)]">
-              <span className={`shrink-0 rounded px-1 font-mono ${gitStatusTone(f.status)}`}>{f.status}</span>
+              className="group flex w-full items-center gap-1.5 px-3 py-1 text-left text-[11px] transition-colors hover:bg-[var(--color-surface-raised)]">
+              <span className={`shrink-0 rounded-sm px-1 font-mono ${gitStatusTone(f.status)}`}>{f.status}</span>
               <span className="truncate font-mono text-[var(--color-ink-dim)]">{f.path}</span>
             </button>
-          )) : <div className="px-3 py-1 text-[10px] text-[var(--color-ink-faint)]">{t("Clean")}</div>}
+          )) : <div className="px-3 py-1 text-[11px] text-[var(--color-ink-faint)]">{t("Clean")}</div>}
         </div>
       )}
 
@@ -215,21 +215,21 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
       }}>
         <SearchIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-faint)]" />
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t("Search workspace…")}
-          className="min-w-0 flex-1 rounded-md border border-[var(--color-edge-subtle)] bg-transparent px-2 py-1 text-xs text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)] focus:border-[var(--color-accent)]" />
-        <button type="submit" className="rounded-md border border-[var(--color-edge-subtle)] px-2 py-0.5 text-[10px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]">{t("Go")}</button>
+          className="min-w-0 flex-1 rounded-sm border border-[var(--color-edge-subtle)] bg-transparent px-2 py-1 text-xs text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)] focus:border-[var(--color-ink)]" />
+        <button type="submit" className="rounded-sm border border-[var(--color-edge-subtle)] px-2 py-0.5 text-[11px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]">{t("Go")}</button>
       </form>
 
-      {error && <div className="mx-2 mt-2 shrink-0 rounded-md border border-[var(--color-remove-dim)] bg-[var(--color-remove-dim)] px-2 py-1 text-[10px] text-[var(--color-remove)]">{error}</div>}
-      {watchError && <div role="status" className="shrink-0 px-3 py-1 text-[10px] text-[var(--color-ink-faint)]">{t("Live watch unavailable; polling.")} ({watchError})</div>}
-      {searchTruncated && <div role="status" className="shrink-0 px-3 py-1 text-[10px] text-[var(--color-ink-faint)]">{t("Search results truncated.")}</div>}
+      {error && <div className="mx-2 mt-2 shrink-0 rounded-sm border border-[var(--color-remove-dim)] bg-[var(--color-remove-dim)] px-2 py-1 text-[11px] text-[var(--color-remove)]">{error}</div>}
+      {watchError && <div role="status" className="shrink-0 px-3 py-1 text-[11px] text-[var(--color-ink-faint)]">{t("Live watch unavailable; polling.")} ({watchError})</div>}
+      {searchTruncated && <div role="status" className="shrink-0 px-3 py-1 text-[11px] text-[var(--color-ink-faint)]">{t("Search results truncated.")}</div>}
 
       {matches.length > 0 && (
         <div className="max-h-28 shrink-0 overflow-auto border-b border-[var(--color-edge-subtle)]">
           {matches.map((m, i) => (
             <button key={`${m.path}:${m.line}:${i}`} type="button" onClick={() => void openFile(m.path)}
               className="block w-full truncate px-3 py-1 text-left transition-colors hover:bg-[var(--color-surface-raised)]">
-              <span className="font-mono text-[10px] text-[var(--color-accent)]">{m.path}:{m.line}</span>{" "}
-              <span className="text-[10px] text-[var(--color-ink-dim)]">{m.text}</span>
+              <span className="font-mono text-[11px] text-[var(--color-ink-dim)]">{m.path}:{m.line}</span>{" "}
+              <span className="text-[11px] text-[var(--color-ink-dim)]">{m.text}</span>
             </button>
           ))}
         </div>
@@ -250,7 +250,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
                 selected?.path === e.path ? "bg-[var(--color-surface-raised)] text-[var(--color-ink)]" : "text-[var(--color-ink-dim)]"
               }`}>
               {e.kind === "directory"
-                ? <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]/70" />
+                ? <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-dim)]/70" />
                 : <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-faint)]" />}
               <span className="truncate">{e.name}</span>
             </button>
@@ -260,22 +260,22 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-surface-sunken)]">
           {gitDiff !== null && (
             <section aria-label={t("Git diff")} className="max-h-[40%] shrink-0 overflow-auto border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
-              <div className="sticky top-0 flex items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-3 py-1 text-[10px] text-[var(--color-ink-dim)]">
+              <div className="sticky top-0 flex items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-3 py-1 text-[11px] text-[var(--color-ink-dim)]">
                 <FileIcon className="h-3 w-3 shrink-0" />
                 <span className="truncate font-mono">{gitDiff.path}</span>
-                <span className="rounded bg-[var(--color-surface-hover)] px-1 text-[9px]">{gitDiff.staged ? t("staged") : t("unstaged")}</span>
+                <span className="rounded-sm bg-[var(--color-surface-hover)] px-1 text-[11px]">{gitDiff.staged ? t("staged") : t("unstaged")}</span>
                 <div className="ml-auto flex shrink-0 gap-2">
                   <button type="button" aria-pressed={gitDiff.staged} onClick={() => {
                     const staged = !gitDiff.staged;
                     setDiffStaged(staged);
                     void diffController.load(gitDiff.path, staged);
-                  }} className="text-[var(--color-accent)] hover:underline">{t("Toggle staged")}</button>
+                  }} className="text-[var(--color-ink-dim)] hover:underline">{t("Toggle staged")}</button>
                   <button type="button" aria-label={t("Close Git diff")} onClick={() => diffController.close()} className="text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"><XIcon className="h-3 w-3" /></button>
                 </div>
               </div>
-              {gitDiff.loading ? <p role="status" className="px-3 py-2 text-[10px] text-[var(--color-ink-faint)]">{t("Loading diff…")}</p> :
-                gitDiff.error ? <p role="alert" className="px-3 py-2 text-[10px] text-[var(--color-remove)]">{gitDiff.error}</p> : <>
-                  {gitDiff.truncated && <p role="status" className="px-3 py-1 text-[10px] text-[var(--color-ink-faint)]">{t("Diff truncated by server.")}</p>}
+              {gitDiff.loading ? <p role="status" className="px-3 py-2 text-[11px] text-[var(--color-ink-faint)]">{t("Loading diff…")}</p> :
+                gitDiff.error ? <p role="alert" className="px-3 py-2 text-[11px] text-[var(--color-remove)]">{gitDiff.error}</p> : <>
+                  {gitDiff.truncated && <p role="status" className="px-3 py-1 text-[11px] text-[var(--color-ink-faint)]">{t("Diff truncated by server.")}</p>}
                   <pre className="whitespace-pre-wrap px-3 py-2 font-mono text-[11px] leading-4 text-[var(--color-ink-dim)]">{gitDiff.diff || t("No $1 diff (untracked files have no Git patch).").replace("$1", gitDiff.staged ? t("staged") : t("unstaged"))}</pre>
                 </>}
             </section>
@@ -283,11 +283,11 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
 
           {selected ? (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div className="flex shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-1.5 font-mono text-[10px]">
+              <div className="flex shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-1.5 font-mono text-[11px]">
                 <FileIcon className="h-3 w-3 shrink-0 text-[var(--color-ink-faint)]" />
                 <span className="truncate text-[var(--color-ink)]">{selected.path}</span>
                 {selected.truncated && <span className="shrink-0 text-[var(--color-warn)]">{t("(truncated — read-only)")}</span>}
-                {dirty && <span className="shrink-0 rounded bg-[var(--color-accent-dim)] px-1 text-[var(--color-accent)]">{t("modified")}</span>}
+                {dirty && <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1 text-[var(--color-ink-dim)]">{t("modified")}</span>}
                 <div className="ml-auto flex shrink-0 items-center gap-2">
                   {externalChanged && <span className="text-[var(--color-remove)]">{t("changed externally")}</span>}
                   <button type="button" disabled={saving} onClick={() => void openFile(selected.path)}
@@ -305,7 +305,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
                           .finally(() => setSaving(false));
                       }}
                       title={t("Save changes")}
-                      className="flex items-center gap-1 text-[var(--color-accent)] hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:no-underline">
+                      className="flex items-center gap-1 text-[var(--color-ink-dim)] hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:no-underline">
                       <SaveIcon className="h-3 w-3" />
                       {saving ? t("Saving…") : t("Save")}
                     </button>
@@ -320,7 +320,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
               </div>
               <div className="flex min-h-0 flex-1 overflow-hidden text-[12px] leading-5">
                 {showDiff && (
-                  <pre className="shrink-0 overflow-auto border-r border-[var(--color-edge-subtle)] bg-[var(--color-accent-dim)] p-2 font-mono text-[11px] text-[var(--color-ink-dim)]">
+                  <pre className="shrink-0 overflow-auto border-r border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-2 font-mono text-[11px] text-[var(--color-ink-dim)]">
                     {selected.original === selected.content ? t("No changes") : `--- original\n+++ edited\n${selected.content}`}
                   </pre>
                 )}
@@ -354,8 +354,8 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
               type="button"
               className={
                 terminalTab === "pty"
-                  ? "rounded px-2 py-0.5 text-[11px] font-medium text-[var(--color-accent)]"
-                  : "rounded px-2 py-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
+                  ? "rounded-sm px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink-dim)]"
+                  : "rounded-sm px-2 py-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
               }
               onClick={() => setTerminalTab("pty")}
             >
@@ -365,8 +365,8 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
               type="button"
               className={
                 terminalTab === "bash"
-                  ? "rounded px-2 py-0.5 text-[11px] font-medium text-[var(--color-accent)]"
-                  : "rounded px-2 py-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
+                  ? "rounded-sm px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink-dim)]"
+                  : "rounded-sm px-2 py-0.5 text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
               }
               onClick={() => setTerminalTab("bash")}
             >
@@ -374,7 +374,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
             </button>
             <button
               type="button"
-              className="ml-auto rounded p-1 text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+              className="ml-auto rounded-sm p-1 text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
               title={t("Close")}
               onClick={() => setTerminalOpen(false)}
             >
@@ -406,9 +406,9 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
                     });
                     const interrupted = display.kind === "interrupted";
                     return (
-                    <div key={run.id} className="rounded border border-[var(--color-edge-subtle)]/60 p-1.5">
+                    <div key={run.id} className="rounded-sm border border-[var(--color-edge-subtle)]/60 p-1.5">
                       {run.command && (
-                        <div className="whitespace-pre-wrap text-[var(--color-accent)]">
+                        <div className="whitespace-pre-wrap text-[var(--color-ink-dim)]">
                           $ {run.command}
                         </div>
                       )}
@@ -444,7 +444,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
 }
 
 function PanelHeader({ children }: { children: React.ReactNode }): React.ReactElement {
-  return <div className="flex h-11 shrink-0 items-center border-b border-[var(--color-edge-subtle)] px-3">{children}</div>;
+  return <div className={`flex h-11 shrink-0 items-center border-b border-[var(--color-edge-subtle)] px-3 ${window.codepilotDesktop?.platform === "win32" ? "pr-[140px]" : ""}`}>{children}</div>;
 }
 
 function HeaderButton({ onClick, active, title, children }: {
@@ -452,9 +452,9 @@ function HeaderButton({ onClick, active, title, children }: {
 }): React.ReactElement {
   return (
     <button type="button" onClick={onClick} title={title} aria-pressed={active}
-      className={`inline-flex items-center rounded-md border px-1.5 py-1 transition-colors ${
+      className={`inline-flex items-center rounded-sm border px-1.5 py-1 transition-colors ${
         active
-          ? "border-[var(--color-accent-dim)] bg-[var(--color-accent-dim)] text-[var(--color-accent)]"
+          ? "border-[var(--color-edge-subtle)] bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
           : "border-transparent text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
       }`}>
       {children}

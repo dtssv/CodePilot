@@ -29,12 +29,12 @@ export function DiffBlock({
   onOpenPath?: (path: string) => void;
 }): React.ReactElement {
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--color-edge-subtle)]">
+    <div className="overflow-hidden rounded-sm border border-[var(--color-edge-subtle)]">
       <div className="flex items-center gap-2 bg-[var(--color-surface-raised)] px-3 py-1.5 text-xs">
         {onOpenPath ? (
           <button
             type="button"
-            className="font-mono text-[var(--color-accent)] underline-offset-2 hover:underline"
+            className="font-mono text-[var(--color-ink-dim)] underline-offset-2 hover:underline"
             title={change.path}
             onClick={() => onOpenPath(change.path)}
           >
@@ -43,7 +43,7 @@ export function DiffBlock({
         ) : (
           <span className="font-mono text-[var(--color-ink)]">{change.path}</span>
         )}
-        <span className="rounded border border-[var(--color-edge-subtle)] px-1 text-[9px] uppercase tracking-wider text-[var(--color-ink-faint)]">{change.operation}</span>
+        <span className="rounded-sm border border-[var(--color-edge-subtle)] px-1 text-[11px] uppercase tracking-wider text-[var(--color-ink-faint)]">{change.operation}</span>
         <div className="ml-auto flex gap-1.5 font-mono">
           {change.added > 0 && (
             <span className="text-[var(--color-add)]">+{change.added}</span>
@@ -68,7 +68,7 @@ export function DiffBlock({
                 {hunk.label}
               </div>
             )}
-            <pre className="max-h-80 overflow-auto px-0 py-1 text-[11.5px] leading-5">
+            <pre className="max-h-80 overflow-auto px-0 py-1 text-[12px] leading-5">
               {hunk.lines.map((line, li) => (
                 <div key={li} className={`px-3 ${LINE_STYLES[line.kind]}`}>
                   <span className="select-none opacity-60">{PREFIX[line.kind]}</span>

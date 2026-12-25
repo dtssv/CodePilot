@@ -130,8 +130,8 @@ describe("leader triage after the join", () => {
       {
         objective: "g",
         team: [
-          { role: "worker", name: "wa", objective: "work a" },
-          { role: "worker", name: "wb", objective: "work b" },
+          { role: "worker", name: "w1", objective: "work a" },
+          { role: "worker", name: "w2", objective: "work b" },
         ],
       } as never,
       ctx(),

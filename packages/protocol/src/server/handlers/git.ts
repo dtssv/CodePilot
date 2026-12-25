@@ -21,6 +21,11 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
+/** Shared output ceiling for one commit-message call. Large enough that a
+ * reasoning model can finish thinking and still emit the short visible answer. */
+const COMMIT_MESSAGE_MAX_TOKENS = 8192;
+const COMMIT_MESSAGE_RETRY_MAX_TOKENS = 16384;
+
 export async function handleWorkspaceGitStatus(
   ctx: ServerContext,
   params?: { cwd?: string },
@@ -279,17 +284,33 @@ export async function handleGitCommitMessage(
     "Return ONLY the commit message — a short imperative subject line (≤ 72 chars), " +
     "optionally followed by a blank line and a brief body. No code fences, no preamble.";
   const prompt = `Write a commit message for this diff:\n\n${capped}`;
-  let text = "";
-  try {
+  // Thinking, visible text, and tool arguments share `maxTokens`. Reasoning
+  // models (DeepSeek-V defaults to high) can spend a small ceiling before any
+  // `text_delta` arrives, and this handler only keeps visible text — the UI
+  // then reports an empty commit message. Leave room for the answer, and retry
+  // once with a larger ceiling when the first pass returns no commit text.
+  const streamOnce = async (maxTokens: number): Promise<string> => {
+    let text = "";
     for await (const ev of provider.stream({
       model,
       systemPrompt,
       messages: [userMessage(prompt)],
-      maxTokens: 400,
+      maxTokens,
+      thinkingBudget: 0,
+      auxiliary: true,
     })) {
       if (ev.kind === "text_delta") text += ev.text;
       else if (ev.kind === "error") throw new Error(ev.message);
     }
+    return text
+      .trim()
+      .replace(/^```[a-z]*\n?|\n?```$/g, "")
+      .trim();
+  };
+  let message = "";
+  try {
+    message = await streamOnce(COMMIT_MESSAGE_MAX_TOKENS);
+    if (!message) message = await streamOnce(COMMIT_MESSAGE_RETRY_MAX_TOKENS);
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
     const rateLimited = /rate.?limit|429|backoff|fast-fail|too many requests/i.test(raw);
@@ -298,10 +319,6 @@ export async function handleGitCommitMessage(
       : "";
     throw new RpcError(ErrorCode.InternalError, `commit message generation failed: ${raw}${hint}`);
   }
-  const message = text
-    .trim()
-    .replace(/^```[a-z]*\n?|\n?```$/g, "")
-    .trim();
   if (!message) throw new RpcError(ErrorCode.InternalError, "model returned an empty commit message");
   return { message };
 }

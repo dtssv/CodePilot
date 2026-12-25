@@ -131,17 +131,15 @@ describe("buildSystemPrompt static prefix", () => {
       toolNames: ["task", "read_file", "grep", "ask_user_question", "read_artifact"],
     });
     // Principles stay in the static prefix…
-    expect(out.staticPrefix).toMatch(/Trust what `task` returns/);
-    expect(out.staticPrefix).toMatch(/Sample-verify/);
-    expect(out.staticPrefix).toMatch(/summarise and stop/);
+    expect(out.staticPrefix).toMatch(/Use `task` conclusions/);
+    expect(out.staticPrefix).toMatch(/verify the key claims only before a high-risk change/);
     expect(out.staticPrefix).toMatch(/continue_session_id/);
-    expect(out.staticPrefix).toMatch(/Ask the user vs explore/);
+    expect(out.staticPrefix).toMatch(/Ask vs explore/);
     expect(out.staticPrefix).toMatch(/Instruction priority/);
     expect(out.staticPrefix).toMatch(/sandbox \/ permission \/ mode marks/);
-    expect(out.staticPrefix).toMatch(/explicitly asks to spawn/);
-    expect(out.staticPrefix).toMatch(/\*\*one\*\* OBJECTIVE/);
+    expect(out.staticPrefix).toMatch(/If the user asks for a subagent, use one/);
+    expect(out.staticPrefix).toMatch(/\*\*one\*\* objective/);
     expect(out.staticPrefix).toMatch(/Blocker/);
-    expect(out.staticPrefix).toMatch(/at most once/);
     // …API manuals and regression examples do not.
     expect(out.staticPrefix).not.toMatch(/omit_memory: true/);
     expect(out.staticPrefix).not.toMatch(/subagentMaxThreads/);
@@ -155,15 +153,25 @@ describe("buildSystemPrompt static prefix", () => {
     expect(taskTool.description).toMatch(/fork_max_tokens/);
   });
 
-  it("gates long-horizon goal guidance on goal", async () => {
-    const bare = await buildSystemPrompt(baseCtx);
-    expect(bare.staticPrefix).not.toContain("Long-horizon goals");
-    const withGoal = await buildSystemPrompt({
-      ...baseCtx,
-      toolNames: ["goal", "plan"],
-    });
-    expect(withGoal.staticPrefix).toContain("Long-horizon goals");
-    expect(withGoal.staticPrefix).toMatch(/Ordinary refactors/);
+  it("each off-wire tool's description carries its own usage rule", async () => {
+    // These tools are normally absent from the request, so a rule parked in a
+    // tool-gated prompt section would never render when it is needed.
+    const { goalTool } = await import("@codepilot/subagent/goalTool.js");
+    const { memoryWriteTool } = await import("@codepilot/tools/memory_write.js");
+    expect(goalTool.description).toMatch(/ordinary refactors, bugfixes and few-step tasks stay on `plan`/);
+    expect(memoryWriteTool.description).toMatch(/only.*explicitly asked/i);
+    expect(memoryWriteTool.description).toContain("lasting conventions");
+    for (const tool of [goalTool, memoryWriteTool]) {
+      expect(tool.description).not.toMatch(/system \w+( \w+)* section/i);
+    }
+  });
+
+  it("points at off-wire tools only when code_mode can reach them", async () => {
+    const withCodeMode = await buildSystemPrompt({ ...baseCtx, toolNames: ["bash", "code_mode"] });
+    expect(withCodeMode.staticPrefix).toMatch(/More tools exist than are listed/);
+    expect(withCodeMode.staticPrefix).toContain("`tools.search`");
+    const without = await buildSystemPrompt({ ...baseCtx, toolNames: ["bash", "web_search"] });
+    expect(without.staticPrefix).not.toMatch(/More tools exist than are listed/);
   });
 
   it("carries the evidence/honesty discipline (anti-laziness rules)", async () => {
@@ -195,9 +203,8 @@ describe("buildSystemPrompt static prefix", () => {
 
   it("keeps planning principles in the static prefix; field detail on plan", async () => {
     const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["plan"] });
-    expect(out.staticPrefix).toMatch(/One primary tracker/);
     expect(out.staticPrefix).toMatch(/Plan when ≥3 mutate\/verify\/decision/);
-    expect(out.staticPrefix).toMatch(/do \*\*not\*\* count/);
+    expect(out.staticPrefix).toMatch(/reads do not count/);
     expect(out.staticPrefix).toMatch(/plan-only turn/);
     expect(out.staticPrefix).not.toMatch(/Layers \(do not double-track\)/);
     expect(out.staticPrefix).not.toMatch(/teach by contrast/);
@@ -206,6 +213,10 @@ describe("buildSystemPrompt static prefix", () => {
     const { planTool } = await import("@codepilot/tools/plan.js");
     expect(planTool.description).toMatch(/non-file outcome/);
     expect(planTool.description).toMatch(/`goal`/);
+    // The call shape and `done` semantics have one home: the tool description.
+    expect(planTool.description).toMatch(/`action` is required/);
+    expect(planTool.description).toMatch(/`done` is ONLY for plan mode/);
+    expect(out.staticPrefix).not.toMatch(/`done`/);
   });
 
   it("gates testing guidance on mutating tools", async () => {
@@ -253,26 +264,22 @@ describe("buildSystemPrompt static prefix", () => {
   });
 
   it("renders the capability-gated sections only when their tool is exposed", async () => {
-    // Empty toolset: planning / memory / MCP guidance is absent (teaching a
+    // Empty toolset: planning / MCP guidance is absent (teaching a
     // tool the session cannot call is pure waste — philosophy A).
     const bare = await buildSystemPrompt(baseCtx);
     expect(bare.staticPrefix).not.toContain("Planning and Task State");
-    expect(bare.staticPrefix).not.toContain("# Memory");
     expect(bare.staticPrefix).not.toContain("External Context (MCP)");
     // Expose the tools: the matching sections appear.
     const full = await buildSystemPrompt({
       ...baseCtx,
-      toolNames: ["plan", "memory_write", "mcp__github__search"],
+      toolNames: ["plan", "mcp__github__search"],
     });
     expect(full.staticPrefix).toContain("Planning and Task State");
-    expect(full.staticPrefix).toContain("# Memory");
     expect(full.staticPrefix).toContain("External Context (MCP)");
   });
 
   it("does not duplicate the tool-name list in the static prefix (names live in the tools array)", async () => {
     const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["read_file", "bash"] });
-    // Tool manuals live in each tool's description; system only has cross-tool policy.
-    expect(out.staticPrefix).toContain("Each tool's `description` is its manual");
     expect(out.staticPrefix).not.toMatch(/Available tools: `read_file`/);
   });
 
@@ -287,6 +294,8 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.stableContext).toContain("<skills>");
     expect(out.stableContext).toContain("`commit`");
     expect(out.stableContext).toMatch(/skill` tool/);
+    // The tool is normally off the wire, so the catalog says how to reach it.
+    expect(out.stableContext).toContain('tools.call("skill"');
     // No skills → no section.
     const empty = await buildSystemPrompt({ ...baseCtx, skills: [] });
     expect(empty.stableContext).not.toContain("<skills>");
@@ -294,7 +303,7 @@ describe("buildSystemPrompt static prefix", () => {
 
   it("renders without a tool-name list even when no tools are exposed", async () => {
     const out = await buildSystemPrompt({ ...baseCtx, toolNames: [] });
-    expect(out.staticPrefix).toContain("Each tool's `description` is its manual");
+    expect(out.staticPrefix).toContain("# Using your tools");
     expect(out.staticPrefix).not.toMatch(/Available tools:/);
   });
 
@@ -321,6 +330,38 @@ describe("buildSystemPrompt static prefix", () => {
     expect(out.volatileSuffix).toContain("Sandbox: mode=seatbelt");
     expect(out.staticPrefix).not.toContain("Sandbox: mode=seatbelt");
     expect(out.stableContext).not.toContain("Sandbox: mode=seatbelt");
+  });
+
+  it("puts shell facts in the cached tier, only when bash is exposed", async () => {
+    const shellEnvironment = "bash runs in Linux /bin/sh inside WSL2";
+    const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["bash"], shellEnvironment });
+    expect(out.stableContext).toContain("<shell_environment>");
+    expect(out.stableContext).toContain(shellEnvironment);
+    expect(out.volatileSuffix).not.toContain("<shell_environment>");
+    // The login shell is not the one behind `bash` here, so it is not named.
+    expect(out.stableContext).not.toMatch(/^shell: /m);
+
+    const noBash = await buildSystemPrompt({ ...baseCtx, toolNames: ["read_file"], shellEnvironment });
+    expect(noBash.stableContext).not.toContain("<shell_environment>");
+    expect(noBash.stableContext).toMatch(/^shell: /m);
+  });
+
+  it("tells a bash-capable worker which shell it is driving", async () => {
+    const out = await buildSystemPrompt({
+      ...baseCtx,
+      subagent: true,
+      subagentProfile: "worker",
+      toolNames: ["bash"],
+      shellEnvironment: "bash runs in Linux /bin/sh inside WSL2",
+    });
+    expect(out.stableContext).toContain("<shell_environment>");
+  });
+
+  it("names the host surface only when it is not the default", async () => {
+    const cli = await buildSystemPrompt({ ...baseCtx, hostSurface: "cli" });
+    expect(cli.stableContext).not.toContain("host_surface");
+    const vscode = await buildSystemPrompt({ ...baseCtx, hostSurface: "vscode" });
+    expect(vscode.stableContext).toContain("host_surface: vscode");
   });
 
   it("surfaces live permissionMode in <runtime>", async () => {
@@ -602,18 +643,6 @@ describe("buildSystemPrompt dynamic suffix", () => {
     expect(out.dynamicSuffix).not.toContain("<project_tree>");
   });
 
-  it("documents progressive disclosure in the static memory section", async () => {
-    // The Memory section is capability-gated on `memory_write` (philosophy A).
-    const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["memory_write"] });
-    expect(out.staticPrefix).toContain("progressive disclosure");
-    expect(out.staticPrefix).toContain("relevant_memories");
-    expect(out.staticPrefix).toMatch(/do \*\*not\*\* dump the handbook/);
-    expect(out.staticPrefix).toContain("Write policy");
-    expect(out.staticPrefix).toMatch(/only.*explicitly asked/i);
-    expect(out.staticPrefix).toContain("lasting conventions");
-    expect(out.staticPrefix).toContain("one-off task decisions");
-  });
-
   it("omits the memory block when there is nothing to advertise", async () => {
     const out = await buildSystemPrompt(baseCtx);
     expect(out.dynamicSuffix).not.toContain("<memory>");
@@ -802,38 +831,21 @@ describe("buildSystemPrompt contracts", () => {
     const exposed = ["read_file", "edit_file", "write_file", "bash", "task", "read_artifact", "grep", "glob"];
     const out = await buildSystemPrompt({ ...baseCtx, mode: "agent", toolNames: exposed });
     const block = toolUsePolicyBlock(out.staticPrefix);
-    // The task-delegation and permission-denied bullets are tool-bound and should
-    // be present when their tools are exposed. (Single-tool mechanics like
-    // "prefer edit_file over write_file" now live in each tool's description,
-    // not in the cross-tool policy.)
+    // The task-delegation bullet is tool-bound and should be present when its
+    // tool is exposed. (Single-tool mechanics like "prefer edit_file over
+    // write_file" live in each tool's description, not the cross-tool policy.)
     expect(block).toContain("`task`");
-    expect(block).toContain("Permission denied");
-  });
-
-  it("image_gen direct-use guidance appears only when image_gen is exposed", async () => {
-    const baseTools = ["read_file", "edit_file", "write_file", "bash", "grep", "glob"];
-    const withImage = toolUsePolicyBlock((await buildSystemPrompt({
-      ...baseCtx,
-      mode: "agent",
-      toolNames: [...baseTools, "image_gen"],
-    })).staticPrefix);
-    expect(withImage).toContain("Generate images with `image_gen`");
-
-    const withoutImage = toolUsePolicyBlock((await buildSystemPrompt({
-      ...baseCtx,
-      mode: "agent",
-      toolNames: baseTools,
-    })).staticPrefix);
-    expect(withoutImage).not.toContain("Generate images with `image_gen`");
+    // Failure handling has one home, shared by every tool.
+    expect(out.staticPrefix.match(/never re-run with tweaked args/g)).toHaveLength(1);
   });
 
   // Consolidated red lines + decidable conditions:
   // negative rules are collected into a `Never:` line per section, and vague
   // qualifiers are replaced by decidable conditions.
-  it("red lines: tool-use and safety sections carry a consolidated Never: line", async () => {
+  it("red lines: convention, testing and git sections carry a consolidated Never: line", async () => {
     const out = await buildSystemPrompt({ ...baseCtx, toolNames: ["read_file", "edit_file", "bash"] });
     const neverLines = out.staticPrefix.match(/^Never: /gm) ?? [];
-    expect(neverLines.length, "expected consolidated Never: lines in tool-use and safety sections").toBeGreaterThanOrEqual(2);
+    expect(neverLines.length, "expected consolidated Never: lines").toBeGreaterThanOrEqual(2);
   });
 
   it("decidable conditions: planning uses ≥3-steps, not the vague 'non-trivial task'", async () => {
@@ -855,10 +867,9 @@ describe("buildSystemPrompt contracts", () => {
       ...baseCtx,
       toolNames: ["read_file", "edit_file", "bash", "read_artifact"],
     });
-    const unreadMentions = out.staticPrefix.match(/treat as \*\*unread\*\*/g) ?? [];
+    const unreadMentions = out.staticPrefix.match(/no longer visible is unread/g) ?? [];
     expect(unreadMentions.length).toBe(1);
     expect(out.staticPrefix).toMatch(/Do not yield early just to wait/);
-    expect(out.staticPrefix).toMatch(/User messages this turn are instructions/);
     expect(out.staticPrefix).toMatch(/Ask when the answer would change the plan or risk profile/);
   });
 });

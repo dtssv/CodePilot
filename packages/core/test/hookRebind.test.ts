@@ -47,7 +47,7 @@ describe("hook engine rebinding on reload", () => {
   it("a trust grant activates project hooks in the live session", async () => {
     const proj = tmp();
     seedHookedProject(proj);
-    openTrustStore().set(proj, null);
+    openTrustStore().set(proj, false);
     const session = await createSession({ cwd: proj });
     const host = session as unknown as Host;
 

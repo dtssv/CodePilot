@@ -23,7 +23,7 @@ describe("withWriteLocks cross-process rollback", () => {
       .mockRejectedValueOnce(new Error("lock contention timeout"));
 
     await expect(
-      withWriteLocks(["/tmp/wb", "/tmp/wa"], async () => "never reached"),
+      withWriteLocks(["/tmp/lock2", "/tmp/lock1"], async () => "never reached"),
     ).rejects.toThrow(/lock contention timeout/);
     expect(released).toEqual(["first"]);
   });
@@ -36,7 +36,7 @@ describe("withWriteLocks cross-process rollback", () => {
       .mockRejectedValueOnce(new Error("acquire broke"));
 
     await expect(
-      withWriteLocks(["/tmp/wa", "/tmp/wb"], async () => "never"),
+      withWriteLocks(["/tmp/lock1", "/tmp/lock2"], async () => "never"),
     ).rejects.toThrow(/acquire broke/);
   });
 });

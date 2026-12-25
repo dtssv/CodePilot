@@ -191,7 +191,7 @@ export type TuiAction =
   | { type: "event"; event: Event }
  /** Batched wire events from the coalescer: one commit for a frame's worth
   * of streaming traffic instead of one per token; order preserved. */
-  | { type: "events"; events: Event[] }
+  | { type: "events"; events: Event[]; replay?: boolean }
   | { type: "set-input"; value: string }
   | { type: "permission-pending"; req: PendingPermission }
   | { type: "permission-resolve"; requestId?: string }

@@ -66,6 +66,30 @@ describe("TUI durable system notices", () => {
     expect(state.rows.some((r) => r.kind === "user" || r.kind === "assistant")).toBe(false);
     expect(state.notice).toBe("Background sub-agent updated");
   });
+
+  it("does not toast historical system notices when replaying a session", () => {
+    let state: TuiState = initialState({
+      sessionId: "s1",
+      cwd: "/tmp/proj",
+      model: "mock",
+      permissionMode: "ask",
+      agentMode: "agent",
+    });
+    state = reducer(state, {
+      type: "events",
+      replay: true,
+      events: [
+        {
+          type: "system_notice",
+          id: "notice_1",
+          kind: "cache_miss_attributed",
+          text: "prompt cache miss attributed: prefix — detail",
+        },
+      ],
+    });
+    expect(state.rows.some((r) => r.kind === "system_notice")).toBe(true);
+    expect(state.notice).toBeUndefined();
+  });
 });
 
 describe("TUI interrupted recovery notice", () => {
@@ -558,6 +582,30 @@ describe("TUI state machine — end-to-end session lifecycle", () => {
     });
     expect(state.agentMode).toBe("plan");
     expect(state.notice).toContain("plan");
+  });
+
+  it("does not toast historical system notices when replaying a session", () => {
+    let state: TuiState = initialState({
+      sessionId: "s1",
+      cwd: "/tmp/proj",
+      model: "mock",
+      permissionMode: "ask",
+      agentMode: "agent",
+    });
+    state = reducer(state, {
+      type: "events",
+      replay: true,
+      events: [
+        {
+          type: "system_notice",
+          id: "notice_1",
+          kind: "cache_miss_attributed",
+          text: "prompt cache miss attributed: prefix — detail",
+        },
+      ],
+    });
+    expect(state.rows.some((r) => r.kind === "system_notice")).toBe(true);
+    expect(state.notice).toBeUndefined();
   });
 });
 

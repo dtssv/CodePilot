@@ -11,7 +11,7 @@
 
 /** Session forked at a user message — the session switches into the copy. */
 export function forkNoticeCopy(): string {
-  return "Forked — switching to the new session.";
+  return "Created a new session.";
 }
 
 /** Session cloned at its end — the session switches into the copy. */
@@ -36,7 +36,7 @@ export function noticeKindLabel(noticeKind: string): string {
     case "background_job_completion":
       return "Background job";
     case "sandbox_escalation_verdict":
-      return "Sandbox escalation";
+      return "Sandbox permission request";
     default:
       return "System notice";
   }

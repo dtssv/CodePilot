@@ -163,17 +163,17 @@ export function AgentBrowserPanel({
       {open ? (
         <div
           onMouseDown={onDragStart}
-          className="absolute left-0 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-[var(--color-accent,#6366f1)]"
+          className="absolute left-0 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-[var(--color-accent)]"
         />
       ) : null}
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3">
         {active ? (
-          <span className="flex min-w-0 flex-1 items-center gap-2 text-[12px] text-[var(--color-text-secondary)]">
-            <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-accent,#6366f1)]" />
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-[12px] text-[var(--color-ink-dim)]">
+            <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--color-accent)]" />
             {t("Agent is controlling this browser")}
           </span>
         ) : (
-          <span className="min-w-0 flex-1 text-[12px] text-[var(--color-text-secondary)]">
+          <span className="min-w-0 flex-1 text-[12px] text-[var(--color-ink-dim)]">
             {t("Browser")}
           </span>
         )}
@@ -221,7 +221,7 @@ export function AgentBrowserPanel({
         </button>
         <input
           type="text"
-          className="min-w-0 flex-1 rounded-md border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-2 py-1 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)] disabled:opacity-50"
+          className="min-w-0 flex-1 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-2 py-1 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-50"
           placeholder={hasView ? t("Enter a URL") : t("No page yet — the agent opens one when browsing")}
           value={address}
           disabled={!hasView}

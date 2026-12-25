@@ -25,13 +25,14 @@ import { SettingsPanel } from "../components/SettingsPanel.js";
 import { PluginUiPanelStack } from "../components/PluginUiPanel.js";
 import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
+import { TrackGutter } from "../components/transcript/Track.js";
 import { t } from "../i18n.js";
 import { loadPrefs, sameCwd } from "../prefs.js";
 import { parseReference } from "../state/paths.js";
 import type { Row } from "../state/rows.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import type { Surface } from "../surface.js";
-import { needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature } from "./helpers.js";
+import { fillComposer, needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { TaskStatusChip } from "./TaskStatusChip.js";
@@ -153,7 +154,7 @@ export function AgentLayout({
   };
 
   const resumeInWorkspace = async (id: string, cwd: string): Promise<void> => {
-    if (!sameCwd(cwd, state.cwd)) await cp.openWorkspace(cwd);
+    if (!sameCwd(cwd, state.cwd)) await cp.openWorkspace(cwd, { holdTranscript: true });
     await cp.resumeSession(id);
   };
 
@@ -167,8 +168,8 @@ export function AgentLayout({
       <div className={`flex h-14 shrink-0 items-center gap-2.5 px-4 ${surface.desktop ? "[-webkit-app-region:drag]" : ""}`}>
         <LogoMark size={26} />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="text-[13.5px] font-semibold tracking-tight text-[var(--color-ink)]">CodePilot</div>
-          <div className="text-[10.5px] text-[var(--color-ink-faint)]">
+          <div className="text-[13px] font-semibold tracking-tight text-[var(--color-ink)]">CodePilot</div>
+          <div className="text-[11px] text-[var(--color-ink-faint)]">
             {remote ? t("Remote control") : t("Agent")}
           </div>
         </div>
@@ -181,6 +182,7 @@ export function AgentLayout({
       <WorkspaceSessionNav
         workspaces={cp.workspaces}
         sessions={state.sessions}
+        waiting={state.waiting}
         activeCwd={state.cwd}
         activeSessionId={state.sessionId}
         connected={connected}
@@ -197,20 +199,12 @@ export function AgentLayout({
         onPinSession={(id, pinned) => void cp.pinSession(id, pinned)}
         onSearchSessions={(q) => cp.searchSessions(q)}
         onArchiveSession={(id, archived) => void cp.archiveSession(id, archived)}
-        canFork={!!state.sessionId}
-        canBranch={!!state.sessionId}
-        onFork={() => void cp.forkSession()}
-        onBranchTree={() => cp.getBranchTree()}
-        onBranchTo={(nodeId) => cp.branchTo(nodeId)}
-        onRefresh={() => void cp.refreshSessions()}
-        onUndo={() => void cp.undoFileEdit()}
-        onRedo={() => void cp.redoFileEdit()}
       />
       <div className="flex items-center gap-1 border-t border-[var(--color-edge-subtle)] px-3 py-2">
         {!remote && (
           <button
             type="button"
-            className="cp-btn-ghost flex items-center gap-1 py-1 text-[11.5px]"
+            className="cp-btn-ghost flex items-center gap-1 py-1 text-[12px]"
             onClick={() => setShowSettings(true)}
             title={t("Settings")}
             disabled={!connected}
@@ -275,7 +269,7 @@ export function AgentLayout({
                   <SidebarIcon className="h-4 w-4" />
                 </button>
               )}
-              <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--color-ink)]">{taskTitle}</span>
+              <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-[var(--color-ink)]">{taskTitle}</span>
               <TaskStatusChip cp={cp} />
               <div className="ml-auto flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
                 <button type="button" className="cp-btn-ghost py-1" onClick={() => cp.closeSession()}>
@@ -295,6 +289,7 @@ export function AgentLayout({
                   rows={state.rows}
                   subagents={state.subagents}
                   sessionId={state.sessionId}
+                  revealAll={showFind}
                   scrollContainerRef={scrollElRef}
                   status={state.status}
                   activity={state.activity}
@@ -307,6 +302,12 @@ export function AgentLayout({
                   onAnswer={(a) => void cp.answerQuestion(a)}
                   onRetry={() => void cp.retryLast()}
                   onForkUserMessage={(id) => void cp.forkAtUserMessage(id)}
+                  onEditUserMessage={(id, text) => {
+                    void cp.forkAtUserMessage(id, { before: true }).then((ok) => {
+                      if (ok) fillComposer(setDraft, text);
+                    });
+                  }}
+                  onUndoUserTurn={() => void cp.undoFileEdit()}
                   onOpenPath={(p) => setPreview(parseReference(p).path)}
                   fetchWorkspaceImage={fetchWorkspaceImage}
                   resolveWorkspacePath={resolveWorkspacePath}
@@ -321,7 +322,7 @@ export function AgentLayout({
                 </TranscriptSearchContext.Provider>
               </div>
             </div>
-            <div className="shrink-0 px-3 pb-4 sm:px-6 sm:pb-5">
+            <div className="shrink-0 pb-4 sm:pb-5">
               <div data-cp-composer className="mx-auto w-full max-w-3xl">
                 {state.pluginUi && Object.keys(state.pluginUi).length > 0 && (
                   <PluginUiPanelStack
@@ -333,7 +334,14 @@ export function AgentLayout({
                   />
                 )}
                 <ReconnectBanner cp={cp} />
-                <Composer {...taskComposer} />
+                <div className="flex items-stretch pl-4 sm:pl-6">
+                  {/* The track's anchor: the spine terminates into the composer
+                      exactly where transcript rows hang their gutter. */}
+                  <TrackGutter glyph="╰" end style={{ flex: "none" }} />
+                  <div className="min-w-0 flex-1">
+                    <Composer {...taskComposer} />
+                  </div>
+                </div>
               </div>
             </div>
             {showFind && (

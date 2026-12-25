@@ -450,8 +450,8 @@ export async function sessionRedo(
   return { ...result, label: entry.label };
 }
 
-/** Lazily open the shadow-git workspace tracker (null outside git repos or
- * when `undoTracksShell` is off). */
+/** Lazily open the shadow-git workspace tracker (null when git is unavailable,
+ * the folder is too broad to snapshot, or `undoTracksShell` is off). */
 export async function openWorkspaceTracker(host: HistoryHost): Promise<WorkspaceTracker | null> {
   if (host.workspaceTracker === undefined) {
     host.workspaceTracker =
@@ -470,7 +470,7 @@ async function applyTreeSnapshot(
   host: HistoryHost,
   entry: UndoEntry,
   direction: "undo" | "redo",
-  result: { restored: string[]; deleted: string[] },
+  result: { restored: string[]; deleted: string[]; diverged: string[] },
 ): Promise<boolean> {
   if (!entry.baseTree || !entry.afterTree) return false;
   const tracker = await openWorkspaceTracker(host);
@@ -480,7 +480,24 @@ async function applyTreeSnapshot(
   let changes: TreeChange[];
   try {
     changes = await tracker.changes(from, target);
-    await tracker.restore(target, changes);
+    const safe: TreeChange[] = [];
+    for (const change of changes) {
+      const current = await readFile(pathResolve(host.cwd, change.path)).catch(() => null);
+      const expected = await tracker.readPath(from, change.path);
+      const restored = await tracker.readPath(target, change.path);
+      const same = (left: Buffer | null, right: Buffer | null) =>
+        left === null || right === null ? left === right : left.equals(right);
+      // Per-file rewind may already have put this path back. A later user edit
+      // matches neither the turn's end state nor the restore target.
+      if (same(current, restored)) continue;
+      if (!same(current, expected)) {
+        if (!result.diverged.includes(change.path)) result.diverged.push(change.path);
+        continue;
+      }
+      safe.push(change);
+    }
+    await tracker.restore(target, safe);
+    changes = safe;
   } catch {
     return false;
   }

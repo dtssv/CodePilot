@@ -19,9 +19,10 @@ import {
   type ComposerRef,
 } from "../../state/composerRefs.js";
 import { t } from "../../i18n.js";
+import { loadSendKey, onClientPrefs, type SendKey } from "../../prefs.js";
 import { browseStep, loadPromptHistory, rememberPrompt } from "../../state/promptHistory.js";
 import { MentionMenu, mentionMenuHandleKey, detectTrigger, applyPick } from "../MentionMenu.js";
-import { FileIcon, SendIcon, StopIcon, XIcon } from "../Icons.js";
+import { FileIcon, PlusIcon, SendIcon, StopIcon, XIcon } from "../Icons.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
 import { ModeSwitch } from "./ModeSwitch.js";
 
@@ -100,6 +101,8 @@ export function Composer({
   const ref = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [trigger, setTrigger] = useState<import("../MentionMenu.js").Trigger | null>(null);
+  const [sendKey, setSendKey] = useState<SendKey>(() => loadSendKey());
+  useEffect(() => onClientPrefs(() => setSendKey(loadSendKey())), []);
   const fileRef = useRef<HTMLInputElement>(null);
   /** Which queued follow-up is being edited inline (null = none). */
   const [editingFollowUpId, setEditingFollowUpId] = useState<string | null>(null);
@@ -214,16 +217,16 @@ export function Composer({
     <div className="flex w-full flex-col gap-2">
       {pendingSteers.length > 0 && (
         <div
-          className="flex flex-col gap-1.5 rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent-dim)]/40 px-2.5 py-2"
+          className="flex flex-col gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2"
           aria-label={t("Pending injections")}
         >
-          <div className="px-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-accent)]">
+          <div className="px-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-dim)]">
             {t("Will apply after the current step")} · {pendingSteers.length}
           </div>
           {pendingSteers.map((text, i) => (
             <div
               key={`steer-${i}-${text.slice(0, 24)}`}
-              className="rounded-lg border border-[var(--color-accent)]/25 bg-[var(--color-surface-raised)] px-2 py-1.5 text-[12px] leading-5 text-[var(--color-ink)]"
+              className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-2 py-1.5 text-[12px] leading-5 text-[var(--color-ink)]"
             >
               <span className="line-clamp-3 whitespace-pre-wrap break-words">{text}</span>
             </div>
@@ -232,10 +235,10 @@ export function Composer({
       )}
       {followUps.length > 0 && (
         <div
-          className="flex flex-col gap-1.5 rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]/80 px-2.5 py-2"
+          className="flex flex-col gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]/80 px-2.5 py-2"
           aria-label={t("Queued messages")}
         >
-          <div className="px-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
+          <div className="px-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
             {t("Queued")} · {followUps.length}
           </div>
           {followUps.map((fu, i) => {
@@ -243,9 +246,9 @@ export function Composer({
             return (
               <div
                 key={fu.id}
-                className="group flex items-start gap-1.5 rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-1.5"
+                className="group flex items-start gap-1.5 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-2 py-1.5"
               >
-                <span className="mt-0.5 shrink-0 rounded bg-[var(--color-surface-sunken)] px-1.5 text-[10px] tabular-nums text-[var(--color-ink-faint)]">
+                <span className="mt-0.5 shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1.5 text-[11px] tabular-nums text-[var(--color-ink-faint)]">
                   {i + 1}
                 </span>
                 {editing ? (
@@ -256,7 +259,7 @@ export function Composer({
                       onChange={(e) => setEditingFollowUpText(e.target.value)}
                       rows={Math.min(6, Math.max(2, editingFollowUpText.split("\n").length))}
                       aria-label={t("Edit queued message")}
-                      className="w-full resize-y rounded-md border border-[var(--color-accent)]/50 bg-[var(--color-surface)] px-2 py-1.5 text-[12px] leading-5 text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+                      className="w-full resize-y rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] px-2 py-1.5 text-[12px] leading-5 text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)]"
                       onKeyDown={(e) => {
                         if (e.key === "Escape") {
                           e.preventDefault();
@@ -287,7 +290,7 @@ export function Composer({
                             setEditingFollowUpText("");
                           });
                         }}
-                        className="rounded-md bg-[var(--color-accent)] px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                        className="rounded-sm bg-[var(--color-accent)] px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
                       >
                         {t("Save")}
                       </button>
@@ -297,7 +300,7 @@ export function Composer({
                           setEditingFollowUpId(null);
                           setEditingFollowUpText("");
                         }}
-                        className="rounded-md px-2 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
+                        className="rounded-sm px-2 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
                       >
                         {t("Cancel")}
                       </button>
@@ -314,7 +317,7 @@ export function Composer({
                         queueMicrotask(() => editFollowUpRef.current?.focus());
                       }}
                       title={t("Edit queued message")}
-                      className="min-w-0 flex-1 text-left text-[12px] leading-5 text-[var(--color-ink)] hover:text-[var(--color-accent)]"
+                      className="min-w-0 flex-1 text-left text-[12px] leading-5 text-[var(--color-ink)] hover:text-[var(--color-ink-dim)]"
                     >
                       <span className="line-clamp-3 whitespace-pre-wrap break-words">{fu.text}</span>
                     </button>
@@ -333,7 +336,7 @@ export function Composer({
                           }}
                           title={t("Send now (inject into current run)")}
                           aria-label={t("Send now")}
-                          className="rounded-md px-1.5 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
+                          className="rounded-sm px-1.5 py-1 text-[11px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)]"
                         >
                           {t("Send now")}
                         </button>
@@ -343,7 +346,7 @@ export function Composer({
                           type="button"
                           aria-label={t("Remove from queue")}
                           onClick={() => onRemoveFollowUp(fu.id)}
-                          className="rounded-md p-1 hover:bg-[var(--color-edge)]"
+                          className="rounded-sm p-1 hover:bg-[var(--color-edge)]"
                         >
                           <XIcon className="h-3 w-3" />
                         </button>
@@ -372,8 +375,8 @@ export function Composer({
         addFiles(files);
       }}
       ref={boxRef}
-      className={`relative overflow-hidden rounded-2xl border bg-[var(--color-surface-raised)] shadow-sm transition-all focus-within:border-[var(--color-accent)]/70 focus-within:shadow-[0_0_0_2px_var(--color-accent-dim)] ${
-        dragging ? "border-[var(--color-accent)]" : "border-[var(--color-edge)]"
+      className={`relative overflow-hidden rounded-[16px] border bg-[var(--color-surface-raised)] shadow-[0_2px_12px_rgb(0_0_0/0.08)] transition-all focus-within:border-[var(--color-ink)]/35 focus-within:shadow-[0_2px_16px_rgb(0_0_0/0.1),0_0_0_2px_color-mix(in_srgb,var(--color-ink)_12%,transparent)] ${
+        dragging ? "border-[var(--color-ink)]" : "border-[var(--color-edge-subtle)]"
       } ${disabled ? "opacity-60" : ""}`}
     >
       {(refs.length > 0 || attachments.length > 0) && (
@@ -381,7 +384,7 @@ export function Composer({
           {refs.map((r) => (
             <div
               key={r.id}
-              className="group relative flex max-w-[14rem] items-center gap-1.5 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent-dim)] px-2 py-1"
+              className="group relative flex max-w-[14rem] items-center gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1"
               title={formatComposerRef(r)}
             >
               <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-dim)]" />
@@ -404,7 +407,7 @@ export function Composer({
                   onClick={() => setPreviewImage({ name: a.name, mediaType: a.mediaType, base64: a.base64 })}
                   title={t("Click to preview")}
                   aria-label={`${t("Preview")}: ${a.name}`}
-                  className="block cursor-zoom-in overflow-hidden rounded-lg border border-[var(--color-edge)] transition-colors hover:border-[var(--color-accent)]"
+                  className="block cursor-zoom-in overflow-hidden rounded-sm border border-[var(--color-edge)] transition-colors hover:border-[var(--color-ink-faint)]"
                 >
                   <img
                     src={imageDataUrl(a)}
@@ -415,7 +418,7 @@ export function Composer({
               ) : (
                 <div
                   title={a.name}
-                  className="flex h-16 max-w-[10rem] items-center gap-2 rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2.5"
+                  className="flex h-16 max-w-[10rem] items-center gap-2 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2.5"
                 >
                   <FileIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-dim)]" />
                   <span className="truncate text-[11px] text-[var(--color-ink)]">{a.name}</span>
@@ -583,10 +586,15 @@ export function Composer({
             }
           }
           if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            if ((e.metaKey || e.ctrlKey) && busy) send("queue");
-            else if (busy) send("steer");
-            else send("auto");
+            const mod = e.metaKey || e.ctrlKey;
+            if (sendKey === "mod-enter" && !mod) {
+              // Enter inserts a newline; Ctrl/Cmd+Enter sends.
+            } else {
+              e.preventDefault();
+              if (mod && busy) send("queue");
+              else if (busy) send("steer");
+              else send("auto");
+            }
           } else if (e.key === "Escape" && busy) {
             e.preventDefault();
             onStop();
@@ -596,12 +604,14 @@ export function Composer({
           placeholder ??
           (busy
             ? t("Enter=steer · ⌘↵/Ctrl↵=queue…")
-            : t("Ask CodePilot…"))
+            : sendKey === "mod-enter"
+              ? t("Ctrl+Enter to send · Enter for newline")
+              : t("Ask CodePilot…"))
         }
         disabled={disabled}
         aria-label={t("Prompt")}
         className={`block w-full resize-none bg-transparent px-4 text-[var(--color-ink)] outline-none focus-visible:outline-none placeholder:text-[var(--color-ink-faint)] ${
-          size === "lg" ? "min-h-20 pt-4 pb-2 text-[14.5px] leading-6" : "min-h-11 pt-3 pb-1 text-[13px] leading-6"
+          size === "lg" ? "min-h-20 pt-4 pb-2 text-[15px] leading-6" : "min-h-11 pt-3 pb-1 text-[13px] leading-6"
         }`}
       />
       <div
@@ -625,9 +635,9 @@ export function Composer({
           disabled={disabled}
           title={t("Attach files (or paste / drop; @path/to/image.png also works)")}
           aria-label={t("Attach files")}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--color-ink-faint)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--color-ink-faint)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed"
         >
-          <FileIcon className="h-4 w-4" />
+          <PlusIcon className="h-4 w-4" />
         </button>
         {modes.length > 1 && mode && onMode && (
           <ModeSwitch mode={mode} modes={modes} onMode={onMode} disabled={disabled} compact={compact} />
@@ -644,7 +654,7 @@ export function Composer({
             disabled={!canSend}
             title={t("Queue for after this run finishes (⌘↵/Ctrl↵)")}
             aria-label={t("Queue for after this run")}
-            className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-[var(--color-edge)] px-2.5 text-[11px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-30"
+            className="flex h-8 shrink-0 items-center gap-1 rounded-sm border border-[var(--color-edge)] px-2.5 text-[11px] text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-sunken)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-30"
           >
             {t("Queue")}
           </button>
@@ -657,7 +667,7 @@ export function Composer({
               disabled={!canSend}
               title={t("Steer the current run (Enter)")}
               aria-label={t("Steer")}
-              className="cp-brand-gradient flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white shadow-md shadow-[var(--color-accent-dim)] transition-all hover:scale-105 disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none disabled:hover:scale-100"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] transition-colors hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-30"
             >
               <SendIcon className="h-4 w-4" />
             </button>
@@ -665,7 +675,7 @@ export function Composer({
               type="button"
               onClick={onStop}
               title={`${t("Stop")} (Esc)`}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-surface)] transition-transform hover:scale-105"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] transition-colors hover:opacity-85"
             >
               <StopIcon className="h-3.5 w-3.5" />
             </button>
@@ -677,14 +687,14 @@ export function Composer({
             disabled={!canSend}
             title={t("Enter to send · Shift+Enter for newline")}
             aria-label={t("Send")}
-            className="cp-brand-gradient flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white shadow-md shadow-[var(--color-accent-dim)] transition-all hover:scale-105 disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none disabled:hover:scale-100"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-ink)] text-[var(--color-bg)] transition-colors hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-30"
           >
             <SendIcon className="h-4 w-4" />
           </button>
         )}
       </div>
       {statusBar ? (
-        <div className="flex min-w-0 items-center gap-2 bg-[var(--color-surface-sunken)]/55 px-3 py-2 text-[10.5px] leading-4 text-[var(--color-ink-faint)]">
+        <div className="flex min-w-0 items-center gap-2 bg-[var(--color-surface-sunken)]/55 px-3 py-2 text-[11px] leading-4 text-[var(--color-ink-faint)]">
           {statusBar}
         </div>
       ) : null}

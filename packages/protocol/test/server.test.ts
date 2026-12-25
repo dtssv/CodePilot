@@ -2328,10 +2328,17 @@ describe("server / protocol handlers", () => {
 
     const res = await client.request<
       { sessionId: string },
-      { sessionId: string; events: unknown[] }
+      {
+        sessionId: string;
+        events: unknown[];
+        usageTotal?: { input: number; output: number };
+        filesTouched?: unknown[];
+      }
     >("session/resume", { sessionId: seeded.id });
     expect(res.sessionId).toBe(seeded.id);
     expect(res.events.length).toBe(2);
+    expect(res.usageTotal).toEqual({ input: 0, output: 0 });
+    expect(res.filesTouched).toEqual([]);
  // History arrives once, in the result — not again as live events.
     seeded.emit({ type: "message", id: "m2", role: "user", content: [{ type: "text", text: "new" }] });
     await settled();

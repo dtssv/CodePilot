@@ -59,19 +59,20 @@ capability wiring into more `session/session-*.ts` files.
 
 Node `>=20`. Package manager: `corepack pnpm` (see root `packageManager`).
 
-Test-resolution trap: although the vitest config declares a `source` resolve
-condition, cross-package imports in core tests empirically resolve some leaf
-packages (agentloop, sandbox, mcp, …) through their built `dist/`. After
-editing a leaf package's `src/`, rebuild that package (`corepack pnpm --filter
-<pkg> build`) before trusting test results — a green or red run against stale
-dist is meaningless. Symptom: behavior in tests contradicts what the source
-plainly says.
+Test-resolution trap: after editing a leaf package's `src/`, rebuild it
+(`corepack pnpm --filter <pkg> build`) before trusting test results — core
+tests resolve some leaf packages (agentloop, sandbox, mcp, …) through their
+built `dist/` despite the `source` resolve condition, so a green or red run
+against stale dist is meaningless. Symptom: behavior in tests contradicts
+what the source plainly says.
 
 ## Hard rules
 
 1. **Evidence before claims.** Before saying this repo has or lacks a capability,
    search or read here and cite `path:line`, or mark the claim **unverified**.
-   Do not infer from other products.
+   Do not infer from other products. A precise gap beats a confident wrong
+   claim; if new evidence contradicts an earlier statement, say so and follow
+   the evidence.
 2. **Honor explicit paths.** If the user names a path, branch, or file, use that
    exact location. Do not silently redirect. If the sandbox blocks it, ask for
    permission instead of working around it.
@@ -79,7 +80,7 @@ plainly says.
    - `corepack pnpm --filter @codepilot/core test`
    - tests for every other package you touched
    - `corepack pnpm -r typecheck`
-   - build any packaged surface you changed  
+   - build any packaged surface you changed
    Report real command output, not assumptions.
    **Package tests must run with the package as cwd** (or `--filter` from the
    root). Invoking `vitest run` with the repo root as cwd silently uses the
@@ -96,9 +97,7 @@ plainly says.
 4. **Keep the tree clean.** Put clones, dumps, and scratch under a personal
    scratch directory — never under this repo root. Do not leave third-party
    checkouts in the project.
-5. **Say unverified when unsure.** A precise gap beats a confident wrong claim.
-   If new evidence contradicts an earlier statement, say so and follow evidence.
-6. **Large exploration → `task`.** Broad multi-hop research belongs in a
+5. **Large exploration → `task`.** Broad multi-hop research belongs in a
    sub-agent; return a conclusion, not a raw dump, into the parent thread.
 
 ## Invariants (do not casually reverse)
@@ -128,23 +127,25 @@ plainly says.
 - **Native addons** (e.g. `better-sqlite3`) must stay compatible with
   `engines.node` (`>=20`). A higher native ABI can crash the process before
   fail-soft paths run.
-- **OS sandbox:** seatbelt (macOS), bwrap (Linux), wsl-bwrap or win32-acl (Windows).
-  win32-acl is the native Windows backend: restricted-token write confinement
-  (capability-SID ACLs + low integrity level, two independent barriers) through
-  the Go jobobject helper (packages/sandbox/helpers/jobobject). Reads are NOT
-  confined on it — WRITE_RESTRICTED is load-bearing because a fully restricted
-  token cannot initialize a process; the capability matrix must stay honest
-  about that. Network confinement is provisioning-conditional: after the
-  one-time elevated `codepilot-jobobject.exe setup-elevated` (dedicated
-  CpSandboxOffline account + WFP user-SID filters + Windows Firewall
-  default-deny rules + deny-read ACLs on sensitive profile roots), confined
-  network postures relaunch commands AS that account (`run-net`) and egress
-  is enforced for real; before it, network policy is advisory on this backend
-  and deny/proxy postures fail closed with the provisioning hint. The loopback
-  proxy span 48100-48199 is permanently exempted in the WFP complement and the
-  net proxy must bind inside it when this backend is provisioned. wsl-bwrap
-  outranks win32-acl in detection because it confines network without any
-  provisioning; win32-jobobject (lifecycle-only) is the last-resort fallback.
+- **OS sandbox:** seatbelt (macOS), bwrap (Linux), wsl-bwrap or win32-acl
+  (Windows); win32-jobobject (lifecycle-only) is the last-resort fallback.
+  - win32-acl is the native Windows backend: restricted-token write
+    confinement (capability-SID ACLs + low integrity level, two independent
+    barriers) through the Go jobobject helper
+    (packages/sandbox/helpers/jobobject). Reads are NOT confined —
+    WRITE_RESTRICTED is load-bearing because a fully restricted token cannot
+    initialize a process; the capability matrix must stay honest about that.
+  - Network confinement on win32-acl is provisioning-conditional. Before the
+    one-time elevated `codepilot-jobobject.exe setup-elevated`, network
+    policy is advisory and deny/proxy postures fail closed with the
+    provisioning hint; after it (CpSandboxOffline account + WFP user-SID
+    filters + firewall default-deny rules + deny-read ACLs on sensitive
+    profile roots), postures relaunch commands as that account (`run-net`)
+    and egress is enforced for real.
+  - The loopback proxy span 48100-48199 is permanently exempted in the WFP
+    complement; the net proxy must bind inside it when provisioned.
+  - wsl-bwrap outranks win32-acl in detection because it confines network
+    without any provisioning.
 - **Sub-agent tool sets are a curated registry** (explore = read + research;
   worker = that plus write/execute) — not an open plugin free-for-all.
 - **Prompt cache:** keep a stable prefix for providers with implicit caching;
@@ -229,14 +230,34 @@ node-free binary with a minimal `PATH` that still includes `~/.codepilot/bin`.
   dlopen (`ERR_DLOPEN_FAILED`, oven-sh/bun#4290), so shipping the `.node` as a
   sidecar is pointless. Runtime-dependent loading in
   `session-store/derivedIndex.ts` uses Bun's builtin `bun:sqlite` inside the
-  binary (API-compatible, FTS5+trigram verified) and better-sqlite3 under
-  plain Node. Do not re-add addon-copying packaging steps for it.
+  binary (API-compatible, FTS5+trigram verified), better-sqlite3 under
+  plain Node, and node:sqlite as the final fallback. The fallback is
+  load-bearing for the DESKTOP daemon: Electron embeds a node whose ABI
+  never matches the prebuilt better-sqlite3 addon, so the native require
+  always fails there — node:sqlite (flagless since node 22.5, FTS5+trigram
+  verified) is the only backend that can ever open the index in the
+  installed app. node:sqlite binds strictly (booleans/undefined throw),
+  so the adapter normalizes bind parameters at the boundary. Do not re-add addon-copying packaging steps for it.
+- **The bun:sqlite adapter in `session-store/derivedIndex.ts` must implement
+  the full better-sqlite3 surface the module uses** — including
+  `transaction()`. A missing method does not fail loudly: the reconcile
+  transaction throws inside the fail-soft swallow, the index never populates,
+  and every `session/list` silently degrades to a full-corpus scan
+  (seconds per call in real homes). Vitest runs under node+better-sqlite3,
+  so this class of break is invisible to the suite — smoke the adapter under
+  `bun` when editing it.
 - Smoke-testing the packaged `.app` from a shell inside a Devin CLI session:
   `unset ELECTRON_RUN_AS_NODE` first (or `env -u ELECTRON_RUN_AS_NODE open -n ...`).
   The Devin process exports it, and the inherited var makes Electron run as plain
   Node — the app exits instantly with code 0 and no output, looking exactly like
   a broken build. On Windows the same applies when launching `CodePilot Agent.exe`
   — the var must be removed from the launching process environment.
+- On Windows hosts with enterprise DLP/AV, **process creation costs 400-600ms
+  per spawn** (every child is scanned, serialized through the driver). Any design
+  that shells out per-operation (git probes, sandbox probes, `which` lookups)
+  must cache aggressively, parallelize speculatively, or prefer pure-JS/file-read
+  alternatives — serial spawn chains are the dominant cold-start cost on such
+  machines, dwarfing all file I/O. Measure with `CODEPILOT_SESSION_TIMING=1`.
 - On hosts running a **transparent-encryption driver** (enterprise DLP
   products), files under `dist/` can end up as `%TSD-Header` ciphertext on disk
   (sizes padded to 8192 multiples) depending on which process wrote them, while
@@ -273,3 +294,9 @@ node-free binary with a minimal `PATH` that still includes `~/.codepilot/bin`.
 This file and `CODEPILOT.md` (when present) are loaded as project instructions
 by the agent (`packages/core` memory). Update rules here when durable process
 or architecture constraints change; put ephemeral notes elsewhere.
+
+## Design language
+
+- Never mint user-facing copy in a client; add it to the shared copy
+  functions in `packages/ui-kit` and render that.
+- Run `corepack pnpm --filter web check:i18n` after touching UI strings.

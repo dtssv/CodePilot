@@ -5,7 +5,6 @@ import { sameCwd } from "../../prefs.js";
 import { ContextMenu, type ContextMenuState, openContextMenu } from "../ContextMenu.js";
 import { ChevronIcon, FolderIcon, PlusIcon, SearchIcon, XIcon } from "../Icons.js";
 import { NewButton } from "./NewButton.js";
-import { SessionActions } from "./SessionActions.js";
 import { DEFAULT_SESSION_PREVIEW, SESSION_PAGE_SIZE, SessionRow } from "./SessionList.js";
 
 /**
@@ -32,15 +31,8 @@ export function WorkspaceSessionNav({
   onResumeSession,
   onPinSession,
   onArchiveSession,
-  canFork,
-  canBranch,
   onSearchSessions,
-  onFork,
-  onBranchTree,
-  onBranchTo,
-  onRefresh,
-  onUndo,
-  onRedo,
+  waiting,
 }: {
   workspaces: string[];
   sessions: SessionSummary[];
@@ -62,17 +54,11 @@ export function WorkspaceSessionNav({
    * omitted on surfaces that can't mutate (e.g. read-only remote). */
   onPinSession?(id: string, pinned: boolean): void;
   onArchiveSession?(id: string, archived: boolean): void;
-  canFork: boolean;
-  canBranch: boolean;
   /** Server-side full-text session search over the derived index. When absent
    * (hosts without the RPC) the box falls back to client-side title filtering. */
   onSearchSessions?(query: string): Promise<SessionSummary[]>;
-  onFork(): void;
-  onBranchTree(): Promise<import("../../state/useCodepilot.js").BranchNodeInfo[]>;
-  onBranchTo(nodeId: string): Promise<void>;
-  onRefresh(): void;
-  onUndo?(): void;
-  onRedo?(): void;
+  /** Cross-session attention set, keyed by session id. */
+  waiting?: Record<string, ("permission" | "question")[]>;
 }): React.ReactElement {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -125,17 +111,6 @@ export function WorkspaceSessionNav({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-1 px-3 pb-2 pt-1">
         <div className="cp-eyebrow flex-1">{t("Workspaces")}</div>
-        <SessionActions
-          canFork={canFork}
-          canBranch={canBranch}
-          canRefresh={connected}
-          onFork={onFork}
-          onBranchTree={onBranchTree}
-          onBranchTo={onBranchTo}
-          onRefresh={onRefresh}
-          onUndo={onUndo}
-          onRedo={onRedo}
-        />
       </div>
       <div className="px-2 pb-2">
         <NewButton
@@ -150,7 +125,7 @@ export function WorkspaceSessionNav({
         <div className="px-2 pb-2">
           <button
             type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
             onClick={onOpenNewWorkspace}
             disabled={!connected}
           >
@@ -160,7 +135,7 @@ export function WorkspaceSessionNav({
         </div>
       )}
       {showSearch && (
-        <label className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5">
+        <label className="mx-3 mb-2 flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5">
           <SearchIcon className="h-3.5 w-3.5 text-[var(--color-ink-faint)]" />
           <input
             value={query}
@@ -172,13 +147,13 @@ export function WorkspaceSessionNav({
       )}
       <div className="min-h-0 flex-1 space-y-1 overflow-auto px-2 pb-2">
         {workspaces.length === 0 && (
-          <div className="px-2 py-2 text-[11.5px] text-[var(--color-ink-faint)]">{t("No workspace yet")}</div>
+          <div className="px-2 py-2 text-[12px] text-[var(--color-ink-faint)]">{t("No workspace yet")}</div>
         )}
         {hits !== undefined && (
-          <div className="mb-2 rounded-xl border border-[var(--color-edge-subtle)] px-1.5 py-1.5">
+          <div className="mb-2 rounded-sm border border-[var(--color-edge-subtle)] px-1.5 py-1.5">
             <div className="cp-eyebrow px-2 pt-1 pb-1">{t("Search results")}</div>
             {hits.length === 0 && (
-              <div className="px-2 py-2 text-[11.5px] text-[var(--color-ink-faint)]">{t("No matching sessions")}</div>
+              <div className="px-2 py-2 text-[12px] text-[var(--color-ink-faint)]">{t("No matching sessions")}</div>
             )}
             {hits.map((s) => (
               <button
@@ -187,10 +162,10 @@ export function WorkspaceSessionNav({
                 onClick={() => onResumeSession(s.id, s.cwd)}
                 title={`${s.title || s.id}
 ${s.cwd}`}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
               >
                 <span className="min-w-0 flex-1 truncate text-[12px]">{s.title || s.id}</span>
-                <span className="shrink-0 max-w-[40%] truncate text-[10.5px] text-[var(--color-ink-faint)]">
+                <span className="shrink-0 max-w-[40%] truncate text-[11px] text-[var(--color-ink-faint)]">
                   {s.cwd.split("/").filter(Boolean).pop() ?? s.cwd}
                 </span>
               </button>
@@ -229,14 +204,14 @@ ${s.cwd}`}
           return (
             <div
               key={ws}
-              className={`rounded-xl border px-1.5 py-1.5 ${
+              className={`rounded-sm border px-1.5 py-1.5 ${
                 active
                   ? "border-[var(--color-edge)] bg-[var(--color-surface-raised)]"
                   : "border-transparent"
               }`}
             >
               <div
-                className={`group flex items-center gap-0.5 rounded-lg px-1 py-0.5 ${
+                className={`group flex items-center gap-0.5 rounded-sm px-1 py-0.5 ${
                   active ? "text-[var(--color-ink)]" : "text-[var(--color-ink-dim)]"
                 }`}
                 onContextMenu={(e) => {
@@ -280,9 +255,9 @@ ${s.cwd}`}
                   onClick={() => onOpenWorkspace(ws)}
                   disabled={!connected}
                 >
-                  <FolderIcon className={`h-3.5 w-3.5 shrink-0 ${active ? "text-[var(--color-accent)]" : ""}`} />
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{name}</span>
-                  <span className="shrink-0 text-[10px] tabular-nums text-[var(--color-ink-faint)]">
+                  <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-faint)]" />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-ink-faint)]">
                     {wsSessions.length}
                   </span>
                 </button>
@@ -312,6 +287,7 @@ ${s.cwd}`}
                         s={s}
                         ws={ws}
                         active={s.id === activeSessionId}
+                        waiting={waiting?.[s.id]}
                         sessionIcon={sessionIcon}
                         menuOpen={menuFor === s.id}
                         onToggleMenu={() => setMenuFor((cur) => (cur === s.id ? null : s.id))}
@@ -363,7 +339,7 @@ ${s.cwd}`}
                   {hasMore && (
                     <button
                       type="button"
-                      className="mt-0.5 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-[11.5px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                      className="mt-0.5 flex w-full items-center gap-1 rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                       onClick={() => {
                         setExpanded((m) => ({ ...m, [ws]: true }));
                         setPageByWs((m) => ({ ...m, [ws]: 0 }));
@@ -401,7 +377,7 @@ ${s.cwd}`}
                       )}
                       <button
                         type="button"
-                        className="flex w-full items-center gap-1 rounded-lg px-1 py-1 text-left text-[11.5px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                        className="flex w-full items-center gap-1 rounded-sm px-1 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                         onClick={() => {
                           setExpanded((m) => ({ ...m, [ws]: false }));
                           setPageByWs((m) => ({ ...m, [ws]: 0 }));
@@ -417,7 +393,7 @@ ${s.cwd}`}
                     <div className="mt-0.5">
                       <button
                         type="button"
-                        className="flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-[11px] text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                        className="flex w-full items-center gap-1 rounded-sm px-2 py-1 text-left text-[11px] text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                         onClick={() => setShowArchived((m) => ({ ...m, [ws]: !archivedOpen }))}
                       >
                         <ChevronIcon open={archivedOpen} className="h-3 w-3" />
@@ -432,6 +408,7 @@ ${s.cwd}`}
                               s={s}
                               ws={ws}
                               active={s.id === activeSessionId}
+                              waiting={waiting?.[s.id]}
                               sessionIcon={sessionIcon}
                               menuOpen={menuFor === s.id}
                               onToggleMenu={() => setMenuFor((cur) => (cur === s.id ? null : s.id))}

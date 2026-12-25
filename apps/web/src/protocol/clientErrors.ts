@@ -60,6 +60,9 @@ export function describeError(err: unknown): string {
     if (err.code === -32000) {
       return `${err.message} — the server may have restarted; pick or start another session`;
     }
+    if (err.code === -32005) {
+      return "The server is busy; try again in a moment.";
+    }
     if (err.code === -32002) {
       const owner = sessionLockedOwner(err);
       if (owner?.url) {

@@ -35,6 +35,12 @@ export type LifecycleHost = PersistHost & {
   hooks: HookEngine;
   mcp: McpManager | null;
   mcpReady: Promise<McpManager | null>;
+  /** When true, init returns after transcript load and machineryReady tracks
+   * hooks/skills/prompt assembly. */
+  deferMachinery: boolean;
+  /** Resolves when hooks, skills, agents, and the system prompt are ready.
+   * Already-resolved when init waited for that work itself. */
+  machineryReady: Promise<void>;
   mcpUnregisterRequestHandler: (() => void) | null;
   mcpUnregisterToolsChanged: (() => void) | null;
   mcpUnregisterNotification: (() => void) | null;

@@ -209,6 +209,9 @@ importers:
       '@codepilot/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@codepilot/filechange':
+        specifier: workspace:*
+        version: link:../../packages/filechange
       '@codepilot/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -496,6 +499,15 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.1)(lightningcss@1.32.0)
 
+  packages/filechange:
+    dependencies:
+      '@codepilot/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@codepilot/paths':
+        specifier: workspace:*
+        version: link:../paths
+
   packages/gitops: {}
 
   packages/hooks:
@@ -607,6 +619,9 @@ importers:
       '@codepilot/core':
         specifier: workspace:*
         version: link:../core
+      '@codepilot/filechange':
+        specifier: workspace:*
+        version: link:../filechange
       '@codepilot/telemetry':
         specifier: workspace:^
         version: link:../telemetry
@@ -941,6 +956,9 @@ importers:
       '@codepilot/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@codepilot/filechange':
+        specifier: workspace:*
+        version: link:../filechange
       '@codepilot/jsonstream':
         specifier: workspace:*
         version: link:../jsonstream

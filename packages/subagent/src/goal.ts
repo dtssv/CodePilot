@@ -108,14 +108,13 @@ export const goalPromptBody = `You are running in a long-horizon goal loop. Each
    - Otherwise, do not report a status. The loop will keep prompting you.
 
 Additional rules:
-- Prefer the \`goal_status\` tool over the text marker: it is the structured, reliable channel the loop trusts first. The text marker still works as a fallback.
 - Keep plans lean (3-8 steps). If a plan grows past that, collapse completed clusters.
 - Do not call \`memory_write\` unless the user explicitly asked you to remember something this turn. Do not persist one-off procedures or push to user/global scope on your own.
 - Do not commit, push, or perform other destructive operations unless the user explicitly asked.
 - Prefer \`task\` for parallel exploration; do not serialise independent reads.
-- If a step has been \`in_progress\` for more than two rounds without progress, stop and call \`goal_status\` with \`status: "blocked"\` (explain why). Do not invent a plan-step blocked status — omit the step or leave it pending.
+- If a step has been \`in_progress\` for more than two rounds without progress, stop and report \`blocked\` as in step 6. Do not invent a plan-step blocked status — omit the step or leave it pending.
 
-The loop will continue until you report a status (via the \`goal_status\` tool or the text marker) or it hits the round cap.`;
+The loop will continue until you report a status or it hits the round cap.`;
 
 /**
  * Extra goal-loop guidance injected only when this project has a spec folder.

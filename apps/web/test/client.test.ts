@@ -179,6 +179,12 @@ describe("describeError", () => {
     );
   });
 
+  it("rewrites server-busy so a switch does not surface the raw in-flight cap", () => {
+    expect(describeError(new RpcError(-32005, "server busy: too many in-flight requests"))).toMatch(
+      /busy/i,
+    );
+  });
+
   it("passes other messages through", () => {
     expect(describeError(new RpcError(-32602, "bad params"))).toBe("bad params");
     expect(describeError(new Error("boom"))).toBe("boom");

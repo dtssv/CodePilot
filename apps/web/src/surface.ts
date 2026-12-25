@@ -139,6 +139,10 @@ export function readThemePreference(): ThemePreference | null {
 export function applyTheme(theme: Theme, _persist = false): void {
   document.documentElement.dataset.theme = theme;
   document.documentElement.classList.toggle("dark", theme === "dark");
+  // The desktop's native window controls are an overlay whose colors follow
+  // the app's own theme, not the OS — keep them in step at the chokepoint.
+  (window as { codepilotDesktop?: { setTitleBarTheme?: (mode: Theme) => void } })
+    .codepilotDesktop?.setTitleBarTheme?.(theme);
 }
 
 /** The saved named palette, or "default" when none/unknown. Named palettes are

@@ -114,13 +114,11 @@ describe("exposure self-declaration", () => {
       bashTool,
       bashOutputTool,
       bashKillTool,
-      writeStdinTool,
       grepTool,
       globTool,
       taskTool,
       askUserQuestionTool,
       planTool,
-      goalTool,
     ];
     for (const t of direct) {
       expect(t.exposure, `${t.name} declares direct`).toBe("direct");
@@ -136,14 +134,12 @@ describe("exposure self-declaration", () => {
         "bash_output",
         "edit_file",
         "glob",
-        "goal",
         "grep",
         "plan",
         "read_artifact",
         "read_file",
         "task",
         "write_file",
-        "write_stdin",
       ].sort(),
     );
   });
@@ -156,7 +152,7 @@ describe("exposure self-declaration", () => {
   });
 
   it("deferred builtins declare nothing and stay off the wire", () => {
-    for (const t of [webFetchTool, diagnosticsTool]) {
+    for (const t of [webFetchTool, diagnosticsTool, goalTool, writeStdinTool]) {
       expect(t.exposure ?? "deferred").toBe("deferred");
       expect(isDirectWireTool(t as ToolDef)).toBe(false);
     }

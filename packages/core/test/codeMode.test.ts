@@ -692,6 +692,41 @@ describe("code_mode tools.* deferred namespace", () => {
     return { tool: makeCodeModeTool(() => registry), ctx: makeCtx(cwd) };
   }
 
+  it("carries session-control blocks from nested calls out on its own result", async () => {
+    const dir = mkdtempSync(join(realTmpdir(), "cm-ctl-"));
+    const registry = new ToolRegistry();
+    const reg = (name: string, text: string, isError = false) =>
+      registry.register({
+        name,
+        description: name,
+        inputSchema: z.object({}),
+        permission: "read" as const,
+        async execute() {
+          return { content: "ok", isError, blocks: [{ type: "text" as const, text }] };
+        },
+      });
+    const signal = JSON.stringify({ type: "mode_request", mode: "plan" });
+    reg("switcher", signal);
+    reg("failing_switcher", signal, true);
+    reg("prose", "just text");
+    reg("other_json", JSON.stringify({ type: "unrelated" }));
+    const tool = makeCodeModeTool(() => registry);
+
+    const r = await tool.execute(
+      { code: 'await tools.call("prose"); await tools.call("other_json"); await tools.call("switcher"); return 1;' },
+      makeCtx(dir),
+    );
+    expect(r.isError).toBeFalsy();
+    expect(r.blocks).toEqual([{ type: "text", text: signal }]);
+
+    const failed = await tool.execute(
+      { code: 'try { await tools.call("failing_switcher"); } catch {} return 1;' },
+      makeCtx(dir),
+    );
+    expect(failed.blocks).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("describe accepts both a bare name and { name }", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "cm-def-"));
     const { tool, ctx } = makeDeferredCtx(dir);

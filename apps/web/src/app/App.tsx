@@ -13,6 +13,7 @@ import {
   savePrefs,
   sameCwd,
   setEndpointPrefSink,
+  applyFontScale,
 } from "../prefs.js";
 import {
   applyLayout,
@@ -116,6 +117,7 @@ export function App(): React.ReactElement {
   themePreferenceRef.current = themePreference;
 
   useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => applyFontScale(), []);
   useEffect(() => applyThemeName(themeName), [themeName]);
   useEffect(() => applyLayout(layout), [layout]);
 
@@ -216,11 +218,19 @@ export function App(): React.ReactElement {
 
   const toggleTheme = useCallback(() => {
     const order: ThemePreference[] = ["light", "dark", "system"];
-    const idx = order.indexOf(themePreferenceRef.current);
-    const next = order[(idx + 1) % order.length]!;
-    applyThemeChoice(next);
-    pushHostPrefs({ theme: next });
-  }, [applyThemeChoice, pushHostPrefs]);
+    const current = resolveTheme(themePreferenceRef.current, surface.host, hostThemeRef.current);
+    // Skip candidates that resolve to the SAME visual theme — a click that
+    // changes nothing reads as lag, not as a cycle through "system".
+    for (let step = 1; step <= order.length; step++) {
+      const idx = order.indexOf(themePreferenceRef.current);
+      const next = order[(idx + step) % order.length]!;
+      if (resolveTheme(next, surface.host, hostThemeRef.current) !== current || step === order.length) {
+        applyThemeChoice(next);
+        pushHostPrefs({ theme: next });
+        return;
+      }
+    }
+  }, [applyThemeChoice, pushHostPrefs, surface.host]);
 
   const setThemePersist = useCallback(
     (next: ThemePreference) => {

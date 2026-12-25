@@ -13,7 +13,7 @@
 import type { PolicyProvenance, PermissionRuleScope } from "@codepilot/contracts/permissions.js";
 
 const SCOPE_EXPLANATION: Record<PermissionRuleScope, { label: string; consequence: string }> = {
-  policy: { label: "managed-policy", consequence: "set by your administrator" },
+  policy: { label: "your organization's policy", consequence: "set by your administrator" },
   user: { label: "user-config", consequence: "applies in all projects" },
   project: { label: "project-config", consequence: "applies in this project" },
   session: { label: "session", consequence: "applies until this session ends" },
@@ -42,6 +42,11 @@ export function permissionTriggerLine(provenance: PolicyProvenance): string | nu
     const rule = provenance.detail ?? "";
     if (provenance.ruleScope) {
       const scope = SCOPE_EXPLANATION[provenance.ruleScope];
+      // A managed-policy rule is not the user's own setting and cannot be
+      // edited away — it reads as a requirement, with the rule as an appendix.
+      if (provenance.ruleScope === "policy") {
+        return `${verb === "asked" ? "required" : verb} by ${scope.label} — rule "${rule}"`;
+      }
       return `${verb} by ${scope.label} rule "${rule}" (${scope.consequence})`;
     }
     return `${verb} by rule "${rule}"`;

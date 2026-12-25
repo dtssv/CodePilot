@@ -736,7 +736,7 @@ describe("useProvider", () => {
   it("flattens apiStyle and custom request headers", () => {
     const cfg = {
       providers: {
-        oc: {
+        gw: {
           provider: "openai" as const,
           baseURL: "https://gateway.example/inference/openai/v1",
           apiKey: "k",
@@ -746,7 +746,7 @@ describe("useProvider", () => {
         },
       },
     };
-    const r = useProvider(cfg as any, "oc");
+    const r = useProvider(cfg as any, "gw");
     expect(r.apiStyle).toBe("responses");
     expect(r.headers).toEqual({
       "X-Custom": "1",

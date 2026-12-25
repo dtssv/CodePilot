@@ -3,8 +3,8 @@
 // re-runs converge rather than duplicate. Fail-closed throughout: the
 // readiness marker is written only after the WFP policy committed — a machine
 // where the network confinement failed to install must behave as unprovisioned,
-// never as provisioned-but-open (the same single-direction valve codex wires
-// through SETUP_VERSION and account-enable ordering).
+// never as provisioned-but-open (a single-direction valve: SETUP_VERSION and
+// account-enable ordering both gate on it).
 
 package main
 
@@ -29,8 +29,8 @@ const (
 
 // userprofileRootExclusions are the sensitive directories a sandboxed process
 // must never read even though the sandbox account's token otherwise passes
-// the user's world-readable DACLs. Mirrors codex's USERPROFILE_ROOT_EXCLUSIONS
-// minus the version-control-specific entries cp does not use.
+// the user's world-readable DACLs. The version-control-specific entries are
+// omitted because cp does not use them.
 var userprofileRootExclusions = []string{
 	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
 	".config", ".npm", ".pki", ".terraform.d",

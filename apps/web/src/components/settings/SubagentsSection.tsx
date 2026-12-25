@@ -11,7 +11,7 @@ function statusClass(status: BackgroundSubagentJob["status"]): string {
   if (status === "ok") return "border-[var(--color-add)]/30 bg-[var(--color-add)]/10 text-[var(--color-add)]";
   if (status === "failed") return "border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 text-[var(--color-remove)]";
   if (status === "interrupted") return "border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 text-[var(--color-warn)]";
-  return "border-[var(--color-accent)]/30 bg-[var(--color-accent-dim)] text-[var(--color-accent)]";
+  return "border-[var(--color-edge)] bg-[var(--color-surface-sunken)] text-[var(--color-ink)]";
 }
 
 function fmtTime(ts: number | undefined): string {
@@ -29,7 +29,7 @@ function duration(job: BackgroundSubagentJob): string {
 function Detail({ label, value, mono = false }: { label: string; value: string; mono?: boolean }): React.ReactElement {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">{label}</div>
+      <div className="text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">{label}</div>
       <div className={`mt-0.5 break-all text-[12px] text-[var(--color-ink-dim)] ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );
@@ -111,20 +111,20 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
         <button
           type="button"
           onClick={() => void load()}
-          className="shrink-0 rounded-lg border border-[var(--color-edge)] px-3 py-2 text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
+          className="shrink-0 rounded-sm border border-[var(--color-edge)] px-3 py-2 text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
         >
           {busy === "refresh" ? t("Refreshing…") : t("Refresh")}
         </button>
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       )}
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="min-h-0 overflow-auto rounded-xl border border-[var(--color-edge-subtle)]">
+        <div className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)]">
           {jobs && jobs.length === 0 && (
             <div className="p-4 text-[12px] text-[var(--color-ink-faint)]">{t("No background sub-agents in this session.")}</div>
           )}
@@ -136,15 +136,15 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
                 type="button"
                 onClick={() => setSelectedId(job.sessionId)}
                 className={`flex w-full items-center gap-3 border-b border-[var(--color-edge-subtle)] px-3 py-2.5 text-left last:border-b-0 ${
-                  active ? "bg-[var(--color-accent-dim)]" : "hover:bg-[var(--color-surface-hover)]"
+                  active ? "bg-[var(--color-surface-hover)]" : "hover:bg-[var(--color-surface-hover)]"
                 }`}
               >
-                <span className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${statusClass(job.status)}`}>
+                <span className={`inline-flex shrink-0 rounded-sm border px-2 py-0.5 text-[11px] font-medium ${statusClass(job.status)}`}>
                   {t(job.status)}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] text-[var(--color-ink)]">{job.objective}</span>
-                  <span className="block truncate font-mono text-[10.5px] text-[var(--color-ink-faint)]">
+                  <span className="block truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
                     #{job.runSeq ?? "—"} · {job.sessionId} · {duration(job)}{job.live ? " · live" : ""}
                   </span>
                 </span>
@@ -153,15 +153,15 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
           })}
         </div>
 
-        <div className="min-h-0 overflow-auto rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
+        <div className="min-h-0 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] p-3">
           {selected ? (
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[13px] font-semibold text-[var(--color-ink)]">{t("Background sub-agent")}</div>
-                  <div className="mt-0.5 break-all font-mono text-[10.5px] text-[var(--color-ink-faint)]">{selected.sessionId}</div>
+                  <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--color-ink-faint)]">{selected.sessionId}</div>
                 </div>
-                <span className={`inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${statusClass(selected.status)}`}>
+                <span className={`inline-flex shrink-0 rounded-sm border px-2 py-0.5 text-[11px] font-medium ${statusClass(selected.status)}`}>
                   {t(selected.status)}
                 </span>
               </div>
@@ -176,8 +176,8 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
               </div>
               {selected.summary && (
                 <div>
-                  <div className="text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">{t("summary")}</div>
-                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--color-surface)] p-2 font-mono text-[11px] leading-4 text-[var(--color-ink-dim)]">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">{t("summary")}</div>
+                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-sm bg-[var(--color-surface)] p-2 font-mono text-[11px] leading-4 text-[var(--color-ink-dim)]">
                     {selected.summary}
                   </pre>
                 </div>
@@ -188,7 +188,7 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void control("wait", selected)}
-                    className="rounded-lg border border-[var(--color-edge)] px-3 py-1.5 text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+                    className="rounded-sm border border-[var(--color-edge)] px-3 py-1.5 text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                   >
                     {busy === `wait:${selected.sessionId}` ? t("Waiting…") : t("Wait")}
                   </button>
@@ -196,14 +196,14 @@ export function SubagentsSection({ cp }: { cp: Codepilot }): React.ReactElement 
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void control("interrupt", selected)}
-                    className="rounded-lg border border-[var(--color-remove)]/40 px-3 py-1.5 text-[12px] text-[var(--color-remove)] hover:bg-[var(--color-remove)]/10 disabled:opacity-50"
+                    className="rounded-sm border border-[var(--color-remove)]/40 px-3 py-1.5 text-[12px] text-[var(--color-remove)] hover:bg-[var(--color-remove)]/10 disabled:opacity-50"
                   >
                     {busy === `interrupt:${selected.sessionId}` ? t("Interrupting…") : t("Interrupt")}
                   </button>
                 </div>
               )}
               {selected.status === "running" && !selected.live && (
-                <div className="rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2 py-1.5 text-[11px] text-[var(--color-warn)]">
+                <div className="rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2 py-1.5 text-[11px] text-[var(--color-warn)]">
                   {t("This job is not owned by the connected process. A writer reload reconciles dead running jobs as interrupted.")}
                 </div>
               )}

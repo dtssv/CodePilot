@@ -33,6 +33,7 @@ export async function sessionPrompt(host: PromptHost,
   opts?: PromptOptions,
 ): Promise<PromptAdmission> {
   if (host.disposed) throw new Error("session disposed");
+  await host.machineryReady;
   const systemContinue = opts?.systemContinue?.trim() ? opts.systemContinue : undefined;
   if (systemContinue) {
     // A completion that arrives while a run is active is already visible to
@@ -115,6 +116,7 @@ async function sessionPromptInner(host: PromptHost,
   opts?: PromptOptions,
 ): Promise<PromptAdmission> {
   if (host.disposed) throw new Error("session disposed");
+  await host.machineryReady;
   const systemContinue = opts?.systemContinue?.trim() ? opts.systemContinue : undefined;
   if (systemContinue && host.turns.isBusy()) return "steered";
   const resume = opts?.resume === true;

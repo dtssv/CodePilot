@@ -45,6 +45,6 @@ export function severityColor(sev: ContextSeverity): string {
     case "warn":
       return "var(--color-warn, #d98300)";
     default:
-      return "var(--color-accent)";
+      return "var(--color-ink-dim)";
   }
 }

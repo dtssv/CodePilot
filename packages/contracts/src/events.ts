@@ -803,9 +803,22 @@ type EventBody =
       afterId: string;
       label: string;
       /** Shadow-git workspace trees before/after the turn (workspaceTracker.ts);
-       * cover changes made by bash/MCP. Absent when the workspace isn't a git repo. */
+       * cover changes made by bash/MCP. Absent when the snapshot could not be taken. */
       baseTree?: string;
       afterTree?: string;
+    }
+  /** Paths that changed between the turn's before/after workspace snapshots.
+   * Recorded so the changed-files list includes edits made by shell commands
+   * and scripts, including in folders that are not a git repository. Control
+   * event; never sent to the model. */
+  | {
+      type: "workspace_files";
+      files: Array<{
+        path: string;
+        status: "added" | "modified" | "deleted";
+        added: number;
+        removed: number;
+      }>;
     }
   /** Durable engine-generated notice awaiting delivery through runtime_context.
    * Control event; never sent to the model as a transcript message. The notice

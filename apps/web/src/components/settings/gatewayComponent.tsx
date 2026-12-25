@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Toggle } from "../Toggle.js";
 import { t } from "../../i18n.js";
 import type {
   Codepilot,
@@ -233,7 +234,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
     return (
       <div className="space-y-3">
         {error ? (
-          <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+          <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
             {error}
           </div>
         ) : (
@@ -246,7 +247,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
   return (
     <div className="space-y-4">
       {error && (
-        <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       )}
@@ -256,15 +257,13 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
         <div className="flex items-center justify-between gap-3">
           <div className="cp-eyebrow">{t("Endpoint")}</div>
           <div className="flex items-center gap-2">
-            <label className="flex items-center gap-1.5 text-[12px] text-[var(--color-ink-dim)]">
-              <input
-                type="checkbox"
-                className="accent-[var(--color-accent)]"
-                checked={draft.enabled}
-                onChange={(e) => patchDraft({ enabled: e.target.checked })}
-              />
+            <span className="flex items-center gap-2 text-[12px] text-[var(--color-ink-dim)]">
               {t("Enable gateway")}
-            </label>
+              <Toggle
+                checked={draft.enabled}
+                onChange={(next) => patchDraft({ enabled: next })}
+              />
+            </span>
             <button type="button" className="cp-btn-primary" disabled={busy} onClick={() => void save()}>
               {t("Save")}
             </button>
@@ -298,7 +297,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
           ].map((row) => (
             <div key={row.key} className="flex items-center gap-2">
               <span className="w-20 shrink-0 text-[11px] text-[var(--color-ink-faint)]">{row.label}</span>
-              <code className="min-w-0 flex-1 select-all truncate rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] text-[var(--color-ink)]">
+              <code className="min-w-0 flex-1 select-all truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] text-[var(--color-ink)]">
                 {row.value}
               </code>
               <button
@@ -313,7 +312,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
         </div>
 
         <div className="mt-2 flex items-start gap-2">
-          <pre className="min-w-0 flex-1 select-all overflow-x-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-[var(--color-ink-dim)]">
+          <pre className="min-w-0 flex-1 select-all overflow-x-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--color-ink-dim)]">
             {curlExample}
           </pre>
           <button
@@ -358,17 +357,17 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
             return (
               <div
                 key={tok.id}
-                className="rounded-lg border border-[var(--color-edge-subtle)] px-2.5 py-1.5"
+                className="rounded-sm border border-[var(--color-edge-subtle)] px-2.5 py-1.5"
               >
                 <div className="flex items-center gap-2">
                   <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]">
                     {tok.label ?? tok.id}
                   </span>
-                  <span className="shrink-0 text-[10.5px] text-[var(--color-ink-faint)]">
+                  <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">
                     {t("Created")} {tok.createdAt.slice(0, 10)}
                   </span>
                   <span
-                    className={`shrink-0 text-[10.5px] ${
+                    className={`shrink-0 text-[11px] ${
                       expired(tok.expiresAt) ? "text-[var(--color-remove)]" : "text-[var(--color-ink-faint)]"
                     }`}
                   >
@@ -386,7 +385,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
                   </button>
                 </div>
                 <div className="mt-1 flex items-center gap-2">
-                  <code className="min-w-0 flex-1 select-all truncate rounded-md border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1 font-mono text-[11px] text-[var(--color-ink-dim)]">
+                  <code className="min-w-0 flex-1 select-all truncate rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2 py-1 font-mono text-[11px] text-[var(--color-ink-dim)]">
                     {value ?? `••••${tok.hint ?? ""}`}
                   </code>
                   {value ? (
@@ -398,7 +397,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
                       {copiedKey === `token:${tok.id}` ? t("Copied") : t("Copy")}
                     </button>
                   ) : (
-                    <span className="shrink-0 text-[10.5px] text-[var(--color-ink-faint)]">
+                    <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">
                       {t("Re-mint to copy")}
                     </span>
                   )}
@@ -417,14 +416,14 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
           onClick={() => setMintOpen(false)}
         >
           <div
-            className="w-full max-w-sm animate-fade-in overflow-hidden rounded-2xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+            className="w-full max-w-sm animate-fade-in overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label={t("New token")}
           >
             <div className="flex h-11 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-4">
-              <div className="min-w-0 flex-1 text-[13.5px] font-semibold text-[var(--color-ink)]">
+              <div className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--color-ink)]">
                 {t("New token")}
               </div>
               <button
@@ -441,7 +440,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
               <label className="block">
                 <span className="cp-eyebrow">{t("Name")}</span>
                 <input
-                  className="cp-input mt-0.5 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 w-full text-[13px]"
                   value={mintLabel}
                   placeholder={t("Optional")}
                   onChange={(e) => setMintLabel(e.target.value)}
@@ -453,7 +452,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
               <label className="block">
                 <span className="cp-eyebrow">{t("Expires")}</span>
                 <select
-                  className="cp-input mt-0.5 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 w-full text-[13px]"
                   value={mintDays}
                   onChange={(e) => setMintDays(Number(e.target.value))}
                 >
@@ -519,7 +518,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
               </button>
             </div>
             {selectedModel && (
-              <div className="mt-1.5 select-all truncate font-mono text-[10.5px] text-[var(--color-ink-faint)]">
+              <div className="mt-1.5 select-all truncate font-mono text-[11px] text-[var(--color-ink-faint)]">
                 {selectedModel.id}
               </div>
             )}
@@ -536,14 +535,14 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
               <span className="cp-chip">{t("last N days").replace("N", String(days))}</span>
             )}
           </div>
-          <div className="flex gap-0.5 rounded-lg border border-[var(--color-edge-subtle)] p-0.5">
+          <div className="flex gap-0.5 rounded-sm border border-[var(--color-edge-subtle)] p-0.5">
             {WINDOWS.map((w) => (
               <button
                 key={w}
                 type="button"
-                className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] tabular-nums transition-colors ${
+                className={`shrink-0 rounded-sm px-2 py-0.5 text-[11px] tabular-nums transition-colors ${
                   days === w
-                    ? "bg-[var(--color-accent-dim)] text-[var(--color-ink)]"
+                    ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
                     : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
                 }`}
                 onClick={() => setDays(w)}
@@ -570,15 +569,15 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
               ].map((tile) => (
                 <div
                   key={tile.label}
-                  className="rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2"
+                  className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2"
                 >
-                  <div className="text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">
+                  <div className="text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">
                     {tile.label}
                   </div>
                   <div className="mt-0.5 font-mono text-[15px] tabular-nums leading-tight text-[var(--color-ink)]">
                     {tile.value}
                   </div>
-                  <div className="truncate text-[10px] tabular-nums text-[var(--color-ink-faint)]">{tile.sub}</div>
+                  <div className="truncate text-[11px] tabular-nums text-[var(--color-ink-faint)]">{tile.sub}</div>
                 </div>
               ))}
             </div>
@@ -586,7 +585,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
             {/* Daily chart: stacked input/output columns */}
             <div className="mt-3 flex items-center justify-between">
               <div className="cp-eyebrow">{t("Tokens by day")}</div>
-              <div className="flex items-center gap-3 text-[10px] text-[var(--color-ink-faint)]">
+              <div className="flex items-center gap-3 text-[11px] text-[var(--color-ink-faint)]">
                 <span className="flex items-center gap-1">
                   <span className="h-2 w-2 rounded-sm bg-[var(--color-accent)]" />
                   {t("Input tokens")}
@@ -620,7 +619,7 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
                         <div className="w-full bg-[var(--color-accent)]" style={{ height: `${inShare * 100}%` }} />
                       </div>
                     </div>
-                    <span className="w-full truncate text-center font-mono text-[9px] tabular-nums text-[var(--color-ink-faint)]">
+                    <span className="w-full truncate text-center font-mono text-[11px] tabular-nums text-[var(--color-ink-faint)]">
                       {showLabel ? d.day.slice(5) : ""}
                     </span>
                   </div>
@@ -634,8 +633,8 @@ export function GatewaySection({ cp }: { cp: Codepilot }): React.ReactElement {
             </div>
 
             <div className="cp-eyebrow mt-3">{t("By endpoint")}</div>
-            <div className="mt-1 overflow-hidden rounded-lg border border-[var(--color-edge-subtle)]">
-              <div className="grid grid-cols-[minmax(0,1fr)_56px_56px_72px] gap-2 bg-[var(--color-surface-sunken)] px-2.5 py-1 text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">
+            <div className="mt-1 overflow-hidden rounded-sm border border-[var(--color-edge-subtle)]">
+              <div className="grid grid-cols-[minmax(0,1fr)_56px_56px_72px] gap-2 bg-[var(--color-surface-sunken)] px-2.5 py-1 text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">
                 <span className="truncate">{t("Endpoint")}</span>
                 <span className="text-right">{t("Requests")}</span>
                 <span className="text-right">{t("Success")}</span>

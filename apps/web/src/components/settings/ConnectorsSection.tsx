@@ -25,20 +25,20 @@ export type ConnectorsSectionProps = {
   const statusBadge = (c: Connector): React.ReactNode => {
     if (!c.status.installed) {
       return (
-        <span className="rounded bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-faint)]">
+        <span className="rounded-sm bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
           {t("Not installed")}
         </span>
       );
     }
     if (!c.status.enabled) {
       return (
-        <span className="rounded bg-[var(--color-warn)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-warn)]">
+        <span className="rounded-sm bg-[var(--color-warn)]/15 px-1.5 py-0.5 text-[11px] text-[var(--color-warn)]">
           {t("Disabled")}
         </span>
       );
     }
     return (
-      <span className="rounded bg-[var(--color-add)]/15 px-1.5 py-0.5 text-[10px] text-[var(--color-add)]">
+      <span className="rounded-sm bg-[var(--color-add)]/15 px-1.5 py-0.5 text-[11px] text-[var(--color-add)]">
         {t("Installed")}
       </span>
     );
@@ -68,7 +68,7 @@ export function ConnectorsSection({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <input
-              className="cp-input min-w-[12rem] flex-1 text-[12.5px]"
+              className="cp-input min-w-[12rem] flex-1 text-[13px]"
               placeholder={t("Search connectors…")}
               value={connectorQueryDraft}
               onChange={(e) => setConnectorQueryDraft(e.target.value)}
@@ -107,7 +107,7 @@ export function ConnectorsSection({
               <button
                 key={c.id}
                 type="button"
-                className="flex flex-col rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5 text-left hover:border-[var(--color-accent)]"
+                className="flex flex-col rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5 text-left hover:border-[var(--color-ink-faint)]"
                 onClick={() => {
                   setSelected(c);
                   setValues({});
@@ -119,7 +119,7 @@ export function ConnectorsSection({
                   <span className="text-[13px] font-medium text-[var(--color-ink)]">{c.name}</span>
                   {statusBadge(c)}
                 </span>
-                <span className="mt-0.5 text-[11.5px] leading-4 text-[var(--color-ink-faint)]">
+                <span className="mt-0.5 text-[12px] leading-4 text-[var(--color-ink-faint)]">
                   {c.description}
                 </span>
               </button>
@@ -138,13 +138,13 @@ export function ConnectorsSection({
             </button>
           )}
           {selected && (
-            <div className="rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface)] p-3">
+            <div className="rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] p-3">
               <div className="mb-1 flex flex-wrap items-center gap-2">
                 <span className="text-[13px] font-semibold text-[var(--color-ink)]">{selected.name}</span>
                 {statusBadge(selected)}
                 {selected.authUrl && (
                   <a
-                    className="text-[12px] text-[var(--color-accent)] underline"
+                    className="text-[12px] text-[var(--color-ink)] underline"
                     href={selected.authUrl}
                     target="_blank"
                     rel="noreferrer"
@@ -165,7 +165,7 @@ export function ConnectorsSection({
               </div>
               {selected.status.installed ? (
                 <>
-                  <p className="mb-2 text-[11.5px] leading-4 text-[var(--color-ink-dim)]">
+                  <p className="mb-2 text-[12px] leading-4 text-[var(--color-ink-dim)]">
                     {[
                       selected.status.mcpName
                         ? `${t("MCP")}: ${selected.status.mcpName}`
@@ -242,7 +242,7 @@ export function ConnectorsSection({
                 </>
               ) : (
                 <>
-                  <p className="mb-3 text-[11.5px] leading-4 text-[var(--color-warn)]">
+                  <p className="mb-3 text-[12px] leading-4 text-[var(--color-warn)]">
                     {selected.securityNotice}
                   </p>
                   {selected.credentials.map((f) => (

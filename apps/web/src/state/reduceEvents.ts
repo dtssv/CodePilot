@@ -4,7 +4,7 @@
  * notice policy.
  */
 
-import type { Event } from "@codepilot/core";
+import type { Event, FollowUpItem } from "@codepilot/core";
 import {
   clearTransientProjectionRows,
   type ProjectionNoticeCopy,
@@ -94,6 +94,32 @@ function closeSubagentsForToolResult(
   };
 }
 
+/** Keep inbox ids whose user message has already been applied. */
+export function mergeConsumedFollowUpIds(
+  current: readonly string[] | undefined,
+  incoming: readonly string[] | undefined,
+): string[] | undefined {
+  if (!incoming || incoming.length === 0) return current ? [...current] : undefined;
+  if (!current || current.length === 0) return [...incoming];
+  const seen = new Set(current);
+  const next = [...current];
+  for (const id of incoming) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    next.push(id);
+  }
+  return next;
+}
+
+function withoutConsumedFollowUps(
+  items: FollowUpItem[] | undefined,
+  consumed: readonly string[] | undefined,
+): FollowUpItem[] | undefined {
+  if (!items || !consumed || consumed.length === 0) return items;
+  const drop = new Set(consumed);
+  return items.filter((item) => !drop.has(item.id));
+}
+
 export function applyEvent(state: AppState, e: Event, replay = false): AppState {
   if (e.type === "subagent") return applySubagent(state, e);
 
@@ -143,11 +169,18 @@ export function applyEvent(state: AppState, e: Event, replay = false): AppState 
 
   const projected = hostProjection.projection;
   const next = hostProjection.state;
+  if (e.type === "followup") {
+    next.followUps = withoutConsumedFollowUps(next.followUps, state.consumedFollowUpIds);
+  }
 
   switch (e.type) {
     case "message": {
       const text = projected.message?.text ?? "";
       let pendingSteers = state.pendingSteers;
+      if (e.role === "user" && e.inboxItemId) {
+        next.consumedFollowUpIds = mergeConsumedFollowUpIds(state.consumedFollowUpIds, [e.inboxItemId]);
+        next.followUps = withoutConsumedFollowUps(state.followUps, [e.inboxItemId]);
+      }
       if (e.role === "user" && e.steer) {
         if (pendingSteers && pendingSteers.length > 0) {
           const idx = pendingSteers.findIndex((item) => item === text);

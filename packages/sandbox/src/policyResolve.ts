@@ -57,10 +57,6 @@ export function formatSandboxPromptNote(opts: {
   proxyAllowCount?: number;
   /** Whether the proxy is OS-enforced or only cooperative environment variables. */
   proxyEnforcement?: "enforced" | "best-effort" | "unavailable";
-  /** Probed facts about the WSL distro, when the backend is wsl-bwrap. Absent
-   * or null → the conditional interop/toolchain lines stay out of the note
-   * rather than claiming unprobed capabilities. */
-  wsl?: { interop: boolean; missingTools: readonly string[] } | null;
 }): string {
   const cap = opts.extraCap ?? SANDBOX_PROMPT_EXTRA_ROOTS_CAP;
   const extras = opts.extraWritablePaths.filter((p) => p.trim().length > 0);
@@ -84,50 +80,32 @@ export function formatSandboxPromptNote(opts: {
       : tmpWrite === "off"
         ? "no OS temp"
         : "project-private TMPDIR";
+  // Inside the WSL distro the Windows form of the path means nothing to bash;
+  // the note shows the form the shell actually sees.
+  const shownTmpDir =
+    tmpWrite === "private" && opts.privateTmpDir
+      ? opts.backend === "wsl-bwrap"
+        ? winPathToWsl(opts.privateTmpDir)
+        : opts.privateTmpDir
+      : undefined;
+  const bindsTmp = opts.backend === "bwrap" || opts.backend === "wsl-bwrap";
+  const tmpDetail = shownTmpDir
+    ? ` (${shownTmpDir}${bindsTmp ? "; /tmp maps to it" : "; use it instead of /tmp"})`
+    : "";
+  // Only backends whose read scope differs from the writable roots say so;
+  // elsewhere the denial message already names the path.
+  const reads =
+    opts.backend === "wsl-bwrap"
+      ? " Reads: anywhere except credential paths."
+      : opts.backend === "win32-acl"
+        ? " Reads: not limited to these roots."
+        : "";
   const lines: string[] = [
     `Sandbox: mode=${opts.mode}, network=${net}${backend}${enforce}.`,
-    `OS jail: cwd + ${tempLabel} + project scratch (~/.codepilot itself is read-only)` +
+    `Writable: cwd + ${tempLabel}${tmpDetail} + project scratch (~/.codepilot itself is read-only)` +
       (extras.length > 0 ? ` + ${extras.length} extra` : "") +
-      `. Outside → request access; do not tweak-and-retry.`,
+      `.${reads} Writes elsewhere → request access (file tools prompt the user; bash: escalate_sandbox); do not tweak-and-retry.`,
   ];
-  if (tmpWrite === "private" && opts.privateTmpDir) {
-    const rewritesTmp = opts.backend === "bwrap" || opts.backend === "wsl-bwrap";
-    // Inside the WSL distro the Windows form of the path means nothing to
-    // bash; the note shows the form the shell actually sees.
-    const shownTmpDir =
-      opts.backend === "wsl-bwrap" ? winPathToWsl(opts.privateTmpDir) : opts.privateTmpDir;
-    lines.push(
-      `bash TMPDIR/TMP/TEMP are redirected to the project-private temp directory: ${shownTmpDir}` +
-        (rewritesTmp
-          ? "; hardcoded /tmp is bound to the same private directory inside the sandbox."
-          : "; use it instead of hardcoded host /tmp paths."),
-    );
-  }
-  if (opts.backend === "wsl-bwrap") {
-    lines.push(
-      "bash runs in Linux /bin/sh inside the WSL2 distro, NOT Windows cmd: use POSIX syntax " +
-        "(ls/cat/cp/mv/rm, not dir/type/copy/move/del). cwd is already translated — relative paths " +
-        "just work. For absolute paths inside bash use the /mnt/<drive>/... form of the Windows path " +
-        "(D:\\x\\y → /mnt/d/x/y). File tools (read_file/edit_file/write_file) keep using Windows paths " +
-        "as shown in <environment> — translate only inside bash.",
-    );
-    if (opts.wsl?.interop) {
-      lines.push(
-        "Windows executables run from bash via interop as <name>.exe (e.g. node.exe) with a translated cwd, " +
-          "but they only understand Windows-form paths in their arguments.",
-      );
-    }
-    if (opts.wsl && opts.wsl.missingTools.length > 0) {
-      lines.push(
-        `WSL distro PATH lacks: ${opts.wsl.missingTools.join(", ")} — use the Windows-side <name>.exe via interop ` +
-          "(when available) or install the tool inside the distro.",
-      );
-    }
-    lines.push(
-      "escalate_sandbox on Windows runs THAT command in native cmd.exe, not in WSL — write escalated commands " +
-        "in cmd syntax with Windows paths.",
-    );
-  }
   if (opts.networkMode === "proxy") {
     lines.push(
       `bash egress goes through an allowlist proxy: a download/install refused by it (403 / proxy error) ` +

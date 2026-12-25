@@ -60,6 +60,21 @@ export async function finalizeTurnExecution(host: PromptHost, promptSpan: Prompt
         /* ignore snapshot failures */
       }
     }
+    // The changed-files list is the snapshot diff, so a script or shell edit
+    // shows up even when no file tool named the path.
+    if (treeChanged && afterTree && host.turnBaseTree && host.workspaceTracker && !host.cancelController?.signal.aborted) {
+      try {
+        const files = await host.workspaceTracker.fileChanges(host.turnBaseTree, afterTree);
+        if (files.length > 0) {
+          const ev = { type: "workspace_files" as const, files };
+          host.events.push(ev);
+          await host.persistEvent(ev).catch(() => undefined);
+          host.notify(ev);
+        }
+      } catch {
+        /* the tool ledger still covers file-tool edits */
+      }
+    }
     host.turnPreImages = new Map();
     host.pendingWritePaths = new Map();
     host.turnBaseTree = null;

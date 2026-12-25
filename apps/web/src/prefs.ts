@@ -19,6 +19,52 @@ const PERMISSION_MODE_KEY = "codepilot.permissionMode";
 const AGENT_MODE_KEY = "codepilot.defaultAgentMode";
 const REASONING_EFFORT_KEY = "codepilot.reasoningEffortByModel";
 const DEFAULT_EFFORT_KEY = "codepilot.defaultReasoningEffort";
+const FONT_SCALE_KEY = "codepilot.fontScale";
+const SEND_KEY = "codepilot.sendKey";
+
+export type FontScale = "small" | "default" | "large";
+export type SendKey = "enter" | "mod-enter";
+
+const CLIENT_PREFS_EVENT = "codepilot:client-prefs";
+
+function notifyClientPrefs(): void {
+  try {
+    window.dispatchEvent(new Event(CLIENT_PREFS_EVENT));
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export function loadFontScale(): FontScale {
+  const v = read(localStorage, FONT_SCALE_KEY);
+  return v === "small" || v === "large" ? v : "default";
+}
+
+export function saveFontScale(scale: FontScale): void {
+  write(localStorage, FONT_SCALE_KEY, scale === "default" ? "" : scale);
+  applyFontScale(scale);
+  notifyClientPrefs();
+}
+
+export function applyFontScale(scale: FontScale = loadFontScale()): void {
+  if (typeof document === "undefined") return;
+  if (scale === "default") delete document.documentElement.dataset.fontScale;
+  else document.documentElement.dataset.fontScale = scale;
+}
+
+export function loadSendKey(): SendKey {
+  return read(localStorage, SEND_KEY) === "mod-enter" ? "mod-enter" : "enter";
+}
+
+export function saveSendKey(key: SendKey): void {
+  write(localStorage, SEND_KEY, key === "enter" ? "" : key);
+  notifyClientPrefs();
+}
+
+export function onClientPrefs(listener: () => void): () => void {
+  window.addEventListener(CLIENT_PREFS_EVENT, listener);
+  return () => window.removeEventListener(CLIENT_PREFS_EVENT, listener);
+}
 
 export interface Prefs {
   url: string;

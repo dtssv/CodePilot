@@ -39,6 +39,25 @@ describe("sliceHistoryTail", () => {
     expect(sliceHistoryTail(events, 0).historyTruncated).toBe(false);
     expect(sliceHistoryTail(events, 0).events).toHaveLength(3);
   });
+
+  it("caps a huge final turn at two pages instead of scanning the whole log", () => {
+    const events: Event[] = [msg("user", "open")];
+    for (let i = 0; i < 40; i++) {
+      events.push({
+        type: "tool_call",
+        id: `t${i}`,
+        name: "bash",
+        input: { command: `echo ${i}` },
+      } as Event);
+    }
+    // 41 events, limit 5 → cap at index 36. The opening user message sits
+    // far before the floor (36-5=31), so the slice must start at the cap
+    // rather than replaying the entire turn.
+    const sliced = sliceHistoryTail(events, 5);
+    expect(sliced.historyTruncated).toBe(true);
+    expect(sliced.historyBefore).toBe(36);
+    expect(sliced.events).toHaveLength(5);
+  });
 });
 
 describe("sliceHistoryBefore", () => {
@@ -59,5 +78,23 @@ describe("sliceHistoryBefore", () => {
     const page = sliceHistoryBefore(events, 2, 10);
     expect(page.historyTruncated).toBe(false);
     expect(page.events).toHaveLength(2);
+  });
+
+  it("caps a huge older page at two limits instead of scanning to the start", () => {
+    const events: Event[] = [msg("user", "open")];
+    for (let i = 0; i < 40; i++) {
+      events.push({
+        type: "tool_call",
+        id: `t${i}`,
+        name: "bash",
+        input: { command: `echo ${i}` },
+      } as Event);
+    }
+    events.push(msg("user", "later"), msg("assistant", "done"));
+    // Page ending before the later user message: 41 events, limit 5.
+    const page = sliceHistoryBefore(events, 41, 5);
+    expect(page.events.length).toBeLessThanOrEqual(10);
+    expect(page.events.length).toBeGreaterThan(0);
+    expect(page.historyTruncated).toBe(true);
   });
 });

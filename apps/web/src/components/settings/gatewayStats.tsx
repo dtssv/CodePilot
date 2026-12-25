@@ -123,8 +123,8 @@ export function StatsTable({ title, rows }: { title: string; rows: { name: strin
   return (
     <div>
       <div className="cp-eyebrow">{title}</div>
-      <div className="mt-1 overflow-hidden rounded-lg border border-[var(--color-edge-subtle)]">
-        <div className="grid grid-cols-[minmax(0,1fr)_52px_52px_64px] gap-2 bg-[var(--color-surface-sunken)] px-2.5 py-1 text-[10px] uppercase tracking-wide text-[var(--color-ink-faint)]">
+      <div className="mt-1 overflow-hidden rounded-sm border border-[var(--color-edge-subtle)]">
+        <div className="grid grid-cols-[minmax(0,1fr)_52px_52px_64px] gap-2 bg-[var(--color-surface-sunken)] px-2.5 py-1 text-[11px] uppercase tracking-wide text-[var(--color-ink-faint)]">
           <span className="truncate">{t("Name")}</span>
           <span className="text-right">{t("Requests")}</span>
           <span className="text-right">{t("Success")}</span>

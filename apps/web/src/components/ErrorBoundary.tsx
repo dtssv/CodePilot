@@ -46,7 +46,7 @@ export class ErrorBoundary extends Component<Props, State> {
           {this.props.label ? `${this.props.label} — ` : ""}
           {t("Something went wrong")}
         </div>
-        <pre className="max-h-40 overflow-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken,transparent)] p-2 text-[11px] whitespace-pre-wrap text-[var(--color-remove)]">
+        <pre className="max-h-40 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken,transparent)] p-2 text-[11px] whitespace-pre-wrap text-[var(--color-remove)]">
           {error.message}
         </pre>
         <button type="button" className="cp-btn-ghost" onClick={this.reset}>

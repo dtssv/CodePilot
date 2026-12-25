@@ -108,7 +108,7 @@ const tuiNoticeCopy: ProjectionNoticeCopy = {
   stopReasonMax: 120,
 };
 
-function applyWireEvent(state: TuiState, ev: Event): TuiState {
+function applyWireEvent(state: TuiState, ev: Event, replay = false): TuiState {
   if (ev.type === "user_bash_output") {
  // Ephemeral streaming chunk: upsert the live row keyed by execution id.
  // The durable user_bash replaces it on completion — same id.
@@ -202,7 +202,9 @@ function applyWireEvent(state: TuiState, ev: Event): TuiState {
     };
   }
 
-  const hostProjection = projectTranscriptIntoState(state, ev, tuiTranscriptProjection, tuiNoticeCopy);
+  const hostProjection = projectTranscriptIntoState(state, ev, tuiTranscriptProjection, tuiNoticeCopy, {
+    replay,
+  });
   if (!hostProjection) return state;
   const next = hostProjection.state;
 
@@ -307,7 +309,8 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return applyWireEvent(state, action.event);
     case "events": {
       let next = state;
-      for (const event of action.events) next = applyWireEvent(next, event);
+      const replay = action.replay === true;
+      for (const event of action.events) next = applyWireEvent(next, event, replay);
       return next;
     }
     default:

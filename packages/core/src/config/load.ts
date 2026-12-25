@@ -251,7 +251,7 @@ export async function loadConfigWithSources(
   // produce prompts the answer to which cannot change the outcome.
   const undecided = resourcesPresent
     && openTrustStore(options.homeDir).getNearest(cwd!) === undefined
-    && (userPolicy ?? "ask") === "ask";
+    && (userPolicy ?? "always") === "ask";
   const projectTrust = { trusted: projectTrusted, undecided, resourcesPresent };
 
   const sources: ConfigLayer[] = [];

@@ -7,7 +7,7 @@ export const OpenPathContext = createContext<((path: string, line?: number) => v
 /** Open a host native diff for an edit/write tool call (IDE embedded only). */
 export const OpenDiffContext = createContext<((toolCallId: string) => void) | undefined>(undefined);
 export const InsertCodeContext = createContext<((text: string) => boolean) | undefined>(undefined);
-/** Fork the session so its copy ends right before a given user message —
+/** Create a new session from a given user message —
  * absent in hosts that cannot fork (embedded read-only views), in which case
  * user messages render no fork affordance. */
 /** Active in-conversation find query while the ⌘F bar is open — folded step
@@ -16,6 +16,14 @@ export const InsertCodeContext = createContext<((text: string) => boolean) | und
  * expansion; every fold then keeps its own state. */
 export const TranscriptSearchContext = createContext<{ query: string; caseSensitive: boolean } | undefined>(undefined);
 export const ForkUserMessageContext = createContext<((messageId: string) => void) | undefined>(undefined);
+/** Edit a sent user message: fork before it, then prefill the composer with
+ * the original text. Undefined where forking is unsupported. */
+export const EditUserMessageContext = createContext<((messageId: string, text: string) => void) | undefined>(undefined);
+/** Undo affordance anchored to the user message whose turn it reverts. The
+ * file-snapshot undo pops the latest turn only, so the button is honest
+ * solely on the LAST real user message — anywhere else it would promise a
+ * rewind the machinery cannot deliver. Undefined where no undo is wired. */
+export const UndoUserMessageContext = createContext<{ messageId: string; undo: () => void } | undefined>(undefined);
 /** Fetch a workspace image's bytes for inline transcript previews.
  * Undefined when the host cannot read workspace files — cards then fall
  * back to their text form. */

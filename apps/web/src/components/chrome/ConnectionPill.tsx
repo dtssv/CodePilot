@@ -13,7 +13,7 @@ export function ConnectionPill({ state }: { state: AppState }): React.ReactEleme
     ? `${t("reconnecting")} (${state.reconnectAttempt})`
     : t(state.connection);
   return (
-    <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--color-ink-dim)]" title={state.connectionError}>
+    <span className="flex items-center gap-1.5 text-[12px] text-[var(--color-ink-dim)]" title={state.connectionError}>
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone}`} />
       {label}
     </span>

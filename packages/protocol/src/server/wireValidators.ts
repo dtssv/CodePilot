@@ -17,6 +17,7 @@ export const KNOWN_EVENT_TAGS: ReadonlySet<string> = new Set([
   "stop_continue", "subagent", "system_notice", "team_message", "tool_call",
   "tool_activation", "tool_invocation", "tool_result", "tool_started", "tool_surface",
   "token_budget_reset", "turn_budget", "undo_boundary", "usage", "user_bash", "user_bash_output", "browser_direct",
+  "workspace_files",
 ]);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

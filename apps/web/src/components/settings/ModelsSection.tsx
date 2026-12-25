@@ -13,7 +13,7 @@ import type {
   RemoteModelInfo,
 } from "../../protocol/client.js";
 import { t } from "../../i18n.js";
-import { PlusIcon, RefreshIcon } from "../Icons.js";
+import { ChevronIcon, PlusIcon, RefreshIcon } from "../Icons.js";
 import { Field } from "./SettingsField.js";
 import type {
   DraftMode,
@@ -127,7 +127,7 @@ export function ModelsSection({
         <div className="cp-eyebrow px-3 pt-3 pb-1">{t("Endpoints")}</div>
         <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
           {rows.length === 0 && (
-            <div className="px-2 py-3 text-[11.5px] text-[var(--color-ink-faint)]">
+            <div className="px-2 py-3 text-[12px] text-[var(--color-ink-faint)]">
               {t("No endpoints yet — add one below.")}
             </div>
           )}
@@ -138,15 +138,15 @@ export function ModelsSection({
               <button
                 key={r.id}
                 type="button"
-                className={`mb-0.5 flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                className={`mb-0.5 flex w-full flex-col rounded-sm px-2.5 py-1.5 text-left transition-colors ${
                   active
-                    ? "bg-[var(--color-accent-dim)] text-[var(--color-ink)]"
+                    ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
                     : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                 }`}
                 onClick={() => setDraft({ kind: "edit", id: r.id })}
               >
-                <span className="truncate text-[12.5px] font-medium">{r.displayName}</span>
-                <span className="truncate text-[10.5px] text-[var(--color-ink-faint)]">
+                <span className="truncate text-[13px] font-medium">{r.displayName}</span>
+                <span className="truncate text-[11px] text-[var(--color-ink-faint)]">
                   {r.provider}
                   {n ? ` · ${n} ${t("models")}` : ""}
                   {snap?.active.providerId === r.id ? ` · ${t("Default")}` : ""}
@@ -158,9 +158,9 @@ export function ModelsSection({
         <div className="relative border-t border-[var(--color-edge-subtle)] p-2">
           <button
             type="button"
-            className={`flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] ${
+            className={`flex w-full items-center gap-1.5 rounded-sm px-2.5 py-1.5 text-[12px] ${
               chooserOpen || draft?.kind === "add"
-                ? "bg-[var(--color-accent-dim)] text-[var(--color-ink)]"
+                ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
                 : "text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)]"
             }`}
             onClick={() => setChooserOpen((v) => !v)}
@@ -172,8 +172,8 @@ export function ModelsSection({
             <div
               className={
                 sheet
-                  ? "absolute left-2 right-2 top-full z-10 mt-1 max-h-56 overflow-auto rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
-                  : "absolute bottom-full left-2 right-2 z-10 mb-1 max-h-72 overflow-auto rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
+                  ? "absolute left-2 right-2 top-full z-10 mt-1 max-h-56 overflow-auto rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
+                  : "absolute bottom-full left-2 right-2 z-10 mb-1 max-h-72 overflow-auto rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
               }
             >
               <div className="cp-eyebrow px-3 pt-2 pb-1">{t("Built-in vendors")}</div>
@@ -207,7 +207,7 @@ export function ModelsSection({
 
       <div className={`min-w-0 flex-1 overflow-auto ${sheet ? "p-3" : "p-4"}`}>
         {!draft ? (
-          <div className="text-[12.5px] text-[var(--color-ink-faint)]">
+          <div className="text-[13px] text-[var(--color-ink-faint)]">
             {sheet
               ? t("Select an endpoint above, or add a new one.")
               : t("Select an endpoint on the left, or add a new one.")}
@@ -215,7 +215,7 @@ export function ModelsSection({
         ) : (
           <div className="space-y-3">
             <div>
-              <div className="text-[14px] font-semibold text-[var(--color-ink)]">
+              <div className="text-[15px] font-semibold text-[var(--color-ink)]">
                 {draft.kind === "add" ? t("New endpoint") : editing?.displayName}
               </div>
             </div>
@@ -272,10 +272,10 @@ export function ModelsSection({
                 mono
               />
             ) : (
-              <div className="rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-3 py-2 text-[11.5px] text-[var(--color-ink-faint)]">
+              <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-3 py-2 text-[12px] text-[var(--color-ink-faint)]">
                 {t("Endpoint is built-in — no baseURL needed.")}
                 {effectiveBaseURL() && (
-                  <div className="mt-0.5 font-mono text-[10.5px] opacity-80">
+                  <div className="mt-0.5 font-mono text-[11px] opacity-80">
                     {effectiveBaseURL()}
                   </div>
                 )}
@@ -283,19 +283,19 @@ export function ModelsSection({
             )}
 
             {protocol === "copilot" ? (
-              <div className="rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-3 py-2.5">
+              <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] px-3 py-2.5">
                 <div className="cp-eyebrow">{t("GitHub account")}</div>
                 {copilotAuth?.state === "pending" ? (
                   <>
-                    <p className="mt-1 text-[11.5px] text-[var(--color-ink-dim)]">
+                    <p className="mt-1 text-[12px] text-[var(--color-ink-dim)]">
                       {t("Enter this code on GitHub to authorize:")}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-[var(--color-surface)] px-2 py-0.5 font-mono text-[15px] tracking-[0.18em] text-[var(--color-ink)]">
+                      <span className="rounded-sm bg-[var(--color-surface)] px-2 py-0.5 font-mono text-[15px] tracking-[0.18em] text-[var(--color-ink)]">
                         {copilotAuth.userCode ?? "····"}
                       </span>
                       <a
-                        className="text-[11.5px] text-[var(--color-accent)] underline"
+                        className="text-[12px] text-[var(--color-ink)] underline"
                         href={copilotAuth.verificationUri ?? "https://github.com/login/device"}
                         target="_blank"
                         rel="noreferrer noopener"
@@ -316,7 +316,7 @@ export function ModelsSection({
                   </>
                 ) : (
                   <>
-                    <p className="mt-1 text-[11.5px] text-[var(--color-ink-faint)]">
+                    <p className="mt-1 text-[12px] text-[var(--color-ink-faint)]">
                       {editing?.saved.hasApiKey
                         ? `${t("Connected")} ····${editing.saved.apiKeyHint ?? ""}`
                         : t("Not connected — sign in with your GitHub account.")}
@@ -333,7 +333,7 @@ export function ModelsSection({
                     </button>
                   </>
                 )}
-                <p className="mt-1.5 text-[10.5px] text-[var(--color-ink-faint)]">
+                <p className="mt-1.5 text-[11px] text-[var(--color-ink-faint)]">
                   {t("Or paste a token manually below.")}
                 </p>
                 <input
@@ -428,9 +428,9 @@ export function ModelsSection({
 
             <div>
               <div className="cp-eyebrow mb-1.5">{t("Models")}</div>
-              <div className="max-h-72 overflow-auto rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] p-2">
+              <div className="max-h-72 overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-bg)] p-2">
                 {catalogIds.length === 0 ? (
-                  <div className="px-2 py-3 text-[11.5px] text-[var(--color-ink-faint)]">
+                  <div className="px-2 py-3 text-[12px] text-[var(--color-ink-faint)]">
                     {!canFetch
                       ? t("Enter an API key, then fetch the real model list.")
                       : t("No models yet — click Fetch models, then tick what you want.")}
@@ -443,7 +443,7 @@ export function ModelsSection({
                     return (
                       <div
                         key={m}
-                        className="rounded-md px-2 py-1 hover:bg-[var(--color-surface-hover)]"
+                        className="rounded-sm px-2 py-1 hover:bg-[var(--color-surface-hover)]"
                       >
                         <div className="flex items-center gap-1.5">
                           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -460,28 +460,19 @@ export function ModelsSection({
                           {on && (
                             <button
                               type="button"
-                              className="shrink-0 rounded p-0.5 text-[var(--color-ink-faint)] hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)]"
+                              className="shrink-0 rounded-sm p-0.5 text-[var(--color-ink-faint)] hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)]"
                               aria-expanded={expanded}
                               title={expanded ? t("Collapse") : t("Expand")}
                               onClick={() => toggleExpanded(m)}
                             >
-                              <svg
-                                className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`}
-                                viewBox="0 0 16 16"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.75"
-                                aria-hidden
-                              >
-                                <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                              </svg>
+                              <ChevronIcon open className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
                             </button>
                           )}
                         </div>
                         {on && expanded && c && (
                           <div className="ml-6 mt-1 mb-1 space-y-1.5 border-l border-[var(--color-edge-subtle)] pl-2.5">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[10.5px] text-[var(--color-ink-faint)]">
+                              <span className="text-[11px] text-[var(--color-ink-faint)]">
                                 {t("Context window")}
                               </span>
                               <input
@@ -495,14 +486,14 @@ export function ModelsSection({
                                 }
                               />
                               {c.contextWindowMax !== undefined && (
-                                <span className="text-[10.5px] text-[var(--color-ink-faint)]">
+                                <span className="text-[11px] text-[var(--color-ink-faint)]">
                                   / {formatContextTokens(c.contextWindowMax)}{" "}
                                   {t("max (provider)")}
                                 </span>
                               )}
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[10.5px] text-[var(--color-ink-faint)]">
+                              <span className="text-[11px] text-[var(--color-ink-faint)]">
                                 {t("Max output tokens")}
                               </span>
                               <input
@@ -516,7 +507,7 @@ export function ModelsSection({
                               />
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[10.5px] text-[var(--color-ink-faint)]">
+                              <span className="text-[11px] text-[var(--color-ink-faint)]">
                                 {t("Modalities")}
                               </span>
                               {ALL_MODALITIES.map((mod) => (
@@ -614,7 +605,7 @@ export function ModelsSection({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className="cp-btn-ghost py-0.5 text-[11.5px]"
+          className="cp-btn-ghost py-0.5 text-[12px]"
           disabled={updateBusy || state.connection !== "connected"}
           onClick={() => void checkUpdates()}
         >
@@ -622,16 +613,16 @@ export function ModelsSection({
           {updateBusy ? t("Checking…") : t("Check for updates")}
         </button>
         {engineUpdate && !engineUpdate.available && (
-          <span className="text-[11.5px] text-[var(--color-add)]">{t("Up to date")}</span>
+          <span className="text-[12px] text-[var(--color-add)]">{t("Up to date")}</span>
         )}
         {engineUpdate?.available && engineUpdate.latest && (
           <>
-            <span className="font-mono text-[11.5px] text-[var(--color-ink-dim)]">
+            <span className="font-mono text-[12px] text-[var(--color-ink-dim)]">
               {engineUpdate.current} → {engineUpdate.latest}
             </span>
             <button
               type="button"
-              className="cp-btn py-0.5 text-[11.5px]"
+              className="cp-btn py-0.5 text-[12px]"
               disabled={updateBusy || !engineUpdate.canAutoApply}
               onClick={() => void applyEngine()}
               title={
@@ -646,7 +637,7 @@ export function ModelsSection({
         )}
       </div>
       {updateMsg && (
-        <div className="mt-1.5 text-[11.5px] text-[var(--color-ink-dim)]">{updateMsg}</div>
+        <div className="mt-1.5 text-[12px] text-[var(--color-ink-dim)]">{updateMsg}</div>
       )}
     </div>
     )}

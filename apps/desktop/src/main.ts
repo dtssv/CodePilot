@@ -477,8 +477,24 @@ async function createWindow(folder: string | null): Promise<void> {
     minHeight: 600,
     show: false,
     title: "CodePilot Agent",
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0d12" : "#f5f6f9",
-    ...(mac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 18 } } : {}),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0c0e" : "#f5f6f8",
+    // The native menu strip never follows the app theme — a light menu bar
+    // sitting on dark content reads as a foreign frame. Alt still reveals it.
+    autoHideMenuBar: true,
+    ...(mac
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 18 } }
+      // Windows/Linux: the native title strip follows the OS theme, never the
+      // app's — a light strip over dark content reads as a foreign frame.
+      // `hidden` keeps the native window controls as an overlay whose colors
+      // the renderer drives with its own resolved theme.
+      : {
+          titleBarStyle: "hidden" as const,
+          titleBarOverlay: {
+            color: nativeTheme.shouldUseDarkColors ? "#101214" : "#f4f4f1",
+            symbolColor: nativeTheme.shouldUseDarkColors ? "#e6e8ea" : "#1b1c19",
+            height: 40,
+          },
+        }),
     webPreferences: {
       preload: preloadPath(),
       contextIsolation: true,
@@ -491,6 +507,29 @@ async function createWindow(folder: string | null): Promise<void> {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
+  });
+ // Consumer table stakes: right-click in editable text (or over a selection)
+ // shows the edit menu every native app has. Without this the only paste path
+ // is the keyboard shortcut — undiscoverable for ordinary users.
+  win.webContents.on("context-menu", (_ev, props) => {
+    const template: Electron.MenuItemConstructorOptions[] = [];
+    if (props.isEditable) {
+      template.push(
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut", enabled: props.editFlags.canCut },
+        { role: "copy", enabled: props.editFlags.canCopy },
+        { role: "paste", enabled: props.editFlags.canPaste },
+        { type: "separator" },
+        { role: "selectAll" },
+      );
+    } else if (props.selectionText.trim().length > 0) {
+      template.push({ role: "copy" }, { role: "selectAll" });
+    }
+    if (template.length > 0) {
+      Menu.buildFromTemplate(template).popup({ window: win });
+    }
   });
   win.webContents.on("did-fail-load", (_e, code, desc, url) => {
     process.stderr.write(`[desktop] page failed to load (${code} ${desc}): ${url}\n`);
@@ -538,6 +577,18 @@ function cdpTarget(id: unknown): Electron.WebContents | null {
   if (!wc || wc.getType() !== "webview") return null;
   return wc;
 }
+
+ipcMain.handle("codepilot:titlebar-theme", (ev, mode: unknown) => {
+  if (mode !== "light" && mode !== "dark") return;
+  const wc = ev.sender;
+  const win = BrowserWindow.fromWebContents(wc);
+  if (!win || process.platform === "darwin") return;
+  win.setTitleBarOverlay({
+    color: mode === "dark" ? "#101214" : "#f4f4f1",
+    symbolColor: mode === "dark" ? "#e6e8ea" : "#1b1c19",
+    height: 40,
+  });
+});
 
 ipcMain.handle("codepilot:cdp-attach", async (ev, id: unknown) => {
   const target = cdpTarget(id);

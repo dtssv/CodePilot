@@ -21,10 +21,20 @@ import type {
   PendingQuestion,
 } from "../protocol/client.js";
 import type { PendingPrompts } from "./reduceEvents.js";
-import { applyEvent, clearTransientRetryRows, pendingOf, showPrompts } from "./reduceEvents.js";
+import { applyEvent, clearTransientRetryRows, mergeConsumedFollowUpIds, pendingOf, showPrompts } from "./reduceEvents.js";
 import type {
   Row,
 } from "./rows.js";
+import {
+  accumulateTouchedFiles,
+  applyWorkspaceFiles,
+  mutationsFromEvent,
+  seedTouchedFiles,
+  touchedFilesSorted,
+  type Accumulator,
+  type TouchedFile,
+  type TouchedFileMutation,
+} from "@codepilot/filechange/touchedFiles.js";
 
 export type UiStatus = "idle" | "thinking" | "waiting_permission" | "waiting_question" | "compacting";
 
@@ -44,6 +54,24 @@ export interface AppState {
   rows: Row[];
   plan: PlanStep[];
   usage: UsageInfo;
+ /** True when `usage` carries the server's whole-session total (set at
+  * session-opened): lazy history prepends must not add to it — their
+  * contribution is already inside. Absent/false falls back to accumulation
+  * for servers that predate the authoritative total. */
+  usageAuthoritative?: boolean;
+ /** Session touched-files ledger. Seeded from the server's authoritative
+  * whole-session extraction at session-opened (covers turns older than the
+  * replay tail — rows alone cannot see them until they lazy-load), then
+  * accumulated further as live mutation events arrive. Rows-derived
+  * computation remains the fallback for servers that predate the wire field. */
+  touchedFiles?: TouchedFile[];
+ /** True when touchedFiles carries the server's whole-session ledger —
+  * lazy history prepends must not re-accumulate their mutations. */
+  filesAuthoritative?: boolean;
+ /** Mutable continuation state for live accumulation — monotone by design,
+  * shared across state versions without copying (accumulation is additive
+  * and the projection recomputes in the same pass that mutates). */
+  filesAccumulator?: Map<string, Accumulator>;
   permission?: PendingPermission;
   /** Every unanswered permission for the session on screen, oldest first. */
   permissions?: PendingPermission[];
@@ -79,8 +107,14 @@ export interface AppState {
  * wait here until the user switches back to them. */
   pending?: PendingPrompts;
   sessions: { id: string; title: string; updatedAt: number; cwd: string; liveWriterPid?: number }[];
+  /** Cross-session attention: live sessions blocked on an unanswered
+   * permission/question prompt, keyed by session id. */
+  waiting: Record<string, ("permission" | "question")[]>;
  /** Follow-up prompts waiting while the current run is busy. */
   followUps?: FollowUpItem[];
+  /** Inbox ids whose user message is already in this session. A late queue
+   * snapshot must not put those items back on screen after they were sent. */
+  consumedFollowUpIds?: string[];
  /** Injects queued via Inject, waiting for the current step to finish. */
   pendingSteers?: string[];
   /** Exclusive index for `session/history` backfill; absent when history is complete. */
@@ -118,6 +152,13 @@ export type Action =
       history?: Event[];
       historyBefore?: number;
       readOnly?: boolean;
+ /** Authoritative cumulative usage for the whole session as computed by the
+  * server over the full event stream — including chunks that will only
+  * lazy-load on scroll. When present it replaces replay accumulation, so the
+  * footer total is stable from the first paint instead of growing as the
+  * user scrolls up. */
+      usageTotal?: UsageInfo;
+      filesTouched?: TouchedFile[];
     }
   | {
       type: "history-prepend";
@@ -140,6 +181,7 @@ export type Action =
   | { type: "question"; req: PendingQuestion }
   | { type: "question-resolved"; requestId?: string }
   | { type: "sessions"; sessions: AppState["sessions"] }
+  | { type: "waiting"; waiting: AppState["waiting"] }
   | { type: "notice"; text?: string }
   | { type: "pending-steer"; text: string }
   | { type: "agent-mode"; mode: AgentMode }
@@ -157,6 +199,7 @@ export function initialState(cwd = "", agentMode: AgentMode = "agent"): AppState
     plan: [],
     usage: { input: 0, output: 0 },
     sessions: [],
+    waiting: {},
   };
 }
 
@@ -199,12 +242,14 @@ export function reducer(state: AppState, action: Action): AppState {
         rows: [],
         plan: [],
         usage: { input: 0, output: 0 },
+        usageAuthoritative: undefined,
         subagents: undefined,
         // Per-session state lives in the single global AppState (not keyed by
         // sessionId), so switching/resuming must clear it here or session A's
         // queued follow-ups / last-request leak into session B's composer.
         // Genuine follow-ups arrive via the replayed `followup` events below.
         followUps: undefined,
+        consumedFollowUpIds: undefined,
         pendingSteers: undefined,
         lastRequest: undefined,
         requestStartedAt: undefined,
@@ -214,6 +259,7 @@ export function reducer(state: AppState, action: Action): AppState {
         pluginUi: undefined,
         historyBefore: action.historyBefore,
         readOnly: action.readOnly === true,
+        notice: undefined,
       };
  // Replay runs the same per-event logic (`applyEvent`) with `replay=true`,
  // folding each event into one private `rows` accumulator in place instead of
@@ -225,6 +271,24 @@ export function reducer(state: AppState, action: Action): AppState {
         replayed = applyEvent(replayed, event, true);
       }
       replayed = { ...replayed, rows: clearTransientRetryRows(replayed.rows) };
+      if (action.usageTotal !== undefined) {
+ // The server total covers the whole stream — replay only folded the tail
+ // slice. Overwrite rather than merge, and mark the total authoritative so
+ // lazy prepends (scroll-up chunks) stop adding to it: their usage was
+ // already counted here.
+        replayed = { ...replayed, usage: action.usageTotal, usageAuthoritative: true };
+      }
+      if (action.filesTouched !== undefined) {
+ // The server ledger already counts every mutation in the stream — including
+ // the tail slice the replay just folded. Overwrite whatever replay
+ // accumulated rather than merging, exactly like the usage total.
+        replayed = {
+          ...replayed,
+          touchedFiles: action.filesTouched,
+          filesAuthoritative: true,
+          filesAccumulator: seedTouchedFiles(action.filesTouched),
+        };
+      }
       return showPrompts(replayed, state.pending, false);
     }
     case "history-prepend": {
@@ -239,14 +303,19 @@ export function reducer(state: AppState, action: Action): AppState {
         usage: { input: 0, output: 0 },
         subagents: undefined,
         followUps: undefined,
+        consumedFollowUpIds: undefined,
       };
       for (const event of action.events) {
         prefix = applyEvent(prefix, event, true);
       }
+      const consumedFollowUpIds = mergeConsumedFollowUpIds(state.consumedFollowUpIds, prefix.consumedFollowUpIds);
       return {
         ...state,
+        ...(consumedFollowUpIds ? { consumedFollowUpIds } : {}),
         rows: [...clearTransientRetryRows(prefix.rows), ...state.rows],
-        usage: addUsageInfo(prefix.usage, state.usage),
+        usage: state.usageAuthoritative
+          ? state.usage
+          : addUsageInfo(prefix.usage, state.usage),
         historyBefore: action.historyTruncated ? action.historyBefore : undefined,
       };
     }
@@ -276,6 +345,8 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case "sessions":
       return { ...state, sessions: action.sessions };
+    case "waiting":
+      return { ...state, waiting: action.waiting };
     case "notice":
       return { ...state, notice: action.text };
     case "pending-steer": {
@@ -316,6 +387,7 @@ export function reducer(state: AppState, action: Action): AppState {
         turnBudget: undefined,
         subagents: undefined,
         followUps: undefined,
+        consumedFollowUpIds: undefined,
         pendingSteers: undefined,
         lastRequest: undefined,
         requestStartedAt: undefined,
@@ -335,13 +407,39 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, pluginUi };
     }
     case "event":
-      return applyEvent(state, action.event);
+      return withLiveFileMutations(applyEvent(state, action.event), [action.event]);
     case "events": {
       let next = state;
       for (const event of action.events) next = applyEvent(next, event);
-      return next;
+      return withLiveFileMutations(next, action.events);
     }
   }
+}
+
+/** Fold live mutation events into the authoritative touched-files ledger.
+ * Only runs when the server seeded the ledger — without it the consumers
+ * fall back to rows-derived computation, which already covers live rows.
+ * Accumulation is optimistic (counted at tool_call, before the result):
+ * write failures are rare and the display stats are advisory; the seeded
+ * baseline itself is error-exact. */
+function withLiveFileMutations(state: AppState, events: readonly Event[]): AppState {
+  if (!state.filesAuthoritative || state.filesAccumulator === undefined) return state;
+  let changed = false;
+  let ordinal = 0;
+  for (const e of events) {
+    ordinal += 1;
+    const mutations: TouchedFileMutation[] = mutationsFromEvent(e, ordinal);
+    if (mutations.length > 0) {
+      accumulateTouchedFiles(state.filesAccumulator, mutations);
+      changed = true;
+    }
+    if (e.type === "workspace_files") {
+      applyWorkspaceFiles(state.filesAccumulator, e.files, ordinal);
+      changed = true;
+    }
+  }
+  if (!changed) return state;
+  return { ...state, touchedFiles: touchedFilesSorted(state.filesAccumulator) };
 }
 
 export { addUsageInfo as addUsage, isTransientRateLimitMessage };

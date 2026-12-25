@@ -9,7 +9,7 @@ import {
 
 describe("writeBaseline", () => {
   it("passes when disk is unchanged", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "cp-wb-"));
+    const dir = mkdtempSync(join(tmpdir(), "cp-baseline-"));
     const p = join(dir, "a.txt");
     writeFileSync(p, "hello\n");
     const baseline = await captureWriteBaseline(p);
@@ -18,7 +18,7 @@ describe("writeBaseline", () => {
   });
 
   it("passes when mtime moves but bytes are identical", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "cp-wb-"));
+    const dir = mkdtempSync(join(tmpdir(), "cp-baseline-"));
     const p = join(dir, "a.txt");
     writeFileSync(p, "same\n");
     const baseline = await captureWriteBaseline(p);
@@ -28,7 +28,7 @@ describe("writeBaseline", () => {
   });
 
   it("fails closed when bytes diverge", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "cp-wb-"));
+    const dir = mkdtempSync(join(tmpdir(), "cp-baseline-"));
     const p = join(dir, "a.txt");
     writeFileSync(p, "before\n");
     const baseline = await captureWriteBaseline(p);

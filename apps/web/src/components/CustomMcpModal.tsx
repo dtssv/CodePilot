@@ -277,21 +277,21 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent-dim)] px-3 py-2 text-[12px] text-[var(--color-ink)]">
+        <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-3 py-2 text-[12px] text-[var(--color-ink)]">
           {notice}
         </div>
       )}
 
       {view === "add" ? (
-        <div className="space-y-2 rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-3">
+        <div className="space-y-2 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-3">
           <span className="cp-eyebrow">{t("Paste connector JSON")}</span>
           <textarea
-            className="cp-input mt-0.5 min-h-48 w-full font-mono text-[11.5px]"
+            className="cp-input mt-0.5 min-h-48 w-full font-mono text-[12px]"
             value={pasteJson}
             onChange={(e) => setPasteJson(e.target.value)}
             spellCheck={false}
@@ -302,7 +302,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                 href={safeExternalUrl(hub.url) ?? undefined}
                 target="_blank"
                 rel="noreferrer"
-                className="text-[12px] text-[var(--color-accent)] underline-offset-2 hover:underline"
+                className="text-[12px] text-[var(--color-ink-dim)] underline-offset-2 hover:underline"
                 title={hub.description}
               >
                 ↗ {hub.name}
@@ -327,7 +327,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
         <>
           <div className="flex gap-2">
             <input
-              className="cp-input min-w-0 flex-1 text-[12.5px]"
+              className="cp-input min-w-0 flex-1 text-[13px]"
               placeholder={t("Search MCP")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -353,7 +353,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                   href={safeExternalUrl(m.url) ?? undefined}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-lg border border-[var(--color-edge-subtle)] px-2 py-1 text-[11px] text-[var(--color-ink-dim)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                  className="rounded-sm border border-[var(--color-edge-subtle)] px-2 py-1 text-[11px] text-[var(--color-ink-dim)] hover:border-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
                 >
                   {m.name} ↗
                 </a>
@@ -391,7 +391,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
               return (
                 <div
                   key={s.name}
-                  className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]"
+                  className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)]"
                 >
                   <button
                     type="button"
@@ -399,7 +399,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                     onClick={() => expand(s.name)}
                   >
                     <span className="text-[11px] text-[var(--color-ink-faint)]">{openRow ? "▾" : "▸"}</span>
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)] text-[13px] font-semibold text-white">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-[var(--color-accent)] text-[13px] font-semibold text-white">
                       {initial}
                     </span>
                     <span className="min-w-0 flex-1">
@@ -454,20 +454,20 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                             href={safeExternalUrl(oauth.url) ?? undefined}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-[var(--color-accent)] underline"
+                            className="text-[var(--color-ink-dim)] underline"
                           >
                             {t("Open authorisation")}
                           </a>
                         </p>
                       )}
                       {oauth?.state === "error" && oauth.error && (
-                        <p className="text-[11.5px] text-[var(--color-remove)]">{oauth.error}</p>
+                        <p className="text-[12px] text-[var(--color-remove)]">{oauth.error}</p>
                       )}
                       {caps === "loading" && (
-                        <p className="text-[11.5px] text-[var(--color-ink-faint)]">{t("Loading capabilities…")}</p>
+                        <p className="text-[12px] text-[var(--color-ink-faint)]">{t("Loading capabilities…")}</p>
                       )}
                       {capObj && (
-                        <div className="space-y-2 text-[11.5px]">
+                        <div className="space-y-2 text-[12px]">
                           {capObj.error && (
                             <p className="text-[var(--color-remove)]">{capObj.error}</p>
                           )}
@@ -499,7 +499,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                               </div>
                               <ul className="max-h-40 space-y-1 overflow-auto">
                                 {toolsShown.map((tool) => (
-                                  <li key={tool.name} className="rounded-lg bg-[var(--color-surface)] px-2 py-1.5">
+                                  <li key={tool.name} className="rounded-sm bg-[var(--color-surface)] px-2 py-1.5">
                                     <div className="font-mono text-[12px] text-[var(--color-ink)]">{tool.name}</div>
                                     {tool.description && (
                                       <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--color-ink-faint)]">
@@ -512,7 +512,7 @@ export function CustomMcpPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                               {!showAll && toolsFiltered.length > CAPS_PREVIEW && (
                                 <button
                                   type="button"
-                                  className="mt-1 text-[11px] text-[var(--color-accent)]"
+                                  className="mt-1 text-[11px] text-[var(--color-ink-dim)]"
                                   onClick={() =>
                                     setShowAllTools((m) => ({ ...m, [s.name]: true }))
                                   }

@@ -119,7 +119,7 @@ export function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label={t("Command palette")}
-        className="flex max-h-[70vh] w-full max-w-xl animate-fade-in flex-col overflow-hidden rounded-2xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+        className="flex max-h-[70vh] w-full max-w-xl animate-fade-in flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <input
@@ -133,11 +133,11 @@ export function CommandPalette({
           aria-expanded
           aria-controls="cp-palette-list"
           aria-activedescendant={results[active] ? `cp-palette-opt-${active}` : undefined}
-          className="shrink-0 border-b border-[var(--color-edge-subtle)] bg-transparent px-4 py-3 text-[14px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)]"
+          className="shrink-0 border-b border-[var(--color-edge-subtle)] bg-transparent px-4 py-3 text-[15px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)]"
         />
         <div ref={listRef} id="cp-palette-list" role="listbox" className="min-h-0 flex-1 overflow-auto py-1">
           {results.length === 0 ? (
-            <div className="px-4 py-6 text-center text-[12.5px] text-[var(--color-ink-faint)]">{t("No matches")}</div>
+            <div className="px-4 py-6 text-center text-[13px] text-[var(--color-ink-faint)]">{t("No matches")}</div>
           ) : (
             results.map((cmd, i) => {
               const showGroup = !seen.has(cmd.group);
@@ -145,7 +145,7 @@ export function CommandPalette({
               return (
                 <div key={cmd.id}>
                   {showGroup && (
-                    <div className="px-4 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-ink-faint)]">
+                    <div className="px-4 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-faint)]">
                       {cmd.group}
                     </div>
                   )}
@@ -163,7 +163,7 @@ export function CommandPalette({
                   >
                     <span className="truncate">{cmd.title}</span>
                     {cmd.hint && (
-                      <span className="ml-auto truncate pl-3 font-mono text-[10.5px] text-[var(--color-ink-faint)]">{cmd.hint}</span>
+                      <span className="ml-auto truncate pl-3 font-mono text-[11px] text-[var(--color-ink-faint)]">{cmd.hint}</span>
                     )}
                   </button>
                 </div>

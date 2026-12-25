@@ -4,6 +4,19 @@ import type { Codepilot } from "../state/useCodepilot.js";
 import type { Row } from "../state/rows.js";
 import { parseReference } from "../state/paths.js";
 
+/** Put edited prompt text in the composer and focus it so the user can
+ * rewrite and send immediately. */
+export function fillComposer(setDraft: (v: string) => void, text: string): void {
+  setDraft(text);
+  requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLTextAreaElement>("[data-cp-composer] textarea");
+    if (!el) return;
+    el.focus();
+    const n = el.value.length;
+    el.setSelectionRange(n, n);
+  });
+}
+
 export async function pickWorkspaceViaSystem(cp: Codepilot): Promise<string | null> {
   if (window.codepilotDesktop) {
     return window.codepilotDesktop.pickFolder();

@@ -110,7 +110,7 @@ function FormScope({
       <div className="flex justify-end">
         <button
           type="submit"
-          className="rounded-md bg-[var(--color-accent-strong)] px-3 py-1 text-[12px] font-medium text-[var(--color-accent-fg)] hover:opacity-90"
+          className="rounded-sm bg-[var(--color-accent-strong)] px-3 py-1 text-[12px] font-medium text-[var(--color-accent-fg)] hover:opacity-90"
         >
           {node.submitLabel ?? "Submit"}
         </button>
@@ -145,7 +145,7 @@ function NodeView({
       );
     case "code":
       return (
-        <div className="overflow-auto rounded-md border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] text-[12px]">
+        <div className="overflow-auto rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] text-[12px]">
           <HighlightedCode code={node.text} lang={node.language} />
         </div>
       );
@@ -159,7 +159,7 @@ function NodeView({
       );
     case "card":
       return (
-        <div className={`rounded-lg border ${TONE_BORDER[node.tone ?? "default"]} bg-[var(--color-surface-raised)] px-3 py-2`}>
+        <div className={`rounded-sm border ${TONE_BORDER[node.tone ?? "default"]} bg-[var(--color-surface-raised)] px-3 py-2`}>
           {node.title !== undefined && (
             <div className="mb-1.5 text-[12px] font-semibold text-[var(--color-ink-dim)]">{node.title}</div>
           )}
@@ -172,7 +172,7 @@ function NodeView({
       );
     case "table":
       return (
-        <div className="overflow-auto rounded-md border border-[var(--color-edge-subtle)]">
+        <div className="overflow-auto rounded-sm border border-[var(--color-edge-subtle)]">
           <table className="w-full border-collapse text-[12px]">
             <thead>
               <tr>
@@ -204,7 +204,7 @@ function NodeView({
       return (
         <div className="flex flex-col gap-1">
           {node.entries.map((entry, i) => (
-            <div key={i} className="flex items-baseline gap-2 text-[12.5px]">
+            <div key={i} className="flex items-baseline gap-2 text-[13px]">
               <span className="shrink-0 text-[var(--color-ink-faint)]">{entry.label}</span>
               <span className={`min-w-0 break-all font-mono ${TONE_TEXT[entry.tone ?? "default"]}`}>{entry.value}</span>
             </div>
@@ -214,9 +214,9 @@ function NodeView({
     case "progress":
       return (
         <div className="flex items-center gap-2">
-          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-surface-sunken)]">
+          <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-sm bg-[var(--color-surface-sunken)]">
             <div
-              className="h-full rounded-full bg-[var(--color-accent)] transition-all"
+              className="h-full rounded-sm bg-[var(--color-accent)] transition-all"
               style={{ width: `${Math.round((node.value ?? 0) * 100)}%` }}
             />
           </div>
@@ -237,7 +237,7 @@ function NodeView({
           type="button"
           disabled={node.disabled === true}
           onClick={() => ctx.emit({ type: "press", key: node.key })}
-          className={`self-start rounded-md px-3 py-1 text-[12px] font-medium disabled:opacity-40 ${palette}`}
+          className={`self-start rounded-sm px-3 py-1 text-[12px] font-medium disabled:opacity-40 ${palette}`}
         >
           {node.label}
         </button>
@@ -258,14 +258,14 @@ function NodeView({
               placeholder={node.placeholder}
               rows={3}
               onChange={(ev) => setField?.(node.key, ev.target.value)}
-              className="rounded-md border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2 py-1 text-[12.5px] text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+              className="rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2 py-1 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)]"
             />
           ) : (
             <input
               value={value}
               placeholder={node.placeholder}
               onChange={(ev) => setField?.(node.key, ev.target.value)}
-              className="rounded-md border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2 py-1 text-[12.5px] text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+              className="rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2 py-1 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)]"
             />
           )}
         </label>
@@ -281,7 +281,7 @@ function NodeView({
           <select
             value={value}
             onChange={(ev) => setField?.(node.key, ev.target.value)}
-            className="rounded-md border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2 py-1 text-[12.5px] text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+            className="rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2 py-1 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)]"
           >
             {node.options.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -306,12 +306,12 @@ export function PluginUiPanel({
   onEvent: (event: PluginUiEvent) => void;
 }): React.ReactElement {
   return (
-    <div className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] shadow-sm">
+    <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] shadow-sm">
       <div className="flex items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 py-1.5">
-        <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-[var(--color-ink-dim)]">
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--color-ink-dim)]">
           {frame.title ?? frame.panelId}
         </span>
-        <span className="shrink-0 rounded bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-faint)]">
+        <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]">
           {plugin}
         </span>
       </div>

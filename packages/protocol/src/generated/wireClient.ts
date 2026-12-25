@@ -707,6 +707,10 @@ export class WireClient {
     return this.peer.request("session/user-bash", params);
   }
 
+  sessionWaiting(params: Record<string, never>): Promise<{waiting:{sessionId:string;  kinds:("permission"|"question")[]}[]}> {
+    return this.peer.request("session/waiting", params);
+  }
+
   shutdown(params: {}): Promise<Record<string, never>> {
     return this.peer.request("shutdown", params);
   }

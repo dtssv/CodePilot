@@ -70,7 +70,7 @@ export function useSessionOps({
   );
 
   const openWorkspace = useCallback(
-    async (raw: string) => {
+    async (raw: string, opts?: { holdTranscript?: boolean }) => {
       const cwd = raw.trim().replace(/\/+$/, "") || raw.trim();
       if (!cwd) return;
       try {
@@ -86,21 +86,23 @@ export function useSessionOps({
             workspaces: ws,
           });
         }
- // Leave the previous workspace's transcript; sessions are cwd-bound.
- // Clear any stale model (e.g. hardcoded session default) before restore.
-        if (live.current.cwd !== cwd || live.current.sessionId) {
+        const hold = opts?.holdTranscript === true;
+        // A plain workspace open leaves the previous transcript. Cross-cwd
+        // resume keeps the current paint until the new session history arrives.
+        if (!hold && (live.current.cwd !== cwd || live.current.sessionId)) {
           dispatch({ type: "session-closed" });
         }
         dispatch({ type: "set-cwd", cwd });
         live.current = {
           ...live.current,
           cwd,
-          sessionId: undefined,
-          model: undefined,
-          providerId: undefined,
+          ...(hold
+            ? {}
+            : { sessionId: undefined, model: undefined, providerId: undefined }),
         };
-        await refreshSessions();
-        await applyPreferredModel(cwd);
+        if (hold) void refreshSessions();
+        else await refreshSessions();
+        if (!hold) await applyPreferredModel(cwd);
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
       }

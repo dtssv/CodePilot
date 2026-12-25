@@ -31,7 +31,9 @@ import {
   modelShellEnv,
   sandboxUnavailableHint,
   buildSandboxUnavailable,
+  formatSandboxOffNote,
   formatSandboxPromptNote,
+  formatShellEnvironment,
   SANDBOX_PROMPT_EXTRA_ROOTS_CAP,
 } from "@codepilot/sandbox/sandbox.js";
 import { chmod, mkdtemp, writeFile, symlink, mkdir, rm } from "node:fs/promises";
@@ -1243,8 +1245,8 @@ describe("formatSandboxPromptNote", () => {
     });
     expect(note).toContain("mode=workspace-write");
     expect(note).toContain("network=allowed");
-    expect(note).toContain("OS jail: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only) + 2 extra");
-    expect(note).toContain("request access; do not tweak-and-retry");
+    expect(note).toContain("Writable: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only) + 2 extra");
+    expect(note).toMatch(/Writes elsewhere → request access .*do not tweak-and-retry/);
     expect(note).toContain("  - /work/extra-a");
     expect(note).toContain("  - /work/extra-b");
     // Defaults must not be enumerated (was the cache/prompt bloat).
@@ -1260,7 +1262,7 @@ describe("formatSandboxPromptNote", () => {
       extraWritablePaths: [],
     });
     expect(note).toContain("network=blocked");
-    expect(note).toContain("OS jail: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only).");
+    expect(note).toContain("Writable: cwd + project-private TMPDIR + project scratch (~/.codepilot itself is read-only).");
     expect(note).not.toContain("Extra writable roots");
     expect(note).not.toMatch(/\+ \d+ extra/);
   });
@@ -1336,7 +1338,7 @@ describe("formatSandboxPromptNote", () => {
     expect(note).toContain("install bubblewrap");
   });
 
-  it("declares the Linux execution environment on wsl-bwrap", () => {
+  it("keeps shell facts out of the posture note and shows the WSL temp path", () => {
     const note = formatSandboxPromptNote({
       mode: "workspace-write",
       network: true,
@@ -1344,52 +1346,19 @@ describe("formatSandboxPromptNote", () => {
       backend: "wsl-bwrap",
       tmpWrite: "private",
       privateTmpDir: "D:\\work\\proj\\.codepilot\\tmp",
-      wsl: { interop: true, missingTools: ["node"] },
     });
-    expect(note).toContain("Linux /bin/sh inside the WSL2 distro, NOT Windows cmd");
-    expect(note).toContain("POSIX syntax");
-    expect(note).toContain("/mnt/<drive>/...");
-    expect(note).toContain("read_file/edit_file/write_file) keep using Windows paths");
-    expect(note).toContain("/mnt/d/work/proj/.codepilot/tmp");
+    expect(note).toContain("/mnt/d/work/proj/.codepilot/tmp; /tmp maps to it");
     expect(note).not.toContain("D:\\work\\proj\\.codepilot\\tmp");
-    expect(note).toContain("via interop as <name>.exe");
-    expect(note).toContain("WSL distro PATH lacks: node");
-    expect(note).toContain("escalate_sandbox on Windows runs THAT command in native cmd.exe");
+    expect(note).toContain("Reads: anywhere except credential paths");
+    expect(note).not.toContain("POSIX");
   });
 
-  it("keeps conditional wsl lines out when the probe did not answer or disprove them", () => {
-    const noProbe = formatSandboxPromptNote({
-      mode: "workspace-write",
-      network: true,
-      extraWritablePaths: [],
-      backend: "wsl-bwrap",
-    });
-    expect(noProbe).toContain("Linux /bin/sh inside the WSL2 distro");
-    expect(noProbe).not.toContain("via interop as <name>.exe");
-    expect(noProbe).not.toContain("WSL distro PATH lacks");
-
-    const noInterop = formatSandboxPromptNote({
-      mode: "workspace-write",
-      network: true,
-      extraWritablePaths: [],
-      backend: "wsl-bwrap",
-      wsl: { interop: false, missingTools: [] },
-    });
-    expect(noInterop).not.toContain("via interop as <name>.exe");
-    expect(noInterop).not.toContain("WSL distro PATH lacks");
-  });
-
-  it("never mentions the Linux environment on non-wsl backends", () => {
-    for (const backend of ["seatbelt", "bwrap", "landlock", "win32-jobobject"]) {
-      const note = formatSandboxPromptNote({
-        mode: "workspace-write",
-        network: true,
-        extraWritablePaths: [],
-        backend,
-      });
-      expect(note).not.toContain("WSL2 distro");
-      expect(note).not.toContain("cmd.exe, not in WSL");
-    }
+  it("claims a read scope only for backends that do not limit reads to the listed roots", () => {
+    const noteFor = (backend: string) =>
+      formatSandboxPromptNote({ mode: "workspace-write", network: true, extraWritablePaths: [], backend });
+    expect(noteFor("win32-acl")).toContain("Reads: not limited to these roots");
+    expect(noteFor("seatbelt")).not.toContain("Reads:");
+    expect(noteFor("bwrap")).not.toContain("Reads:");
   });
 
   it("shows the host form of the private temp dir on non-wsl backends", () => {
@@ -1402,6 +1371,59 @@ describe("formatSandboxPromptNote", () => {
       privateTmpDir: "/Users/x/proj/.codepilot/tmp",
     });
     expect(note).toContain("/Users/x/proj/.codepilot/tmp");
+  });
+});
+
+describe("formatShellEnvironment", () => {
+  it("describes the WSL shell with probed interop and toolchain facts", () => {
+    const text = formatShellEnvironment({
+      backend: "wsl-bwrap",
+      platform: "win32",
+      wsl: { interop: true, missingTools: ["node"] },
+    });
+    expect(text).toContain("Linux /bin/sh inside WSL2");
+    expect(text).toContain("/mnt/<drive>/...");
+    expect(text).toContain("File tools keep Windows paths");
+    expect(text).toContain("run as <name>.exe");
+    expect(text).toContain("Missing in WSL: node — use the Windows <name>.exe.");
+    expect(text).toContain("escalate_sandbox runs that one command in native cmd.exe");
+  });
+
+  it("omits interop and toolchain lines the probe did not establish", () => {
+    for (const wsl of [undefined, null, { interop: false, missingTools: [] }]) {
+      const text = formatShellEnvironment({ backend: "wsl-bwrap", platform: "win32", wsl });
+      expect(text).toContain("Linux /bin/sh inside WSL2");
+      expect(text).not.toContain("<name>.exe");
+      expect(text).not.toContain("Missing in WSL");
+    }
+    const noInterop = formatShellEnvironment({
+      backend: "wsl-bwrap",
+      platform: "win32",
+      wsl: { interop: false, missingTools: ["node"] },
+    });
+    expect(noInterop).toContain("Missing in WSL: node.");
+    expect(noInterop).not.toContain("<name>.exe");
+  });
+
+  it("names cmd.exe on native Windows and stays silent on POSIX hosts", () => {
+    expect(formatShellEnvironment({ backend: "win32-acl", platform: "win32" })).toContain("cmd.exe");
+    // The win32 launcher ignores a configured shell; without one it decides.
+    expect(
+      formatShellEnvironment({ backend: "win32-acl", platform: "win32", configuredShell: "pwsh.exe" }),
+    ).toContain("cmd.exe");
+    expect(formatShellEnvironment({ backend: "none", platform: "win32", configuredShell: "pwsh.exe" })).toBe("");
+    for (const backend of ["seatbelt", "bwrap", "landlock", "none"]) {
+      expect(formatShellEnvironment({ backend, platform: "linux" })).toBe("");
+    }
+  });
+
+  it("mode=off overrides the cached WSL facts, and only those", () => {
+    const off = formatSandboxOffNote({ backend: "wsl-bwrap" });
+    expect(off).toContain("mode=off");
+    expect(off).toContain("native Windows cmd.exe");
+    expect(off).toContain("<shell_environment> do not apply");
+    expect(formatSandboxOffNote({ backend: "wsl-bwrap", configuredShell: "pwsh.exe" })).toContain("pwsh.exe");
+    expect(formatSandboxOffNote({ backend: "seatbelt" })).toBe("Sandbox: mode=off (no OS confinement).");
   });
 });
 

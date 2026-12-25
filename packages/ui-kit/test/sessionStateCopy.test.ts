@@ -16,7 +16,7 @@ import {
 describe("fork/clone notices", () => {
   it("fork notice is canonical and carries no session id", () => {
     const copy = forkNoticeCopy();
-    expect(copy).toBe("Forked — switching to the new session.");
+    expect(copy).toBe("Created a new session.");
     expect(copy).not.toMatch(/[0-9a-f]{8}-/);
   });
 
@@ -43,7 +43,7 @@ describe("notice kind labels", () => {
   it("covers every background completion kind the engine emits", () => {
     expect(noticeKindLabel("background_subagent_completion")).toBe("Background sub-agent");
     expect(noticeKindLabel("background_job_completion")).toBe("Background job");
-    expect(noticeKindLabel("sandbox_escalation_verdict")).toBe("Sandbox escalation");
+    expect(noticeKindLabel("sandbox_escalation_verdict")).toBe("Sandbox permission request");
   });
 
   it("unknown kinds fall back to the generic label", () => {

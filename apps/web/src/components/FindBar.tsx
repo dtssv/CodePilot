@@ -71,7 +71,7 @@ export function FindBar({
     <div
       role="search"
       aria-label={placeholder}
-      className={`flex items-center gap-1 rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] shadow-lg ${
+      className={`flex items-center gap-1 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] shadow-lg ${
         compact ? "px-1.5 py-1" : "px-2 py-1.5"
       }`}
     >
@@ -97,11 +97,11 @@ export function FindBar({
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className={`bg-transparent text-[12.5px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)] ${
+        className={`bg-transparent text-[13px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-faint)] ${
           compact ? "w-24" : "w-40"
         }`}
       />
-      <span className="min-w-[3.2rem] shrink-0 text-right text-[10.5px] tabular-nums text-[var(--color-ink-faint)]">
+      <span className="min-w-[3.2rem] shrink-0 text-right text-[11px] tabular-nums text-[var(--color-ink-faint)]">
         {find.total === 0
           ? find.query === ""
             ? ""
@@ -114,9 +114,9 @@ export function FindBar({
           aria-pressed={find.caseSensitive}
           title={t("Match case")}
           onClick={find.toggleCaseSensitive}
-          className={`shrink-0 rounded px-1 text-[10.5px] font-medium transition-colors ${
+          className={`shrink-0 rounded-sm px-1 text-[11px] font-medium transition-colors ${
             find.caseSensitive
-              ? "bg-[var(--color-accent-dim)] text-[var(--color-accent)]"
+              ? "bg-[var(--color-surface-hover)] text-[var(--color-ink)]"
               : "text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
           }`}
         >
@@ -129,7 +129,7 @@ export function FindBar({
         title={`${t("Previous match")} (Shift+Enter)`}
         disabled={find.total === 0}
         onClick={() => step(-1)}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)] disabled:opacity-30"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)] disabled:opacity-30"
       >
         <ChevronIcon open className="h-3 w-3 -rotate-90" />
       </button>
@@ -139,7 +139,7 @@ export function FindBar({
         title={`${t("Next match")} (Enter)`}
         disabled={find.total === 0}
         onClick={() => step(1)}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)] disabled:opacity-30"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)] disabled:opacity-30"
       >
         <ChevronIcon open className="h-3 w-3 rotate-90" />
       </button>
@@ -148,7 +148,7 @@ export function FindBar({
         aria-label={t("Close")}
         title={`${t("Close")} (Esc)`}
         onClick={onClose}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-[var(--color-ink-faint)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
       >
         <XIcon className="h-3 w-3" />
       </button>

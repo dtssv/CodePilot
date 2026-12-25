@@ -152,4 +152,35 @@ describe("tool_surface durable control event", () => {
     const reseeded = (reopened as unknown as { activatedToolNames: Set<string> }).activatedToolNames;
     expect(reseeded.has("web_fetch")).toBe(true);
   }, 30000);
+
+  it("a nested goal status reaches the session as a goal_status event", async () => {
+    dir = mkdtempSync(join(tmpdir(), "tool-surface-"));
+    const provider = new ScriptedChatProvider([
+      toolCallTurn({
+        type: "tool_use",
+        id: "call_goal",
+        name: "code_mode",
+        input: { code: 'return await tools.call("goal", { action: "status", status: "completed", reason: "green" });' },
+      }),
+      textTurn("done"),
+    ]);
+    session = makeSession("test_nested_goal_status", provider);
+    await session.lifecycle.init();
+    await promptAndWait(session, "finish");
+    const status = readPersistedEvents(session.id).find((e) => e.type === "goal_status");
+    expect(status).toMatchObject({ status: "completed", reason: "green" });
+  }, 30000);
+
+  it("a running goal round advertises goal; an ordinary turn does not", async () => {
+    dir = mkdtempSync(join(tmpdir(), "tool-surface-"));
+    const provider = new ScriptedChatProvider([textTurn("one"), textTurn("two")]);
+    session = makeSession("test_goal_wire", provider);
+    await session.lifecycle.init();
+    await promptAndWait(session, "ordinary");
+    expect((provider.calls[0]?.tools ?? []).map((t) => t.name)).not.toContain("goal");
+
+    session.introspection.emitGoalProgress({ round: 1, status: "running" });
+    await promptAndWait(session, "round 1");
+    expect((provider.calls.at(-1)?.tools ?? []).map((t) => t.name)).toContain("goal");
+  }, 30000);
 });

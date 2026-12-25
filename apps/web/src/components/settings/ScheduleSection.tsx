@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { t } from "../../i18n.js";
+import { modeLabel } from "../chrome/mode.js";
 import { XIcon } from "../Icons.js";
 import type { ScheduleModelOpt, Task } from "./types.js";
 
@@ -132,7 +133,7 @@ export function ScheduleSection({
           return (
             <div
               key={task.id}
-              className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-edge-subtle)] px-2.5 py-2 text-[12px]"
+              className="flex flex-wrap items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] px-2.5 py-2 text-[12px]"
             >
               <span className={task.enabled ? "text-[var(--color-add)]" : "text-[var(--color-ink-faint)]"}>
                 {task.enabled ? "●" : "○"}
@@ -146,10 +147,10 @@ export function ScheduleSection({
                     {task.agentMode && task.agentMode !== "agent" ? ` · ${task.agentMode}` : ""}]
                   </span>
                   {neverRun ? (
-                    <span className="ml-1 text-[10px] text-[var(--color-accent)]">{t("pending")}</span>
+                    <span className="ml-1 text-[11px] text-[var(--color-ink-dim)]">{t("pending")}</span>
                   ) : (
                     <span
-                      className={`ml-1 text-[10px] ${
+                      className={`ml-1 text-[11px] ${
                         task.lastStatus === "error"
                           ? "text-[var(--color-remove)]"
                           : "text-[var(--color-ink-faint)]"
@@ -160,7 +161,7 @@ export function ScheduleSection({
                   )}
                 </span>
                 {!neverRun && (
-                  <span className="mt-0.5 block truncate text-[10px] text-[var(--color-ink-faint)]">
+                  <span className="mt-0.5 block truncate text-[11px] text-[var(--color-ink-faint)]">
                     {t("Last run")}: {new Date(task.lastRunAt as number).toLocaleString()}
                     {typeof task.runCount === "number" ? ` · ${t("Runs")}: ${task.runCount}` : ""}
                     {task.lastStatus === "error" && task.lastError ? ` · ${task.lastError}` : ""}
@@ -196,14 +197,14 @@ export function ScheduleSection({
           onClick={closeForm}
         >
           <div
-            className="flex max-h-[min(640px,90vh)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
+            className="flex max-h-[min(640px,90vh)] w-full max-w-lg flex-col overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label={editingTaskId ? t("Edit") : t("New scheduled task")}
           >
             <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-4">
-              <div className="min-w-0 flex-1 text-[13.5px] font-semibold text-[var(--color-ink)]">
+              <div className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--color-ink)]">
                 {editingTaskId ? t("Edit") : t("New scheduled task")}
               </div>
               <button type="button" className="cp-icon-btn" title={t("Close")} onClick={closeForm}>
@@ -222,7 +223,7 @@ export function ScheduleSection({
               <label className="block">
                 <span className="cp-eyebrow">{t("Prompt")}</span>
                 <textarea
-                  className="cp-input mt-0.5 min-h-24 w-full text-[12.5px]"
+                  className="cp-input mt-0.5 min-h-24 w-full text-[13px]"
                   value={idlePrompt}
                   onChange={(e) => setIdlePrompt(e.target.value)}
                   placeholder={t("e.g. Summarize unread Feishu docs and draft a status update")}
@@ -232,7 +233,7 @@ export function ScheduleSection({
                 <label className="block">
                   <span className="cp-eyebrow">{t("Task type")}</span>
                   <select
-                    className="cp-input mt-0.5 w-full text-[12.5px]"
+                    className="cp-input mt-0.5 w-full text-[13px]"
                     value={taskKind}
                     onChange={(e) =>
                       setTaskKind(
@@ -253,7 +254,7 @@ export function ScheduleSection({
                     <span className="cp-eyebrow">{t("Run at")}</span>
                     <input
                       type="datetime-local"
-                      className="cp-input mt-0.5 w-full text-[12.5px]"
+                      className="cp-input mt-0.5 w-full text-[13px]"
                       value={taskOnceAt}
                       onChange={(e) => setTaskOnceAt(e.target.value)}
                     />
@@ -264,7 +265,7 @@ export function ScheduleSection({
                     <span className="cp-eyebrow">{t("Run at")}</span>
                     <input
                       type="time"
-                      className="cp-input mt-0.5 w-full text-[12.5px]"
+                      className="cp-input mt-0.5 w-full text-[13px]"
                       value={taskAt}
                       onChange={(e) => setTaskAt(e.target.value)}
                     />
@@ -276,7 +277,7 @@ export function ScheduleSection({
                     <input
                       type="number"
                       min={1}
-                      className="cp-input mt-0.5 w-full text-[12.5px]"
+                      className="cp-input mt-0.5 w-full text-[13px]"
                       value={taskEvery}
                       onChange={(e) => setTaskEvery(Math.max(1, Number(e.target.value) || 1))}
                     />
@@ -287,7 +288,7 @@ export function ScheduleSection({
                     <span className="cp-eyebrow">{t("Cron expression")}</span>
                     <input
                       type="text"
-                      className="cp-input mt-0.5 w-full font-mono text-[12.5px]"
+                      className="cp-input mt-0.5 w-full font-mono text-[13px]"
                       value={taskCron}
                       onChange={(e) => setTaskCron(e.target.value)}
                       placeholder="0 9 * * 1-5"
@@ -317,7 +318,7 @@ export function ScheduleSection({
                           style={
                             on
                               ? {
-                                  borderColor: "var(--color-accent)",
+                                  borderColor: "var(--color-ink)",
                                   color: "var(--color-ink)",
                                 }
                               : undefined
@@ -342,7 +343,7 @@ export function ScheduleSection({
                   <span className="cp-eyebrow">{t("Timezone (optional)")}</span>
                   <input
                     type="text"
-                    className="cp-input mt-0.5 w-full text-[12.5px]"
+                    className="cp-input mt-0.5 w-full text-[13px]"
                     value={taskTimezone}
                     onChange={(e) => setTaskTimezone(e.target.value)}
                     placeholder="America/New_York"
@@ -353,7 +354,7 @@ export function ScheduleSection({
                 <label className="block">
                   <span className="cp-eyebrow">{t("Model")}</span>
                   <select
-                    className="cp-input mt-0.5 w-full text-[12.5px]"
+                    className="cp-input mt-0.5 w-full text-[13px]"
                     value={idleModelKey}
                     onChange={(e) => setIdleModelKey(e.target.value)}
                   >
@@ -368,13 +369,13 @@ export function ScheduleSection({
                 <label className="block">
                   <span className="cp-eyebrow">{t("Tool mode")}</span>
                   <select
-                    className="cp-input mt-0.5 w-full text-[12.5px]"
+                    className="cp-input mt-0.5 w-full text-[13px]"
                     value={idleAgentMode}
                     onChange={(e) => setIdleAgentMode(e.target.value as "chat" | "plan" | "agent")}
                   >
-                    <option value="agent">{t("Agent (full tools)")}</option>
-                    <option value="plan">{t("Plan")}</option>
-                    <option value="chat">{t("Chat (read-leaning)")}</option>
+                    <option value="agent">{modeLabel("agent")}</option>
+                    <option value="plan">{modeLabel("plan")}</option>
+                    <option value="chat">{modeLabel("chat")}</option>
                   </select>
                 </label>
               </div>

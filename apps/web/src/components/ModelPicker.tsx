@@ -104,7 +104,7 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
       <div
         ref={menuRef}
         role="listbox"
-        className="fixed z-[200] max-h-80 overflow-auto rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
+        className="fixed z-[200] max-h-80 overflow-auto rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
         style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}
       >
         {loading && models.length === 0 && (
@@ -128,7 +128,7 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
                 <div
                   key={m.id}
                   className={`px-2 py-1 ${
-                    active ? "bg-[var(--color-accent-dim)]" : "hover:bg-[var(--color-surface-hover)]"
+                    active ? "bg-[var(--color-surface-hover)]" : "hover:bg-[var(--color-surface-hover)]"
                   }`}
                 >
                   <button
@@ -154,7 +154,7 @@ export function ModelPicker({ cp }: { cp: Codepilot }): React.ReactElement | nul
       <button
         ref={btnRef}
         type="button"
-        className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-lg bg-[var(--color-surface-sunken)] px-2 text-left text-[11.5px] font-medium text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+        className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-sm bg-[var(--color-surface-sunken)] px-2 text-left text-[12px] font-medium text-[var(--color-ink-dim)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
         onClick={() => setOpen((v) => !v)}
         title={`${t("Switch model")}: ${fullLabel}`}
         aria-haspopup="listbox"

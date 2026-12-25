@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { t } from "../i18n.js";
 import { openFeature } from "./FeatureDialog.js";
-import { BookIcon, BrainIcon, ClockIcon, MoreHorizontalIcon, UsersIcon , ShieldIcon } from "./Icons.js";
+import { BookIcon, BotIcon, ClockIcon, MoreHorizontalIcon, ShieldIcon, SignalIcon } from "./Icons.js";
 
 export type FeatureEntry = {
   id: "hub" | "schedule" | "remote" | "subagents" | "permissions";
@@ -26,7 +26,7 @@ export const FEATURE_ENTRIES: readonly FeatureEntry[] = [
   {
     id: "subagents",
     label: "Sub-agents",
-    Icon: BrainIcon,
+    Icon: BotIcon,
     run: () => openFeature("subagents"),
   },
   {
@@ -38,7 +38,7 @@ export const FEATURE_ENTRIES: readonly FeatureEntry[] = [
   {
     id: "remote",
     label: "Remote",
-    Icon: UsersIcon,
+    Icon: SignalIcon,
     run: () => openFeature("remote"),
   },
   {
@@ -51,7 +51,7 @@ export const FEATURE_ENTRIES: readonly FeatureEntry[] = [
 
 /** Match WorkspaceSessionNav secondary rows (`Open workspace…`). */
 const ROW =
-  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-40";
+  "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-40";
 
 export function FeatureMenu({ disabled }: { disabled?: boolean }): React.ReactElement {
   return (
@@ -65,7 +65,7 @@ export function FeatureMenu({ disabled }: { disabled?: boolean }): React.ReactEl
           title={t(label)}
           onClick={run}
         >
-          <Icon className="h-3.5 w-3.5 shrink-0" />
+          <Icon className="h-4 w-4 shrink-0 text-[var(--color-ink-faint)]" />
           <span className="truncate">{t(label)}</span>
         </button>
       ))}
@@ -113,7 +113,7 @@ export function FeatureOverflowMenu({ disabled }: { disabled?: boolean }): React
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-[60] mt-1 min-w-[11.5rem] overflow-hidden rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
+          className="absolute right-0 top-full z-[60] mt-1 min-w-[11.5rem] overflow-hidden rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] py-1 shadow-lg"
         >
           {FEATURE_ENTRIES.map(({ id, label, Icon, run }) => (
             <button
@@ -126,7 +126,7 @@ export function FeatureOverflowMenu({ disabled }: { disabled?: boolean }): React
                 run();
               }}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-dim)]" />
+              <Icon className="h-4 w-4 shrink-0 text-[var(--color-ink-faint)]" />
               <span className="truncate">{t(label)}</span>
             </button>
           ))}

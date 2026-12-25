@@ -96,7 +96,7 @@ function PluginUserConfigForm({
 }): React.ReactElement {
   const keys = Object.keys(schema).sort();
   return (
-    <div className="mt-2 space-y-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-2.5 py-2" data-plugin-config={plugin}>
+    <div className="mt-2 space-y-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface)] px-2.5 py-2" data-plugin-config={plugin}>
       {keys.map((key) => {
         const field = schema[key];
         const current = values[key];
@@ -104,9 +104,9 @@ function PluginUserConfigForm({
         return (
           <div key={key} className="flex items-start gap-2">
             <span className="min-w-0 flex-1">
-              <span className="block text-[11.5px] font-medium text-[var(--color-ink)]">{label}</span>
+              <span className="block text-[12px] font-medium text-[var(--color-ink)]">{label}</span>
               {field.description && (
-                <span className="block text-[10.5px] leading-3.5 text-[var(--color-ink-faint)]">{field.description}</span>
+                <span className="block text-[11px] leading-3.5 text-[var(--color-ink-faint)]">{field.description}</span>
               )}
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
@@ -120,7 +120,7 @@ function PluginUserConfigForm({
                 />
               ) : field.type === "string" && field.options && field.options.length > 0 ? (
                 <select
-                  className="cp-input py-0.5 text-[11.5px]"
+                  className="cp-input py-0.5 text-[12px]"
                   disabled={disabled}
                   value={typeof current === "string" ? current : ""}
                   onChange={(e) => onWrite(key, e.target.value)}
@@ -135,7 +135,7 @@ function PluginUserConfigForm({
               ) : field.type === "number" ? (
                 <input
                   type="number"
-                  className="cp-input w-24 py-0.5 text-right text-[11.5px]"
+                  className="cp-input w-24 py-0.5 text-right text-[12px]"
                   disabled={disabled}
                   defaultValue={typeof current === "number" ? current : ""}
                   onBlur={(e) => {
@@ -151,7 +151,7 @@ function PluginUserConfigForm({
               ) : (
                 <input
                   type="text"
-                  className="cp-input w-44 py-0.5 text-[11.5px]"
+                  className="cp-input w-44 py-0.5 text-[12px]"
                   disabled={disabled}
                   defaultValue={typeof current === "string" ? current : ""}
                   spellCheck={false}
@@ -165,7 +165,7 @@ function PluginUserConfigForm({
               )}
               <button
                 type="button"
-                className="cp-btn-ghost px-1 py-0.5 text-[10px]"
+                className="cp-btn-ghost px-1 py-0.5 text-[11px]"
                 disabled={disabled}
                 title={t("Reset to the declared default")}
                 onClick={() => onReset(key)}
@@ -372,18 +372,18 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent-dim)] px-3 py-2 text-[12px] text-[var(--color-ink)]">
+        <div className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-3 py-2 text-[12px] text-[var(--color-ink)]">
           {notice}
         </div>
       )}
 
       {view === "add" ? (
-        <div className="space-y-2 rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-3">
+        <div className="space-y-2 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-3">
           <span className="cp-eyebrow">{t("Install from a git URL or local path")}</span>
           <input
             className="cp-input mt-0.5 w-full font-mono text-[12px]"
@@ -401,7 +401,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
             spellCheck={false}
           />
           {confirming === "__url__" && (
-            <div className="space-y-2 rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2">
+            <div className="space-y-2 rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2">
               {inspecting === sourceInput.trim() ? (
                 <p className="text-[11px] text-[var(--color-ink-faint)]">{t("Inspecting")}…</p>
               ) : reportError ? (
@@ -445,7 +445,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
         <>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              className="cp-input min-w-0 flex-1 text-[12.5px]"
+              className="cp-input min-w-0 flex-1 text-[13px]"
               placeholder={t("Search plugins…")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -479,7 +479,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                 return (
                   <div
                     key={p.name}
-                    className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
+                    className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
                   >
                     <div className="flex items-center gap-2.5">
                       <span
@@ -555,7 +555,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                 return (
                   <div
                     key={p.name}
-                    className="rounded-xl border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
+                    className="rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-raised)] px-3 py-2.5"
                   >
                     <div className="flex items-start gap-2.5">
                       <span className="min-w-0 flex-1">
@@ -568,12 +568,12 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                             <span className="shrink-0 text-[11px] text-[var(--color-ink-faint)]">· {p.author}</span>
                           )}
                           {already && (
-                            <span className="shrink-0 rounded bg-[var(--color-accent-dim)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-ink)]">
+                            <span className="shrink-0 rounded-sm bg-[var(--color-surface-sunken)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-ink)]">
                               {t("Installed")}
                             </span>
                           )}
                         </span>
-                        <span className="mt-0.5 block text-[11.5px] leading-4 text-[var(--color-ink-dim)]">
+                        <span className="mt-0.5 block text-[12px] leading-4 text-[var(--color-ink-dim)]">
                           {p.description}
                         </span>
                         {p.tags && p.tags.length > 0 && (
@@ -581,7 +581,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                             {p.tags.map((tag) => (
                               <span
                                 key={tag}
-                                className="rounded bg-[var(--color-surface)] px-1.5 py-0.5 text-[10px] text-[var(--color-ink-faint)]"
+                                className="rounded-sm bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-faint)]"
                               >
                                 {tag}
                               </span>
@@ -605,7 +605,7 @@ export function PluginsPanel({ cp }: { cp: Codepilot }): React.ReactElement {
                       )}
                     </div>
                     {isConfirming && !already && (
-                      <div className="mt-2 space-y-2 rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2">
+                      <div className="mt-2 space-y-2 rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2">
                         <p className="text-[11px] leading-4 text-[var(--color-ink-dim)]">
                           {describe[p.name] ?? `${t("Installs from")}: ${p.source}`}
                         </p>

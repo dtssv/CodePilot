@@ -29,14 +29,14 @@ const CATEGORY_LABELS: Record<string, string> = {
 /** Stable per-category tint so a category keeps the same colour across the
  * stacked bar and the legend. */
 const CATEGORY_TINTS: Record<string, string> = {
-  system: "var(--color-accent)",
-  skills: "#8b5cf6",
-  tools: "#0ea5e9",
-  mcp: "#14b8a6",
-  mcp_deferred: "#94a3b8",
-  conversation: "#f59e0b",
-  lastMessage: "#ec4899",
-  subagent: "#64748b",
+  system: "var(--color-ink)",
+  skills: "var(--color-ink-dim)",
+  tools: "color-mix(in srgb, var(--color-ink) 62%, var(--color-bg))",
+  mcp: "color-mix(in srgb, var(--color-ink) 48%, var(--color-bg))",
+  mcp_deferred: "var(--color-ink-faint)",
+  conversation: "color-mix(in srgb, var(--color-ink-dim) 70%, var(--color-bg))",
+  lastMessage: "color-mix(in srgb, var(--color-ink-faint) 80%, var(--color-bg))",
+  subagent: "color-mix(in srgb, var(--color-ink-faint) 55%, var(--color-bg))",
 };
 
 function tintFor(category: string): string {
@@ -167,7 +167,7 @@ export function ContextGauge({
         ref={menuRef}
         role="dialog"
         aria-label={t("Context window usage")}
-        className="fixed z-[200] rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-3 shadow-lg"
+        className="fixed z-[200] rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-3 shadow-lg"
         style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}
       >
         <div className="mb-2 flex items-baseline justify-between">
@@ -179,7 +179,7 @@ export function ContextGauge({
           </span>
         </div>
 
-        <div className="mb-1 flex h-2 w-full overflow-hidden rounded-full bg-[var(--color-surface-sunken)]">
+        <div className="mb-1 flex h-2 w-full overflow-hidden rounded-sm bg-[var(--color-surface-sunken)]">
           {cats.map((c) => {
             // Fill the bar up to the effective-total fraction of the window so
             // the stacked bar agrees with the ring/percent even when the ground
@@ -225,7 +225,7 @@ export function ContextGauge({
         </ul>
 
         {deferredCats.length > 0 && (
-          <div className="mt-2 border-t border-[var(--color-edge-subtle)] pt-2 text-[10.5px] text-[var(--color-ink-faint)]">
+          <div className="mt-2 border-t border-[var(--color-edge-subtle)] pt-2 text-[11px] text-[var(--color-ink-faint)]">
             {deferredCats.map((c) => (
               <div key={c.category} className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate">
@@ -240,7 +240,7 @@ export function ContextGauge({
         )}
 
         {report.duplicateReads.length > 0 && (
-          <div className="mt-2.5 border-t border-[var(--color-edge-subtle)] pt-2 text-[10.5px] text-[var(--color-ink-faint)]">
+          <div className="mt-2.5 border-t border-[var(--color-edge-subtle)] pt-2 text-[11px] text-[var(--color-ink-faint)]">
             {t("Duplicate reads — consider /compact")}:
             <ul className="mt-1 space-y-0.5">
               {report.duplicateReads.slice(0, 3).map((d) => (
@@ -264,10 +264,10 @@ export function ContextGauge({
         title={`${t("Context window")}: ${pct.toFixed(1)}%`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex items-center gap-1 rounded-md px-1 py-0.5 tabular-nums transition-colors hover:bg-[var(--color-surface-hover)]"
+        className="flex items-center gap-1 rounded-sm px-1 py-0.5 tabular-nums transition-colors hover:bg-[var(--color-surface-hover)]"
       >
         <Ring fraction={frac} color={ringColor} />
-        <span className="text-[10.5px] font-medium" style={{ color: SEVERITY_TEXT[sev] }}>
+        <span className="text-[11px] font-medium" style={{ color: SEVERITY_TEXT[sev] }}>
           {pct.toFixed(0)}%
         </span>
       </button>

@@ -149,6 +149,9 @@ function emitGoalProgress(host: Session, info: {
   reason?: string;
   blockedReason?: string;
 }): void {
+  // Each round's prompt asks for a `goal` status call, so the off-wire tool
+  // has to be on the wire before that round reaches the provider.
+  if (info.status === "running") host.activatedToolNames.add("goal");
   host.notify({
     type: "goal_progress",
     round: info.round,
@@ -296,10 +299,18 @@ export function createSessionDomainFacades(host: Session): SessionDomainFacades 
         // Plugin watch arms only after init completes: the trigger replays
         // the full reload pipeline, so every surface reload swaps must
         // already exist before the first file event can fire.
-        bindPluginWatch(host, {
-          reload: () => sessionReloadImpl(host),
-          waitUntilIdle: () => sessionWaitUntilIdleImpl(host),
-        });
+        const armWatch = (): void => {
+          if (host.disposed) return;
+          bindPluginWatch(host, {
+            reload: () => sessionReloadImpl(host),
+            waitUntilIdle: () => sessionWaitUntilIdleImpl(host),
+          });
+        };
+        if (host.deferMachinery) {
+          void host.machineryReady.then(armWatch, armWatch);
+        } else {
+          armWatch();
+        }
       },
       dispose: () => sessionDisposeImpl(host),
       cancel: () => sessionCancelImpl(host),

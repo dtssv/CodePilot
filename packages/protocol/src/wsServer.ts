@@ -8,7 +8,7 @@ import { unlinkSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createTunnelProxy } from "./tunnelProxy.js";
 import { resolve } from "node:path";
-import { type CodepilotConfig, killAllJobs, loadConfig, type RemoteGrant } from "@codepilot/core";
+import { type CodepilotConfig, killAllJobs, loadConfig, reapOrphanedBashProcesses, type RemoteGrant } from "@codepilot/core";
 import { type WebSocket, WebSocketServer } from "ws";
 import { createGatewayHandler } from "./gateway/server.js";
 import { Peer } from "./rpc.js";
@@ -108,6 +108,9 @@ const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
 export async function startWebSocketServer(
   opts: WebSocketServerOptions = {},
 ): Promise<WebSocketServerHandle> {
+  // A replaced or force-killed engine cannot run its exit hook. Stop bash
+  // trees whose owner is gone before this listener accepts clients.
+  await reapOrphanedBashProcesses().catch(() => {});
   const host = opts.host ?? DEFAULT_HOST;
   const authMode = opts.auth ?? "token";
   const token =

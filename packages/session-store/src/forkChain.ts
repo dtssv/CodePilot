@@ -6,7 +6,7 @@
 // the two readers. IO here is synchronous because its callers are batch
 // index/housekeeping scans built on the synchronous SQLite API.
 
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import type { Event } from "@codepilot/contracts/events.js";
@@ -35,6 +35,36 @@ export function readSessionTextSync(dir: string, id: string): string {
   } catch {
     return "";
   }
+}
+
+/** Bytes pulled from a live transcript when only the format header is needed.
+ * The header is a single short JSON line; this window is large enough that a
+ * truncated first line is treated as a signal to fall back to a full read. */
+const HEADER_WINDOW_BYTES = 64 * 1024;
+
+/** First JSONL line of a session — the format header, or the first event on
+ * pre-header files. Live transcripts are read from the start of the file;
+ * cold `.jsonl.br` files still decompress because brotli has no prefix. */
+export function readSessionHeaderLineSync(dir: string, id: string): string {
+  const paths = sessionFilePaths(dir, id);
+  try {
+    const fd = openSync(paths.live, "r");
+    try {
+      const buf = Buffer.alloc(HEADER_WINDOW_BYTES);
+      const n = readSync(fd, buf, 0, HEADER_WINDOW_BYTES, 0);
+      const text = buf.subarray(0, n).toString("utf-8");
+      const nl = text.indexOf("\n");
+      if (nl !== -1) return text.slice(0, nl);
+      if (n < HEADER_WINDOW_BYTES) return text;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* missing live file — try cold below */
+  }
+  const text = readSessionTextSync(dir, id);
+  const nl = text.indexOf("\n");
+  return nl === -1 ? text : text.slice(0, nl);
 }
 
 /** Walk the fork chain upward from `id` with synchronous IO, collecting
@@ -75,9 +105,7 @@ export function loadSessionEventsSync(dir: string, id: string): Event[] {
  * for root sessions. Only the header line is parsed — provenance never
  * appears later in the log. */
 export function forkParentIdSync(dir: string, id: string): string | undefined {
-  const text = readSessionTextSync(dir, id);
-  const nl = text.indexOf("\n");
-  const first = nl === -1 ? text : text.slice(0, nl);
+  const first = readSessionHeaderLineSync(dir, id);
   if (!first.trim()) return undefined;
   try {
     return parseSessionForkOrigin(JSON.parse(first))?.sessionId;
@@ -96,32 +124,26 @@ export function forkChainStampSync(
   if (seen.has(id) || seen.size > 32) return 0;
   seen.add(id);
   let stamp = 0;
-  let text = "";
   const paths = sessionFilePaths(dir, id);
   try {
-    const st = statSync(paths.live);
-    stamp = st.mtimeMs;
-    text = readFileSync(paths.live, "utf-8");
+    stamp = statSync(paths.live).mtimeMs;
   } catch {
     try {
-      const st = statSync(paths.cold);
-      stamp = st.mtimeMs;
-      text = readSessionTextSync(dir, id);
+      stamp = statSync(paths.cold).mtimeMs;
     } catch {
       return 0;
     }
   }
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
+  const first = readSessionHeaderLineSync(dir, id);
+  if (first.trim()) {
     try {
-      const parsed = JSON.parse(line) as Event;
+      const parsed = JSON.parse(first) as Event;
       if (parseSessionFormatHeader(parsed) !== null) {
         const parentId = parseSessionForkOrigin(parsed)?.sessionId;
         if (parentId) stamp = Math.max(stamp, forkChainStampSync(dir, parentId, seen));
-        break;
       }
     } catch {
-      /* skip malformed */
+      /* skip malformed header */
     }
   }
   return stamp;
@@ -143,15 +165,13 @@ export function forkChildrenIdsSync(parentId: string, dir: string = getSessionsD
 export function referencedSessionIdsSync(dir: string = getSessionsDir()): Set<string> {
   const referenced = new Set<string>();
   for (const entry of scanSessionsDirSync(dir)) {
-    for (const line of readSessionTextSync(dir, entry.id).split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const parentId = parseSessionForkOrigin(JSON.parse(line));
-        if (parentId) referenced.add(parentId.sessionId);
-      } catch {
-        /* skip malformed */
-      }
-      break; // only the header line carries fork provenance
+    const line = readSessionHeaderLineSync(dir, entry.id);
+    if (!line.trim()) continue;
+    try {
+      const parentId = parseSessionForkOrigin(JSON.parse(line));
+      if (parentId) referenced.add(parentId.sessionId);
+    } catch {
+      /* skip malformed */
     }
   }
   return referenced;

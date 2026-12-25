@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n.js";
 import { localizePermissionReason } from "../../permissionReason.js";
 import type { PendingPermission } from "../../protocol/client.js";
-import { CheckIcon, ShieldIcon } from "../Icons.js";
-import { CategoryIcon } from "./icons.js";
+import { CheckIcon } from "../Icons.js";
 import { formatInput } from "./Steps.js";
+import { TrackRow } from "./Track.js";
 
 /**
  * Tool approval, rendered at the end of the transcript (not a modal) so the
@@ -47,6 +47,7 @@ export function PermissionCard({
   // textarea whose contents ride back as the tool result the model sees.
   const [feedbackMode, setFeedbackMode] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const feedbackRef = useRef<HTMLTextAreaElement>(null);
   const modeSwitch = isModeSwitchRequest(req);
   // Domain-gated web_fetch / web_search: the three choices are "once",
@@ -55,7 +56,7 @@ export function PermissionCard({
   const netHostCount = net?.hosts.length ?? 0;
   const netLabel = net
     ? netHostCount > 1
-      ? t("$COUNT listed hosts").replaceAll("$COUNT", String(netHostCount))
+      ? t("{count} listed hosts").replaceAll("{count}", String(netHostCount))
       : net.host
     : undefined;
   // The always buttons exist only when a grant can actually settle future
@@ -85,19 +86,12 @@ export function PermissionCard({
     if (feedbackMode) feedbackRef.current?.focus();
   }, [feedbackMode]);
   return (
-    <div className="animate-fade-in overflow-hidden rounded-xl border border-[var(--color-warn)]/40 bg-[var(--color-surface-raised)] shadow-lg shadow-black/10">
-      <div className="flex items-center gap-2 border-b border-[var(--color-edge-subtle)] bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
-        <ShieldIcon className="h-3.5 w-3.5" />
-        <span className="font-semibold">{t("Permission required")}</span>
-        <span className="text-[var(--color-ink-dim)]">
-          · {modeSwitch ? t("CodePilot wants to switch mode") : t("CodePilot wants to run")}
-        </span>
-        <span className="cp-chip">
-          <CategoryIcon name={req.toolName} className="h-3 w-3" />
-          {req.toolName}
-        </span>
-      </div>
-      <div className="p-3">
+    <div className="animate-fade-in mx-1 my-2 rounded-[14px] bg-[var(--color-surface)] px-3 py-2 shadow-[0_1px_8px_rgb(0_0_0/0.06)]">
+      <TrackRow glyph="◆" signal dash>
+        <div className="sr-only">{t("Permission required")}</div>
+      </TrackRow>
+      <TrackRow signal dash>
+        <div className="py-1 pr-1">
         {req.reason && (
           <div className="mb-2 text-[12px] text-[var(--color-ink-dim)]">
             {localizePermissionReason(req.reason)}
@@ -112,12 +106,14 @@ export function PermissionCard({
         })()}
         {net && netHostCount > 1 ? (
           <div className="mb-2 text-[12px] text-[var(--color-ink-dim)]">
-            {t("Network fallback group: $HOSTS. Always covers every listed host; a future unlisted host still asks.")
-              .replaceAll("$HOSTS", net.hosts.join(", "))}
+            {t("{host} has {n} backup hosts — always covers all {total}; any other host still asks")
+              .replaceAll("{host}", net.host)
+              .replaceAll("{n}", String(netHostCount - 1))
+              .replaceAll("{total}", String(netHostCount))}
           </div>
         ) : null}
         {req.profile ? (
-          <div className="mb-2 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2 text-[11px] leading-5 text-[var(--color-ink-dim)]">
+          <div className="mb-2 rounded-sm bg-[var(--color-surface-sunken)] px-2.5 py-2 text-[11px] leading-5 text-[var(--color-ink-dim)]">
             {req.profile.summary.map((line) => (
               <div key={line}>{line}</div>
             ))}
@@ -138,13 +134,30 @@ export function PermissionCard({
           </div>
         ) : null}
         {req.preview ? (
-          <pre className="mb-2 max-h-72 overflow-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-2.5 font-mono text-[11.5px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">
+          <pre className="mb-2 max-h-72 overflow-auto rounded-[10px] bg-[var(--color-surface-sunken)] p-2.5 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">
             {req.preview}
           </pre>
         ) : null}
-        <pre className="max-h-64 overflow-auto rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-2.5 text-[11.5px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">
+        <pre className="max-h-64 overflow-auto rounded-[10px] bg-[var(--color-surface-sunken)] p-2.5 font-mono text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink)]">
           {formatInput(req.input)}
         </pre>
+        {!feedbackMode ? (
+          <div className="mt-2 flex justify-end">
+            <button
+              ref={allowRef}
+              type="button"
+              onClick={() => onDecide("allow", req.requestId)}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--color-accent-strong)] px-3 py-1 text-[12px] font-medium text-[var(--color-accent-fg)] hover:bg-[var(--color-accent)]"
+            >
+              <CheckIcon className="h-3 w-3" />
+              {req.sandboxExpand
+                ? t("Allow folder once")
+                : modeSwitch
+                  ? t("Switch once")
+                  : t("Allow once")}
+            </button>
+          </div>
+        ) : null}
         {feedbackMode ? (
           <div className="mt-3">
             <label className="mb-1 block text-[11px] text-[var(--color-ink-dim)]">
@@ -169,7 +182,7 @@ export function PermissionCard({
               }}
               rows={3}
               placeholder={t("e.g. don't edit that file, edit src/app.ts instead")}
-              className="w-full rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-2 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-warn)]"
+              className="w-full rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] p-2 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-warn)]"
             />
             <div className="mt-2 flex items-center justify-end gap-2">
               <button
@@ -197,82 +210,102 @@ export function PermissionCard({
             </div>
           </div>
         ) : (
-          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-            <button type="button" onClick={() => setFeedbackMode(true)} className="cp-btn-ghost">
-              {t("Deny with feedback")}
-            </button>
-            <button
-              type="button"
-              onClick={() => onDecide({ decision: "abort" }, req.requestId)}
-              title={t("Refuse this call and stop the whole turn")}
-              className="cp-btn-ghost"
-            >
-              {t("Deny & stop")}
-            </button>
-            <button type="button" onClick={() => onDecide("deny", req.requestId)} className="cp-btn-danger">
-              {t("Deny")}
-            </button>
-            {alwaysAvailable && !req.sandboxExpand && !req.sandboxEscalation ? (
-              <button
-                type="button"
-                onClick={() => onDecide("always-project", req.requestId)}
-                title={
-                  net
-                    ? t("Save $RULE to this project's permissions.allow").replaceAll("$RULE", req.alwaysProposal ? grantText! : net.rule)
-                    : grantText
-                      ? t("Save $RULE to the project config for future sessions").replaceAll("$RULE", grantText)
-                      : t("Save this rule to the project config so it applies in future sessions")
-                }
-                className="cp-btn-ghost"
-              >
-                {net ? t("Always allow $HOST (project)").replaceAll("$HOST", netLabel!) : t("Always (project)")}
+          <div className="mt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 text-[12px] text-[var(--color-warn)]">
+                ⚠ {modeSwitch ? t("Switch collaboration mode?") : t("Run these commands?")}
+              </span>
+              <button type="button" onClick={() => onDecide("deny", req.requestId)} className="cp-btn">
+                {t("Deny")}
               </button>
-            ) : null}
-            {alwaysAvailable ? (
-            <button
-              type="button"
-              onClick={() => onDecide("always", req.requestId)}
-              title={
-                req.sandboxExpand
-                  ? t("Save this folder to sandbox.writablePaths for future sessions")
-                  : req.sandboxEscalation
-                    ? t("Remember this unsandboxed pattern for this session")
-                    : modeSwitch
-                      ? t("Auto-accept future mode suggestions this session")
-                      : net
-                        ? t("Allow every request to $HOST for the rest of this session").replaceAll(
-                            "$HOST",
-                            netLabel!,
-                          )
-                        : grantText
-                          ? t("Don't ask again for $RULE — this session").replaceAll("$RULE", grantText) +
-                            (req.alwaysProposal?.exact && req.alwaysProposal.why ? ` (${req.alwaysProposal.why})` : "")
-                          : "Remember this command pattern for this session — other commands still ask"
-              }
-              className="cp-btn-ghost"
-            >
-              {req.sandboxExpand
-                ? t("Always allow folder")
-                : req.sandboxEscalation
-                  ? t("Always allow unsandboxed")
-                  : modeSwitch
-                    ? t("Always switch")
-                    : net
-                      ? t("Allow $HOST this session").replaceAll("$HOST", netLabel!)
-                      : t("Always allow")}
-            </button>
-            ) : null}
-            <button ref={allowRef} type="button" onClick={() => onDecide("allow", req.requestId)} className="cp-btn-primary">
-              <CheckIcon className="h-3 w-3" />
-              {req.sandboxExpand
-                ? t("Allow folder once")
-                : modeSwitch
-                  ? t("Switch once")
-                  : t("Allow once")}
-            </button>
+              {alwaysAvailable ? (
+                <button
+                  type="button"
+                  onClick={() => onDecide("always", req.requestId)}
+                  title={
+                    req.sandboxExpand
+                      ? t("Save this folder to sandbox.writablePaths for future sessions")
+                      : req.sandboxEscalation
+                        ? t("Remember this unsandboxed pattern for this session")
+                        : modeSwitch
+                          ? t("Auto-accept future mode suggestions this session")
+                          : net
+                            ? t("Allow every request to {host} for the rest of this session").replaceAll(
+                                "{host}",
+                                netLabel!,
+                              )
+                            : grantText
+                              ? t("Don't ask again for {rule} — this session").replaceAll("{rule}", grantText) +
+                                (req.alwaysProposal?.exact && req.alwaysProposal.why ? ` (${req.alwaysProposal.why})` : "")
+                              : t("Remember this command pattern for this session — other commands still ask")
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 rounded-sm bg-[var(--color-ink)] px-3 py-1.5 text-[12px] font-medium text-[var(--color-bg)] hover:opacity-90"
+                >
+                  {req.sandboxExpand
+                    ? t("Always allow folder")
+                    : req.sandboxEscalation
+                      ? t("Always allow unsandboxed")
+                      : modeSwitch
+                        ? t("Always switch")
+                        : net
+                          ? t("Allow {host} this session").replaceAll("{host}", netLabel!)
+                          : t("Always allow")}
+                </button>
+              ) : null}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen((v) => !v)}
+                  className="cp-btn-ghost"
+                  aria-expanded={moreOpen}
+                >
+                  {t("More")}
+                </button>
+                {moreOpen ? (
+                  <div className="absolute right-0 z-10 mt-1 flex min-w-44 flex-col gap-1 rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] p-1 shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setFeedbackMode(true);
+                      }}
+                      className="rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                    >
+                      {t("Deny with feedback")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDecide({ decision: "abort" }, req.requestId)}
+                      title={t("Refuse this call and stop the whole turn")}
+                      className="rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                    >
+                      {t("Deny & stop")}
+                    </button>
+                    {alwaysAvailable && !req.sandboxExpand && !req.sandboxEscalation ? (
+                      <button
+                        type="button"
+                        onClick={() => onDecide("always-project", req.requestId)}
+                        title={
+                          net
+                            ? t("Save {rule} to this project's permissions.allow").replaceAll("{rule}", req.alwaysProposal ? grantText! : net.rule)
+                            : grantText
+                              ? t("Save {rule} to the project config for future sessions").replaceAll("{rule}", grantText)
+                              : t("Save this rule to the project config so it applies in future sessions")
+                        }
+                        className="rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
+                      >
+                        {net ? t("Always allow {host} (project)").replaceAll("{host}", netLabel!) : t("Always (project)")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <div className="mt-1.5 text-[11px] text-[var(--color-ink-faint)]">{t("Waiting for approval")}</div>
           </div>
         )}
-      </div>
+        </div>
+      </TrackRow>
     </div>
   );
 }

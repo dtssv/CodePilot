@@ -39,6 +39,13 @@ export async function buildHarnessSuffix(
   const env = await provider.snapshot(ctx.cwd);
 
   const stableOut: SystemPromptCompositionEntry[] = [];
+  // The default surface carries no information; name only a real embedding.
+  const hostSurface =
+    ctx.hostSurface && ctx.hostSurface !== "cli" ? `\nhost_surface: ${ctx.hostSurface}` : "";
+  // `env.shell` is the login shell. When `bash` runs somewhere else, naming it
+  // would contradict <shell_environment>.
+  const shellEnvironment = ctx.toolNames.includes("bash") ? ctx.shellEnvironment?.trim() : undefined;
+  const loginShell = shellEnvironment ? "" : `\nshell: ${env.shell}`;
   // Keep <environment> free of session-mutable fields (delivery_roots,
   // permission, sandbox). Those ride `<runtime>` / sessionNotes so a mid-
   // session grant or mode flip does not rewrite the cached stableContext.
@@ -47,11 +54,8 @@ export async function buildHarnessSuffix(
     text: `<environment>
 provider: ${ctx.provider ?? "auto"}
 model: ${ctx.model ?? "(default)"}
-session_id: ${ctx.sessionId ?? "(unknown)"}
-host_surface: ${ctx.hostSurface ?? "cli"}
-arch: ${env.arch ?? "unknown"}
-os: ${env.os}
-shell: ${env.shell}
+session_id: ${ctx.sessionId ?? "(unknown)"}${hostSurface}
+os: ${env.os}${loginShell}
 cwd: ${env.cwd}
 workspace_root: ${env.workspaceRoot ?? env.cwd}
 scratch_dir: ${ctx.scratchDir ?? "(unset)"}
@@ -59,6 +63,12 @@ project_state_dir: ${ctx.projectStateDir ?? "(unset)"}
 timezone: ${env.timezone}
 </environment>`,
   });
+  if (shellEnvironment) {
+    stableOut.push({
+      name: "shell-environment",
+      text: `<shell_environment>\n${shellEnvironment}\n</shell_environment>`,
+    });
+  }
   stableOut.push({ name: "git", text: renderGitIdentityBlock(env.git) });
   // Instructions render for any caller that loaded them; explore/plan
   // sub-agents omit them so a nested agent does not inherit project rules.

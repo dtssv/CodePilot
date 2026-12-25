@@ -54,8 +54,8 @@ describe("resume with a deleted provider preset", () => {
     const id = `resume_missing_${Date.now()}`;
     writeSessionFixture(id, cwd);
 
-    // Truncated-config shape: the opencode preset is gone, only a bare
-    // copilot shell remains.
+    // Truncated-config shape: the referenced provider preset is gone, only a
+    // bare copilot shell remains.
     const config = {
       provider: "openai",
       baseURL: "https://example.invalid/v1",

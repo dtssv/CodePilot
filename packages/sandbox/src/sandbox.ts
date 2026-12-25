@@ -70,3 +70,4 @@ export {
   winPathToWsl,
   wrapCommand,
 } from "./wrap.js";
+export { formatSandboxOffNote, formatShellEnvironment, shellEnvironmentNote } from "./shellEnvironment.js";

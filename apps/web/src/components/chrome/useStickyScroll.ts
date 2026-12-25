@@ -105,7 +105,11 @@ export function useStickyScroll(
     prevHeight.current = el.scrollHeight;
     // Still near the top after a prepend (or already at 0 with no scroll
     // event) — keep paging older history until the cliff moves.
-    if (!stuck.current && el.scrollTop < 120) onNearTopRef.current?.();
+    // A short first page that does not fill the viewport also pages, so a
+    // truncated resume still becomes scrollable without dumping the whole log.
+    if (el.scrollHeight <= el.clientHeight + 8 || (!stuck.current && el.scrollTop < 120)) {
+      onNearTopRef.current?.();
+    }
   }, [dep, pinBottom]);
 
   return { setRef, elRef };

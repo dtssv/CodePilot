@@ -17,7 +17,7 @@ type Rules = { allow: string[]; ask: string[]; deny: string[]; escalation?: stri
 const EFFECT_LABEL: Record<string, string> = { allow: "allow", ask: "ask", deny: "deny" };
 const EFFECT_CLASS: Record<string, string> = {
   allow: "text-[var(--color-ok)]",
-  ask: "text-[var(--color-accent)]",
+  ask: "text-[var(--color-ink-dim)]",
   deny: "text-[var(--color-remove)]",
 };
 
@@ -31,13 +31,13 @@ function RuleRow({
   onRemove?: (() => void) | undefined;
 }): React.ReactElement {
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-[var(--color-edge-subtle)] px-2.5 py-1.5">
+    <div className="flex items-center gap-2 rounded-sm border border-[var(--color-edge-subtle)] px-2.5 py-1.5">
       <span className={`shrink-0 text-[11px] font-medium ${EFFECT_CLASS[effect] ?? ""}`}>{t(EFFECT_LABEL[effect] ?? effect)}</span>
       <code className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]" title={rule}>{rule}</code>
       {onRemove && (
         <button
           type="button"
-          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-remove)] hover:bg-[var(--color-remove)]/10"
+          className="shrink-0 rounded-sm px-1.5 py-0.5 text-[11px] text-[var(--color-remove)] hover:bg-[var(--color-remove)]/10"
           onClick={onRemove}
         >
           {t("Delete")}
@@ -66,8 +66,8 @@ function ScopeBlock({
     (rules.escalation?.length ?? 0) === 0;
   return (
     <div className="mb-4">
-      <div className="mb-1 text-[12.5px] font-semibold text-[var(--color-ink)]">{title}</div>
-      <div className="mb-2 text-[11.5px] text-[var(--color-ink-faint)]">{hint}</div>
+      <div className="mb-1 text-[13px] font-semibold text-[var(--color-ink)]">{title}</div>
+      <div className="mb-2 text-[12px] text-[var(--color-ink-faint)]">{hint}</div>
       {rules === null && <div className="text-[12px] text-[var(--color-ink-dim)]">{t("Loading…")}</div>}
       {empty && <div className="text-[12px] text-[var(--color-ink-dim)]">{t("No rules in this scope.")}</div>}
       {rules !== null && (
@@ -83,7 +83,7 @@ function ScopeBlock({
             )),
           )}
           {(rules.escalation ?? []).map((rule) => (
-            <div key={`esc:${rule}`} className="flex items-center gap-2 rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/5 px-2.5 py-1.5">
+            <div key={`esc:${rule}`} className="flex items-center gap-2 rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/5 px-2.5 py-1.5">
               <span className="shrink-0 text-[11px] font-medium text-[var(--color-warn)]">{t("unsandboxed")}</span>
               <code className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-ink)]" title={rule}>{rule}</code>
             </div>
@@ -133,7 +133,7 @@ export function PermissionsSection({ cp }: { cp: Codepilot }): React.ReactElemen
   );
 
   if (!sessionId) {
-    return <div className="p-2 text-[12.5px] text-[var(--color-ink-dim)]">{t("Open a session to inspect its permission rules.")}</div>;
+    return <div className="p-2 text-[13px] text-[var(--color-ink-dim)]">{t("Open a session to inspect its permission rules.")}</div>;
   }
 
   return (
@@ -142,7 +142,7 @@ export function PermissionsSection({ cp }: { cp: Codepilot }): React.ReactElemen
         {t("Rules decide what runs without asking. Session grants die with this session; repo and user rules persist.")}
       </div>
       {error && (
-        <div className="mb-3 rounded-lg border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
+        <div className="mb-3 rounded-sm border border-[var(--color-remove)]/30 bg-[var(--color-remove)]/10 px-3 py-2 text-[12px] text-[var(--color-remove)]">
           {error}
         </div>
       )}

@@ -2,8 +2,8 @@
 // makes network confinement bindable — WFP filters and firewall rules match
 // on a user SID, and a restricted token of the main user shares that SID with
 // every unsandboxed process the user runs. The confined identity therefore
-// has to be its own account (the same conclusion codex's windows-sandbox-rs
-// reaches), and the credential that lets the launcher spawn processes as that
+// has to be its own dedicated account, and the credential that lets the
+// launcher spawn processes as that
 // account is DPAPI-protected at rest with the secrets directory ACL'd against
 // the sandbox group itself.
 

@@ -4,12 +4,12 @@ import type { SessionSummary } from "@codepilot/contracts/session.js";
 // Cross-process safe (WAL + busy_timeout); fail-soft (errors → null → full
 // scan). Metadata-only search.
 
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type Database from "better-sqlite3";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { forkChainStampSync, forkParentIdSync, loadSessionEventsSync } from "./forkChain.js";
+import { forkParentIdSync, loadSessionEventsSync } from "./forkChain.js";
 import { getSessionsDir, resolveSessionDir, sameCwd, scanSessionsDirSync } from "./paths.js";
 
 
@@ -56,6 +56,16 @@ interface SuspendedSession {
 
 export interface SessionIndex {
   list(cwd?: string): RichSessionSummary[];
+  /** Last indexed snapshot for one session. Does not walk the sessions
+   * directory — resume uses this so sticky-model lookup is not a full
+   * reconcile. Missing means "unknown", not "does not exist"; callers that
+   * need a fresh row should `list()` first or fall back to the JSONL. */
+  get(id: string): RichSessionSummary | undefined;
+  /** Newest indexed model sticky-candidates, newest-first: sessions in this
+   * cwd first (when given), then any cwd. Reads the last indexed snapshot
+   * without reconciling — model stickiness tolerates seconds of staleness,
+   * and skipping the scan keeps fresh-session creation off the file system. */
+  newestModelRows(cwd?: string): Array<{ cwd: string; model: string }>;
   search(query: string, opts?: { cwd?: string; limit?: number }): RichSessionSummary[];
   /** Sessions whose last recorded status is in-flight (running /
    * waiting_permission) — candidates for crash recovery. Reconciles first. */
@@ -196,6 +206,7 @@ class SqliteSessionIndex implements SessionIndex {
   private readonly upsert: Database.Statement;
   private readonly del: Database.Statement;
   private readonly selectAll: Database.Statement;
+  private readonly selectById: Database.Statement;
   private readonly ftsUpsert: Database.Statement | null;
   private readonly ftsDel: Database.Statement | null;
   private readonly ftsMatch: Database.Statement | null;
@@ -217,6 +228,7 @@ class SqliteSessionIndex implements SessionIndex {
     );
     this.del = db.prepare(`DELETE FROM sessions WHERE id = ?`);
     this.selectAll = db.prepare(`SELECT * FROM sessions ORDER BY updated_at DESC`);
+    this.selectById = db.prepare(`SELECT * FROM sessions WHERE id = ?`);
     if (ftsEnabled) {
       // Standalone FTS5: delete+insert keeps id↔body in sync with sessions.
       this.ftsDel = db.prepare(`DELETE FROM sessions_fts WHERE id = ?`);
@@ -246,6 +258,20 @@ class SqliteSessionIndex implements SessionIndex {
     // `stamp` = max(.jsonl, .title, .cwd) mtime — the staleness key, so a
     // sidecar edit (title/cwd written after the turn) also triggers re-parse.
     const onDisk = new Map<string, { updatedAt: number; stamp: number; size: number }>();
+    const ownStamp = new Map<string, number>();
+    const familyNames = new Map<string, Set<string>>();
+    const namesIn = (familyDir: string): Set<string> => {
+      const cached = familyNames.get(familyDir);
+      if (cached) return cached;
+      const names = new Set<string>();
+      try {
+        for (const name of readdirSync(familyDir)) names.add(name);
+      } catch {
+        /* family dir vanished */
+      }
+      familyNames.set(familyDir, names);
+      return names;
+    };
     for (const entry of entries) {
       // Index live (`.jsonl`) and cold (`.jsonl.br`) sessions alike so a
       // compressed session stays listable; the staleness key is its own mtime.
@@ -255,28 +281,51 @@ class SqliteSessionIndex implements SessionIndex {
         let stamp = st.mtimeMs;
         // Sidecars live in the transcript's own directory — flat legacy or
         // date-tiered alike — so the scan entry's path pins the family dir.
+        // One readdir per family dir avoids a failed stat for every missing
+        // sidecar; on hosts with expensive file IO that miss tax dominated list.
         const familyDir = dirname(entry.path);
+        const present = namesIn(familyDir);
         for (const ext of [".title", ".cwd", ".state"]) {
+          if (!present.has(`${id}${ext}`)) continue;
           try {
             stamp = Math.max(stamp, statSync(join(familyDir, `${id}${ext}`)).mtimeMs);
           } catch {
-            /* sidecar absent */
+            /* sidecar vanished between readdir and stat */
           }
         }
-        // A forked child's inherited prefix also changes when its parent does.
-        stamp = Math.max(stamp, forkChainStampSync(this.dir, id));
+        ownStamp.set(id, stamp);
         onDisk.set(id, { updatedAt: st.mtimeMs, stamp, size: st.size });
       } catch {
         /* vanished between readdir and stat */
       }
     }
     const indexed = new Map<string, { mtime_ms: number; size_bytes: number }>();
-    for (const r of this.db.prepare(`SELECT id, mtime_ms, size_bytes FROM sessions`).all() as Array<{
+    const indexedParent = new Map<string, string | null>();
+    for (const r of this.db.prepare(`SELECT id, mtime_ms, size_bytes, parent_id FROM sessions`).all() as Array<{
       id: string;
       mtime_ms: number;
       size_bytes: number;
+      parent_id: string | null;
     }>) {
       indexed.set(r.id, { mtime_ms: r.mtime_ms, size_bytes: r.size_bytes });
+      indexedParent.set(r.id, r.parent_id);
+    }
+    // Chain stamps use cached parent ids for already-indexed sessions so a
+    // warm list never reopens JSONL. New files still read only the header.
+    const parentOf = (id: string): string | undefined => {
+      if (indexedParent.has(id)) return indexedParent.get(id) ?? undefined;
+      return forkParentIdSync(this.dir, id);
+    };
+    const chainStamp = (id: string, seen: Set<string> = new Set()): number => {
+      if (seen.has(id) || seen.size > 32) return 0;
+      seen.add(id);
+      let stamp = ownStamp.get(id) ?? 0;
+      const parentId = parentOf(id);
+      if (parentId) stamp = Math.max(stamp, chainStamp(parentId, seen));
+      return stamp;
+    };
+    for (const [id, row] of onDisk) {
+      row.stamp = Math.max(row.stamp, chainStamp(id));
     }
 
     const reconcileTxn = this.db.transaction(() => {
@@ -339,6 +388,23 @@ class SqliteSessionIndex implements SessionIndex {
   list(cwd?: string): RichSessionSummary[] {
     const all = this.rows();
     return cwd ? all.filter((s) => sameCwd(s.cwd, cwd)) : all;
+  }
+
+  get(id: string): RichSessionSummary | undefined {
+    const row = this.selectById.get(id) as IndexRow | undefined;
+    if (!row || row.message_count <= 0) return undefined;
+    return rowToSummary(row);
+  }
+
+  newestModelRows(cwd?: string): Array<{ cwd: string; model: string }> {
+    const rows = (this.selectAll.all() as IndexRow[]).filter(
+      (r) => r.message_count > 0 && typeof r.model === "string" && r.model.length > 0,
+    );
+    const mapped = rows.map((r) => ({ cwd: r.cwd, model: r.model as string }));
+    if (!cwd) return mapped;
+    const same = mapped.filter((r) => sameCwd(r.cwd, cwd));
+    const rest = mapped.filter((r) => !sameCwd(r.cwd, cwd));
+    return [...same, ...rest];
   }
 
   search(query: string, opts: { cwd?: string; limit?: number } = {}): RichSessionSummary[] {
@@ -469,6 +535,47 @@ function loadSqlite(): typeof Database | null {
           this.inner.exec(`PRAGMA ${source}`);
           return undefined;
         }
+        // better-sqlite3's transaction() returns a callable runner with
+        // immediate/deferred variants. bun:sqlite grew a compatible native
+        // transaction() in later releases; where it is absent, emulate over
+        // raw BEGIN/COMMIT — without this the reconcile transaction threw on
+        // every call inside the compiled daemon and the index never filled.
+        transaction(fn: () => void) {
+          if (typeof this.inner.transaction === "function") {
+            return this.inner.transaction(fn);
+          }
+          const runner = (): void => {
+            this.inner.exec("BEGIN");
+            try {
+              fn();
+              this.inner.exec("COMMIT");
+            } catch (err) {
+              try {
+                this.inner.exec("ROLLBACK");
+              } catch {
+                /* already rolled back */
+              }
+              throw err;
+            }
+          };
+          runner.immediate = (): void => {
+            this.inner.exec("BEGIN IMMEDIATE");
+            try {
+              fn();
+              this.inner.exec("COMMIT");
+            } catch (err) {
+              try {
+                this.inner.exec("ROLLBACK");
+              } catch {
+                /* already rolled back */
+              }
+              throw err;
+            }
+          };
+          runner.deferred = runner;
+          runner.exclusive = runner.immediate;
+          return runner;
+        }
       } as unknown as typeof Database;
     } catch {
       /* bun:sqlite unavailable — fall through to better-sqlite3 probe */
@@ -479,6 +586,108 @@ function loadSqlite(): typeof Database | null {
     // full-scan path instead of crashing the whole module graph.
     const req = createRequire(import.meta.url);
     return req("better-sqlite3") as typeof Database;
+  } catch {
+    /* fall through to the node:sqlite probe */
+  }
+  // node:sqlite (node >=22.5, flagless since 22.5+ in practice) is the
+  // ABI-independent backend: Electron embeds a node whose ABI never matches
+  // the prebuilt better-sqlite3 addon shipped in the bundle, so under the
+  // desktop daemon the native require above ALWAYS fails — without this
+  // fallback the index never opens and every session/list degenerates to a
+  // full scan of the corpus.
+  try {
+    const req = createRequire(import.meta.url);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const NodeDatabase = (req("node:sqlite") as any).DatabaseSync;
+    if (typeof NodeDatabase !== "function") return null;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const normalize = (v: any): any => {
+      // node:sqlite binds strictly: booleans and undefined throw where
+      // better-sqlite3 coerces them. Normalize at the boundary so callers
+      // written against better-sqlite3 semantics work unchanged.
+      if (typeof v === "boolean") return v ? 1 : 0;
+      if (v === undefined) return null;
+      return v;
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const normalizeArgs = (args: any[]): any[] => {
+      if (args.length === 1 && args[0] !== null && typeof args[0] === "object" && !Array.isArray(args[0])) {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(args[0])) out[k] = normalize(v);
+        return [out];
+      }
+      return args.map(normalize);
+    };
+    return class NodeSqliteAdapter {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      private readonly inner: any;
+      constructor(filename: string) {
+        this.inner = new NodeDatabase(filename);
+      }
+      exec(sql: string) {
+        return this.inner.exec(sql);
+      }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      prepare(sql: string): any {
+        const stmt = this.inner.prepare(sql);
+        return {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          run: (...args: any[]) => stmt.run(...normalizeArgs(args)),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          get: (...args: any[]) => stmt.get(...normalizeArgs(args)),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          all: (...args: any[]) => stmt.all(...normalizeArgs(args)),
+        };
+      }
+      close() {
+        return this.inner.close();
+      }
+      pragma(source: string, options?: { simple?: boolean }) {
+        if (options?.simple || !source.includes("=")) {
+          const row = this.inner.prepare(`PRAGMA ${source}`).get() as
+            | Record<string, unknown>
+            | undefined;
+          return row ? Object.values(row)[0] : undefined;
+        }
+        this.inner.exec(`PRAGMA ${source}`);
+        return undefined;
+      }
+      // node:sqlite has no transaction() helper — emulate over raw
+      // BEGIN/COMMIT, same as the bun adapter (see the rationale there).
+      transaction(fn: () => void) {
+        const runner = (): void => {
+          this.inner.exec("BEGIN");
+          try {
+            fn();
+            this.inner.exec("COMMIT");
+          } catch (err) {
+            try {
+              this.inner.exec("ROLLBACK");
+            } catch {
+              /* already rolled back */
+            }
+            throw err;
+          }
+        };
+        runner.immediate = (): void => {
+          this.inner.exec("BEGIN IMMEDIATE");
+          try {
+            fn();
+            this.inner.exec("COMMIT");
+          } catch (err) {
+            try {
+              this.inner.exec("ROLLBACK");
+            } catch {
+              /* already rolled back */
+            }
+            throw err;
+          }
+        };
+        runner.deferred = runner;
+        runner.exclusive = runner.immediate;
+        return runner;
+      }
+    } as unknown as typeof Database;
   } catch {
     return null;
   }
@@ -540,7 +749,17 @@ export function openSessionIndex(dir?: string): SessionIndex | null {
       ftsEnabled = false;
     }
     return new SqliteSessionIndex(db, sessionsDir, ftsEnabled);
-  } catch {
+  } catch (err) {
+ // Fail-soft is the contract, but silence made a desktop-daemon regression
+ // invisible for weeks: the index never opened and every list degenerated
+ // to a full scan. One stderr line per process is the only surface this
+ // failure has — it is not noise.
+    try {
+      process.stderr.write(`[session-index] open failed: ${err instanceof Error ? err.message : String(err)}
+`);
+    } catch {
+      /* stderr itself unavailable */
+    }
     return null;
   }
 }

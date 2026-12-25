@@ -29,6 +29,7 @@ export type {
 // ---- Tools ----
 export {
   killAllJobs,
+  reapOrphanedBashProcesses,
   describeSearchBackend
 } from "./tools/index.js";
 export type {

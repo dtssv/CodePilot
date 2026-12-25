@@ -1,32 +1,35 @@
-import { useContext, useEffect, useState } from "react";
-import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel } from "@codepilot/ui-kit";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { errorRecoveryCopy, compactionAnnotation, compactionTitle, noticeKindLabel, formatCopy, attemptRowCopy, retryRowCopy } from "@codepilot/ui-kit";
 
 import type { ImageAttachment, PlanStep, SavedUpload } from "@codepilot/core";
 import type { Activity } from "../../state/reducer.js";
 import type { MessageRow, TeamRow } from "../../state/rows.js";
 import { planProgress } from "../../state/selectors.js";
 import type { TurnPart } from "../../state/selectors.js";
-import { t } from "../../i18n.js";
-import { attemptSummaryBits } from "../../state/attemptBits.js";
+import { getLocale, t } from "../../i18n.js";
+import { formatUserMessageTime } from "../../state/messageTime.js";
 import { imageDataUrl } from "../../state/images.js";
 import {
   AlertIcon,
-  BrainIcon,
   CheckIcon,
   ChevronIcon,
   CopyIcon,
   ForkIcon,
+  PencilIcon,
   FileIcon,
   LayersIcon,
   RefreshIcon,
   SparkIcon,
   SpinnerIcon,
+  UndoIcon,
   UsersIcon,
 } from "../Icons.js";
 import { Markdown } from "../Markdown.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
-import { ForkUserMessageContext, MediaImageFetchContext } from "./contexts.js";
+import { EditUserMessageContext, ForkUserMessageContext, MediaImageFetchContext, UndoUserMessageContext } from "./contexts.js";
+import { TrackRow } from "./Track.js";
 import type { Density } from "./types.js";
+import { USER_PROMPT_FOLD_SHOW, userPromptLineCount, userPromptNeedsFold } from "./userPromptFold.js";
 
 /** Thumbnails; click opens the full image in a new tab. */
 export function ImageStrip({ images }: { images: ImageAttachment[] }): React.ReactElement {
@@ -44,7 +47,7 @@ export function ImageStrip({ images }: { images: ImageAttachment[] }): React.Rea
             full.style.maxWidth = "100%";
             w.document.body.appendChild(full);
           }}
-          className="overflow-hidden rounded-lg border border-[var(--color-edge)]"
+          className="overflow-hidden rounded-[10px] border border-[var(--color-edge-subtle)]"
         >
           <img src={imageDataUrl(img)} alt="" className="max-h-48 max-w-72 object-contain" />
         </button>
@@ -60,10 +63,10 @@ export function FileStrip({ files }: { files: SavedUpload[] }): React.ReactEleme
         <div
           key={f.path}
           title={f.path}
-          className="flex max-w-[14rem] items-center gap-1.5 rounded-lg border border-[var(--color-edge)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5"
+          className="flex max-w-[14rem] items-center gap-1.5 rounded-[10px] bg-[var(--color-surface-sunken)] px-2.5 py-1.5"
         >
           <FileIcon className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-dim)]" />
-          <span className="truncate text-[11.5px] text-[var(--color-ink)]">{f.name}</span>
+          <span className="truncate text-[12px] text-[var(--color-ink)]">{f.name}</span>
         </div>
       ))}
     </div>
@@ -84,19 +87,21 @@ function scrubUploadNote(text: string): string {
 export function ReasoningBlock({ text, streaming }: { text: string; streaming: boolean }): React.ReactElement {
   const [userToggled, setUserToggled] = useState<boolean | null>(null);
   const open = userToggled ?? streaming;
+  // Collapsed thinking is a quiet label: the model's chain-of-thought stays
+  // behind the click, never as a preview that leaks English reasoning into a
+  // Chinese session scan.
   return (
-    <div className="mb-1.5 rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]">
+    <div className="mb-0.5">
       <button
         type="button"
         onClick={() => setUserToggled(!open)}
-        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"
+        className="flex w-full items-center gap-1.5 py-0.5 text-left text-[13px] text-[var(--color-ink-faint)] transition-colors hover:text-[var(--color-ink-dim)]"
       >
-        <BrainIcon className="h-3 w-3" />
-        <span className="font-medium">{streaming && !userToggled ? t("Thinking…") : t("Thought process")}</span>
-        <ChevronIcon open={open} className="ml-auto h-3 w-3" />
+        <span className="shrink-0">{streaming && !userToggled ? t("Thinking") : t("Thought")}</span>
+        <ChevronIcon open={open} className="h-3 w-3 shrink-0 opacity-50" />
       </button>
       {open && (
-        <div className="border-t border-[var(--color-edge-subtle)] px-2.5 py-2 text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
+        <div className="py-1 text-[12px] leading-5 whitespace-pre-wrap text-[var(--color-ink-dim)]">
           {text}
         </div>
       )}
@@ -116,61 +121,237 @@ export function SteerChip({
   if (!body) return null;
   return (
     <div
-      className={`flex animate-fade-in items-start gap-2 rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-accent-dim)]/60 px-2.5 py-1.5 ${
-        density === "compact" ? "text-[12px]" : "text-[12.5px]"
+      className={`flex animate-fade-in items-start gap-2 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-1.5 ${
+        density === "compact" ? "text-[12px]" : "text-[13px]"
       }`}
     >
-      <span className="mt-0.5 shrink-0 rounded bg-[var(--color-accent)]/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--color-accent)]">
+      <span className="mt-0.5 shrink-0 rounded-sm bg-[var(--color-surface-hover)] px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-dim)]">
         {t("Injected")}
       </span>
-      <span className="min-w-0 flex-1 whitespace-pre-wrap leading-5 text-[var(--color-ink)]">{body}</span>
+      <span className="min-w-0 flex-1 text-[var(--color-ink)]">
+        <FoldedUserText text={body} className="whitespace-pre-wrap break-words leading-5" />
+      </span>
     </div>
   );
 }
 
-export function MessageView({ msg, density }: { msg: MessageRow; density: Density }): React.ReactElement | null {
+/** The core appends an `<undo_notice>` user-role message so the MODEL sees
+ * the reverted state — but rendered raw it would be an XML-flavored bubble.
+ * Distill it to a quiet system row: what was reverted, in the user's words. */
+function UndoNoticeRow({ text }: { text: string }): React.ReactElement {
+  const m = text.match(/reverted by the user \(\/undo: ([^)]+)\)/);
+  const label = m?.[1]?.trim();
+  return (
+    <div className="flex animate-fade-in items-center gap-2 py-1 text-[12px] text-[var(--color-ink-faint)]">
+      <UndoIcon className="h-3 w-3 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">
+        {label ? `${t("Turn file edits reverted")} — ${label}` : t("Turn file edits reverted")}
+      </span>
+    </div>
+  );
+}
+
+export { formatUserMessageTime } from "../../state/messageTime.js";
+
+export function MessageView({
+  msg,
+  density,
+  at,
+}: {
+  msg: MessageRow;
+  density: Density;
+  at?: number;
+}): React.ReactElement | null {
  // Assistant text is rendered inside AssistantTurnView (one avatar per Q&A).
   if (msg.role !== "user") return null;
+  if (msg.text.trimStart().startsWith("<undo_notice>")) {
+    return <UndoNoticeRow text={msg.text} />;
+  }
   if (msg.steer) {
     return <SteerChip text={scrubUploadNote(msg.text)} density={density} />;
   }
-  return <UserMessageView msg={msg} density={density} />;
+  return <UserMessageView msg={msg} density={density} at={at} />;
 }
 
-/** User bubble with its hover affordances. Forking ends the copy right before
- * this message — the next prompt in the fork replaces it while the original
- * session keeps every event. */
-function UserMessageView({ msg, density }: { msg: MessageRow; density: Density }): React.ReactElement {
+/** User question as a track section start: left-aligned, no bubble. A short
+ * single-paragraph question is the section title (20px bold); longer ones
+ * render as regular body text so a pasted stack trace doesn't scream.
+ * Forking ends the copy right before this message — the next prompt in the
+ * fork replaces it while the original session keeps every event. */
+function UserMessageView({
+  msg,
+  density,
+  at,
+}: {
+  msg: MessageRow;
+  density: Density;
+  at?: number;
+}): React.ReactElement {
   const onFork = useContext(ForkUserMessageContext);
+  const onEdit = useContext(EditUserMessageContext);
+  const undoAnchor = useContext(UndoUserMessageContext);
+  const text = scrubUploadNote(msg.text);
+  const isTitle = text !== "" && !text.includes("\n") && text.length <= 80;
+  const stamp = at !== undefined ? formatUserMessageTime(at, getLocale()) : "";
   return (
-    <div className="group flex animate-fade-in flex-col items-end gap-1.5">
-      {msg.images && msg.images.length > 0 && <ImageStrip images={msg.images} />}
-      {msg.files && msg.files.length > 0 && <FileStrip files={msg.files} />}
-      {(() => {
-        const text = scrubUploadNote(msg.text);
-        return text ? (
-          <div className="flex max-w-[88%] items-end gap-1.5">
-            {onFork ? (
-              <button
-                type="button"
-                title={t("Fork before this message — continue in a copy, original untouched")}
-                onClick={() => onFork(msg.id)}
-                className="mb-1 shrink-0 rounded p-0.5 text-[var(--color-ink-faint)] opacity-0 transition-opacity hover:text-[var(--color-ink)] group-hover:opacity-100"
-              >
-                <ForkIcon className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
+    <div className="cp-user-turn animate-fade-in">
+      <TrackRow className="cp-user-lead">
+        <div className="h-5" />
+      </TrackRow>
+      {msg.images && msg.images.length > 0 && (
+        <TrackRow>
+          <div className="pb-1">
+            <ImageStrip images={msg.images} />
+          </div>
+        </TrackRow>
+      )}
+      {msg.files && msg.files.length > 0 && (
+        <TrackRow>
+          <div className="pb-1">
+            <FileStrip files={msg.files} />
+          </div>
+        </TrackRow>
+      )}
+      {text ? (
+        <TrackRow glyph="◆" tone="ink" glyphTop={isTitle ? 20 : 13}>
+          <div className="flex flex-col items-end">
             <div
-              className={`rounded-2xl rounded-br-md bg-[var(--color-accent-dim)] px-3.5 py-2 leading-6 whitespace-pre-wrap text-[var(--color-ink)] ${
-                density === "compact" ? "text-[12.5px]" : "text-[13.5px]"
+              className={`max-w-[85%] rounded-[14px] bg-[var(--color-user-fill)] px-3.5 py-2 text-[var(--color-ink)] ${
+                isTitle ? "text-[15px] leading-6 font-medium" : "text-[14px] leading-6"
               }`}
             >
-              {text}
+              <FoldedUserText text={text} className="whitespace-pre-wrap break-words" fadeColor="var(--color-user-fill)" />
+            </div>
+            {/* One action cluster under the bubble. Undo sits first because
+                reverting is the consequential action; the sent time closes
+                the same row. The cluster stays visible so the actions are
+                findable without hovering. */}
+            <div className="cp-msg-actions">
+              {undoAnchor?.messageId === msg.id ? (
+                <button
+                  type="button"
+                  title={t("Undo this turn's file edits")}
+                  onClick={() => undoAnchor.undo()}
+                  className="cp-msg-action"
+                >
+                  <UndoIcon className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+              <CopyIconButton text={text} className="cp-msg-action" />
+              {onEdit ? (
+                <button
+                  type="button"
+                  title={t("Edit this message — continue in a copy, original untouched")}
+                  onClick={() => onEdit(msg.id, text)}
+                  className="cp-msg-action"
+                >
+                  <PencilIcon className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+              {onFork ? (
+                <button
+                  type="button"
+                  title={t("Create a new session from this message")}
+                  onClick={() => onFork(msg.id)}
+                  className="cp-msg-action"
+                >
+                  <ForkIcon className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+              {stamp ? <span className="cp-msg-stamp tabular-nums">{stamp}</span> : null}
             </div>
           </div>
-        ) : null;
-      })()}
+        </TrackRow>
+      ) : null}
     </div>
+  );
+}
+
+/** Long user text stays in the document and is clipped to the first lines, so
+ * copy still returns the whole prompt. Past 12 lines the clip shows 8. */
+function FoldedUserText({
+  text,
+  className,
+  fadeColor,
+}: {
+  text: string;
+  className: string;
+  fadeColor?: string;
+}): React.ReactElement {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [lines, setLines] = useState(0);
+  const [lineHeight, setLineHeight] = useState(24);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => {
+      const prevMax = el.style.maxHeight;
+      const prevOverflow = el.style.overflow;
+      el.style.maxHeight = "none";
+      el.style.overflow = "visible";
+      const measured = Number.parseFloat(getComputedStyle(el).lineHeight);
+      const lh = Number.isFinite(measured) && measured > 0 ? measured : 24;
+      setLineHeight(lh);
+      setLines(userPromptLineCount(el.scrollHeight, lh));
+      el.style.maxHeight = prevMax;
+      el.style.overflow = prevOverflow;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  const folded = userPromptNeedsFold(lines) && !expanded;
+  return (
+    <div>
+      <div
+        ref={bodyRef}
+        className={className}
+        style={
+          folded
+            ? {
+                maxHeight: lineHeight * USER_PROMPT_FOLD_SHOW,
+                overflow: "hidden",
+                ...(fadeColor
+                  ? { maskImage: `linear-gradient(to bottom, #000 60%, transparent)`, WebkitMaskImage: `linear-gradient(to bottom, #000 60%, transparent)` }
+                  : {}),
+              }
+            : undefined
+        }
+      >
+        {text}
+      </div>
+      {userPromptNeedsFold(lines) ? (
+        <button
+          type="button"
+          className="mt-1 text-[12px] text-[var(--color-ink-dim)] hover:text-[var(--color-ink)]"
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? t("Show less") : t("Expand")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Icon-only copy affordance for hover action rows (user bubble, code blocks). */
+export function CopyIconButton({ text, className }: { text: string; className?: string }): React.ReactElement {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      title={copied ? t("Copied") : t("Copy")}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1200);
+        });
+      }}
+      className={className ?? "rounded-sm p-0.5 text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]"}
+    >
+      {copied ? <CheckIcon className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
+    </button>
   );
 }
 
@@ -186,7 +367,7 @@ export function CopyButton({ text }: { text: string }): React.ReactElement {
           setTimeout(() => setCopied(false), 1200);
         });
       }}
-      className="inline-flex items-center gap-1 rounded px-1 hover:text-[var(--color-ink)]"
+      className="inline-flex items-center gap-1 rounded-sm px-1 hover:text-[var(--color-ink)]"
     >
       {copied ? <CheckIcon className="h-3 w-3" /> : <CopyIcon className="h-3 w-3" />}
       {copied ? t("Copied") : t("Copy")}
@@ -230,7 +411,7 @@ export function ActivityRow({
 
 export function ThinkingRow({ label, sub }: { label: string; sub?: string }): React.ReactElement {
   return (
-    <div className="flex animate-fade-in items-start gap-2.5 pl-0.5 text-[12.5px]">
+    <div className="flex animate-fade-in items-start gap-2.5 pl-0.5 text-[13px]">
       <span className="flex h-5 w-5 items-center justify-center">
         <SparkIcon className="h-4 w-4 animate-breathe text-[var(--color-accent)]" />
       </span>
@@ -291,7 +472,7 @@ function MediaImageCard({
           paths.map((p) => (
             <div
               key={p}
-              className="flex h-32 w-32 items-center justify-center rounded-lg border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]"
+              className="flex h-32 w-32 items-center justify-center rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]"
             >
               <SpinnerIcon className="h-4 w-4 text-[var(--color-accent)]" />
             </div>
@@ -302,7 +483,7 @@ function MediaImageCard({
             type="button"
             title={img.path}
             onClick={() => setPreview({ name: img.path.split("/").pop() ?? img.path, mediaType: img.mediaType, base64: img.base64 })}
-            className="overflow-hidden rounded-lg border border-[var(--color-edge)] transition-colors hover:border-[var(--color-accent)]"
+            className="overflow-hidden rounded-sm border border-[var(--color-edge)] transition-colors hover:border-[var(--color-ink-faint)]"
           >
             <img
               src={`data:${img.mediaType};base64,${img.base64}`}
@@ -358,7 +539,7 @@ function SystemNotice({
           </Divider>
         </button>
         {open && (
-          <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-3 font-sans text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--color-ink-dim)]">
+          <pre className="mt-2 max-h-80 overflow-auto rounded-sm bg-[var(--color-surface-sunken)] p-3 font-sans text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--color-ink-dim)]">
             {text}
           </pre>
         )}
@@ -378,7 +559,7 @@ function SystemNotice({
         </Divider>
       </button>
       {open && (
-        <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-3 font-sans text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--color-ink-dim)]">
+        <pre className="mt-2 max-h-80 overflow-auto rounded-sm bg-[var(--color-surface-sunken)] p-3 font-sans text-[12px] leading-[1.55] whitespace-pre-wrap text-[var(--color-ink-dim)]">
           {text}
         </pre>
       )}
@@ -397,37 +578,23 @@ export function MiscRow({
 }): React.ReactElement {
   switch (row.kind) {
     case "attempt": {
-      return <Divider icon={<RefreshIcon className="h-3 w-3" />}>{t("Provider")} {attemptSummaryBits(row.attempt).join(" · ")}</Divider>;
+      const copy = attemptRowCopy(row.attempt);
+      return <Divider icon={<RefreshIcon className="h-3 w-3" />}>{formatCopy(t(copy.template), copy.params)}</Divider>;
     }
     case "retry": {
-      // Don't surface raw "HTTP 429" / rate-limit codes — the friendly label
-      // is enough while backoff runs; the row is cleared once the stream resumes.
-      const showReason =
-        row.retry.reason.trim() !== "" &&
-        !/\b429\b|rate.?limit|too many requests|overloaded|\b529\b|tokens?\s*limit|访问限制|tpm/i.test(
-          row.retry.reason,
-        );
+      const copy = retryRowCopy(row.retry);
       return (
-        <div className="flex animate-fade-in items-center gap-2 rounded-lg border border-[var(--color-warn-dim)] bg-[var(--color-warn-dim)] px-3 py-2 text-[12px] text-[var(--color-warn)]">
+        <div className="flex animate-fade-in items-center gap-2 py-1 text-[12px] text-[var(--color-warn)]">
           <RefreshIcon className="h-3.5 w-3.5 shrink-0 animate-spin [animation-duration:2s]" />
-          <span className="font-medium">
-            {t("Connection hiccup, retrying")} ({row.retry.attempt}/{row.retry.maxAttempts})
-          </span>
-          {showReason && (
-            <span className="min-w-0 truncate text-[11px] opacity-80" title={row.retry.reason}>
-              {row.retry.reason}
-            </span>
-          )}
+          <span>{formatCopy(t(copy.template), copy.params)}</span>
         </div>
       );
     }
     case "error":
       return (
         <div
-          className={`animate-fade-in rounded-xl border px-3 py-2.5 text-[12.5px] ${
-            row.recoverable
-              ? "border-[var(--color-warn-dim)] bg-[var(--color-warn-dim)] text-[var(--color-warn)]"
-              : "border-[var(--color-remove-dim)] bg-[var(--color-remove-dim)] text-[var(--color-remove)]"
+          className={`animate-fade-in py-1 text-[13px] ${
+            row.recoverable ? "text-[var(--color-warn)]" : "text-[var(--color-remove)]"
           }`}
         >
           <div className="flex items-start gap-2">
@@ -436,11 +603,11 @@ export function MiscRow({
               <div className="font-medium">{t("Something went wrong")}</div>
               <div className="mt-0.5 break-words whitespace-pre-wrap opacity-90">{row.message}</div>
               {(row.recoveryHint ?? errorRecoveryCopy(row.message)) && (
-                <div className="mt-1 text-[11.5px] opacity-80">{row.recoveryHint ?? errorRecoveryCopy(row.message)}</div>
+                <div className="mt-1 text-[12px] opacity-80">{row.recoveryHint ?? errorRecoveryCopy(row.message)}</div>
               )}
             </div>
             {canRetry && (
-              <button type="button" onClick={onRetry} className="cp-btn-ghost shrink-0 bg-[var(--color-surface)]">
+              <button type="button" onClick={onRetry} className="cp-btn-ghost shrink-0">
                 <RefreshIcon className="h-3 w-3" />
                 {t("Retry")}
               </button>
@@ -563,9 +730,9 @@ export function CompactionNote({
         </Divider>
       </button>
       {open && (
-        <div className="mt-2 max-h-96 overflow-auto rounded-lg bg-[var(--color-surface-sunken)] p-3 text-[12px] text-[var(--color-ink-dim)]">
+        <div className="mt-2 max-h-96 overflow-auto rounded-sm bg-[var(--color-surface-sunken)] p-3 text-[12px] text-[var(--color-ink-dim)]">
           {(budgetReset || summaryFailure?.outcome === "hard-trim-fallback") && (
-            <div className="mb-2 rounded border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2 py-1 text-[var(--color-warn)]">
+            <div className="mb-2 rounded-sm border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2 py-1 text-[var(--color-warn)]">
               {budgetReset
                 ? t("A zero-cost budget boundary was installed, so older context is outside this fresh window.")
                 : t("The summary step failed, so older context was cut without a model-written handoff.")}
@@ -576,7 +743,7 @@ export function CompactionNote({
               {summary}
             </pre>
           ) : (
-            <div className="cp-md text-[12.5px] leading-[1.55] text-[var(--color-ink-dim)] [&_.cp-md]:text-[12.5px]">
+            <div className="cp-md text-[13px] leading-[1.55] text-[var(--color-ink-dim)] [&_.cp-md]:text-[13px]">
               <Markdown text={summary} final />
             </div>
           )}
@@ -587,7 +754,7 @@ export function CompactionNote({
 }
 
 const TEAM_TONE: Record<TeamRow["kind"], string> = {
-  assignment: "text-[var(--color-accent)]",
+  assignment: "text-[var(--color-ink-dim)]",
   conclusion: "text-[var(--color-add)]",
   conflict: "text-[var(--color-remove)]",
   summary: "text-[var(--color-ink)]",
@@ -598,7 +765,7 @@ const TEAM_TONE: Record<TeamRow["kind"], string> = {
 export function TeamNote({ team }: { team: TeamRow }): React.ReactElement {
   const [open, setOpen] = useState(team.kind === "assignment" || team.kind === "conflict");
   return (
-    <div className="rounded-lg border-l-2 border-[var(--color-accent)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
+    <div className="rounded-sm border-l-2 border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-3 py-2 text-[12px]">
       <button type="button" onClick={() => setOpen((v) => !v)} className={`flex w-full items-center gap-1.5 font-medium ${TEAM_TONE[team.kind]}`}>
         <UsersIcon className="h-3.5 w-3.5" />
         {team.from} → {team.to}

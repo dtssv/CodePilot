@@ -213,9 +213,7 @@ function modeGuidance(mode: AgentMode, _toolNames: string[]): string {
     case "agent":
     default:
       return [
-        "**Mode: \`agent\` (full autonomy).**",
-        "- Keep calling tools while work remains; unfinished plan steps stay open across turns.",
-        "- **Least surprise.** Smallest verifiable change; ask before destructive ops (see Safety). Permission default is \`ask\` unless \`auto-edit\` / \`yolo\` is active.",
+        "**Mode: \`agent\` (full autonomy).** Keep calling tools while work remains. **Least surprise:** smallest verifiable change.",
       ].join("\n");
   }
 }
@@ -242,7 +240,7 @@ function outputStyleGuidance(style: OutputStyle): string {
     default:
       return [
         "### Output Style: \`concise\` (default)",
-        "- Conclusion then evidence; one word when one word suffices. Do not teach unless asked.",
+        "- One word when one word suffices. Do not teach unless asked.",
       ].join("\n");
   }
 }

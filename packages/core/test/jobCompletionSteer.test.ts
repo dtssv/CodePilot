@@ -168,4 +168,28 @@ describe("job completion notifications", () => {
       await second.lifecycle.dispose().catch(() => undefined);
     }
   }, 15_000);
+
+  it("does not deliver a background-job completion to a different session in the same cwd", async () => {
+    const owner = await createSession({ cwd: dir, provider: immediateProvider() });
+    const other = await createSession({ cwd: dir, provider: immediateProvider() });
+    try {
+      const res = await bashTool.execute(
+        { command: "sh -c 'echo owner-only-tail; sleep 0.2'", run_in_background: true },
+        { ...ctx(), sessionId: owner.id },
+      );
+      const id = res.content.match(/job_[a-f0-9]{8}/)?.[0];
+      expect(id).toBeTruthy();
+      const text = await waitForEventText(owner, (t) => t.includes(`id="${id}"`));
+      expect(text).toContain("owner-only-tail");
+      await new Promise((r) => setTimeout(r, 250));
+      const foreign = (other as unknown as EventHost).events.filter(
+        (e) => e.type === "system_notice" && e.text?.includes(`id="${id}"`),
+      );
+      expect(foreign).toEqual([]);
+      expect((other as unknown as EventHost).events.some((e) => e.type === "message" && e.role === "assistant")).toBe(false);
+    } finally {
+      await owner.lifecycle.dispose().catch(() => undefined);
+      await other.lifecycle.dispose().catch(() => undefined);
+    }
+  }, 15_000);
 });

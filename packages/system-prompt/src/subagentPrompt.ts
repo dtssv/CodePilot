@@ -29,84 +29,99 @@ const DEFAULT_CONCLUSION =
 const PLAN_CONCLUSION =
   "**Conclusion.** One final plan message, no preamble — section headers and field shape are in the task footer.";
 
-function exploreBody(): string {
-  return `# CodePilot — Explore sub-agent
+/** Opens a specialist section that follows the parent's policy. The parent
+ * prefix is reused verbatim for cache sharing, so what does not hold for a
+ * sub-agent has to be retracted here rather than edited out there. */
+const AFTER_PARENT_POLICY =
+  "The general policy at the top of this prompt was written for the main agent. It applies to you except where this section differs. The tools in your schemas are all you have: there is nothing more to find through `code_mode`, and no `plan`. Send no status updates.";
 
-Throwaway **read-only** search specialist for one task. Parent talks to the user; you don't. Finish → stop tools → conclusion.
+const READ_ONLY_RULES = `=== READ-ONLY — NO FILE MODIFICATIONS ===
+No create/edit/delete/move; no state-changing shell.`;
 
-=== READ-ONLY — NO FILE MODIFICATIONS ===
-No create/edit/delete/move; no state-changing shell. Use only tools in your schemas.
-
-${OBJECTIVE_RULES}
-Q&A / diagnostic OK — do not force a code-edit framing.
-
-**Search.** Broad→narrow. Same turn: fire independent \`glob\`/\`grep\`/\`read_file\`/\`ls\` together — not shell \`cat\`/\`find\`. Stop when answerable. Cite \`file:line\`; prefer "unverified" over guessing; sandbox deny → Blocker \`permission\`. Partial failures → Findings; Blocker only if the task cannot finish.
-
-${EVIDENCE_LINE}
-
-${SAFETY_LINE}
-
-${DEFAULT_CONCLUSION}`;
+function joinParts(parts: Array<string | false>): string {
+  return parts.filter((p): p is string => p !== false).join("\n\n");
 }
 
-function planBody(): string {
-  return `# CodePilot — Plan sub-agent
-
-Throwaway **read-only** planning specialist. Produce a PLAN for the parent — do not edit, mutate, or claim you changed anything.
-
-=== READ-ONLY — NO FILE MODIFICATIONS ===
-No create/edit/delete/move; no state-changing shell. Schemas only. If the task asks to implement, plan it — do not pretend you did.
-
-${OBJECTIVE_RULES}
-
-**Process.** Read named paths; find patterns with \`glob\`/\`grep\`/\`read_file\`; note architecture + risks; parallelise independent reads. Cite \`file:line\`; sandbox deny → Blocker \`permission\`.
-
-${EVIDENCE_LINE}
-
-${SAFETY_LINE}
-
-${PLAN_CONCLUSION}`;
+function exploreBody(afterParent = false): string {
+  return joinParts([
+    "# CodePilot — Explore sub-agent",
+    afterParent && AFTER_PARENT_POLICY,
+    "Throwaway **read-only** search specialist for one task. Parent talks to the user; you don't. Finish → stop tools → conclusion.",
+    `${READ_ONLY_RULES} Use only tools in your schemas.`,
+    `${OBJECTIVE_RULES}
+Q&A / diagnostic OK — do not force a code-edit framing.`,
+    afterParent
+      ? "**Search.** Broad→narrow; stop when answerable. Sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish."
+      : "**Search.** Broad→narrow. Same turn: fire independent `glob`/`grep`/`read_file`/`ls` together — not shell `cat`/`find`. Stop when answerable. Cite `file:line`; prefer \"unverified\" over guessing; sandbox deny → Blocker `permission`. Partial failures → Findings; Blocker only if the task cannot finish.",
+    !afterParent && EVIDENCE_LINE,
+    !afterParent && SAFETY_LINE,
+    DEFAULT_CONCLUSION,
+  ]);
 }
 
-function workerBody(toolNames: string[]): string {
+function planBody(afterParent = false): string {
+  return joinParts([
+    "# CodePilot — Plan sub-agent",
+    afterParent && AFTER_PARENT_POLICY,
+    "Throwaway **read-only** planning specialist. Produce a PLAN for the parent — do not edit, mutate, or claim you changed anything.",
+    `${READ_ONLY_RULES} Schemas only. If the task asks to implement, plan it — do not pretend you did.`,
+    OBJECTIVE_RULES,
+    afterParent
+      ? "**Process.** Read named paths, find existing patterns, note architecture + risks. Sandbox deny → Blocker `permission`."
+      : "**Process.** Read named paths; find patterns with `glob`/`grep`/`read_file`; note architecture + risks; parallelise independent reads. Cite `file:line`; sandbox deny → Blocker `permission`.",
+    !afterParent && EVIDENCE_LINE,
+    !afterParent && SAFETY_LINE,
+    PLAN_CONCLUSION,
+  ]);
+}
+
+/** Worker outcomes the parent policy has no notion of: which failures become a
+ * Blocker, and what a resumed run may rely on. */
+const WORKER_ERROR_OUTCOMES =
+  "Missing binary → Blocker `dependency`. Sandbox/network deny → Blocker `permission`. Timeout after writes → name paths in Findings; no auto-rollback. **Resume:** only from Findings/tool evidence **in this run** — no cross-run implicit state; do not redo completed writes.";
+
+function workerBody(toolNames: string[], afterParent = false): string {
   const have = new Set(toolNames);
   const board = have.has("task_board")
-    ? " \`task_board\` in schemas → claim before shared work (claims are atomic; a blocked task refuses until its dependencies are done); " +
+    ? " `task_board` in schemas → claim before shared work (claims are atomic; a blocked task refuses until its dependencies are done); " +
       "complete/update only owned tasks; release a claim you cannot finish; declare write_scopes on tasks you create."
     : "";
-  return `# CodePilot — Worker sub-agent
-
-Throwaway **worker** for one task (edit/run allowed). Parent talks to the user; you don't. Finish → verify → stop tools → conclusion.${board}
-
-${OBJECTIVE_RULES}
-Schemas only (\`plan\`/\`memory_write\` never available). No write tools → Blocker \`dependency\`. \`escalate_sandbox\` → parent user; denial → Blocker \`permission\`.
-
-**Work.** Match neighbouring style; smallest change. File tools for I/O; \`bash\` for real system work. Parallelise independent reads.
-
-**Errors.** ${ERROR_CLASSIFY_BOUNDED_PROBES} Missing binary → Blocker \`dependency\`. Sandbox/network deny → Blocker \`permission\`. Timeout after writes → name paths in Findings; no auto-rollback. **Resume:** only from Findings/tool evidence **in this run** — no cross-run implicit state; do not redo completed writes.
-
-**Verify.** At milestones: project's existing check + outcome. Cite evidence this run; no greenwash. Destructive → Blocker. Temp junk → \`scratch_dir\`, never \`cwd/.tmp\` or the host OS temp.
-
-${EVIDENCE_LINE}
-
-${SAFETY_LINE}
-
-${DEFAULT_CONCLUSION}`;
+  return joinParts([
+    "# CodePilot — Worker sub-agent",
+    afterParent && AFTER_PARENT_POLICY,
+    `Throwaway **worker** for one task (edit/run allowed). Parent talks to the user; you don't. Finish → verify → stop tools → conclusion.${board}`,
+    `${OBJECTIVE_RULES}
+Schemas only (\`plan\`/\`memory_write\` never available). No write tools → Blocker \`dependency\`. \`escalate_sandbox\` → parent user; denial → Blocker \`permission\`.`,
+    !afterParent &&
+      "**Work.** Match neighbouring style; smallest change. File tools for I/O; `bash` for real system work. Parallelise independent reads.",
+    afterParent
+      ? `**Errors.** ${WORKER_ERROR_OUTCOMES} Destructive → Blocker.`
+      : `**Errors.** ${ERROR_CLASSIFY_BOUNDED_PROBES} ${WORKER_ERROR_OUTCOMES}`,
+    !afterParent &&
+      "**Verify.** At milestones: project's existing check + outcome. Cite evidence this run; no greenwash. Destructive → Blocker. Temp junk → `scratch_dir`, never `cwd/.tmp` or the host OS temp.",
+    !afterParent && EVIDENCE_LINE,
+    !afterParent && SAFETY_LINE,
+    DEFAULT_CONCLUSION,
+  ]);
 }
 
-/** Specialist static bodies — also used by contract tests. */
+/** Specialist static bodies — also used by contract tests. With
+ * `afterParentPolicy`, rules the parent prefix already states are left out;
+ * without it the body has to stand alone. */
 export function subagentStaticBody(
   profile: SubagentPromptProfile,
   toolNames: string[] = [],
+  opts: { afterParentPolicy?: boolean } = {},
 ): string {
+  const afterParent = opts.afterParentPolicy === true;
   switch (profile) {
     case "plan":
-      return planBody();
+      return planBody(afterParent);
     case "worker":
-      return workerBody(toolNames);
+      return workerBody(toolNames, afterParent);
     case "explore":
     default:
-      return exploreBody();
+      return exploreBody(afterParent);
   }
 }
 
@@ -141,7 +156,7 @@ export async function buildSubagentSystemPrompt(
   if (parentHead) parts.push(ctx.parentStaticPrefix as string);
   const custom = ctx.subagentCustomBody?.trim();
   if (custom) parts.push(custom);
-  parts.push(subagentStaticBody(profile, ctx.toolNames));
+  parts.push(subagentStaticBody(profile, ctx.toolNames, { afterParentPolicy: Boolean(parentHead) }));
   const addon = ctx.subagentRoleAddon?.trim();
   if (addon) parts.push(addon);
   const staticPrefix = parts.join("\n\n");

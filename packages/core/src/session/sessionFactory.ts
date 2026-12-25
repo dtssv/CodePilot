@@ -25,7 +25,7 @@ import { allowsCapability } from "@codepilot/plugins/gating.js";
 import { createLogger } from "@codepilot/telemetry/logger.js";
 import { initTelemetry } from "@codepilot/telemetry/telemetry.js";
 import { resolveDefaultModel, resolveModelTarget, applyProviderAndModel } from "@codepilot/providers/providerCatalog.js";
-import { openSessionIndex, getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
+import { getSessionIndex } from "@codepilot/session-store/derivedIndex.js";
 import {
   loadSessionState,
   readSessionSearchCorpus,
@@ -136,16 +136,12 @@ async function resolveSessionModel(
     // session's JSONL on a cold index (the biggest first-resume stall).
     if (sessionId) {
       try {
-        const { openSessionIndex } = await import("@codepilot/session-store/derivedIndex.js");
-        const idx = openSessionIndex();
-        if (idx) {
-          try {
-            const hit = idx.list().find((s) => s.id === sessionId);
-            if (hit?.model) return hit.model;
-          } finally {
-            idx.close();
-          }
-        }
+        const idx = getSessionIndex();
+        // Point lookup against the last indexed snapshot: `list()` stats every
+        // session file and was the remaining cold-resume stall after the index
+        // handle itself became process-cached.
+        const hit = idx?.get(sessionId);
+        if (hit?.model) return hit.model;
       } catch {
         /* index unavailable — fall through */
       }
@@ -153,6 +149,19 @@ async function resolveSessionModel(
         () => undefined,
       );
       if (self?.model) return self.model;
+    }
+    // Index-first: the newest-model lookup reads the last indexed snapshot
+    // without reconciling — model stickiness tolerates bounded staleness, and
+    // a full scan stats every session file (the slowest single operation in
+    // fresh-session creation on hosts with expensive file I/O). Every step is
+    // individually guarded: an index that cannot open, read, or yield a row
+    // degrades to the authoritative scan rather than to no model at all.
+    try {
+      const idx = getSessionIndex();
+      const hit = idx?.newestModelRows(cwd)[0];
+      if (hit) return hit.model;
+    } catch {
+      /* fall through to the scan */
     }
     const all = await listSessions(); // newest-first, every workspace
     const sameCwdHit = all.find((s) => sameCwd(s.cwd, cwd) && s.model);
@@ -164,8 +173,32 @@ async function resolveSessionModel(
   }
 }
 
+
+/** Phase timing for cold-start profiling: enabled with
+ * CODEPILOT_SESSION_TIMING=1, writes one stderr line per createSession with
+ * per-phase milliseconds. The phases are coarse on purpose — this is a
+ * continuous-production probe, not a benchmark harness. */
+function sessionPhaseTimer(): (phase: string) => void {
+  const enabled = process.env.CODEPILOT_SESSION_TIMING === "1";
+  const t0 = performance.now();
+  let last = t0;
+  const marks: string[] = [];
+  return (phase: string) => {
+    if (!enabled) return;
+    const now = performance.now();
+    marks.push(`${phase}=${(now - last).toFixed(0)}`);
+    last = now;
+    if (phase === "done") {
+      process.stderr.write(`[session-timing] total=${(now - t0).toFixed(0)}ms ${marks.join(" ")}
+`);
+    }
+  };
+}
+
 export async function createSession(opts: SessionOptions): Promise<Session> {
+  const mark = sessionPhaseTimer();
   await mkdir(SESSIONS_DIR, { recursive: true });
+  mark("mkdir");
   // Layered load: the merged config drives behaviour, but the per-layer
   // decomposition is kept for permission rule-scope attribution — once the
   // merge flattens user/repo/managed permission arrays, which layer a rule
@@ -176,6 +209,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   // passing it as the loader's `explicit` layer would silently subject it to
   // file-schema rules it never opted into.
   const layered = await loadConfigWithSources(opts.cwd);
+  mark("config");
   const config = { ...layered.config, ...(opts.config ?? {}) };
   // Attribution extraction: file-backed layers only. Plugin-contributed or
   // caller-inline rules carry no layer identity and stay honestly
@@ -202,11 +236,13 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   if (config.preciseTokens !== false) {
     await tryLoadRealTokenizer().catch(() => false);
   }
+  mark("tokenizer");
  // Model priority: explicit opts.model > a model remembered from session
  // history (this session on resume → newest session in the same cwd →
  // newest session anywhere) > config default. This keeps the model "sticky"
  // instead of always snapping back to the first configured one.
   const model = opts.model ?? (await resolveSessionModel(opts.cwd, opts.sessionId)) ?? config.model;
+  mark("model-resolve");
 
  // Plugin-provided agent runtimes. Registering
  // before the Session is constructed is what makes `runtime: "<plugin>"` in
@@ -347,7 +383,9 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
   // static imports is what breaks the session.ts ⇄ session-utils.ts runtime
   // cycle: this module stays a leaf that session.ts can import freely, and the
   // concrete class is only resolved when a session is actually constructed.
+  mark("provider-resolve");
   const { Session } = await import("./session.js");
+  mark("session-import");
   const session = new Session(id, {
     ...opts,
     config: resolvedConfig,
@@ -361,7 +399,9 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
     model: resolvedModel || config.model || "",
     permissionRuleScopes,
   });
+  mark("session-construct");
   await session.lifecycle.init();
+  mark("lifecycle-init");
   // Genesis audit rows join the transcript the same way every session event
   // does: in-memory list, durable JSONL, live notify — persistEvent alone
   // only writes the log (see append.ts: the in-memory transcript is the
@@ -377,6 +417,7 @@ export async function createSession(opts: SessionOptions): Promise<Session> {
       host.notify(row);
     }
   }
+  mark("done");
   return session;
 }
 

@@ -514,6 +514,7 @@ export const METHOD_PARAM_SCHEMAS = {
   "session/gc-artifacts": z.object({ sessionId: SessionIdSchema, dryRun: z.boolean().optional() }).strict(),
   "session/goal": z.object({ sessionId: SessionIdSchema, objective: z.string(), maxRounds: z.number().optional() }).strict(),
   "session/list": z.object({ cwd: z.string().optional() }).strict().optional(),
+  "session/waiting": z.object({}).strict().optional(),
   "session/search": z.object({ query: z.string(), cwd: z.string().optional(), limit: z.number().optional() }).strict(),
   "session/pin": z.object({ sessionId: SessionIdSchema, pinned: z.boolean() }).strict(),
   // Plugin-UI channel: the state query mirrors current frames for late

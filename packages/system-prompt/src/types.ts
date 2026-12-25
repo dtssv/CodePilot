@@ -42,6 +42,9 @@ export interface SystemPromptContext {
    * cached system prefix. Delivery roots live in `<runtime>`, not here.
    */
   sessionNotes?: string;
+  /** Host-fixed facts about the shell behind `bash` (dialect, path form).
+   * Rides the cached stable tier; rendered only when `bash` is exposed. */
+  shellEnvironment?: string;
   /** Pre-rendered path-scoped rules active for this turn (matched against
    * the session's touched-file set upstream). Volatile by construction: the
    * touched set grows mid-session, so this must never enter the stable

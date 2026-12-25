@@ -25,7 +25,7 @@ describe("deliveryRoots extraction", () => {
 
   it("extracts absolute and relative path tokens as directory roots", () => {
     const text =
-      "请把结果写到 /Users/me/web/test/index.html ，参考 ../shared/lib.ts";
+      "请把结果写到 /Users/me/web/test/index.html ，对比 ../shared/lib.ts";
     const found = extractDeliveryRootsFromText(text, cwd);
     // Absolute under a cwd sibling (/Users/me/workspace ↔ /Users/me/web) is kept.
     expect(found).toContain(normalizeRoot("/Users/me/web/test"));
@@ -57,7 +57,7 @@ describe("deliveryRoots extraction", () => {
   it("still ignores https:// after a colon", () => {
     expect(
       extractDeliveryRootsFromText(
-        "参考 https://api-docs.deepseek.com/zh-cn/news/news261017，目录在:/Users/me/web/testnn",
+        "来源 https://api-docs.deepseek.com/zh-cn/news/news261017，目录在:/Users/me/web/testnn",
         cwd,
       ),
     ).toEqual([normalizeRoot("/Users/me/web/testnn")]);
@@ -65,7 +65,7 @@ describe("deliveryRoots extraction", () => {
 
   it("rejects prose slash-joins and /plan-style mode names", () => {
     const text =
-      "compare claim/settle with attempt/claim; Seatbelt/bwrap; cc/codex; " +
+      "compare claim/settle with attempt/claim; Seatbelt/bwrap; foo/bar; " +
       "config/mcp/plugins/skills; see /plan for the mode";
     const found = extractDeliveryRootsFromText(text, cwd);
     expect(found).toEqual([]);

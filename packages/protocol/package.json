@@ -95,6 +95,7 @@
   "dependencies": {
     "@codepilot/contracts": "workspace:^",
     "@codepilot/core": "workspace:*",
+    "@codepilot/filechange": "workspace:*",
     "@codepilot/telemetry": "workspace:^",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",

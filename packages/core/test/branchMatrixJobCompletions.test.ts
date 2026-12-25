@@ -80,6 +80,7 @@ describe("shell completion notice branch matrix", () => {
     cwd: "/tmp",
     status: "exited",
     exitCode: 0,
+    ownerSessionId: "sess1",
     ...over,
   });
 
@@ -131,6 +132,25 @@ describe("shell completion notice branch matrix", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(notices.some((n) => n.id === "bashjob_rec1")).toBe(true);
   });
+
+  it("ignores a shell completion owned by another session in the same cwd", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (bashListeners[0] as (m: unknown) => void)(meta({ ownerSessionId: "sess-other" }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices).toEqual([]);
+  });
+
+  it("delivers a shell completion owned by this session's subagent", async () => {
+    const { host, notices } = makeHost([
+      { type: "subagent", parentToolCallId: "t1", index: 0, objective: "scan", sessionId: "sub_abc" },
+    ]);
+    await wireJobCompletionNoticeRecovery(host);
+    (bashListeners[0] as (m: unknown) => void)(meta({ ownerSessionId: "sub_abc" }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].id).toBe("bashjob_j1");
+  });
 });
 
 describe("media completion notice branch matrix", () => {
@@ -141,6 +161,7 @@ describe("media completion notice branch matrix", () => {
     promptExcerpt: "a cat",
     outputRel: "out/img.png",
     status: "done",
+    ownerSessionId: "sess1",
     ...over,
   });
 
@@ -203,6 +224,13 @@ describe("media completion notice branch matrix", () => {
     expect(notices[0].mediaPaths).toBeUndefined();
     expect(notices[1].mediaKind).toBe("video");
     expect(notices[1].mediaPaths).toEqual(["generated-videos/v.mp4"]);
+  });
+
+  it("ignores a media completion owned by another session in the same cwd", async () => {
+    const { host, notices } = makeHost();
+    await wireJobCompletionNoticeRecovery(host);
+    (imageListeners[0] as (m: unknown) => void)(meta({ ownerSessionId: "sess-other" }));
+    expect(notices).toEqual([]);
   });
 });
 

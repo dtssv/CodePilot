@@ -88,17 +88,17 @@ describe("secretCrypto", () => {
     }
     await writeUserConfigFile({
       providers: {
-        oc: { provider: "openai", apiKey: "oc_sk_plain", model: "m" },
+        p1: { provider: "openai", apiKey: "p1_sk_plain", model: "m" },
       },
     });
     const onDisk = JSON.parse(
       await readFile(join(home, ".codepilot", "config.json"), "utf-8"),
-    ) as { providers: { oc: { apiKey: string } } };
-    expect(isEncryptedSecret(onDisk.providers.oc.apiKey)).toBe(true);
-    expect(onDisk.providers.oc.apiKey).not.toContain("oc_sk_plain");
+    ) as { providers: { p1: { apiKey: string } } };
+    expect(isEncryptedSecret(onDisk.providers.p1.apiKey)).toBe(true);
+    expect(onDisk.providers.p1.apiKey).not.toContain("p1_sk_plain");
 
     const { raw } = await readUserConfigFile();
     const providers = raw.providers as Record<string, { apiKey?: string }>;
-    expect(providers.oc?.apiKey).toBe("oc_sk_plain");
+    expect(providers.p1?.apiKey).toBe("p1_sk_plain");
   });
 });

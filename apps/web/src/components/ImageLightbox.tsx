@@ -53,11 +53,11 @@ export function ImageLightbox({
         alt={image.name}
         onLoad={(e) => setDims({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[78vh] max-w-full rounded-xl border border-[var(--color-edge)] object-contain shadow-2xl"
+        className="max-h-[78vh] max-w-full rounded-sm border border-[var(--color-edge)] object-contain shadow-2xl"
       />
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-w-full rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface)] px-3 py-2 text-[11px] text-[var(--color-ink-dim)] shadow-lg"
+        className="max-w-full rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface)] px-3 py-2 text-[11px] text-[var(--color-ink-dim)] shadow-lg"
       >
         <div className="truncate text-[12px] font-medium text-[var(--color-ink)]" title={image.name}>
           {image.name}

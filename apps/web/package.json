@@ -12,7 +12,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "build:embed": "vite build --config vite.embed.config.ts && node scripts/inline-embed.mjs",
-    "visual": "tsx test/e2e/visual.ts"
+    "visual": "tsx test/e2e/visual.ts",
+    "check:i18n": "node ../../scripts/check-i18n.mjs"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -32,6 +33,7 @@
     "@codemirror/view": "^6.43.15",
     "@codepilot/contracts": "workspace:^",
     "@codepilot/core": "workspace:*",
+    "@codepilot/filechange": "workspace:*",
     "@codepilot/protocol": "workspace:*",
     "@codepilot/ui-kit": "workspace:*",
     "@shikijs/engine-javascript": "^4.5.0",

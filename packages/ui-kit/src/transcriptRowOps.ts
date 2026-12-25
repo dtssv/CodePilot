@@ -207,6 +207,32 @@ export function appendSkeleton<R, P>(
   return next;
 }
 
+/** Insert a row before `index`. Later lookups rebuild the position index,
+ * because every row at or after the insertion point shifts by one. */
+export function insertSkeleton<R, P>(
+  rows: R[],
+  index: number,
+  skeleton: TranscriptRowSkeleton,
+  adapter: TranscriptProjectionAdapter<R, P>,
+  context: SkeletonRowContext<P, R>,
+  at = context.at,
+): R[] {
+  if (index < 0 || index > rows.length) return rows;
+  const row = adapter.fromSkeleton(skeleton, { ...context, at, previous: undefined });
+  if (row === undefined) return rows;
+  let next: R[];
+  if (context.replay) {
+    rows.splice(index, 0, row);
+    next = rows;
+  } else {
+    next = rows.slice();
+    next.splice(index, 0, row);
+    carryMeta(rows, next);
+  }
+  rowMeta.delete(next as unknown as object);
+  return next;
+}
+
 export function writeSkeleton<R, P>(
   rows: R[],
   index: number,

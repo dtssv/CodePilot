@@ -15,8 +15,8 @@ export function Toast({ text, onDone }: { text?: string; onDone(): void }): Reac
         role="status"
         className={
           multiline
-            ? "pointer-events-auto max-h-[45vh] w-full max-w-2xl animate-fade-in overflow-auto whitespace-pre-wrap rounded-xl border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-4 py-3 text-left font-mono text-[12px] leading-5 text-[var(--color-ink-dim)] shadow-lg"
-            : "pointer-events-auto max-w-lg animate-fade-in truncate rounded-full border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-4 py-1.5 text-[12px] text-[var(--color-ink-dim)] shadow-lg"
+            ? "pointer-events-auto max-h-[45vh] w-full max-w-2xl animate-fade-in overflow-auto whitespace-pre-wrap rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-4 py-3 text-left font-mono text-[12px] leading-5 text-[var(--color-ink-dim)] shadow-lg"
+            : "pointer-events-auto max-w-lg animate-fade-in truncate rounded-sm border border-[var(--color-edge)] bg-[var(--color-surface-raised)] px-4 py-1.5 text-[12px] text-[var(--color-ink-dim)] shadow-lg"
         }
         title={text.includes("\n") ? "Click to dismiss" : text}
         onClick={onDone}

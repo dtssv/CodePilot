@@ -54,6 +54,7 @@ export type PromptHost = {
   hooks: HookEngine;
   mcp: McpManager | null;
   mcpReady: Promise<McpManager | null>;
+  machineryReady: Promise<void>;
   deliveryRoots: string[];
   toolRegistry: ToolRegistry;
   toolResultReplay?: import("@codepilot/agentkernel/toolResultReplay.js").ToolResultReplay;
