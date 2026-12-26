@@ -5,9 +5,9 @@
 // identically: wall-clock timestamps, random ids, machine paths).
 
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
 import type { StreamChatOptions } from "@codepilot/contracts/chatProvider.js";
 import { projectStateRoot } from "@codepilot/paths/projectState.js";
 
@@ -42,14 +42,18 @@ export function normalizeValue(
     }
     // Host facts inside <environment> are true but not a contract: kernel
     // version, shell path, timezone and arch differ across CI runners and
-    // would otherwise rewrite every golden. The block's shape stays hashed.
+    // would otherwise rewrite every golden. The shell facts that a sandbox
+    // backend injects as a separate <shell_environment> block (and the
+    // matching omission of the `shell:` line) are host-specific too, so both
+    // are folded to the same canonical shape every platform produces.
     text = text.replace(/<environment>[\s\S]*?<\/environment>/g, (block) =>
       block
         .replace(/^arch: .+$/m, "arch: <arch>")
         .replace(/^os: .+$/m, "os: <os>")
-        .replace(/^shell: .+$/m, "shell: <shell>")
+        .replace(/^shell: .+\n?/m, "")
         .replace(/^timezone: .+$/m, "timezone: <tz>"),
     );
+    text = text.replace(/\n*<shell_environment>[\s\S]*?<\/shell_environment>\n*/g, "\n\n");
     // Tool results and paths keep the host separator. Goldens are written
     // with forward slashes; fold Windows separators so both runners hash
     // the same request.

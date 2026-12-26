@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSession } from "../src/session/session.js";
@@ -232,12 +232,19 @@ describe("WorkspaceTracker", () => {
     }
   });
 
-  it("is unavailable outside a git work tree", async () => {
+  it("tracks a plain folder outside a git work tree", async () => {
     const dir = mkdtempSync(join(tmpdir(), "no-git-"));
     try {
-      expect(await WorkspaceTracker.open(dir, "s")).toBeNull();
+      const t = await WorkspaceTracker.open(dir, "s");
+      expect(t).not.toBeNull();
+      writeFileSync(join(dir, "f.txt"), "v1\n");
+      expect(await t!.capture()).not.toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("is unavailable for the home directory", async () => {
+    expect(await WorkspaceTracker.open(homedir(), "s")).toBeNull();
   });
 });

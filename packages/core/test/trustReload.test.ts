@@ -74,7 +74,7 @@ describe("trust grant reload end-to-end", () => {
       JSON.stringify({ preciseTokens: true }),
     );
     const store = openTrustStore();
-    store.set(proj, null); // ensure no inherited decision masks the flow
+    store.set(proj, false); // start untrusted so the grant is what activates the resources
 
     const session = await createSession({ cwd: proj });
     type Host = {

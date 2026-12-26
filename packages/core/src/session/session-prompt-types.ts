@@ -54,6 +54,7 @@ export type PromptHost = {
   hooks: HookEngine;
   mcp: McpManager | null;
   mcpReady: Promise<McpManager | null>;
+  deferMachinery: boolean;
   machineryReady: Promise<void>;
   deliveryRoots: string[];
   toolRegistry: ToolRegistry;

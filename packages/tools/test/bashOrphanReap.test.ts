@@ -81,7 +81,7 @@ describe("bash orphan reap", () => {
         "-e",
         "const {spawn}=require('child_process'); const c=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); process.stdout.write(String(c.pid)); setInterval(()=>{},1000);",
       ],
-      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: process.platform !== "win32" },
     );
     if (!parent.pid) throw new Error("parent has no pid");
     children.push(parent.pid);
