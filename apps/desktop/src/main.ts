@@ -20,6 +20,7 @@ import {
 import { parseReference } from "@codepilot/protocol/paths";
 
 import { findWebRoot, initialFolder, loadSettings, saveSettings } from "./settings.js";
+import { TITLE_BAR_HEIGHT, menuCopy, parseTitleBarTheme, titleBarColors } from "./titleBar.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -350,63 +351,11 @@ function sendToUi(channel: string): void {
   win?.webContents.send(channel);
 }
 
-const TITLE_BAR_HEIGHT = 40;
-
-function titleBarColors(theme: "light" | "dark"): { color: string; symbolColor: string } {
-  return theme === "dark"
-    ? { color: "#0b0c0e", symbolColor: "#eceef1" }
-    : { color: "#f5f6f8", symbolColor: "#1a1c1f" };
-}
-
-function parseTitleBarTheme(raw: unknown): { color: string; symbolColor: string } | null {
-  if (raw === "light" || raw === "dark") return titleBarColors(raw);
-  if (!raw || typeof raw !== "object") return null;
-  const color = (raw as { color?: unknown }).color;
-  const symbolColor = (raw as { symbolColor?: unknown }).symbolColor;
-  if (typeof color !== "string" || typeof symbolColor !== "string") return null;
-  if (!/^#[0-9a-fA-F]{6}$/.test(color) || !/^#[0-9a-fA-F]{6}$/.test(symbolColor)) return null;
-  return { color, symbolColor };
-}
-
-function menuCopy(): {
-  file: string;
-  edit: string;
-  view: string;
-  window: string;
-  help: string;
-  settings: string;
-  updates: string;
-  lan: string;
-} {
-  const zh = app.getLocale().toLowerCase().startsWith("zh");
-  return zh
-    ? {
-        file: "文件",
-        edit: "编辑",
-        view: "视图",
-        window: "窗口",
-        help: "帮助",
-        settings: "设置…",
-        updates: "检查更新…",
-        lan: "允许局域网访问（手机远程控制）",
-      }
-    : {
-        file: "File",
-        edit: "Edit",
-        view: "View",
-        window: "Window",
-        help: "Help",
-        settings: "Settings…",
-        updates: "Check for Updates…",
-        lan: "Allow LAN Access (phone remote control)",
-      };
-}
-
 /** Build the native application menu (Settings, Check for updates, etc.). */
 function buildMenu(): void {
   const isMac = process.platform === "darwin";
   const appName = "CodePilot Agent";
-  const copy = menuCopy();
+  const copy = menuCopy(app.getLocale());
 
   const settingsItem = {
     label: copy.settings,
