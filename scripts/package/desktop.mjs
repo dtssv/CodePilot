@@ -217,6 +217,12 @@ async function packageDesktop(deployDir, probe) {
   copyTree(join(appDir, "dist"), join(deployDir, "dist"));
   copyTree(staged, join(deployDir, "resources", "web"));
   copyFileSync(join(appDir, "package.json"), join(deployDir, "package.json"));
+  // electron-builder resolves directories.buildResources ("build") relative to
+  // the project dir, which is the deploy tree; without the icon there it falls
+  // back to the stock Electron icon.
+  if (existsSync(join(appDir, "build"))) {
+    copyTree(join(appDir, "build"), join(deployDir, "build"));
+  }
   // pnpm links point at packages/*, and asar packing rejects a real path that
   // is neither under the app dir nor inside node_modules. Copy the real files.
   // A plain dereference copy can recurse forever through workspace links.
