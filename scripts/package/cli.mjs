@@ -223,14 +223,14 @@ async function main() {
   ensureDir(outDir);
   // Build core+protocol first — web (vite import), gen-web-vfs, and the TUI
   // entry all resolve @codepilot/core and @codepilot/protocol from dist/.
-  pnpm(["--filter", "@codepilot/ui-kit", "build"]);
   // The trailing ... pulls each package's internal dependency closure in
   // topological order — plain --filter builds the package alone, which leaves
   // leaf dists (plugins, providers, …) missing in a clean checkout.
   pnpm(["--filter", "@codepilot/core...", "build"]);
   pnpm(["--filter", "@codepilot/protocol...", "build"]);
+  pnpm(["--filter", "@codepilot/ui-kit...", "build"]);
   await buildWeb();
-  pnpm(["--filter", "@codepilot/tui", "build"]);
+  pnpm(["--filter", "@codepilot/tui...", "build"]);
   try {
     // Embed the web SPA AFTER tsc (so the committed VFS stays empty and
     // type-checks) and BEFORE the Bun compile (which bundles from dist).

@@ -189,10 +189,13 @@ async function packageDesktop(deployDir, probe) {
   // desktop. Omitting these shipped stale core/protocol dist (e.g. a daemon
   // missing newly-added RPCs), so the packaged app silently lacked features
   // whose source had changed. Build the whole dependency chain here.
-  pnpm(["--filter", "@codepilot/core", "build"]);
-  pnpm(["--filter", "@codepilot/protocol", "build"]);
-  pnpm(["--filter", "@codepilot/web", "build"]);
-  pnpm(["--filter", "@codepilot/desktop", "build"]);
+  // The trailing ... pulls each package's internal dependency closure in
+  // topological order — plain --filter builds the package alone, which leaves
+  // leaf dists missing in a clean checkout.
+  pnpm(["--filter", "@codepilot/core...", "build"]);
+  pnpm(["--filter", "@codepilot/protocol...", "build"]);
+  pnpm(["--filter", "@codepilot/web...", "build"]);
+  pnpm(["--filter", "@codepilot/desktop...", "build"]);
 
   const webDist = join(REPO_ROOT, "apps", "web", "dist");
   if (!existsSync(join(webDist, "index.html"))) fail("web dist missing");
