@@ -21,10 +21,34 @@ import { SelectionActions } from "./SelectionActions.js";
 import { StepGroup, subagentTag } from "./Steps.js";
 import { TrackRow } from "./Track.js";
 import type { Density, SubagentNav, TranscriptProps } from "./types.js";
+import {
+  TRANSCRIPT_BACKFILL_BLOCKS,
+  TRANSCRIPT_REVEAL_PX,
+  TRANSCRIPT_TAIL_BLOCKS,
+  pinnedStartKeyAfterPrepend,
+  transcriptWindowStart,
+} from "./transcriptWindow.js";
 
-/** First paint mounts only the recent tail; scrolling up reveals earlier blocks. */
-const TRANSCRIPT_TAIL_BLOCKS = 48;
-const TRANSCRIPT_BACKFILL_BLOCKS = 48;
+function captureTranscriptAnchor(
+  el: HTMLElement,
+  root: HTMLElement | null,
+  slot: { current: { key: string; offset: number } | null },
+): void {
+  if (!root || slot.current) return;
+  const top = el.getBoundingClientRect().top;
+  for (const node of root.querySelectorAll<HTMLElement>("[data-block-key]")) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom <= top + 1) continue;
+    const key = node.dataset.blockKey;
+    if (!key) continue;
+    slot.current = { key, offset: rect.top - top };
+    return;
+  }
+}
+
+function escapeBlockKey(key: string): string {
+  return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(key) : key.replace(/"/g, "");
+}
 
 export function Transcript(props: TranscriptProps): React.ReactElement {
   const [viewing, setViewing] = useState<{ toolCallId: string; index: number } | undefined>();
@@ -221,38 +245,70 @@ function MainTranscript({
   const rootRef = useRef<HTMLDivElement>(null);
   const search = useContext(TranscriptSearchContext);
   const revealAll = revealAllProp === true || Boolean(search?.query);
-  const [mountedCount, setMountedCount] = useState(TRANSCRIPT_TAIL_BLOCKS);
-  const pendingScrollAdjust = useRef<number | null>(null);
+  const [revealStartKey, setRevealStartKey] = useState<string | null>(null);
+  const pendingAnchor = useRef<{ key: string; offset: number } | null>(null);
+  const pinned = useRef(false);
+  const prevKeys = useRef<string[]>([]);
+  const prevStart = useRef(0);
   useEffect(() => {
-    setMountedCount(TRANSCRIPT_TAIL_BLOCKS);
+    setRevealStartKey(null);
+    pinned.current = false;
+    prevKeys.current = [];
+    prevStart.current = 0;
   }, [sessionId]);
-  const start = revealAll ? 0 : Math.max(0, blocks.length - mountedCount);
+  const blockKeys = blocks.map((block) => block.key);
+  const prependPin = pinnedStartKeyAfterPrepend(
+    prevKeys.current,
+    blockKeys,
+    prevStart.current,
+    revealStartKey,
+    pinned.current,
+  );
+  const startKey = revealStartKey ?? prependPin;
+  const start = revealAll ? 0 : transcriptWindowStart(blockKeys, startKey, TRANSCRIPT_TAIL_BLOCKS);
+  if (
+    !revealAll &&
+    pinned.current &&
+    scrollContainerRef?.current &&
+    (start < prevStart.current || (prevKeys.current[0] !== undefined && blockKeys[0] !== prevKeys.current[0]))
+  ) {
+    captureTranscriptAnchor(scrollContainerRef.current, rootRef.current, pendingAnchor);
+  }
   useEffect(() => {
     const el = scrollContainerRef?.current;
     if (!el || revealAll) return;
     const onScroll = (): void => {
-      if (el.scrollTop > 96) return;
-      setMountedCount((n) => {
-        if (n >= blocks.length) return n;
-        pendingScrollAdjust.current = el.scrollHeight;
-        return Math.min(blocks.length, n + TRANSCRIPT_BACKFILL_BLOCKS);
-      });
+      pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight >= 80;
+      if (el.scrollTop > TRANSCRIPT_REVEAL_PX || start <= 0) return;
+      const next = Math.max(0, start - TRANSCRIPT_BACKFILL_BLOCKS);
+      const key = blocks[next]?.key;
+      if (!key || key === revealStartKey) return;
+      captureTranscriptAnchor(el, rootRef.current, pendingAnchor);
+      setRevealStartKey(key);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [scrollContainerRef, revealAll, blocks.length]);
+  }, [scrollContainerRef, revealAll, blocks, start, revealStartKey]);
   useLayoutEffect(() => {
+    prevKeys.current = blocks.map((block) => block.key);
+    prevStart.current = start;
+    if (prependPin && prependPin !== revealStartKey) setRevealStartKey(prependPin);
     const el = scrollContainerRef?.current;
-    const prev = pendingScrollAdjust.current;
-    if (el && prev != null) {
-      el.scrollTop += el.scrollHeight - prev;
-      pendingScrollAdjust.current = null;
+    const anchor = pendingAnchor.current;
+    if (el && anchor && rootRef.current) {
+      const node = rootRef.current.querySelector<HTMLElement>(`[data-block-key="${escapeBlockKey(anchor.key)}"]`);
+      if (node) {
+        const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        el.scrollTop += offset - anchor.offset;
+      }
+      pendingAnchor.current = null;
     }
     if (!el || revealAll) return;
-    if (el.scrollHeight <= el.clientHeight + 8 && mountedCount < blocks.length) {
-      setMountedCount((n) => Math.min(blocks.length, n + TRANSCRIPT_BACKFILL_BLOCKS));
+    if (el.scrollHeight <= el.clientHeight + 8 && start > 0) {
+      const key = blocks[Math.max(0, start - TRANSCRIPT_BACKFILL_BLOCKS)]?.key;
+      if (key) setRevealStartKey(key);
     }
-  }, [mountedCount, scrollContainerRef, revealAll, blocks.length]);
+  }, [blocks, start, prependPin, revealStartKey, scrollContainerRef, revealAll]);
   const busy = status !== "idle";
 
   const last = blocks[blocks.length - 1];
@@ -301,17 +357,18 @@ function MainTranscript({
           if (b.kind === "assistant_turn") turnOrdinal += 1;
           const usage = b.kind === "assistant_turn" ? turnUsages[turnOrdinal] : undefined;
           return (
-            <BlockView
-              key={b.key}
-              block={b}
-              density={density}
-              planInline={planInline}
-              isLast={i === blocks.length - 1}
-              busy={busy}
-              canRetry={canRetry && i === blocks.length - 1}
-              onRetry={stableRetry}
-              turnUsage={usage}
-            />
+            <div key={b.key} data-block-key={b.key}>
+              <BlockView
+                block={b}
+                density={density}
+                planInline={planInline}
+                isLast={i === blocks.length - 1}
+                busy={busy}
+                canRetry={canRetry && i === blocks.length - 1}
+                onRetry={stableRetry}
+                turnUsage={usage}
+              />
+            </div>
           );
         });
       })()}

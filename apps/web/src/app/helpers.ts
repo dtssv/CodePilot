@@ -40,6 +40,15 @@ export function scrollSignature(rows: Row[]): string {
   return `${rows.length}:${tail}`;
 }
 
+/** Stable identity of the first transcript row, used to detect a history prepend. */
+export function rowHeadKey(rows: Row[]): string {
+  const row = rows[0];
+  if (!row) return "";
+  if (row.kind === "message") return `m:${row.msg.id}`;
+  if (row.kind === "tool") return `t:${row.tool.id}`;
+  return `${row.kind}:${row.at}`;
+}
+
 /** Last one or two path segments, for compact workspace/session hints. */
 export function shortCwd(cwd: string): string {
   const parts = cwd.split(/[/\\]/).filter(Boolean);

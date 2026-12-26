@@ -8,6 +8,7 @@ import {
   deriveUsageMetrics,
   formatCacheRatio,
   formatTokens,
+  activePlan,
   planProgress,
   toolTarget,
   toolVerb,
@@ -115,7 +116,8 @@ export function TaskPanel({
   client?: CodepilotClient;
   sessionId?: string;
 }): React.ReactElement {
-  const progress = planProgress(state.plan);
+  const plan = activePlan(state.plan, state.rows);
+  const progress = planProgress(plan);
   const files = sessionTouchedFiles(state.touchedFiles, state.rows);
   const activity = currentActivity(state.rows);
   const busy = state.status !== "idle";
@@ -130,7 +132,7 @@ export function TaskPanel({
             <div className="mb-3">
               <ProgressBar done={progress.done} total={progress.total} />
             </div>
-            <PlanChecklist steps={state.plan} dense />
+            <PlanChecklist steps={plan} dense />
           </>
         )}
       </Section>

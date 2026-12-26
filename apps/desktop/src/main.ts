@@ -350,22 +350,75 @@ function sendToUi(channel: string): void {
   win?.webContents.send(channel);
 }
 
+const TITLE_BAR_HEIGHT = 40;
+
+function titleBarColors(theme: "light" | "dark"): { color: string; symbolColor: string } {
+  return theme === "dark"
+    ? { color: "#0b0c0e", symbolColor: "#eceef1" }
+    : { color: "#f5f6f8", symbolColor: "#1a1c1f" };
+}
+
+function parseTitleBarTheme(raw: unknown): { color: string; symbolColor: string } | null {
+  if (raw === "light" || raw === "dark") return titleBarColors(raw);
+  if (!raw || typeof raw !== "object") return null;
+  const color = (raw as { color?: unknown }).color;
+  const symbolColor = (raw as { symbolColor?: unknown }).symbolColor;
+  if (typeof color !== "string" || typeof symbolColor !== "string") return null;
+  if (!/^#[0-9a-fA-F]{6}$/.test(color) || !/^#[0-9a-fA-F]{6}$/.test(symbolColor)) return null;
+  return { color, symbolColor };
+}
+
+function menuCopy(): {
+  file: string;
+  edit: string;
+  view: string;
+  window: string;
+  help: string;
+  settings: string;
+  updates: string;
+  lan: string;
+} {
+  const zh = app.getLocale().toLowerCase().startsWith("zh");
+  return zh
+    ? {
+        file: "文件",
+        edit: "编辑",
+        view: "视图",
+        window: "窗口",
+        help: "帮助",
+        settings: "设置…",
+        updates: "检查更新…",
+        lan: "允许局域网访问（手机远程控制）",
+      }
+    : {
+        file: "File",
+        edit: "Edit",
+        view: "View",
+        window: "Window",
+        help: "Help",
+        settings: "Settings…",
+        updates: "Check for Updates…",
+        lan: "Allow LAN Access (phone remote control)",
+      };
+}
+
 /** Build the native application menu (Settings, Check for updates, etc.). */
 function buildMenu(): void {
   const isMac = process.platform === "darwin";
   const appName = "CodePilot Agent";
+  const copy = menuCopy();
 
   const settingsItem = {
-    label: "Settings…",
+    label: copy.settings,
     accelerator: "CmdOrCtrl+,",
     click: () => sendToUi("codepilot:menu-settings"),
   };
   const checkUpdatesItem = {
-    label: "Check for Updates…",
+    label: copy.updates,
     click: () => sendToUi("codepilot:menu-check-updates"),
   };
   const lanAccessItem = {
-    label: "Allow LAN Access (phone remote control)",
+    label: copy.lan,
     type: "checkbox" as const,
     checked: settings.lanAccess === true,
     click: (item: Electron.MenuItem) => {
@@ -402,14 +455,16 @@ function buildMenu(): void {
         ]
       : []),
     {
-      label: "File",
+      id: "file",
+      label: copy.file,
       submenu: [
-        ...(isMac ? [] : [settingsItem, checkUpdatesItem, lanAccessItem, { type: "separator" as const }]),
+        ...(isMac ? [] : [settingsItem, lanAccessItem, { type: "separator" as const }]),
         { role: "close" as const },
       ],
     },
     {
-      label: "Edit",
+      id: "edit",
+      label: copy.edit,
       submenu: [
         { role: "undo" as const },
         { role: "redo" as const },
@@ -421,7 +476,8 @@ function buildMenu(): void {
       ],
     },
     {
-      label: "View",
+      id: "view",
+      label: copy.view,
       submenu: [
         { role: "reload" as const },
         { role: "toggleDevTools" as const },
@@ -434,12 +490,18 @@ function buildMenu(): void {
       ],
     },
     {
-      label: "Window",
+      id: "window",
+      label: copy.window,
       submenu: [
         { role: "minimize" as const },
         { role: "zoom" as const },
         ...(isMac ? [{ type: "separator" as const }, { role: "front" as const }] : [{ role: "close" as const }]),
       ],
+    },
+    {
+      id: "help",
+      label: copy.help,
+      submenu: [checkUpdatesItem],
     },
   ];
 
@@ -490,9 +552,8 @@ async function createWindow(folder: string | null): Promise<void> {
       : {
           titleBarStyle: "hidden" as const,
           titleBarOverlay: {
-            color: nativeTheme.shouldUseDarkColors ? "#101214" : "#f4f4f1",
-            symbolColor: nativeTheme.shouldUseDarkColors ? "#e6e8ea" : "#1b1c19",
-            height: 40,
+            ...titleBarColors(nativeTheme.shouldUseDarkColors ? "dark" : "light"),
+            height: TITLE_BAR_HEIGHT,
           },
         }),
     webPreferences: {
@@ -578,15 +639,31 @@ function cdpTarget(id: unknown): Electron.WebContents | null {
   return wc;
 }
 
-ipcMain.handle("codepilot:titlebar-theme", (ev, mode: unknown) => {
-  if (mode !== "light" && mode !== "dark") return;
+ipcMain.handle("codepilot:titlebar-theme", (ev, theme: unknown) => {
+  const colors = parseTitleBarTheme(theme);
+  if (!colors) return;
   const wc = ev.sender;
   const win = BrowserWindow.fromWebContents(wc);
   if (!win || process.platform === "darwin") return;
   win.setTitleBarOverlay({
-    color: mode === "dark" ? "#101214" : "#f4f4f1",
-    symbolColor: mode === "dark" ? "#e6e8ea" : "#1b1c19",
-    height: 40,
+    ...colors,
+    height: TITLE_BAR_HEIGHT,
+  });
+});
+
+const POPUP_MENUS = new Set(["file", "edit", "view", "help"]);
+
+ipcMain.handle("codepilot:popup-menu", (ev, id: unknown, x: unknown, y: unknown) => {
+  if (typeof id !== "string" || !POPUP_MENUS.has(id)) return;
+  if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const win = BrowserWindow.fromWebContents(ev.sender);
+  const item = Menu.getApplicationMenu()?.items.find((entry) => entry.id === id);
+  if (!win || !item?.submenu) return;
+  const zoom = win.webContents.getZoomFactor();
+  item.submenu.popup({
+    window: win,
+    x: Math.round(x * zoom),
+    y: Math.round(y * zoom),
   });
 });
 

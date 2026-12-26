@@ -3,6 +3,8 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 export type StickyScrollOptions = {
   /** Active session id — switching sessions resets stickiness to bottom. */
   sessionKey?: string | null;
+  /** Identity of the first transcript row. A change means older history was prepended. */
+  headKey?: string;
   /** Fired when the user scrolls near the top (load older history). */
   onNearTop?: () => void;
 };
@@ -25,6 +27,9 @@ export function useStickyScroll(
   const onNearTopRef = useRef(opts?.onNearTop);
   onNearTopRef.current = opts?.onNearTop;
   const sessionKey = opts?.sessionKey ?? null;
+  const headKey = opts?.headKey ?? "";
+  const prevHead = useRef(headKey);
+  const lastTop = useRef(0);
 
   const pinBottom = useCallback((el: HTMLDivElement) => {
     const gen = pinGen.current;
@@ -68,6 +73,7 @@ export function useStickyScroll(
       pinGen.current += 1;
       stuck.current = true;
       prevHeight.current = 0;
+      lastTop.current = 0;
       pinBottom(el);
     },
     [onScroll, pinBottom],
@@ -83,6 +89,8 @@ export function useStickyScroll(
     pinGen.current += 1;
     stuck.current = true;
     prevHeight.current = 0;
+    prevHead.current = headKey;
+    lastTop.current = 0;
     const el = elRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
@@ -90,27 +98,31 @@ export function useStickyScroll(
     }
   }, [sessionKey, pinBottom]);
 
-  // Content growth: if stuck → pin bottom; if the user scrolled up and older
-  // history was prepended, preserve the visual anchor (scrollHeight delta).
+  // Content growth: if stuck → pin bottom. Older history prepended while the
+  // user is reading upward is anchored by the transcript when it can; this
+  // fallback runs only when that anchor did not already move the viewport.
+  // Appends at the tail must not shift a user who has scrolled up.
   useLayoutEffect(() => {
     const el = elRef.current;
     if (!el) return;
     const height = el.scrollHeight;
     const prev = prevHeight.current;
+    const prepended = headKey !== "" && headKey !== prevHead.current;
     if (stuck.current) {
       pinBottom(el);
-    } else if (prev > 0 && height > prev) {
+    } else if (prepended && prev > 0 && height > prev && Math.abs(el.scrollTop - lastTop.current) < 1) {
       el.scrollTop += height - prev;
     }
     prevHeight.current = el.scrollHeight;
-    // Still near the top after a prepend (or already at 0 with no scroll
-    // event) — keep paging older history until the cliff moves.
-    // A short first page that does not fill the viewport also pages, so a
-    // truncated resume still becomes scrollable without dumping the whole log.
-    if (el.scrollHeight <= el.clientHeight + 8 || (!stuck.current && el.scrollTop < 120)) {
+    prevHead.current = headKey;
+    lastTop.current = el.scrollTop;
+    // A short first page that does not fill the viewport pages again, so a
+    // truncated resume still becomes scrollable. Further pages wait for the
+    // next upward scroll instead of chaining while the view is still settling.
+    if (el.scrollHeight <= el.clientHeight + 8) {
       onNearTopRef.current?.();
     }
-  }, [dep, pinBottom]);
+  }, [dep, pinBottom, headKey]);
 
   return { setRef, elRef };
 }

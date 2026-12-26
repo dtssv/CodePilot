@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { formatInput } from "../src/components/transcript/Steps.js";
+import { formatInput, shellCommandText } from "../src/components/transcript/Steps.js";
+import type { ToolRow } from "../src/state/rows.js";
 import {
   classifyInterruptedResult,
   collapseStructuredReport,
@@ -183,6 +184,25 @@ describe("formatToolResultForDisplay", () => {
     expect(out).not.toMatch(/^\s*\{\s*$/m);
   });
 
+  it("rewrites fs_guard refusals into a short user-facing note", () => {
+    const unread =
+      "fs_guard: refusing to modify D:\\workspace\\app\\LoopStatus.java — you have not read it in this session. " +
+      "Call read_file on it first so your edit is based on its actual current contents, not on memory.";
+    const shown = formatToolResultForDisplay(unread, { status: "error", translate: identity });
+    expect(shown.kind).toBe("harness_error");
+    expect(shown.text).toBe(
+      "Could not change D:\\workspace\\app\\LoopStatus.java: this session has not read the file yet.",
+    );
+    expect(shown.text).not.toContain("read_file");
+
+    const wrapped = formatToolResultForDisplay(`edit_file failed: ${unread}`, {
+      status: "error",
+      translate: identity,
+    });
+    expect(wrapped.text).toContain("LoopStatus.java");
+    expect(wrapped.text).not.toContain("fs_guard");
+  });
+
   it("maps empty to (no output)", () => {
     expect(formatToolResultForDisplay("", { status: "ok", translate: identity }).text).toBe(
       "(no output)",
@@ -233,5 +253,36 @@ describe("formatInput meta", () => {
 
   it("leaves bare command alone", () => {
     expect(formatInput({ command: "echo hi" })).toBe("echo hi");
+  });
+
+  it("does not stringify a missing input as the word undefined", () => {
+    expect(formatInput(undefined)).toBe("");
+    expect(formatInput(null)).toBe("");
+  });
+});
+
+describe("shellCommandText", () => {
+  const row = (tool: Partial<ToolRow>): ToolRow =>
+    ({ id: "t1", name: "bash", status: "ok", ...tool }) as ToolRow;
+
+  it("uses the command when the call input is present", () => {
+    expect(shellCommandText(row({ input: { command: "echo hi" } }))).toBe("echo hi");
+  });
+
+  it("falls back to the streamed tail when the call input is missing", () => {
+    expect(
+      shellCommandText(
+        row({
+          inputStream: {
+            bytes: 8,
+            content: { member: "command", chars: 7, lines: 1, tail: " echo hi " },
+          } as ToolRow["inputStream"],
+        }),
+      ),
+    ).toBe("echo hi");
+  });
+
+  it("renders nothing when neither input nor stream is available", () => {
+    expect(shellCommandText(row({}))).toBe("");
   });
 });

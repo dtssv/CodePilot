@@ -439,6 +439,29 @@ export const ZH_BASE: Record<string, string> = {
   "failed to expand sandbox writable path": "扩展沙箱可写路径失败",
   "Already in $1 mode; no switch needed.": "已在 $1 模式，无需切换。",
   "delivery_root: refusing write to $1.": "delivery_root：拒绝写入 $1。",
+  "Could not write $PATH: it is outside this task's allowed folders.":
+    "未能写入 $PATH：它不在本次任务允许的目录内。",
+  "Could not change $PATH: this session has not read the file yet.":
+    "未能修改 $PATH：当前会话还没有读取过这个文件。",
+  "Could not change $PATH: the file changed on disk after it was last read.":
+    "未能修改 $PATH：上次读取后，磁盘上的内容已经变了。",
+  "Could not change $PATH: the file changed on disk while the edit was being prepared.":
+    "未能修改 $PATH：准备编辑时，磁盘上的文件已经变了。",
+  "Could not change $PATH: the file could not be re-read before writing ($DETAIL).":
+    "未能修改 $PATH：写入前无法重新读取（$DETAIL）。",
+  "Could not save the file: its contents could not be verified before writing.":
+    "未能保存文件：写入前无法核对当前内容。",
+  "Could not add $PATH: that file appeared on disk after the patch was planned.":
+    "未能添加 $PATH：补丁规划之后，磁盘上已经出现了这个文件。",
+  "Could not move to $PATH: that path appeared on disk after the patch was planned.":
+    "未能移动到 $PATH：补丁规划之后，磁盘上已经出现了这个路径。",
+  "$PATH was reformatted by $TOOL.": "$PATH 已被 $TOOL 重新格式化。",
+  "File unchanged since last read ($1).": "自上次读取后文件未变化（$1）。",
+  "Could not read $1: this path is blocked as sensitive.": "无法读取 $1：该路径属于敏感路径，已被阻止。",
+  "Could not write $1: it is outside the writable folders ($2).": "无法写入 $1：它不在可写目录内（$2）。",
+  "Could not write $1: the sandbox is read-only.": "无法写入 $1：当前沙箱为只读。",
+  "The sandbox blocked a write outside the allowed folders.": "沙箱阻止了一次超出允许目录的写入。",
+  "The sandbox blocked network access for this command.": "沙箱阻止了这条命令的网络访问。",
   "(empty MCP response)": "（空的 MCP 响应）",
   "Background dispatch is not available in this context; run the task":
     "当前上下文不可用后台派发；请直接运行该任务",
@@ -452,9 +475,13 @@ export const ZH_BASE: Record<string, string> = {
   "team run failed: $1": "team 运行失败：$1",
   "image is still $1 bytes after downscale": "缩小后图像仍有 $1 字节",
   "Full output saved as artifact": "完整输出已保存为 artifact",
+  "This message cannot be forked at": "无法在此处分叉这条消息",
   "Plan updated": "计划已更新",
   "Context compacted": "上下文已压缩",
   level: "级别",
+  summarize: "摘要",
+  fold: "折叠",
+  "hard-trim": "硬截断",
   "hard-trim fallback": "硬截断降级",
   "Context budget reset": "上下文预算已重置",
   "fresh window": "新上下文窗口",
@@ -492,8 +519,8 @@ export const ZH_BASE: Record<string, string> = {
     " 可能损坏历史或植入 hook；请改用 `git` 子命令。",
   "Write path is outside the sandbox writable roots. Allow once adds “":
     "写入路径不在沙箱可写根目录内。允许一次会将会话内加入「",
-  "” for this session; Always allow also saves it to sandbox.writablePaths. ":
-    "」；始终允许还会写入 sandbox.writablePaths。",
+  "” for this session; Always allow (project) or (global) also saves it to sandbox.writablePaths. ":
+    "」；始终允许（项目或全局）还会写入 sandbox.writablePaths。",
   "Stop a background shell job (SIGTERM).": "停止后台 shell 任务（SIGTERM）。",
   "Send input to a background shell job's stdin.": "向后台 shell 任务的 stdin 发送输入。",
   "Stop background job $JOB$STATUS: $CMD": "停止后台任务 $JOB$STATUS：$CMD",

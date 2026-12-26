@@ -72,7 +72,7 @@ export interface Codepilot {
  /** Focus an already-open workspace (or open it) without dropping the socket. */
   changeCwd(cwd: string): Promise<void>;
  /** Add/focus a workspace folder and bind subsequent sessions to it. */
-  openWorkspace(cwd: string): Promise<void>;
+  openWorkspace(cwd: string, opts?: { holdTranscript?: boolean }): Promise<void>;
   /** Restore last-used model into the picker (no session create). */
   applyPreferredModel(cwd: string): Promise<void>;
  /** Seed the local workspace list without switching the active one. By default
@@ -87,7 +87,7 @@ export interface Codepilot {
   forkSession(): Promise<void>;
   /** Fork the live session so its history ends right before the given user
    * message, then switch into the copy. */
-  forkAtUserMessage(messageId: string): Promise<void>;
+  forkAtUserMessage(messageId: string, opts?: { before?: boolean }): Promise<boolean>;
   /** Server-side full-text session search (derived index: title/cwd/first
    * message metadata + FTS5-trigram bodies). */
   searchSessions(query: string): Promise<import("@codepilot/core").SessionSummary[]>;
@@ -617,23 +617,26 @@ export function useCodepilot(): Codepilot {
   // consumes), so the next prompt in the copy replaces it. The original
   // session stays untouched.
   const forkAtUserMessage = useCallback(
-    async (messageId: string) => {
+    async (messageId: string, _opts?: { before?: boolean }) => {
       const id = live.current.sessionId;
-      if (!id) return;
+      if (!id) return false;
       try {
         const points = await client.forkPoints(id);
         const point = points.find((p) => p.id === messageId);
         if (!point) {
           dispatch({ type: "notice", text: t("This message cannot be forked at") });
-          return;
+          return false;
         }
+        // Fork points are exclusive cutoffs: the copy ends before this message.
         const forked = await client.fork(id, point.index);
         const res = await client.resumeSession(forked);
         live.current = { ...live.current, sessionId: res.sessionId };
         applyResumeResult(res, forkNoticeCopy());
         await refreshSessions();
+        return true;
       } catch (err) {
         dispatch({ type: "notice", text: describeError(err) });
+        return false;
       }
     },
     [client, refreshSessions],

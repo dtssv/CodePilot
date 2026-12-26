@@ -167,7 +167,7 @@ export type PermissionDecisionAuditSource =
   | "hook"
   | "abort";
 
-export type PermissionDecisionAuditScope = "once" | "session" | "project" | "auto" | "rule" | "policy";
+export type PermissionDecisionAuditScope = "once" | "session" | "project" | "user" | "auto" | "rule" | "policy";
 
 /** What initiated a compaction decision. `precompute` is the turn-boundary
  * background summary; `mid-turn` covers proactive pressure inside a running

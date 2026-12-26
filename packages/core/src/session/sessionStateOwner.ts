@@ -173,7 +173,7 @@ export class SessionStateOwner {
  /** Lazily-built small-model classifier for `auto` permission mode. */
   permissionClassifier: PermissionClassifier | undefined;
  /** In-flight permission prompts awaiting a host decision, keyed by requestId.
-  * When one is resolved with always/always-project the new rule re-preflights
+  * When one is resolved with always/always-project/always-user the new rule re-preflights
   * the others; any now-allowed waiter auto-resolves (pending-batch unlock). */
   pendingPermissionWaiters = new Map<
     string,

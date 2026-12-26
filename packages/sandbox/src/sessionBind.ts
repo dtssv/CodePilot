@@ -6,7 +6,13 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
+import {
+  alwaysPersistScope,
+  describeInvalidResolution,
+  isAlwaysGrant,
+  normalizePermissionResolution,
+  VALID_PERMISSION_RESOLUTIONS,
+} from "@codepilot/contracts/permissionResolution.js";
 import type { CodepilotConfig } from "@codepilot/contracts/config.js";
 import type { PermissionRequest, PermissionResolution } from "@codepilot/contracts/permissions.js";
 import {
@@ -141,7 +147,7 @@ export function getDeliveryRoots(host: SandboxHost): string[] {
 export async function grantSandboxForMentionedRoots(
   host: SandboxHost,
   dirs: string[],
-  opts: { onPersistGrant?: (dir: string) => Promise<void> | void } = {},
+  opts: { onPersistGrant?: (dir: string, scope: "repo" | "user") => Promise<void> | void } = {},
 ): Promise<void> {
   if (host.sandboxResolution.mode === "off" || host.sandboxResolution.mode === "read-only") return;
   for (const raw of dirs) {
@@ -163,7 +169,7 @@ export async function grantSandboxForMentionedRoots(
         input: { path: dir },
         reason:
           `You asked to work in “${dir}”, which is outside the sandbox's writable roots. ` +
-          `Allow once grants it for this session; Always also saves it to sandbox.writablePaths.`,
+          `Allow once grants it for this session; Always (project) or Always (global) also saves it to sandbox.writablePaths.`,
         sandboxExpand: { path: dir },
       });
     } catch {
@@ -183,14 +189,14 @@ export async function grantSandboxForMentionedRoots(
         text:
           `The permission handler returned an invalid resolution for the sandbox grant of ` +
           `“${dir}” (${describeInvalidResolution(answer.invalid)}), so the grant was denied. ` +
-          `Valid resolutions are "allow", "deny", "always", "always-project", ` +
-          `{ decision: "deny", feedback }, or { decision: "abort" }.`,
+          `Valid resolutions are ${VALID_PERMISSION_RESOLUTIONS}.`,
       });
     }
-    if (answer.decision === "allow" || answer.decision === "always" || answer.decision === "always-project") {
+    if (answer.decision === "allow" || isAlwaysGrant(answer.decision)) {
       await expandWritablePath(host, dir);
-      if (answer.decision === "always" || answer.decision === "always-project") {
-        await opts.onPersistGrant?.(dir);
+      const persistScope = alwaysPersistScope(answer.decision);
+      if (persistScope) {
+        await opts.onPersistGrant?.(dir, persistScope);
       }
       addDeliveryRoot(host, dir);
     } else if (

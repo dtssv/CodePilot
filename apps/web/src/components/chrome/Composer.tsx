@@ -25,6 +25,7 @@ import { MentionMenu, mentionMenuHandleKey, detectTrigger, applyPick } from "../
 import { FileIcon, PlusIcon, SendIcon, StopIcon, XIcon } from "../Icons.js";
 import { ImageLightbox, type PreviewImage } from "../ImageLightbox.js";
 import { ModeSwitch } from "./ModeSwitch.js";
+import { TrackGutter } from "../transcript/Track.js";
 
 export interface ComposerProps {
   value: string;
@@ -68,6 +69,9 @@ export interface ComposerProps {
   /** Server-backed `/` command + `@` mention completion. When present the
    * composer shows an autocomplete menu for the `/` and `@` triggers. */
   menuProvider?: import("../MentionMenu.js").MenuProvider;
+  /** Terminate the transcript spine at the input. Queue rows stay above the
+   * anchor so the corner mark lines up with the composer, not the queue. */
+  trackAnchor?: boolean;
 }
 
 /** Prompt box. Enter sends, Shift+Enter is a newline, Esc stops a run.
@@ -97,6 +101,7 @@ export function Composer({
   onSendFollowUpNow,
   pendingSteers = [],
   menuProvider,
+  trackAnchor = false,
 }: ComposerProps): React.ReactElement {
   const ref = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -217,7 +222,7 @@ export function Composer({
     <div className="flex w-full flex-col gap-2">
       {pendingSteers.length > 0 && (
         <div
-          className="flex flex-col gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2"
+          className={`flex flex-col gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)] px-2.5 py-2${trackAnchor ? " ml-[18px]" : ""}`}
           aria-label={t("Pending injections")}
         >
           <div className="px-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-dim)]">
@@ -235,7 +240,7 @@ export function Composer({
       )}
       {followUps.length > 0 && (
         <div
-          className="flex flex-col gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]/80 px-2.5 py-2"
+          className={`flex flex-col gap-1.5 rounded-sm border border-[var(--color-edge-subtle)] bg-[var(--color-surface-sunken)]/80 px-2.5 py-2${trackAnchor ? " ml-[18px]" : ""}`}
           aria-label={t("Queued messages")}
         >
           <div className="px-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
@@ -359,6 +364,9 @@ export function Composer({
           })}
         </div>
       )}
+    <div className={trackAnchor ? "flex items-stretch" : undefined}>
+      {trackAnchor ? <TrackGutter glyph="╰" end style={{ flex: "none" }} /> : null}
+      <div className={trackAnchor ? "min-w-0 flex-1" : undefined}>
     <div
       onDragOver={(e) => {
         if (disabled || !e.dataTransfer.types.includes("Files")) return;
@@ -698,6 +706,8 @@ export function Composer({
           {statusBar}
         </div>
       ) : null}
+    </div>
+      </div>
     </div>
     {previewImage && <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />}
     </div>

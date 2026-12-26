@@ -10,7 +10,7 @@ const FRAGMENTS: string[] = [
   " NETWORK: the search query goes to one of these providers — a fallback is contacted only when the earlier provider fails: ",
   " NETWORK DOMAIN: ",
   "Write path is outside the sandbox writable roots. Allow once adds “",
-  "” for this session; Always allow also saves it to sandbox.writablePaths. ",
+  "” for this session; Always allow (project) or (global) also saves it to sandbox.writablePaths. ",
   " GIT METADATA: writing under ",
   " can corrupt history or plant a hook; use `git` subcommands instead.",
   " SENSITIVE PATH: writing under ",

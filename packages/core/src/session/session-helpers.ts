@@ -1,7 +1,10 @@
 // Pure helpers and session-local constants.
 
-import { resolve } from "node:path";
+import { mkdir, readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import type { Event } from "@codepilot/contracts/events.js";
+import { atomicWriteFile } from "@codepilot/paths/atomicWrite.js";
+import { getRepoConfigPath } from "@codepilot/paths/configPaths.js";
 import { readUserConfigFile, writeUserConfigFile } from "@codepilot/providers/providerCatalog.js";
 import { expandWritablePath as expandWritablePathImpl, grantSandboxForMentionedRoots as grantSandboxForMentionedRootsImpl, type SandboxHost } from "@codepilot/sandbox/sessionBind.js";
 
@@ -42,14 +45,16 @@ export const TASK_BOUNDARY_MARKER =
   "boundary unless the next message explicitly asks you to. Treat the next user message as the " +
   "start of a fresh task.";
 
-/** Append a path to user-level `sandbox.writablePaths` (idempotent). */
-/** Prose-mentioned root grants with durable persistence for "always"
- * resolutions — same composition ownership as expandWritablePathWithPersist. */
+/** Prose-mentioned root grants with durable persistence for project and
+ * global Always resolutions — same composition ownership as
+ * expandWritablePathWithPersist. */
 export async function grantSandboxForMentionedRootsWithPersist(
   host: SandboxHost,
   dirs: string[],
 ): Promise<void> {
-  return grantSandboxForMentionedRootsImpl(host, dirs, { onPersistGrant: persistSandboxWritablePath });
+  return grantSandboxForMentionedRootsImpl(host, dirs, {
+    onPersistGrant: (dir, scope) => persistSandboxWritablePath(dir, scope, host.cwd),
+  });
 }
 
 /** Expand the sandbox writable set and — when asked — persist the grant
@@ -58,16 +63,35 @@ export async function grantSandboxForMentionedRootsWithPersist(
 export async function expandWritablePathWithPersist(
   host: SandboxHost,
   dir: string,
-  opts: { persist?: boolean } = {},
+  opts: { persist?: boolean; persistScope?: "repo" | "user" } = {},
 ): Promise<string> {
   const res = await expandWritablePathImpl(host, dir);
-  if (opts.persist) await persistSandboxWritablePath(dir);
+  if (opts.persist) await persistSandboxWritablePath(dir, opts.persistScope ?? "user", host.cwd);
   return res;
 }
 
-async function persistSandboxWritablePath(dir: string): Promise<void> {
+async function readRepoConfigFile(cwd: string): Promise<Record<string, unknown>> {
+  try {
+    return JSON.parse(await readFile(getRepoConfigPath(cwd), "utf-8")) as Record<string, unknown>;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+}
+
+async function writeRepoConfigFile(cwd: string, raw: Record<string, unknown>): Promise<void> {
+  const path = getRepoConfigPath(cwd);
+  await mkdir(dirname(path), { recursive: true });
+  await atomicWriteFile(path, JSON.stringify(raw, null, 2) + "\n", "utf-8");
+}
+
+async function persistSandboxWritablePath(
+  dir: string,
+  scope: "repo" | "user",
+  cwd: string,
+): Promise<void> {
   const abs = resolve(dir);
-  const { raw } = await readUserConfigFile();
+  const raw = scope === "user" ? (await readUserConfigFile()).raw : await readRepoConfigFile(cwd);
   const sandbox =
     raw.sandbox && typeof raw.sandbox === "object"
       ? { ...(raw.sandbox as Record<string, unknown>) }
@@ -78,13 +102,25 @@ async function persistSandboxWritablePath(dir: string): Promise<void> {
   if (prev.some((p) => resolve(p) === abs)) return;
   sandbox.writablePaths = [...prev, abs];
   raw.sandbox = sandbox;
-  await writeUserConfigFile(raw);
+  if (scope === "user") await writeUserConfigFile(raw);
+  else await writeRepoConfigFile(cwd, raw);
 }
 
-/** Best-effort: write `autoAcceptModeSuggestions: true` to the user config so
- * the "Always switch" choice survives a restart (the session-memory flag alone
- * is lost on reload). Mirrors {@link persistSandboxWritablePath}. */
-export async function persistAutoAcceptModeSuggestions(): Promise<void> {
+/** Best-effort: write `autoAcceptModeSuggestions: true` to the chosen config
+ * so the "Always switch" choice survives a restart (the session-memory flag
+ * alone is lost on reload). Mirrors {@link persistSandboxWritablePath}. */
+export async function persistAutoAcceptModeSuggestions(
+  scope: "repo" | "user" = "user",
+  cwd?: string,
+): Promise<void> {
+  if (scope === "repo") {
+    if (!cwd) return;
+    const raw = await readRepoConfigFile(cwd);
+    if (raw.autoAcceptModeSuggestions === true) return;
+    raw.autoAcceptModeSuggestions = true;
+    await writeRepoConfigFile(cwd, raw);
+    return;
+  }
   const { raw } = await readUserConfigFile();
   if (raw.autoAcceptModeSuggestions === true) return;
   raw.autoAcceptModeSuggestions = true;

@@ -12,6 +12,7 @@ import {
   formatDuration,
   groupRows,
   lastUserPrompt,
+  activePlan,
   planProgress,
   toolCategory,
   toolFilePaths,
@@ -277,6 +278,14 @@ describe("retry events", () => {
 });
 
 describe("derived views", () => {
+  it("activePlan falls back to the latest plan row when state.plan is empty", () => {
+    const steps = [{ id: "1", title: "a", status: "in_progress" as const }];
+    expect(activePlan([], [{ kind: "plan", steps, at: 1 }])).toEqual(steps);
+    expect(activePlan([{ id: "2", title: "b", status: "pending" }], [{ kind: "plan", steps, at: 1 }])).toEqual([
+      { id: "2", title: "b", status: "pending" },
+    ]);
+  });
+
   it("planProgress counts completed steps and finds the current one", () => {
     const p = planProgress([
       { id: "1", title: "a", status: "completed" },

@@ -153,7 +153,7 @@ export function deliverBackgroundCompletion(
 /**
  * Host permission handler wrapper that implements the pending-batch unlock:
  * tracks each in-flight prompt so that when one is answered always /
- * always-project (adding a session rule), the others are re-preflighted and
+ * always-project / always-user (adding a session rule), the others are re-preflighted and
  * any now-allowed waiter auto-resolves. Falls back to the raw host handler
  * when none is configured.
  */

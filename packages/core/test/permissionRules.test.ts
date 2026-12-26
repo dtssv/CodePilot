@@ -213,18 +213,15 @@ describe("session rules (always decisions)", () => {
     expect(PermissionEngine.suggestRule(t, { objective: "x" })).toBe("task");
   });
 
-  it("always-allow on a file tool narrows to the target's directory, not the whole tool", () => {
+  it("always-allow on a file tool covers that path only", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const t = makeTool("write_file", "write");
- // "always allow" scopes to the containing directory.
     const rule = PermissionEngine.suggestRule(t, { path: "/repo/src/a.ts", content: "x" });
-    expect(rule).toBe("write_file(/repo/src/*)");
+    expect(rule).toBe("write_file(/repo/src/a.ts)");
     e.addSessionRule(rule);
- // A sibling file in the same directory is covered…
     expect(e.preflight(t, { path: "/repo/src/a.ts", content: "x" })).toMatchObject({ decision: "allow" });
-    expect(e.preflight(t, { path: "/repo/src/b.ts", content: "y" })).toMatchObject({ decision: "allow" });
- // …but a file in a different directory still prompts.
-    expect(e.preflight(t, { path: "/elsewhere/c.ts", content: "z" })).toBe("ask");
+    expect(e.preflight(t, { path: "\\repo\\src\\a.ts", content: "x" })).toMatchObject({ decision: "allow" });
+    expect(e.preflight(t, { path: "/repo/src/b.ts", content: "y" })).toBe("ask");
   });
 });
 

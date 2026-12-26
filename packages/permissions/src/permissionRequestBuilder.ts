@@ -137,7 +137,8 @@ export function buildPermissionRequest(
   }
   // Network-tier call gated by domain: name the host(s) and carry the
   // session-accurate grant rule behind "this domain for the session" /
-  // "save to project" (the decisions stay allow / always / always-project).
+  // "save to project" / "save globally" (the decisions stay allow / always /
+  // always-project / always-user).
   let networkDomain: PermissionRequest["networkDomain"];
   const netTarget = deps.networkTargetFor(tool, input);
   if (netTarget && netTarget.hosts.length > 0) {
@@ -203,7 +204,7 @@ export function buildPermissionRequest(
     reason =
       `Write path is outside the sandbox writable roots. ` +
       `Allow once adds “${sandboxExpand.path}” for this session; ` +
-      `Always allow also saves it to sandbox.writablePaths. ` +
+      `Always allow (project) or (global) also saves it to sandbox.writablePaths. ` +
       reason;
   }
   // "Always" availability, decided here — never in the client. Network
@@ -230,10 +231,13 @@ export function buildPermissionRequest(
     if (tool.name === "bash" && primary) {
       const coverage = deps.coverageAllowRules?.() ?? [];
       const d = deriveBashAlwaysRules(primary, coverage);
-      if (d.kind !== "none" && d.rules.length > 0) {
+      // Always allow records this command line for the session. Prefix
+      // widening is not part of the grant; a later different line asks again.
+      // Derivation still decides when no text rule can vouch for the payload.
+      if (d.kind !== "none") {
         alwaysProposal = {
-          rules: d.rules,
-          ...(d.kind === "exact" ? { exact: true } : {}),
+          rules: [`bash(${primary})`],
+          exact: true,
           ...(d.triggers.length > 0 ? { triggers: d.triggers } : {}),
           ...(d.reason ? { why: d.reason } : {}),
         };

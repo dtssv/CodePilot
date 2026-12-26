@@ -208,23 +208,37 @@ export function projectTranscriptEvent<R, P>(
         { usageDelta: event.usage },
       );
 
-    case "compaction":
-      return result(
-        appendSkeleton(
-          rows,
-          {
-            kind: "compaction",
-            summary: event.summary,
-            foldKind: event.kind,
-            ...(event.level ? { level: event.level } : {}),
-            ...(event.rungs ? { rungs: event.rungs } : {}),
-            ...(event.summaryFailure ? { summaryFailure: event.summaryFailure } : {}),
-          },
-          adapter,
-          context,
-        ),
-        at,
+    case "compaction": {
+      const skeleton = {
+        kind: "compaction" as const,
+        summary: event.summary,
+        foldKind: event.kind,
+        ...(event.level ? { level: event.level } : {}),
+        ...(event.rungs ? { rungs: event.rungs } : {}),
+        ...(event.summaryFailure ? { summaryFailure: event.summaryFailure } : {}),
+      };
+      // A fold pass re-persists the previous summary with the same text, and a
+      // reconnect can deliver that event again. One summary is one row: refresh
+      // the existing marker instead of appending a second "compacted" divider.
+      const existingIndex = findLastSkeletonIndex(
+        rows,
+        adapter,
+        (candidate) => candidate.kind === "compaction" && candidate.summary === event.summary,
       );
+      if (existingIndex >= 0) {
+        const previous = rows[existingIndex];
+        const previousAt =
+          previous !== undefined &&
+          typeof previous === "object" &&
+          previous !== null &&
+          "at" in previous &&
+          typeof (previous as { at: unknown }).at === "number"
+            ? (previous as { at: number }).at
+            : at;
+        return result(writeSkeleton(rows, existingIndex, skeleton, adapter, context, previousAt), at);
+      }
+      return result(appendSkeleton(rows, skeleton, adapter, context), at);
+    }
 
     case "token_budget_reset":
       return result(

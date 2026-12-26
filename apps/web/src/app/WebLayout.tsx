@@ -43,7 +43,7 @@ import { detectTailInterrupted } from "../state/selectors.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import type { Layout, Surface, Theme, ThemeName } from "../surface.js";
 import { ChatEmpty } from "./ChatEmpty.js";
-import { fillComposer, needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature, shortCwd } from "./helpers.js";
+import { fillComposer, needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, rowHeadKey, scrollSignature, shortCwd } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
@@ -281,7 +281,7 @@ export function WebLayout({
   }, []);
   const { setRef: scrollRef, elRef: scrollElRef } = useStickyScroll(
     scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""),
-    { sessionKey: state.sessionId, onNearTop: () => void cp.loadOlderHistory() },
+    { sessionKey: state.sessionId, headKey: rowHeadKey(state.rows), onNearTop: () => void cp.loadOlderHistory() },
   );
   // ⌘F opens the transcript find bar; the file preview (when open) registers a
   // later scope and takes the shortcut over.
@@ -485,7 +485,7 @@ export function WebLayout({
         {!showSidebar && surface.desktop && window.codepilotDesktop?.platform === "darwin" && (
           <div className="h-10 shrink-0 [-webkit-app-region:drag]" />
         )}
-        <header className={`flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 ${surface.desktop ? "[-webkit-app-region:drag]" : ""} ${surface.desktop && window.codepilotDesktop?.platform === "win32" ? "pr-[140px]" : ""}`}>
+        <header className={`flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-edge-subtle)] px-3 ${surface.desktop ? "[-webkit-app-region:drag]" : ""}`}>
           <button type="button" className="cp-icon-btn [-webkit-app-region:no-drag]" onClick={() => setShowSidebar((v) => !v)} title={t("Sessions")}>
             <SidebarIcon className="h-4 w-4" />
           </button>

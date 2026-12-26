@@ -16,6 +16,7 @@ import { ToolRegistry } from "@codepilot/toolkernel/types.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { ChatProvider, StreamChatOptions, StreamEvent } from "@codepilot/contracts/chatProvider.js";
 import { redactSecrets } from "@codepilot/trust/redact.js";
+import { getUserConfigPath } from "@codepilot/paths/configPaths.js";
 
 class BashThenDone implements ChatProvider {
   readonly name = "scripted";
@@ -102,10 +103,10 @@ describe("approval→persistent-rule learning loop", () => {
       expect(persisted.permissions?.allow ?? []).toContain(rule);
     }
 
-    // 3. A later parameter-varied call in the SAME session never prompts and
-    // is audited as a rule hit.
+    // 3. The same command line in the SAME session never prompts and is
+    // audited as a rule hit. A different argument list is a different command.
     let prompted = false;
-    const deps2 = makeDeps(cwd, new BashThenDone("make build -j4"), {
+    const deps2 = makeDeps(cwd, new BashThenDone("make build"), {
       permissions: deps.permissions,
       onPermissionRequest: async () => {
         prompted = true;
@@ -116,14 +117,25 @@ describe("approval→persistent-rule learning loop", () => {
     expect(prompted).toBe(false);
     expect(decisions(r2.events)[0]).toMatchObject({ decision: "allow", source: "rule", scope: "rule" });
 
+    let variedPrompted = false;
+    const depsVaried = makeDeps(cwd, new BashThenDone("make build -j4"), {
+      permissions: deps.permissions,
+      onPermissionRequest: async () => {
+        variedPrompted = true;
+        return "allow";
+      },
+    });
+    await runAgent({ history: [], userText: "go" }, depsVaried);
+    expect(variedPrompted).toBe(true);
+
     // 4. A fresh engine built from the persisted config — the posture a NEW
-    // session starts with — auto-allows without any prompt.
+    // session starts with — auto-allows the same command without any prompt.
     const freshEngine = new PermissionEngine({
       permissionMode: "ask",
       permissions: { allow: persisted.permissions?.allow ?? [] },
     });
     let promptedFresh = false;
-    const deps3 = makeDeps(cwd, new BashThenDone("make build -j4"), {
+    const deps3 = makeDeps(cwd, new BashThenDone("make build"), {
       permissions: freshEngine,
       onPermissionRequest: async () => {
         promptedFresh = true;
@@ -133,6 +145,41 @@ describe("approval→persistent-rule learning loop", () => {
     const r3 = await runAgent({ history: [], userText: "go" }, deps3);
     expect(promptedFresh).toBe(false);
     expect(decisions(r3.events)[0]).toMatchObject({ decision: "allow", source: "rule" });
+  });
+
+  it("always-user: persists the displayed rules to the global user config", async () => {
+    cwd = mkdtempSync(join(tmpdir(), "cp-permloop-user-"));
+    let seenProposal: { rules: string[] } | undefined;
+    const deps = makeDeps(cwd, new BashThenDone("make build"), {
+      onPermissionRequest: async (req) => {
+        seenProposal = (req as { alwaysProposal?: { rules: string[] } }).alwaysProposal;
+        return "always-user";
+      },
+    });
+    const r1 = await runAgent({ history: [], userText: "go" }, deps);
+    expect(seenProposal?.rules?.length).toBeGreaterThan(0);
+    const granted = seenProposal!.rules;
+    expect(decisions(r1.events)[0]).toMatchObject({ decision: "allow", source: "user", scope: "user" });
+    expect(decisions(r1.events)[0].grantedRules).toEqual(granted);
+
+    const persisted = JSON.parse(readFileSync(getUserConfigPath(), "utf-8")) as {
+      permissions?: { allow?: string[] };
+    };
+    for (const rule of granted) {
+      expect(persisted.permissions?.allow ?? []).toContain(rule);
+    }
+
+    let prompted = false;
+    const deps2 = makeDeps(cwd, new BashThenDone("make build"), {
+      permissions: deps.permissions,
+      onPermissionRequest: async () => {
+        prompted = true;
+        return "allow";
+      },
+    });
+    const r2 = await runAgent({ history: [], userText: "go" }, deps2);
+    expect(prompted).toBe(false);
+    expect(decisions(r2.events)[0]).toMatchObject({ decision: "allow", source: "rule", scope: "rule" });
   });
 
   it("deny always wins: a matching deny rule overrides even a persisted allow", async () => {

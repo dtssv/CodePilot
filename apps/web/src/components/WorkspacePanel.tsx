@@ -444,7 +444,7 @@ export function WorkspacePanel({ client, cwd, connected, rows = [], maximized = 
 }
 
 function PanelHeader({ children }: { children: React.ReactNode }): React.ReactElement {
-  return <div className={`flex h-11 shrink-0 items-center border-b border-[var(--color-edge-subtle)] px-3 ${window.codepilotDesktop?.platform === "win32" ? "pr-[140px]" : ""}`}>{children}</div>;
+  return <div className="flex h-11 shrink-0 items-center border-b border-[var(--color-edge-subtle)] px-3">{children}</div>;
 }
 
 function HeaderButton({ onClick, active, title, children }: {

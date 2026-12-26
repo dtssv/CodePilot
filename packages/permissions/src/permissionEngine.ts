@@ -418,7 +418,7 @@ export class PermissionEngine {
   /**
   * Derive the "always allow" grant rule, narrowed to the invocation: bash →
   * exact command-line rule; file tools →
-  * containing directory; else → bare tool name. Session-scoped; deny overrides.
+  * the exact path; else → bare tool name. Session-scoped; deny overrides.
   */
   static suggestRule(tool: ToolPermissionDescriptor, input?: unknown): string {
     return suggestPermissionRule(tool, input);

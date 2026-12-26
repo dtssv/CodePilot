@@ -179,11 +179,10 @@ export interface AgentDeps {
   * decline-with-feedback object (see PermissionResolution). */
   onPermissionRequest?: (req: PermissionRequest) => Promise<PermissionResolution>;
   /**
-   * Fired when the user picks Always / Always (project) on a `suggest_mode`
-   * permission card. Session should set auto-accept (+ persist when
-   * `persist` is true).
+   * Fired when the user picks Always on a `suggest_mode` permission card.
+   * Session should set auto-accept; `repo` / `user` also persist that choice.
    */
-  onModeSuggestionAlways?: (persist: boolean) => void;
+  onModeSuggestionAlways?: (scope: "session" | "repo" | "user") => void;
  /** Background classifier for the `auto` permission mode. When set and the
   * mode is `auto`, a soft (non-floor) ask is adjudicated by this classifier
   * before any prompt: allow → run; deny → refuse with the reason; uncertain →
@@ -214,7 +213,7 @@ export interface AgentDeps {
  */
   expandSandboxWritable?: (
     dir: string,
-    opts: { persist: boolean },
+    opts: { persist: boolean; persistScope?: "repo" | "user" },
   ) => Promise<void> | void;
   /**
    * Task delivery roots (where intentional project deliverables should land).

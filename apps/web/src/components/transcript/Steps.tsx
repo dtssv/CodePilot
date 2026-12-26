@@ -513,7 +513,7 @@ ${tool.permission.reason}` : "")
         <TaskToolDetail tool={tool} />
       ) : open && isShell ? (
         <ShellCard
-          command={formatInput(tool.input)}
+          command={shellCommandText(tool)}
           output={tool.result !== undefined ? resultText : undefined}
           ok={tool.status === "ok"}
           failed={tool.status === "error" && !interrupted}
@@ -620,7 +620,19 @@ function ShellCard({
   );
 }
 
+/** Command text for an expanded shell card. A missing input must not render
+ * the word "undefined" — history tails can hold the result before the call. */
+export function shellCommandText(tool: ToolRow): string {
+  if (tool.input !== undefined && tool.input !== null) {
+    const text = formatInput(tool.input);
+    if (text && text !== "undefined") return text;
+  }
+  const tail = tool.inputStream?.content?.tail?.trim();
+  return tail ?? "";
+}
+
 export function formatInput(input: unknown): string {
+  if (input === undefined || input === null) return "";
   if (typeof input === "string") return input;
   if (typeof input === "object" && input !== null) {
     const o = input as Record<string, unknown>;

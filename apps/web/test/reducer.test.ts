@@ -318,6 +318,14 @@ describe("side channels", () => {
     ]);
   });
 
+  it("keeps one compaction row when the same summary is delivered twice", () => {
+    const state = drive([
+      { type: "compaction", summary: "folded the earlier turns", level: "summarize" },
+      { type: "compaction", summary: "folded the earlier turns", level: "summarize" },
+    ]);
+    expect(state.rows.filter((r) => r.kind === "compaction")).toHaveLength(1);
+  });
+
   it("renders team_message events as team rows with the event's timestamp", () => {
     const state = drive([
       {
@@ -783,6 +791,44 @@ describe("follow-up queue events", () => {
     expect(s.followUps?.map((f) => f.id)).toEqual(["fu_wait"]);
   });
 
+  it("history-prepend joins a tool_call split from its tool_result", () => {
+    let s = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [
+        {
+          type: "tool_result",
+          toolCallId: "w1",
+          name: "write_file",
+          content: "wrote /repo/a.ts (4 bytes, 1 lines)",
+        },
+      ],
+      historyBefore: 1,
+    });
+    expect(tools(s)).toHaveLength(1);
+    expect(tools(s)[0]!.tool.input).toBeUndefined();
+
+    s = reducer(s, {
+      type: "history-prepend",
+      events: [
+        {
+          type: "tool_call",
+          id: "w1",
+          name: "write_file",
+          input: { path: "/repo/a.ts", content: "hi\n" },
+        },
+      ],
+      historyTruncated: false,
+    });
+    const rows = tools(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.tool.input).toEqual({ path: "/repo/a.ts", content: "hi\n" });
+    expect(rows[0]!.tool.status).toBe("ok");
+    expect(rows[0]!.tool.result).toContain("wrote /repo/a.ts");
+    expect(rows[0]!.tool.change?.path).toBe("/repo/a.ts");
+  });
+
   it("session-opened paints a history tail; history-prepend inserts older rows ahead", () => {
     let s = reducer(initialState("/repo"), {
       type: "session-opened",
@@ -827,6 +873,33 @@ describe("follow-up queue events", () => {
     ]);
     // Prefix usage must merge into the resume-tail totals (not stay on the tail alone).
     expect(s.usage).toEqual({ input: 300, output: 30, cacheRead: 130 });
+  });
+
+  it("history-prepend restores a plan that lived only on the older page", () => {
+    let s = reducer(initialState("/repo"), {
+      type: "session-opened",
+      sessionId: "s1",
+      agentMode: "agent",
+      history: [
+        { type: "message", id: "u2", role: "user", content: [{ type: "text", text: "later" }] },
+      ],
+      historyBefore: 1,
+    });
+    expect(s.plan).toEqual([]);
+
+    s = reducer(s, {
+      type: "history-prepend",
+      events: [
+        {
+          type: "plan",
+          steps: [{ id: "s1", title: "do it", status: "in_progress" }],
+        },
+        { type: "message", id: "u1", role: "user", content: [{ type: "text", text: "earlier" }] },
+      ],
+      historyTruncated: false,
+    });
+    expect(s.plan).toEqual([{ id: "s1", title: "do it", status: "in_progress" }]);
+    expect(s.rows.some((r) => r.kind === "plan")).toBe(true);
   });
 
   it("session-opened with a server usageTotal settles the footer immediately", () => {

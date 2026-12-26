@@ -63,7 +63,7 @@ export function TrajectoryPanel({
 
   return (
     <aside className="flex w-[22rem] min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--color-edge-subtle)] bg-[var(--color-surface)]">
-      <div className={`flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--color-edge-subtle)] px-3 ${typeof window !== "undefined" && window.codepilotDesktop?.platform === "win32" ? "pr-[140px]" : ""}`}>
+      <div className="flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--color-edge-subtle)] px-3">
         <ListIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-dim)]" />
         <span className="shrink-0 text-[13px] font-semibold text-[var(--color-ink)]">{t("Trajectory")}</span>
         <span className="min-w-0 truncate font-mono text-[11px] text-[var(--color-ink-faint)]">

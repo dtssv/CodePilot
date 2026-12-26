@@ -25,14 +25,14 @@ import { SettingsPanel } from "../components/SettingsPanel.js";
 import { PluginUiPanelStack } from "../components/PluginUiPanel.js";
 import { Transcript } from "../components/Transcript.js";
 import { TranscriptSearchContext } from "../components/transcript/contexts.js";
-import { TrackGutter } from "../components/transcript/Track.js";
 import { t } from "../i18n.js";
 import { loadPrefs, sameCwd } from "../prefs.js";
 import { parseReference } from "../state/paths.js";
 import type { Row } from "../state/rows.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import type { Surface } from "../surface.js";
-import { fillComposer, needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, scrollSignature } from "./helpers.js";
+import { activePlan } from "../state/selectors.js";
+import { fillComposer, needsConnectScreen, openResolvedPath, pickWorkspaceViaSystem, rowHeadKey, scrollSignature } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { TaskStatusChip } from "./TaskStatusChip.js";
@@ -82,7 +82,7 @@ export function AgentLayout({
   const [showNav, setShowNav] = useState(() => !remote);
   const { setRef: scrollRef, elRef: scrollElRef } = useStickyScroll(
     scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""),
-    { sessionKey: state.sessionId, onNearTop: () => void cp.loadOlderHistory() },
+    { sessionKey: state.sessionId, headKey: rowHeadKey(state.rows), onNearTop: () => void cp.loadOlderHistory() },
   );
   const connected = state.connection === "connected";
   const inTask = !!state.sessionId;
@@ -293,7 +293,7 @@ export function AgentLayout({
                   scrollContainerRef={scrollElRef}
                   status={state.status}
                   activity={state.activity}
-                  plan={state.plan}
+                  plan={activePlan(state.plan, state.rows)}
                   permission={state.permission}
                   permissions={state.permissions}
                   question={state.question}
@@ -334,13 +334,11 @@ export function AgentLayout({
                   />
                 )}
                 <ReconnectBanner cp={cp} />
-                <div className="flex items-stretch pl-4 sm:pl-6">
-                  {/* The track's anchor: the spine terminates into the composer
-                      exactly where transcript rows hang their gutter. */}
-                  <TrackGutter glyph="╰" end style={{ flex: "none" }} />
-                  <div className="min-w-0 flex-1">
-                    <Composer {...taskComposer} />
-                  </div>
+                <div className="pl-4 sm:pl-6">
+                  {/* The track's anchor sits on the input, not on a queue
+                      stacked above it — otherwise the corner mark lands beside
+                      the queue label. */}
+                  <Composer {...taskComposer} trackAnchor />
                 </div>
               </div>
             </div>

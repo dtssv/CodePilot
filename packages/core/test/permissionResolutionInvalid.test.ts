@@ -23,7 +23,7 @@ import { redactSecrets } from "@codepilot/trust/redact.js";
 
 describe("normalizePermissionResolution", () => {
   it("passes valid string decisions through untouched", () => {
-    for (const d of ["allow", "deny", "always", "always-project"] as const) {
+    for (const d of ["allow", "deny", "always", "always-project", "always-user"] as const) {
       const a = normalizePermissionResolution(d);
       expect(a.decision).toBe(d);
       expect(a.abortTurn).toBe(false);

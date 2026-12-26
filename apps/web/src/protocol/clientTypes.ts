@@ -42,13 +42,13 @@ export interface PendingPermission {
   toolName: string;
   input: unknown;
   reason: string;
- /** Out-of-sandbox write: allow adds this folder (always also persists). */
+ /** Out-of-sandbox write: allow adds this folder; project/global Always also persist. */
   sandboxExpand?: { path: string };
   sandboxEscalation?: true;
   /** Live-disk before/after preview for write/edit/apply_patch. */
   preview?: string;
   /** Domain-gated network call: "Always" grants `rule` (this host) for the
-   * session, "Always (project)" also saves it to the project config. */
+   * session; project and global Always also persist it. */
   networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string };
   /** Server-computed "always" grant shape: exactly the rules the grant
    * records, or absent when no always-grant can settle this ask (hard floor,

@@ -823,7 +823,7 @@ export function evaluatePermissionPolicy(req: PolicyDecisionInput): PolicyDecisi
  * inventing one would be noise. */
 export function permissionDenialContent(
   toolName: string,
-  scope: "once" | "session" | "project" | "auto" | "rule" | "policy",
+  scope: "once" | "session" | "project" | "user" | "auto" | "rule" | "policy",
   reason: string | undefined,
 ): string {
   return scope === "rule" && reason

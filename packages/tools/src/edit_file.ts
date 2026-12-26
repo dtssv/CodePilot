@@ -181,6 +181,20 @@ export const editFileTool: ToolDef<typeof schema> = {
       // All edits locate against the **original** (no overlapping regions).
       const batch = applyEditsOnOriginal(original, edits);
       if (!batch.ok || batch.result === undefined) {
+        // search === replace is a no-op when that text is already on disk.
+        // Reporting it as an error cancels later exclusive tools in the batch.
+        const identical = edits.every((edit) => !edit.regex && edit.search === (edit.replace ?? ""));
+        const present = edits.every((edit) => {
+          const haystack = original.replace(/\r\n/g, "\n");
+          const needle = edit.search.replace(/\r\n/g, "\n");
+          return needle.length > 0 && haystack.includes(needle);
+        });
+        if (identical && present) {
+          return {
+            content: `edit_file: no changes to apply on ${p} (content already matched).`,
+            structuredContent: { path: p, edits: 0, linesAdded: 0, linesRemoved: 0 },
+          };
+        }
         const droppedHint = ctx.isCompactedDroppedPath?.(p)
           ? ` This file's earlier content was dropped during context compaction — call read_file on ${p} before retrying.`
           : "";
@@ -199,7 +213,7 @@ export const editFileTool: ToolDef<typeof schema> = {
       if (working === original) {
         return {
           content: `edit_file: no changes to apply on ${p} (content already matched).`,
-          isError: true,
+          structuredContent: { path: p, edits: 0, linesAdded: 0, linesRemoved: 0 },
         };
       }
 

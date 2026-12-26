@@ -1,6 +1,6 @@
 // Derivation of the "always allow" grant rule, narrowed to the invocation:
 // bash → exact command-line rule; network → contacted host; file tools →
-// containing directory; else → bare tool name. Session-scoped; deny overrides.
+// the exact path; else → bare tool name. Session-scoped; deny overrides.
 
 import type { ToolPermissionDescriptor } from "@codepilot/contracts/toolDescriptor.js";
 import { extractPrimaryArg, extractWritePaths, suggestBashRule } from "./bashRules.js";
@@ -25,14 +25,11 @@ export function suggestPermissionRule(tool: ToolPermissionDescriptor, input?: un
       /* unparseable input: fall back to the bare tool name */
     }
   }
-  // File tools scope to the target's directory.
+  // File tools scope to the exact path of this call.
   if (tool.permission === "write" || tool.permission === "read") {
     const paths = extractWritePaths(tool.name, input);
     const target = paths[0] ?? extractPrimaryArg(tool.name, input);
-    if (target && (target.includes("/") || target.includes("\\"))) {
-      const dir = target.replace(/[\\/][^\\/]*$/, "");
-      if (dir) return `${tool.name}(${dir}/*)`;
-    }
+    if (target) return `${tool.name}(${target.replaceAll("\\", "/")})`;
   }
   return tool.name;
 }

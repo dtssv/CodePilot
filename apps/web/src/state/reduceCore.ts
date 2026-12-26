@@ -35,8 +35,59 @@ import {
   type TouchedFile,
   type TouchedFileMutation,
 } from "@codepilot/filechange/touchedFiles.js";
+import { fileChangeFromToolCall } from "./diff.js";
 
 export type UiStatus = "idle" | "thinking" | "waiting_permission" | "waiting_question" | "compacting";
+
+/** A history page can end between a tool_call and its tool_result. The older
+ * page then holds the call (path, input, diff) and the newer page holds a
+ * result-only row with no input. One call id is one row: keep the result's
+ * outcome and restore the call payload that the split dropped. */
+function mergeSplitToolRows(prefix: Row[], tail: Row[]): Row[] {
+  const tailAt = new Map<string, number>();
+  for (let i = 0; i < tail.length; i++) {
+    const row = tail[i]!;
+    if (row.kind === "tool") tailAt.set(row.tool.id, i);
+  }
+  if (tailAt.size === 0) return [...prefix, ...tail];
+  const mergedTail = tail.slice();
+  const kept: Row[] = [];
+  for (const row of prefix) {
+    if (row.kind !== "tool") {
+      kept.push(row);
+      continue;
+    }
+    const index = tailAt.get(row.tool.id);
+    const later = index === undefined ? undefined : mergedTail[index];
+    if (index === undefined || later?.kind !== "tool") {
+      kept.push(row);
+      continue;
+    }
+    const input = later.tool.input ?? row.tool.input;
+    const name = later.tool.name || row.tool.name;
+    const finished = later.tool.status !== "running" && later.tool.status !== "streaming";
+    mergedTail[index] = {
+      kind: "tool",
+      at: later.at,
+      tool: {
+        ...row.tool,
+        ...later.tool,
+        name,
+        input,
+        change:
+          later.tool.change ??
+          row.tool.change ??
+          (input !== undefined ? fileChangeFromToolCall(name, input) : null),
+        startedAt: row.tool.startedAt ?? later.tool.startedAt,
+        finishedAt: later.tool.finishedAt ?? row.tool.finishedAt,
+        status: finished ? later.tool.status : row.tool.status,
+        result: later.tool.result ?? row.tool.result,
+        permission: later.tool.permission ?? row.tool.permission,
+      },
+    };
+  }
+  return [...kept, ...mergedTail];
+}
 
 export interface AppState {
   connection: "disconnected" | "connecting" | "connected";
@@ -309,10 +360,15 @@ export function reducer(state: AppState, action: Action): AppState {
         prefix = applyEvent(prefix, event, true);
       }
       const consumedFollowUpIds = mergeConsumedFollowUpIds(state.consumedFollowUpIds, prefix.consumedFollowUpIds);
+      // The resume tail may start after the latest plan event. Older pages
+      // carry that plan on their rows; without copying it, the progress panel
+      // stays on "Thinking…" while the transcript already shows the marker.
+      const plan = state.plan.length > 0 ? state.plan : prefix.plan;
       return {
         ...state,
+        plan,
         ...(consumedFollowUpIds ? { consumedFollowUpIds } : {}),
-        rows: [...clearTransientRetryRows(prefix.rows), ...state.rows],
+        rows: mergeSplitToolRows(clearTransientRetryRows(prefix.rows), state.rows),
         usage: state.usageAuthoritative
           ? state.usage
           : addUsageInfo(prefix.usage, state.usage),

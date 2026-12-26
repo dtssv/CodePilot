@@ -12,7 +12,14 @@ import type { PermissionDecisionAuditScope, PermissionDecisionAuditSource } from
 import { filterToolsByMode } from "@codepilot/toolkernel/modes.js";
 import { PermissionEngine, permissionDenialContent } from "@codepilot/permissions/permissions.js";
 import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
-import { describeInvalidResolution, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
+import {
+  alwaysAuditScope,
+  alwaysPersistScope,
+  describeInvalidResolution,
+  isAlwaysGrant,
+  normalizePermissionResolution,
+  VALID_PERMISSION_RESOLUTIONS,
+} from "@codepilot/contracts/permissionResolution.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import { invalidInputContent, validateToolOutput, type ToolContext, type ToolDef, type ToolRegistry, type ToolResult } from "@codepilot/toolkernel/types.js";
 import { invocationForTool } from "@codepilot/toolkernel/toolInvocation.js";
@@ -145,8 +152,7 @@ export async function executeLeafTool(
             text:
               `The permission handler returned an invalid resolution for \`${name}\` ` +
               `(${describeInvalidResolution(answer.invalid)}), so the call was denied. ` +
-              `Valid resolutions are "allow", "deny", "always", "always-project", ` +
-              `{ decision: "deny", feedback }, or { decision: "abort" }.`,
+              `Valid resolutions are ${VALID_PERMISSION_RESOLUTIONS}.`,
             ts: Date.now(),
           })).catch(() => undefined);
         }
@@ -155,15 +161,17 @@ export async function executeLeafTool(
         permSource = "handler-error";
         handlerErrorReason = "permission handler failed";
       }
-      const persistExpand =
-        rawDecision === "always" || rawDecision === "always-project";
-      if (rawDecision === "always" || rawDecision === "always-project") {
+      const persistScope = rawDecision === "abort" ? undefined : alwaysPersistScope(rawDecision);
+      const persistExpand = persistScope !== undefined;
+      if (rawDecision !== "abort" && isAlwaysGrant(rawDecision)) {
         permRecorded = rawDecision;
-        permScope = rawDecision === "always-project" ? "project" : "session";
+        permScope = alwaysAuditScope(rawDecision);
         permReason =
           rawDecision === "always-project"
             ? "user always-project grant"
-            : "user always (session) grant";
+            : rawDecision === "always-user"
+              ? "user always-user grant"
+              : "user always (session) grant";
         // Record exactly the rules the approval card displayed. Network
         // fallback groups therefore vouch for every listed host, not only the
         // primary host that happened to anchor the card.
@@ -188,11 +196,11 @@ export async function executeLeafTool(
           for (const rule of rules) deps.permissions.addSessionEscalationRule(rule);
         } else {
           for (const rule of rules) deps.permissions.addSessionRule(rule, "allow");
-          if (rawDecision === "always-project") {
+          if (persistScope) {
             try {
               const { persistRule } = await import("@codepilot/permissions/permissions.js");
               for (const rule of rules) {
-                await persistRule(deps.ctx.cwd, rule, "allow", "repo");
+                await persistRule(deps.ctx.cwd, rule, "allow", persistScope);
               }
             } catch {
               /* best-effort */
@@ -217,6 +225,7 @@ export async function executeLeafTool(
         try {
           await deps.ctx.expandSandboxWritable(req.sandboxExpand.path, {
             persist: persistExpand,
+            ...(persistScope ? { persistScope } : {}),
           });
         } catch (err) {
           return finish(
@@ -241,7 +250,7 @@ export async function executeLeafTool(
     permReason = check.reason;
   }
 
-  if (permRecorded !== "always" && permRecorded !== "always-project") {
+  if (permRecorded !== "always" && permRecorded !== "always-project" && permRecorded !== "always-user") {
     permRecorded = decision;
   }
   if (deps.ctx.emitEvent) {

@@ -13,4 +13,5 @@ export {
   ConnectScreen,
   useStickyScroll,
   type StickyScrollOptions,
+  DesktopTitleBar,
 } from "./chrome/index.js";

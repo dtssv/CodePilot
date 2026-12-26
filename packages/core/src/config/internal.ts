@@ -60,7 +60,11 @@ export function mergeOne(
       typeof overrideVal === "object" && !Array.isArray(overrideVal)
     ) {
       out[key] = mergeOne(baseVal as Record<string, unknown>, overrideVal as Record<string, unknown>);
-    } else if (key === "autoApprove" && Array.isArray(baseVal) && Array.isArray(overrideVal)) {
+    } else if (
+      (key === "autoApprove" || key === "writablePaths" || key === "readablePaths") &&
+      Array.isArray(baseVal) &&
+      Array.isArray(overrideVal)
+    ) {
       out[key] = [...baseVal, ...overrideVal];
     } else if (key === "mcpServers" && baseVal && overrideVal &&
                typeof baseVal === "object" && typeof overrideVal === "object") {

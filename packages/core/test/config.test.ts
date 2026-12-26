@@ -32,6 +32,14 @@ describe("mergeConfig (legacy compat)", () => {
     const r = mergeConfig({ autoApprove: ["a"] }, { autoApprove: ["b"] });
     expect(r.autoApprove).toEqual(["a", "b"]);
   });
+  it("unions sandbox writablePaths and readablePaths across layers", () => {
+    const r = mergeConfig(
+      { sandbox: { writablePaths: ["/user/extra"], readablePaths: ["/user/read"] } },
+      { sandbox: { writablePaths: ["/repo/extra"], readablePaths: ["/repo/read"] } },
+    );
+    expect(r.sandbox?.writablePaths).toEqual(["/user/extra", "/repo/extra"]);
+    expect(r.sandbox?.readablePaths).toEqual(["/user/read", "/repo/read"]);
+  });
   it("concatenates hook entries per event in layer order", () => {
     const r = mergeConfig(
       {

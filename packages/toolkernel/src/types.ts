@@ -108,7 +108,7 @@ export interface ToolContext {
    */
   expandSandboxWritable?: (
     dir: string,
-    opts: { persist: boolean },
+    opts: { persist: boolean; persistScope?: "repo" | "user" },
   ) => Promise<void> | void;
   /**
    * File-observation store (staleness guard for blind replaces). Read tools

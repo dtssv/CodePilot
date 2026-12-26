@@ -19,7 +19,6 @@ import {
 } from "@codepilot/sandbox/sandbox.js";
 import { spillHeadTail } from "@codepilot/toolkernel/spill.js";
 import { adoptBackgroundJob, spawnBackgroundJob } from "./bashJobs.js";
-import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
 import type { ChildProcess } from "node:child_process";
 import {
   createByteTail,
@@ -30,17 +29,27 @@ import {
   signalNumber,
 } from "./bashProcess.js";
 
+/** Foreground wait ceiling. A larger estimate is accepted and capped here so
+ * the call still runs; the process continues in the background if it is still
+ * going when the wait ends. */
+const FOREGROUND_TIMEOUT_MAX_MS = 600_000;
+const FOREGROUND_TIMEOUT_DEFAULT_MS = 60_000;
+
+function foregroundTimeoutMs(requested: number | undefined): number {
+  return Math.min(requested ?? FOREGROUND_TIMEOUT_DEFAULT_MS, FOREGROUND_TIMEOUT_MAX_MS);
+}
+
 const schema = z.object({
   command: z.string().describe("Shell command (login shell -c; default $SHELL or /bin/sh)."),
   timeout: z
     .number()
     .int()
     .positive()
-    .max(600_000)
     .optional()
     .describe(
-      "Max wall-clock ms for foreground wait (default 60_000). On timeout the process " +
-        "continues as a background job. Ignored when run_in_background is true.",
+      "Foreground wait in ms (default 60_000, capped at 600_000). A larger value is " +
+        "treated as 600_000. On timeout the process continues as a background job. " +
+        "Ignored when run_in_background is true.",
     ),
   cwd: z.string().optional().describe("Override working directory."),
   shell: z
@@ -109,14 +118,6 @@ export function detectBlockedSleepPattern(command: string): string | null {
   return null;
 }
 
-/** Commands that can share a turn with file reads: exactly the ones the
- * permission layer classifies as read-only (every segment read-only, no
- * substitution, no file-writing redirection), so scheduling and approval never
- * disagree about whether a command writes. */
-function isConcurrencySafeBash(command: string): boolean {
-  return isReadOnlyCommand(command.trim());
-}
-
 /** Live-preview budget: merged-output tail bytes kept for streaming. Small on
  * purpose — the preview is a progress glance; the tool_result (with artifact
  * spill) is the authoritative output. */
@@ -133,11 +134,12 @@ export const bashTool: ToolDef<typeof schema> = {
     "Run a shell command for builds, tests, git, installs, and process control. " +
     "For reading and searching files prefer read_file, grep and glob over shell " +
     "cat/head/tail or grep/rg/find/fd. Prefer edit_file/apply_patch over " +
-    "sed/awk and write_file over echo>/heredoc. Most bash calls serialize with " +
-    "write/execute tools; read-only `git status`/`git diff`/`pwd` may share a turn with " +
-    "file reads. Interactive → run_in_background + `tty: true`, then " +
+    "sed/awk and write_file over echo>/heredoc. Independent bash calls in one " +
+    "response run together and cannot depend on each other; file writes still wait. " +
+    "Interactive → run_in_background + `tty: true`, then " +
     "write_stdin. Do not foreground-`sleep` ≥2s to poll — use run_in_background " +
-    "instead. Default timeout 60s (max 10m); on timeout continues as a background job " +
+    "instead. Default timeout 60s; foreground wait is capped at 10m, and a larger " +
+    "timeout is treated as 10m. On timeout continues as a background job " +
     "(bash_output / bash_kill). Avoid piping test/build commands through `| tail` or `| head` " +
     "(hides non-zero exit codes; output truncation and artifact spill are automatic). " +
     "Large output → artifact. Scratch → scratch_dir.",
@@ -153,12 +155,13 @@ export const bashTool: ToolDef<typeof schema> = {
   permission: "execute",
   permissionDomain: { kind: "content" },
   replay: "never",
-  // The foreground wait is input-bounded (default 60s, zod-capped at 10m) and
+  // The foreground wait is input-bounded (default 60s, capped at 10m) and
   // a timeout adopts the process into a background job rather than hanging;
   // the margin covers spawn/teardown and adoption bookkeeping.
-  timeoutMs: (input) => Math.min(input.timeout ?? 60_000, 600_000) + 30_000,
+  timeoutMs: (input) => foregroundTimeoutMs(input.timeout) + 30_000,
   interrupt: { behavior: "cancel", termination: "terminating", graceMs: 5_000 },
-  concurrencySafe: (input) => isConcurrencySafeBash(input.command),
+  // Each call is its own process, so independent bash calls in one response overlap.
+  concurrencySafe: () => true,
   async execute(input, ctx) {
     if (!input.run_in_background) {
       const sleepBlock = detectBlockedSleepPattern(input.command);
@@ -172,7 +175,7 @@ export const bashTool: ToolDef<typeof schema> = {
         };
       }
     }
-    const timeout = input.timeout ?? 60_000;
+    const timeout = foregroundTimeoutMs(input.timeout);
     const cwd = input.cwd ?? ctx.cwd;
     const basePolicy = refreshGitProtectedSubpaths(ctx.sandbox ?? resolveSandbox(undefined, cwd));
     // Per-command escalation: run THIS command without the OS jail. The

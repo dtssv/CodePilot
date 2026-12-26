@@ -239,7 +239,8 @@ describe("end-to-end always grants", () => {
   it("buildRequest attaches the proposal for a settleable bash ask", () => {
     const e = new PermissionEngine({ permissionMode: "ask" });
     const req = e.buildRequest("r1", t, { command: "npm test --watch" });
-    expect(req.alwaysProposal?.rules).toEqual(["bash(npm test *)"]);
+    expect(req.alwaysProposal?.rules).toEqual(["bash(npm test --watch)"]);
+    expect(req.alwaysProposal?.exact).toBe(true);
   });
 
   it("buildRequest marks interpreter-envelope proposals exact rather than omitting them", () => {

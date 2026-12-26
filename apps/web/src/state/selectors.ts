@@ -290,6 +290,17 @@ export interface PlanProgress {
   current?: PlanStep;
 }
 
+/** Plan shown in the progress panel. `state.plan` is authoritative when the
+ * plan event was in the loaded history; otherwise the latest plan row is. */
+export function activePlan(plan: PlanStep[], rows: readonly Row[]): PlanStep[] {
+  if (plan.length > 0) return plan;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row?.kind === "plan" && row.steps.length > 0) return row.steps;
+  }
+  return plan;
+}
+
 export function planProgress(steps: PlanStep[]): PlanProgress {
   return {
     done: steps.filter((s) => s.status === "completed").length,

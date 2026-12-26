@@ -410,7 +410,7 @@ export const PermissionRequestParamsSchema = z.object({
   preview: z.string().optional(),
   /** Domain-gated network call (web_fetch / web_search): the UI labels the
    * choices "allow once" / "allow <host> this session" / "save to project";
-   * the decisions stay allow / always / always-project. */
+   * the decisions stay allow / always / always-project / always-user. */
   networkDomain: z
     .object({
       host: z.string(),

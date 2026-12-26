@@ -2,14 +2,12 @@
  * Permission confirmation dialog. Shows enough to approve without leaving the
  * terminal: bash → command + cwd; write → path + content preview; edit → path
  * + before→after diff; else → formatted target line. Keys: 1/y allow once,
- * 2/a always (session), 3/p always + remember in project config, 4/n/Esc deny,
- * (for a domain-gated web_fetch / web_search, 2 and 3 are scoped to the host),
- * 5/f deny with feedback (model sees the correction), 6/s deny & stop the turn.
+ * 2/p always + project config, 3/g always + global user config, 4/n/Esc deny,
+ * a always this session, 5/f deny with feedback, 6/s deny & stop the turn.
  *
- * Layout: three primary buttons (allow / always / deny) on one row — the
- * decision 95% of prompts need — with the rare secondary actions (project
- * rule, feedback, stop) compressed into a hint line. Every legacy number/letter
- * binding still fires, so muscle memory is unaffected. ←→/↑↓+↵ mouse-free.
+ * Layout: primary buttons (allow / project always / global always / deny) on
+ * one row, with session always, feedback, and stop on the hint line.
+ * ←→/↑↓+↵ mouse-free.
  */
 
 import type { PermissionProfile, PermissionResolution } from "@codepilot/core";
@@ -55,7 +53,7 @@ export interface PermissionPromptProps {
   onExplain?: () => Promise<string>;
 }
 
-type OptionAction = "allow" | "always" | "always-project" | "deny" | "deny-feedback" | "abort";
+type OptionAction = "allow" | "always" | "always-project" | "always-user" | "deny" | "deny-feedback" | "abort";
 
 function isModeSwitch(toolName: string, input: unknown): boolean {
   if (toolName === "suggest_mode") return true;
@@ -81,6 +79,7 @@ function optionsFor(
   net?: PermissionPromptProps["networkDomain"],
   alwaysAvailable?: boolean,
   proposal?: PermissionPromptProps["alwaysProposal"],
+  escalation?: boolean,
 ): { label: string; keyHint: string; action: OptionAction; hint: string }[] {
   const mode = isModeSwitch(toolName, input);
   if (net && !mode) {
@@ -89,20 +88,28 @@ function optionsFor(
     return [
       { label: "Allow once", keyHint: "1/y", action: "allow", hint: "Approve this request only." },
       {
-        label: multi ? "Allow listed domains" : "Allow domain",
-        keyHint: "2/a",
-        action: "always",
-        hint: multi
-          ? `Allow ${toolName} to reach all ${hostLabel} for the rest of this session; a future unlisted host still asks.`
-          : `Allow ${toolName} to reach ${net.host} for the rest of this session.`,
-      },
-      {
         label: multi ? "Domains (project)" : "Domain (project)",
-        keyHint: "3/p",
+        keyHint: "2/p",
         action: "always-project",
         hint: multi
           ? `Save one rule per listed host to this project's config; a future unlisted host still asks.`
           : `Also save ${net.rule} to this project's config for future sessions.`,
+      },
+      {
+        label: multi ? "Domains (global)" : "Domain (global)",
+        keyHint: "3/g",
+        action: "always-user",
+        hint: multi
+          ? `Save one rule per listed host to the global user config; a future unlisted host still asks.`
+          : `Also save ${net.rule} to the global user config for every project.`,
+      },
+      {
+        label: multi ? "Allow listed domains" : "Allow domain",
+        keyHint: "a",
+        action: "always",
+        hint: multi
+          ? `Allow ${toolName} to reach all ${hostLabel} for the rest of this session; a future unlisted host still asks.`
+          : `Allow ${toolName} to reach ${net.host} for the rest of this session.`,
       },
       { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this request." },
       { label: "Deny w/ feedback", keyHint: "5/f", action: "deny-feedback", hint: "Reject and tell the model what to do instead." },
@@ -115,10 +122,15 @@ function optionsFor(
       ? `Don't ask again for ${grantSummary(proposal)} — this session.${proposal.exact && proposal.why ? ` (${proposal.why})` : ""}`
       : "Approve matching calls for this session.";
   const projectHint = mode
-    ? "Also save auto-accept mode suggestions to your user config."
+    ? "Also save auto-accept mode suggestions to this project's config."
     : proposal
       ? `Also save ${grantSummary(proposal)} to this project's config for future sessions.`
       : "Also save the rule to this project's config for future sessions.";
+  const globalHint = mode
+    ? "Also save auto-accept mode suggestions to the global user config."
+    : proposal
+      ? `Also save ${grantSummary(proposal)} to the global user config for every project.`
+      : "Also save the rule to the global user config for every project.";
   const opts: { label: string; keyHint: string; action: OptionAction; hint: string }[] = [
     {
       label: mode ? "Switch once" : "Allow once",
@@ -129,21 +141,37 @@ function optionsFor(
   ];
   // The always buttons exist only when the grant can actually settle future
   // asks — hard floors and invisible-payload commands omit them entirely.
+  // Escalation stays session-scoped: it is never persisted.
   if (alwaysAvailable !== false) {
-    opts.push(
-      {
-        label: mode ? "Always switch" : "Always allow",
+    if (escalation) {
+      opts.push({
+        label: "Always allow",
         keyHint: "2/a",
         action: "always",
         hint: alwaysHint,
-      },
-      {
-        label: "Always (project)",
-        keyHint: "3/p",
-        action: "always-project",
-        hint: projectHint,
-      },
-    );
+      });
+    } else {
+      opts.push(
+        {
+          label: mode ? "Always switch (project)" : "Always (project)",
+          keyHint: "2/p",
+          action: "always-project",
+          hint: projectHint,
+        },
+        {
+          label: mode ? "Always switch (global)" : "Always (global)",
+          keyHint: "3/g",
+          action: "always-user",
+          hint: globalHint,
+        },
+        {
+          label: mode ? "Always switch" : "Always this session",
+          keyHint: "a",
+          action: "always",
+          hint: alwaysHint,
+        },
+      );
+    }
   }
   opts.push(
     { label: "Deny", keyHint: "4/n", action: "deny", hint: "Reject this invocation." },
@@ -154,17 +182,22 @@ function optionsFor(
 }
 
 /**
- * Only three actions are primary decisions (allow / always / deny). The rest
- * stay one keystroke away via the hint line. Indices are computed from the
- * dynamic option list — when no always-grant can settle the ask the always
- * options are absent and the primary row shrinks to allow / deny.
+ * Primary decisions are allow / project always / global always / deny.
+ * Session always stays one keystroke away. Escalation keeps session always
+ * on the primary row because it is never persisted.
  */
 function primaryIndices(opts: { action: OptionAction }[]): number[] {
-  const want: OptionAction[] = ["allow", "always", "deny"];
+  const hasPersistedAlways = opts.some((o) => o.action === "always-project" || o.action === "always-user");
+  const want: OptionAction[] = hasPersistedAlways
+    ? ["allow", "always-project", "always-user", "deny"]
+    : ["allow", "always", "deny"];
   return opts.map((o, i) => (want.includes(o.action) ? i : -1)).filter((i) => i >= 0);
 }
 function secondaryIndices(opts: { action: OptionAction }[]): number[] {
-  const want: OptionAction[] = ["always-project", "deny-feedback", "abort"];
+  const hasPersistedAlways = opts.some((o) => o.action === "always-project" || o.action === "always-user");
+  const want: OptionAction[] = hasPersistedAlways
+    ? ["always", "deny-feedback", "abort"]
+    : ["deny-feedback", "abort"];
   return opts.map((o, i) => (want.includes(o.action) ? i : -1)).filter((i) => i >= 0);
 }
 
@@ -181,8 +214,8 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
     props.sandboxEscalation === true ||
     Boolean(props.alwaysProposal && props.alwaysProposal.rules.length > 0);
   const OPTIONS = React.useMemo(
-    () => optionsFor(toolName, input, networkDomain, alwaysAvailable, props.alwaysProposal),
-    [toolName, input, networkDomain, alwaysAvailable, props.alwaysProposal],
+    () => optionsFor(toolName, input, networkDomain, alwaysAvailable, props.alwaysProposal, props.sandboxEscalation === true),
+    [toolName, input, networkDomain, alwaysAvailable, props.alwaysProposal, props.sandboxEscalation],
   );
   const PRIMARY = React.useMemo(() => primaryIndices(OPTIONS), [OPTIONS]);
   const SECONDARY = React.useMemo(() => secondaryIndices(OPTIONS), [OPTIONS]);
@@ -232,8 +265,10 @@ export function PermissionPrompt(props: PermissionPromptProps): React.ReactEleme
       else if (key.return) act(OPTIONS[PRIMARY[idx % PRIMARY.length]!]!.action);
       else if (isEscape(ch, key)) onDecide("deny");
       else if (ch === "1" || ch === "y" || ch === "Y") onDecide("allow");
-      else if ((ch === "2" || ch === "a" || ch === "A") && OPTIONS.some((o) => o.action === "always")) onDecide("always");
-      else if ((ch === "3" || ch === "p" || ch === "P") && OPTIONS.some((o) => o.action === "always-project")) onDecide("always-project");
+      else if ((ch === "a" || ch === "A") && OPTIONS.some((o) => o.action === "always")) onDecide("always");
+      else if ((ch === "2" || ch === "p" || ch === "P") && OPTIONS.some((o) => o.action === "always-project")) onDecide("always-project");
+      else if ((ch === "2" || ch === "a" || ch === "A") && OPTIONS.some((o) => o.action === "always") && !OPTIONS.some((o) => o.action === "always-project")) onDecide("always");
+      else if ((ch === "3" || ch === "g" || ch === "G") && OPTIONS.some((o) => o.action === "always-user")) onDecide("always-user");
       else if (ch === "4" || ch === "n" || ch === "N") onDecide("deny");
       else if ((ch === "e" || ch === "E") && props.onExplain && explanation === null) {
         setExplanation({ status: "loading" });

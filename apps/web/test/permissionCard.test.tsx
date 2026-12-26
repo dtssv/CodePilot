@@ -41,7 +41,8 @@ describe("PermissionCard approval profile presentation", () => {
         why: "covers every listed host; a future unlisted fallback host still asks",
       },
     });
-    expect(text).toContain("Allow 3 listed hosts this session");
+    expect(text).toContain("Always allow 3 listed hosts (project)");
+    expect(text).toContain("Always allow 3 listed hosts (global)");
     expect(text).toContain("Allow once");
     expect(text).toContain("Deny");
     expect(text).toContain("web_search(domain:google.serper.dev)");
@@ -77,7 +78,8 @@ describe("PermissionCard approval profile presentation", () => {
     expect(text).toContain("Permission mode: auto-edit.");
     expect(text).toContain("Network proxy is best-effort.");
     expect(text).toContain("Network allowlist is not OS-enforced.");
-    expect(text).toContain("Allow example.com this session");
+    expect(text).toContain("Always allow example.com (project)");
+    expect(text).toContain("Always allow example.com (global)");
     expect(text).toMatchSnapshot();
   });
 });

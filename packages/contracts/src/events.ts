@@ -667,7 +667,7 @@ type EventBody =
    * a tightening switch (yolo → ask) would be invisible to unattended-resume
    * gating, silently resuming with the looser configured default. */
   | { type: "permission_mode"; mode: PermissionMode }
-  | { type: "mode_request"; mode: AgentMode; reason?: string; rememberAuto?: boolean }
+  | { type: "mode_request"; mode: AgentMode; reason?: string; rememberAuto?: boolean; rememberAutoScope?: "session" | "repo" | "user" }
  /** The model asked (via `goal` action=start) to escalate the current task into a
   * long-horizon goal loop. The host picks this up and drives rounds via
   * `runGoal` on this session. Nothing auto-fires in core. */

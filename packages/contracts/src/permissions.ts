@@ -265,11 +265,12 @@ export interface PermissionRequest {
   preview?: string;
   /**
    * Set when this ask is a network-tier call gated by domain (`web_fetch`
-   * URL host / `web_search` provider). The three approval choices map onto
-   * the existing decisions: `allow` = this request only; `always` = allow
-   * `rule` (this host) for the rest of the session; `always-project` = also
-   * save `rule` to the project config. `hosts` lists every host the call may
-   * contact (a search may fall back to further providers).
+   * URL host / `web_search` provider). Approval choices map onto the
+   * decisions: `allow` = this request only; `always` = allow `rule` (this
+   * host) for the rest of the session; `always-project` = also save `rule`
+   * to the project config; `always-user` = also save `rule` to the global
+   * user config. `hosts` lists every host the call may contact (a search
+   * may fall back to further providers).
    */
   networkDomain?: { host: string; hosts: string[]; kind: "fetch" | "search"; rule: string }
  /**
@@ -321,8 +322,9 @@ export interface PermissionRequest {
  * A permission decision from the host.
  * `always`: grants for the rest of THIS session (in-memory, not persisted).
  * `always-project`: additionally persists the narrowed rule to project config.
+ * `always-user`: additionally persists the narrowed rule to the global user config.
  */
-export type PermissionDecision = "allow" | "deny" | "always" | "always-project";
+export type PermissionDecision = "allow" | "deny" | "always" | "always-project" | "always-user";
 
 /**
  * What a host's permission handler may return: a plain

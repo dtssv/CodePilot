@@ -61,6 +61,7 @@ export const PermissionDecisionSchema = z.enum([
   "deny",
   "always",
   "always-project",
+  "always-user",
 ]) satisfies z.ZodType<PermissionDecision>;
 
 export const CopilotAuthStateSchema = z.enum(["idle", "pending", "authorized", "error"]);

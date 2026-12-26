@@ -307,11 +307,14 @@ export function assembleTurnDeps(
         if (e.type === "mode_request") {
           // A suggest_mode acceptance may carry "remember" → auto-accept
           // future suggestions this session (the "Always switch" choice), and
-          // persist the preference to the user config so it survives a restart.
+          // persist the preference to the matching config so it survives a restart.
           if (e.rememberAuto) {
             host.autoAcceptModeSuggestions = true;
             host.permissionEngine.setAutoAcceptModeSuggestions(true);
-            void persistAutoAcceptModeSuggestions().catch(() => undefined);
+            const scope = e.rememberAutoScope ?? "user";
+            if (scope === "repo" || scope === "user") {
+              void persistAutoAcceptModeSuggestions(scope, host.cwd).catch(() => undefined);
+            }
           }
           const target = e.mode === "agent" && host.prePlanMode === "chat"
             ? "chat"
@@ -359,16 +362,16 @@ export function assembleTurnDeps(
           }
         }
       },
-      // Wrapped so an always/always-project grant unlocks other in-flight
-      // permission prompts the new rule now covers (pending-batch unlock).
+      // Wrapped so an Always grant unlocks other in-flight permission
+      // prompts the new rule now covers (pending-batch unlock).
       onPermissionRequest: host.onPermissionRequest
         ? (req) => host.onPermissionRequestWithBatch(req)
         : undefined,
-      onModeSuggestionAlways: (persist) => {
+      onModeSuggestionAlways: (scope) => {
         host.autoAcceptModeSuggestions = true;
         host.permissionEngine.setAutoAcceptModeSuggestions(true);
-        if (persist) {
-          void persistAutoAcceptModeSuggestions().catch(() => undefined);
+        if (scope === "repo" || scope === "user") {
+          void persistAutoAcceptModeSuggestions(scope, host.cwd).catch(() => undefined);
         }
       },
       // Background classifier for `auto` permission mode. Built lazily and

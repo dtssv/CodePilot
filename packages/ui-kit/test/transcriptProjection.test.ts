@@ -80,6 +80,28 @@ describe("transcript projection message folding", () => {
     });
   });
 
+  it("fills a result-only tool row from the assistant message input", () => {
+    let rows: TestRow[] = [];
+    rows = project(rows, {
+      type: "tool_result",
+      toolCallId: "t1",
+      name: "bash",
+      content: "exit_code: 0",
+    } as Event).rows;
+    rows = project(rows, {
+      type: "message",
+      id: "a1",
+      role: "assistant",
+      content: [{ type: "tool_use", id: "t1", name: "bash", input: { command: "echo hi" } }],
+    } as Event).rows;
+    const tools = skeletons(rows).filter((row) => row.kind === "tool");
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({
+      kind: "tool",
+      tool: { id: "t1", name: "bash", input: { command: "echo hi" }, status: "ok" },
+    });
+  });
+
   it("extracts inline tool blocks idempotently when standalone events are absent", () => {
     const event = {
       type: "message",
@@ -409,6 +431,14 @@ describe("transcript projection compaction degradation", () => {
         summaryFailure: { cause: "error", detail: "boom", outcome: "hard-trim-fallback" },
       },
     ]);
+  });
+
+  it("refreshes a repeated compaction summary instead of appending a second row", () => {
+    let rows: TestRow[] = [];
+    rows = project(rows, { type: "compaction", summary: "folded the earlier turns", level: "summarize", ts: 10 } as Event).rows;
+    rows = project(rows, { type: "compaction", summary: "folded the earlier turns", level: "summarize", ts: 20 } as Event).rows;
+    expect(skeletons(rows).filter((row) => row.kind === "compaction")).toHaveLength(1);
+    expect(rows[0]?.at).toBe(10);
   });
 });
 

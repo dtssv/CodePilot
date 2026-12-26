@@ -44,12 +44,12 @@ describe("isParallelSafeTool", () => {
 });
 
 describe("bash concurrencySafe", () => {
-  it("treats read-only git status as parallel-safe", async () => {
+  it("treats bash commands as parallel-safe", async () => {
     const { bashTool } = await import("@codepilot/tools/bash.js");
     expect(bashTool.concurrencySafe?.({ command: "git status" })).toBe(true);
     expect(bashTool.concurrencySafe?.({ command: "git diff --stat" })).toBe(true);
-    expect(bashTool.concurrencySafe?.({ command: "rm -rf /" })).toBe(false);
-    expect(bashTool.concurrencySafe?.({ command: "npm install" })).toBe(false);
+    expect(bashTool.concurrencySafe?.({ command: "rm -rf /" })).toBe(true);
+    expect(bashTool.concurrencySafe?.({ command: "npm install" })).toBe(true);
   });
 });
 

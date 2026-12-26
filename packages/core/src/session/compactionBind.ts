@@ -629,7 +629,10 @@ export async function sessionMaybeCompact(
     ...(result.rungs ? { rungs: result.rungs } : {}),
   });
  // Notify listeners of the new compaction event.
-  const compactionEvent = host.events.find((e) => e.type === "compaction");
+  // The retained tail can still contain an earlier compaction. Notify the
+  // newest one — the boundary this run just installed — so clients do not
+  // append the previous summary a second time.
+  const compactionEvent = [...host.events].reverse().find((e) => e.type === "compaction");
   if (compactionEvent) host.notify(compactionEvent);
   // History prefix is intentionally busted by compaction; keep the cached
   // system static+stable so the next turn can still hit the system/tools

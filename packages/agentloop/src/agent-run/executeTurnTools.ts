@@ -400,6 +400,7 @@ export async function executeTurnTools(
               mode?: AgentMode;
               reason?: string;
               rememberAuto?: boolean;
+              rememberAutoScope?: "session" | "repo" | "user";
               objective?: string;
               maxRounds?: number;
               status?: string;
@@ -442,6 +443,7 @@ export async function executeTurnTools(
                   mode: parsed.mode,
                   reason: parsed.reason ?? "suggested by the model",
                   ...(parsed.rememberAuto ? { rememberAuto: true } : {}),
+                  ...(parsed.rememberAutoScope ? { rememberAutoScope: parsed.rememberAutoScope } : {}),
                 });
               }
             } else if (

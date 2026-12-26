@@ -118,12 +118,12 @@ describe("scheduler consumption of concurrencySafe", () => {
     expect(isSafe({ name: "read_file", input: { path: "x" } } as never)).toBe(true);
   });
 
-  it("bash keeps its input-dependent override both ways", () => {
+  it("bash overlaps with other calls in the same response", () => {
     cwd = mkdtempSync(join(tmpdir(), "cp-toolmatrix-"));
     const { registry } = registerBuiltinsForTest({}, cwd);
     const isSafe = parallelSafeFromTools((name) => registry.get(name) as never);
     expect(isSafe({ name: "bash", input: { command: "ls -la" } } as never)).toBe(true);
-    expect(isSafe({ name: "bash", input: { command: "rm -rf x" } } as never)).toBe(false);
+    expect(isSafe({ name: "bash", input: { command: "rm -rf x" } } as never)).toBe(true);
   });
 
   it("a throwing override fails closed to exclusive", () => {

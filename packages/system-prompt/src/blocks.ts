@@ -207,7 +207,7 @@ Never (without explicit authorisation): commit/push/branch; amend, force-push, r
         );
       }
       lines.push(
-        `- **Parallel:** put independent calls for the current step in one response; chain only when a call needs an earlier result. Locate files and run the failing check together rather than \`ls\` → \`cat\` → \`test\` over three turns.`,
+        `- **Parallel:** put independent calls for the current step in one response, including independent \`bash\` commands. They run at the same time, so a later call cannot use an earlier call's result. Chain only when a call needs an earlier result. Locate files and run the failing check together rather than \`ls\` → \`cat\` → \`test\` over three turns.`,
       );
       // Off-wire tools have no schema in the request, so this is the only
       // place the model learns they exist.

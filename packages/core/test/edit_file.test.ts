@@ -369,6 +369,47 @@ describe("editFileTool (integration with disk)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("treats an identical search/replace as success when the text is already present", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edit-"));
+    const file = join(dir, "f.txt");
+    writeFileSync(file, "hello world\n", "utf-8");
+    const ctx = {
+      cwd: dir,
+      signal: undefined,
+      async artifact() {
+        return "art_x";
+      },
+      async readArtifact() {
+        return "";
+      },
+    };
+    const r = await editFileTool.execute({ path: file, search: "hello", replace: "hello" }, ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toMatch(/no changes to apply/i);
+    expect(readFileSync(file, "utf-8")).toBe("hello world\n");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("still errors when an identical search/replace is absent from the file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "edit-"));
+    const file = join(dir, "f.txt");
+    writeFileSync(file, "hello world\n", "utf-8");
+    const ctx = {
+      cwd: dir,
+      signal: undefined,
+      async artifact() {
+        return "art_x";
+      },
+      async readArtifact() {
+        return "";
+      },
+    };
+    const r = await editFileTool.execute({ path: file, search: "missing", replace: "missing" }, ctx);
+    expect(r.isError).toBe(true);
+    expect(readFileSync(file, "utf-8")).toBe("hello world\n");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("returns isError on missing file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "edit-"));
     const ctx = {

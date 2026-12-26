@@ -68,10 +68,10 @@ export async function cmdConnect(opts: ConnectOpts): Promise<number> {
  // interactively so a command started here isn't left hanging.
   peer.onRequest("permission/request", async (p: unknown) => {
     const req = p as { reason?: string; toolName?: string };
-    stderr.write(`\n[permission] ${req.toolName ?? "?"} — ${req.reason ?? ""}\n  allow once (y) / always (a) / deny (n)? `);
+    stderr.write(`\n[permission] ${req.toolName ?? "?"} — ${req.reason ?? ""}\n  allow once (y) / always project (p) / always global (g) / always session (a) / deny (n)? `);
     const ans = await readOneLine();
     const d = ans.trim().toLowerCase();
-    return { decision: d === "a" ? "always" : d === "y" ? "allow" : "deny" };
+    return { decision: d === "p" ? "always-project" : d === "g" ? "always-user" : d === "a" ? "always" : d === "y" ? "allow" : "deny" };
   });
   peer.onRequest("question/request", async (p: unknown) => {
     const req = p as { questions?: { id: string; question: string }[] };

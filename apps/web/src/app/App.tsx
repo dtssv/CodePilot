@@ -42,7 +42,7 @@ import {
   useLocale,
   type Locale,
 } from "../i18n.js";
-import { Toast } from "../components/Chrome.js";
+import { DesktopTitleBar, Toast } from "../components/Chrome.js";
 import { parseReference } from "../state/paths.js";
 import { OnboardingGuide } from "../components/OnboardingGuide.js";
 import { notifyTurnComplete, primeNotifications } from "../state/notifications.js";
@@ -56,6 +56,7 @@ declare global {
  /** Preload API of the desktop (Electron) agent app. */
     codepilotDesktop?: {
       platform: string;
+      popupMenu?(id: "file" | "edit" | "view" | "help", x: number, y: number): Promise<void>;
       pickFolder(): Promise<string | null>;
       openPath(path: string): void;
       /** Current LAN-access preference (daemon bound to 0.0.0.0 for phone QR). */
@@ -473,7 +474,9 @@ export function App(): React.ReactElement {
   };
 
   return (
-    <>
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      {layout !== "embedded" && surface.desktop ? <DesktopTitleBar /> : null}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
       {layout === "embedded" ? (
         <EmbeddedLayout
           {...common}
@@ -495,7 +498,8 @@ export function App(): React.ReactElement {
           onOpenSettings={() => window.dispatchEvent(new Event("codepilot:open-settings"))}
         />
       )}
+      </div>
       <Toast text={cp.state.notice ? t(cp.state.notice) : undefined} onDone={() => cp.notify(undefined)} />
-    </>
+    </div>
   );
 }

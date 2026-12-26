@@ -9,8 +9,12 @@ import { randomUUID } from "node:crypto";
 import type { ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event, PermissionDecisionAuditScope, PermissionDecisionAuditSource } from "@codepilot/contracts/events.js";
 import {
+  alwaysAuditScope,
+  alwaysPersistScope,
   describeInvalidResolution,
+  isAlwaysGrant,
   normalizePermissionResolution,
+  VALID_PERMISSION_RESOLUTIONS,
 } from "@codepilot/contracts/permissionResolution.js";
 import { buildPermissionDecisionEvent } from "@codepilot/permissions/permissionAudit.js";
 import { PermissionEngine } from "@codepilot/permissions/permissionEngine.js";
@@ -19,7 +23,7 @@ import type { AgentDeps } from "./agent.js";
 import type { ToolExecResult } from "./agent-tools.js";
 
 export type ToolPermissionOutcome =
-  | { kind: "proceed"; decidedPolicyVersion: number; modeSwitchAlways: false | "session" | "project" }
+  | { kind: "proceed"; decidedPolicyVersion: number; modeSwitchAlways: false | "session" | "project" | "user" }
   | { kind: "short"; result: ToolExecResult };
 
 /** Resolve the permission decision for one tool call. */
@@ -244,7 +248,7 @@ export async function resolveToolPermission(args: {
   }
   // When the user picks Always on suggest_mode, stamp rememberAuto on the
   // mode_request block and notify the session (auto-accept + optional persist).
-  let modeSwitchAlways: false | "session" | "project" = false;
+  let modeSwitchAlways: false | "session" | "project" | "user" = false;
   if (check.decision === "ask" && !resolvedWithoutPrompt) {
  // Telemetry: one child span per interactive permission request.
     const permSpan = tracer.enabled
@@ -314,8 +318,7 @@ export async function resolveToolPermission(args: {
             text:
               `The permission handler returned an invalid resolution for \`${tc.name}\` ` +
               `(${describeInvalidResolution(answer.invalid)}), so the call was denied. ` +
-              `Valid resolutions are "allow", "deny", "always", "always-project", ` +
-              `{ decision: "deny", feedback }, or { decision: "abort" }.`,
+              `Valid resolutions are ${VALID_PERMISSION_RESOLUTIONS}.`,
             ts: Date.now(),
           });
         }
@@ -327,11 +330,13 @@ export async function resolveToolPermission(args: {
       }
       if (decision === "deny" && deps.signal?.aborted) permSource = "abort";
       if (decision !== "deny" && req.sandboxExpand && deps.expandSandboxWritable) {
- // Allow once → session-only root; Always (either scope) → also persist
- // writablePaths so the folder grant survives beyond this session.
+ // Allow once / session Always → session-only root; project and global
+ // Always also persist writablePaths so the folder grant survives.
         try {
+          const persistScope = alwaysPersistScope(decision);
           await deps.expandSandboxWritable(req.sandboxExpand.path, {
-            persist: decision === "always" || decision === "always-project",
+            persist: persistScope !== undefined,
+            ...(persistScope ? { persistScope } : {}),
           });
         } catch (err) {
           endToolSpan(
@@ -348,15 +353,18 @@ export async function resolveToolPermission(args: {
           } };
         }
       }
-      if (decision === "always" || decision === "always-project") {
-        permScope = decision === "always-project" ? "project" : "session";
+      if (isAlwaysGrant(decision)) {
+        permScope = alwaysAuditScope(decision);
         permReason =
           decision === "always-project"
             ? "user always-project grant"
-            : "user always (session) grant";
+            : decision === "always-user"
+              ? "user always-user grant"
+              : "user always (session) grant";
         permRecorded = decision;
         if (tc.name === "suggest_mode") {
-          modeSwitchAlways = decision === "always-project" ? "project" : "session";
+          modeSwitchAlways =
+            decision === "always-project" ? "project" : decision === "always-user" ? "user" : "session";
         }
         // The grant records EXACTLY the rules the approval card displayed
         // (req.alwaysProposal — server-computed, what-you-see-is-what-you-get).
@@ -388,15 +396,16 @@ export async function resolveToolPermission(args: {
           for (const rule of rules) {
             deps.permissions.addSessionRule(rule, "allow");
           }
-          // "always-project" also persists the SAME narrowed rules to the project
-          // config so they auto-apply in future sessions. Best-effort: a write
-          // failure must not fail the tool call — the session grant above already
-          // covers the rest of this session.
-          if (decision === "always-project") {
+          // Project and global Always persist the SAME narrowed rules so they
+          // auto-apply in future sessions. Best-effort: a write failure must
+          // not fail the tool call — the session grant above already covers
+          // the rest of this session.
+          const persistScope = alwaysPersistScope(decision);
+          if (persistScope) {
             try {
               const { persistRule } = await import("@codepilot/permissions/permissions.js");
               for (const rule of rules) {
-                await persistRule(deps.cwd, rule, "allow", "repo");
+                await persistRule(deps.cwd, rule, "allow", persistScope);
               }
             } catch {
               /* persistence is opt-in sugar; never block the tool on it */
@@ -420,7 +429,9 @@ export async function resolveToolPermission(args: {
       }
       if (modeSwitchAlways) {
         try {
-          deps.onModeSuggestionAlways?.(modeSwitchAlways === "project");
+          deps.onModeSuggestionAlways?.(
+            modeSwitchAlways === "project" ? "repo" : modeSwitchAlways === "user" ? "user" : "session",
+          );
         } catch {
           /* best-effort */
         }
@@ -443,7 +454,7 @@ export async function resolveToolPermission(args: {
     permReason = check.reason;
   }
 
-  if (permRecorded !== "always" && permRecorded !== "always-project") {
+  if (permRecorded !== "always" && permRecorded !== "always-project" && permRecorded !== "always-user") {
     permRecorded = decision;
   }
   // Policy version the (final) permission decision was made under; a result

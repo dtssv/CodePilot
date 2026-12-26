@@ -50,8 +50,7 @@ export function PermissionCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const feedbackRef = useRef<HTMLTextAreaElement>(null);
   const modeSwitch = isModeSwitchRequest(req);
-  // Domain-gated web_fetch / web_search: the three choices are "once",
-  // "this domain for the session" and "save this domain to the project".
+  // Domain-gated web_fetch / web_search: once, session, project, and global.
   const net = req.networkDomain;
   const netHostCount = net?.hosts.length ?? 0;
   const netLabel = net
@@ -218,39 +217,67 @@ export function PermissionCard({
               <button type="button" onClick={() => onDecide("deny", req.requestId)} className="cp-btn">
                 {t("Deny")}
               </button>
-              {alwaysAvailable ? (
+              {alwaysAvailable && req.sandboxEscalation ? (
                 <button
                   type="button"
                   onClick={() => onDecide("always", req.requestId)}
-                  title={
-                    req.sandboxExpand
-                      ? t("Save this folder to sandbox.writablePaths for future sessions")
-                      : req.sandboxEscalation
-                        ? t("Remember this unsandboxed pattern for this session")
-                        : modeSwitch
-                          ? t("Auto-accept future mode suggestions this session")
-                          : net
-                            ? t("Allow every request to {host} for the rest of this session").replaceAll(
-                                "{host}",
-                                netLabel!,
-                              )
-                            : grantText
-                              ? t("Don't ask again for {rule} — this session").replaceAll("{rule}", grantText) +
-                                (req.alwaysProposal?.exact && req.alwaysProposal.why ? ` (${req.alwaysProposal.why})` : "")
-                              : t("Remember this command pattern for this session — other commands still ask")
-                  }
+                  title={t("Remember this unsandboxed pattern for this session")}
                   className="inline-flex items-center justify-center gap-1.5 rounded-sm bg-[var(--color-ink)] px-3 py-1.5 text-[12px] font-medium text-[var(--color-bg)] hover:opacity-90"
                 >
-                  {req.sandboxExpand
-                    ? t("Always allow folder")
-                    : req.sandboxEscalation
-                      ? t("Always allow unsandboxed")
-                      : modeSwitch
-                        ? t("Always switch")
-                        : net
-                          ? t("Allow {host} this session").replaceAll("{host}", netLabel!)
-                          : t("Always allow")}
+                  {t("Always allow unsandboxed")}
                 </button>
+              ) : null}
+              {alwaysAvailable && !req.sandboxEscalation ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onDecide("always-project", req.requestId)}
+                    title={
+                      req.sandboxExpand
+                        ? t("Save this folder to the project sandbox.writablePaths")
+                        : modeSwitch
+                          ? t("Save auto-accept mode suggestions to the project config")
+                          : net
+                            ? t("Save {rule} to this project's permissions.allow").replaceAll("{rule}", req.alwaysProposal ? grantText! : net.rule)
+                            : grantText
+                              ? t("Save {rule} to the project config for future sessions").replaceAll("{rule}", grantText)
+                              : t("Save this rule to the project config so it applies in future sessions")
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-sm bg-[var(--color-ink)] px-3 py-1.5 text-[12px] font-medium text-[var(--color-bg)] hover:opacity-90"
+                  >
+                    {req.sandboxExpand
+                      ? t("Always allow folder (project)")
+                      : modeSwitch
+                        ? t("Always switch (project)")
+                        : net
+                          ? t("Always allow {host} (project)").replaceAll("{host}", netLabel!)
+                          : t("Always (project)")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDecide("always-user", req.requestId)}
+                    title={
+                      req.sandboxExpand
+                        ? t("Save this folder to the global sandbox.writablePaths")
+                        : modeSwitch
+                          ? t("Save auto-accept mode suggestions to the global user config")
+                          : net
+                            ? t("Save {rule} to the global permissions.allow").replaceAll("{rule}", req.alwaysProposal ? grantText! : net.rule)
+                            : grantText
+                              ? t("Save {rule} to the global user config for future sessions").replaceAll("{rule}", grantText)
+                              : t("Save this rule to the global user config so it applies in every project")
+                    }
+                    className="cp-btn"
+                  >
+                    {req.sandboxExpand
+                      ? t("Always allow folder (global)")
+                      : modeSwitch
+                        ? t("Always switch (global)")
+                        : net
+                          ? t("Always allow {host} (global)").replaceAll("{host}", netLabel!)
+                          : t("Always (global)")}
+                  </button>
+                </>
               ) : null}
               <div className="relative">
                 <button
@@ -281,20 +308,34 @@ export function PermissionCard({
                     >
                       {t("Deny & stop")}
                     </button>
-                    {alwaysAvailable && !req.sandboxExpand && !req.sandboxEscalation ? (
+                    {alwaysAvailable && !req.sandboxEscalation ? (
                       <button
                         type="button"
-                        onClick={() => onDecide("always-project", req.requestId)}
+                        onClick={() => onDecide("always", req.requestId)}
                         title={
-                          net
-                            ? t("Save {rule} to this project's permissions.allow").replaceAll("{rule}", req.alwaysProposal ? grantText! : net.rule)
-                            : grantText
-                              ? t("Save {rule} to the project config for future sessions").replaceAll("{rule}", grantText)
-                              : t("Save this rule to the project config so it applies in future sessions")
+                          req.sandboxExpand
+                            ? t("Allow this folder for the rest of this session")
+                            : modeSwitch
+                              ? t("Auto-accept future mode suggestions this session")
+                              : net
+                                ? t("Allow every request to {host} for the rest of this session").replaceAll(
+                                    "{host}",
+                                    netLabel!,
+                                  )
+                                : grantText
+                                  ? t("Don't ask again for {rule} — this session").replaceAll("{rule}", grantText) +
+                                    (req.alwaysProposal?.exact && req.alwaysProposal.why ? ` (${req.alwaysProposal.why})` : "")
+                                  : t("Remember this command pattern for this session — other commands still ask")
                         }
                         className="rounded-sm px-2 py-1 text-left text-[12px] text-[var(--color-ink-dim)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-ink)]"
                       >
-                        {net ? t("Always allow {host} (project)").replaceAll("{host}", netLabel!) : t("Always (project)")}
+                        {req.sandboxExpand
+                          ? t("Always allow folder this session")
+                          : modeSwitch
+                            ? t("Always switch")
+                            : net
+                              ? t("Allow {host} this session").replaceAll("{host}", netLabel!)
+                              : t("Always this session")}
                       </button>
                     ) : null}
                   </div>

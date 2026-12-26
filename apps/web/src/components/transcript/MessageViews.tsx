@@ -716,13 +716,13 @@ export function CompactionNote({
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full">
         <Divider icon={<LayersIcon className="h-3 w-3" />}>
-          {label}
-          {level && level !== "verbatim" && <span className="text-[var(--color-ink-faint)]">· {t("level")} {level}</span>}
+          {t(label)}
+          {level && level !== "verbatim" && <span className="text-[var(--color-ink-faint)]">· {t("level")} {t(level)}</span>}
           {(budgetReset || summaryFailure?.outcome === "hard-trim-fallback") && (
             <span className="text-[var(--color-warn)]">
               · {budgetReset
-                ? compactionAnnotation({ kind: "budget-reset", form: "short" })
-                : compactionAnnotation({ kind: "hard-trim-fallback", form: "short" })}
+                ? t(compactionAnnotation({ kind: "budget-reset", form: "short" }))
+                : t(compactionAnnotation({ kind: "hard-trim-fallback", form: "short" }))}
             </span>
           )}
           {tokenTrend && <span className="text-[var(--color-ink-faint)]">· {tokenTrend}</span>}

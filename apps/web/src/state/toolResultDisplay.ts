@@ -141,6 +141,77 @@ function localizeHunkFailure(inner: string, t: (key: string) => string): string 
   return inner;
 }
 
+/**
+ * Friendly copy for write guards. The model still sees the English tool text;
+ * this only rewrites what the transcript shows.
+ */
+export function localizeWriteGuard(raw: string, t: (key: string) => string): string | null {
+  const wrapped =
+    /^edit_file failed: ([\s\S]+)$/.exec(raw) ??
+    /^apply_patch failed \(no files written\): ([\s\S]+)$/.exec(raw);
+  const body = wrapped?.[1] ?? raw;
+
+  const unread =
+    /^fs_guard: refusing to modify (.+?) — you have not read it in this session\./.exec(body);
+  if (unread) {
+    return t("Could not change $PATH: this session has not read the file yet.").replace(
+      "$PATH",
+      unread[1]!,
+    );
+  }
+
+  const stale = /^fs_guard: (.+?) changed on disk since you last read it /.exec(body);
+  if (stale) {
+    return t("Could not change $PATH: the file changed on disk after it was last read.").replace(
+      "$PATH",
+      stale[1]!,
+    );
+  }
+
+  const raced =
+    /^(.+?) was modified on disk while the edit was being prepared \(FILE_UNEXPECTEDLY_MODIFIED; was \d+ bytes, now \d+\)\./.exec(
+      body,
+    );
+  if (raced) {
+    return t("Could not change $PATH: the file changed on disk while the edit was being prepared.").replace(
+      "$PATH",
+      raced[1]!,
+    );
+  }
+
+  const unverifiable =
+    /^failed to re-(?:read|stat) (.+?) before write: ([\s\S]+)\. Refusing to commit \(FILE_BASELINE_UNVERIFIABLE\)\.\s*$/.exec(
+      body,
+    );
+  if (unverifiable) {
+    return t("Could not change $PATH: the file could not be re-read before writing ($DETAIL).")
+      .replace("$PATH", unverifiable[1]!)
+      .replace("$DETAIL", unverifiable[2]!);
+  }
+  if (/^Refusing to commit \(FILE_BASELINE_UNVERIFIABLE\)\.\s*$/.test(body)) {
+    return t("Could not save the file: its contents could not be verified before writing.");
+  }
+
+  const appeared =
+    /^"Add File (.+?)" appeared on disk after planning \(FILE_UNEXPECTEDLY_MODIFIED\)\./.exec(body);
+  if (appeared) {
+    return t("Could not add $PATH: that file appeared on disk after the patch was planned.").replace(
+      "$PATH",
+      appeared[1]!,
+    );
+  }
+  const moved =
+    /^Move destination (.+?) appeared on disk after planning \(FILE_UNEXPECTEDLY_MODIFIED\)\./.exec(body);
+  if (moved) {
+    return t("Could not move to $PATH: that path appeared on disk after the patch was planned.").replace(
+      "$PATH",
+      moved[1]!,
+    );
+  }
+
+  return null;
+}
+
 /** Localize apply_patch failure bodies; returns null when not a match. */
 export function localizeApplyPatchResult(
   raw: string,
@@ -161,7 +232,10 @@ export function localizeEditFileResult(
   raw: string,
   t: (key: string) => string,
 ): string | null {
-  const failed = /^edit_file failed \(([^)]+)\): (.+)\. No changes were written\.\s*$/.exec(raw);
+  const failed =
+    /^edit_file failed \(([^)]+)\): (.+)\. No changes were written\.(?: This file's earlier content was dropped during context compaction — call read_file on .+ before retrying\.)?\s*$/.exec(
+      raw,
+    );
   if (failed) {
     const strategy = failed[1]!;
     let body = failed[2]!;
@@ -217,6 +291,12 @@ const RESULT_RULES: Rule[] = [
   // --- common short stubs (ok or error) ---
   { match: /^\(no matches\)$/, key: "(no matches)", kind: "raw", labelKey: "result" },
   { match: /^\(no output\)$/, key: "(no output)", kind: "raw", labelKey: "result" },
+  {
+    match: /^File unchanged since last read; reuse the earlier tool_result\. \((.+)\)$/,
+    key: "File unchanged since last read ($1).",
+    kind: "raw",
+    labelKey: "result",
+  },
   { match: /^\(empty file: (.+)\)$/, key: "(empty file: $1)", kind: "raw", labelKey: "result" },
   { match: /^no results for "(.+)"\.$/, key: 'no results for "$1".', kind: "raw", labelKey: "result" },
 
@@ -237,16 +317,16 @@ const RESULT_RULES: Rule[] = [
   {
     match:
       /^sandbox: reading (.+) is blocked \(sensitive path\)\. Ask the user to provide the needed information directly\.$/,
-    key: "sandbox: reading $1 is blocked (sensitive path). Ask the user to provide the needed information directly.",
+    key: "Could not read $1: this path is blocked as sensitive.",
   },
   {
     match: /^sandbox: mode is read-only; writing (.+) is not allowed\.$/,
-    key: "sandbox: mode is read-only; writing $1 is not allowed.",
+    key: "Could not write $1: the sandbox is read-only.",
   },
   {
     match:
       /^sandbox: writing (.+?) is outside the writable roots \((.+)\)\. Add it to sandbox\.writablePaths or sandbox\.mode="off" to allow\.$/,
-    key: 'sandbox: writing $1 is outside the writable roots ($2). Add it to sandbox.writablePaths or sandbox.mode="off" to allow.',
+    key: "Could not write $1: it is outside the writable folders ($2).",
   },
   {
     match: /^EISDIR: (.+) is a directory\. Use `ls` for one directory or `glob` to find files\.$/,
@@ -393,6 +473,38 @@ function localizeByPrefix(
     };
   }
 
+  if (raw.includes("\n\n[sandbox] Write blocked by the OS jail")) {
+    const head = raw.split("\n\n[sandbox] Write blocked by the OS jail")[0] ?? raw;
+    return {
+      text: `${head}\n\n${t("The sandbox blocked a write outside the allowed folders.")}`,
+      kind: "harness_error",
+      labelKey: "error",
+    };
+  }
+  if (raw.includes("\n\n[sandbox] This looks like a network failure caused by the OS jail")) {
+    const head = raw.split("\n\n[sandbox] This looks like a network failure caused by the OS jail")[0] ?? raw;
+    return {
+      text: `${head}\n\n${t("The sandbox blocked network access for this command.")}`,
+      kind: "harness_error",
+      labelKey: "error",
+    };
+  }
+
+  const reformatted =
+    /^(.+?) was reformatted by (.+?); re-read it before editing text you have not seen since\.\s*$/.exec(
+      first,
+    );
+  if (reformatted) {
+    return {
+      text:
+        t("$PATH was reformatted by $TOOL.")
+          .replace("$PATH", reformatted[1]!)
+          .replace("$TOOL", reformatted[2]!) + rest,
+      kind: "raw",
+      labelKey: "result",
+    };
+  }
+
   const tooLarge = /^file too large: (.+) is (.+) bytes /.exec(first);
   if (tooLarge) {
     return {
@@ -407,8 +519,15 @@ function localizeByPrefix(
   if (raw.startsWith("delivery_root: refusing write to ")) {
     const m = /^delivery_root: refusing write to (.+)\.?$/.exec(first.trim());
     if (m) {
+      const roots = /^This task's delivery roots are:\n([\s\S]*?)(?:\nPut intentional|\n*$)/.exec(
+        rest.replace(/^\n/, ""),
+      );
+      const header = t("Could not write $PATH: it is outside this task's allowed folders.").replace(
+        "$PATH",
+        m[1]!,
+      );
       return {
-        text: t("delivery_root: refusing write to $1.").replace("$1", m[1]!) + rest,
+        text: roots ? `${header}\n${roots[1]!.trimEnd()}` : header,
         kind: "harness_error",
         labelKey: "error",
       };
@@ -646,6 +765,11 @@ export function formatToolResultForDisplay(
       kind: "harness_error",
       labelKey: "error",
     };
+  }
+
+  const writeGuard = localizeWriteGuard(raw, t);
+  if (writeGuard !== null) {
+    return { text: writeGuard, kind: "harness_error", labelKey: "error" };
   }
 
   const editLocalized = localizeEditFileResult(raw, t);

@@ -11,6 +11,21 @@ import { resolveSandbox } from "@codepilot/sandbox/sandbox.js";
 import { onJobCompletion } from "@codepilot/tools/bashJobs.js";
 import type { ToolContext } from "@codepilot/toolkernel/types.js";
 
+describe("bash foreground timeout ceiling", () => {
+  it("accepts a timeout above 10 minutes and caps the wait at 10 minutes", () => {
+    const parsed = bashTool.inputSchema.safeParse({ command: "echo hi", timeout: 900_000 });
+    expect(parsed.success).toBe(true);
+    expect(typeof bashTool.timeoutMs).toBe("function");
+    const budget = bashTool.timeoutMs as (input: { command: string; timeout?: number }) => number;
+    expect(budget({ command: "echo hi", timeout: 900_000 })).toBe(630_000);
+    expect(budget({ command: "echo hi", timeout: 5_000 })).toBe(35_000);
+  });
+
+  it("still rejects a non-positive timeout", () => {
+    expect(bashTool.inputSchema.safeParse({ command: "echo hi", timeout: 0 }).success).toBe(false);
+  });
+});
+
 describe("bash foreground timeout → background adopt", () => {
   let dir: string;
   beforeEach(async () => {
@@ -28,6 +43,14 @@ describe("bash foreground timeout → background adopt", () => {
       sandbox: resolveSandbox({ mode: "off" }, dir),
     };
   }
+
+  it("runs a command whose requested timeout is above the foreground cap", async () => {
+    const parsed = bashTool.inputSchema.parse({ command: "echo capped", timeout: 900_000 });
+    const res = await bashTool.execute(parsed, ctx());
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toContain("capped");
+    expect(res.content).not.toContain("continued as background job");
+  });
 
   it("detaches a long command as a background job and keeps isError false", async () => {
     const completions: string[] = [];

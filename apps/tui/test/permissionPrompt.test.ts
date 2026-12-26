@@ -45,7 +45,8 @@ describe("PermissionPrompt layout", () => {
         onDecide: () => {},
       }),
     );
-    expect(text).toContain("Allow listed domains");
+    expect(text).toContain("Domains (project)");
+    expect(text).toContain("Domains (global)");
     expect(text).toContain("has 2 backup hosts");
     expect(text).toContain("always covers all 3");
     expect(text).toContain("any other host still asks");
@@ -64,11 +65,12 @@ describe("PermissionPrompt layout", () => {
       }),
     );
     expect(text).toContain("Allow once");
-    expect(text).toContain("Always allow");
+    expect(text).toContain("Always (project)");
+    expect(text).toContain("Always (global)");
     expect(text).toContain("Deny");
     // secondary actions compressed into the hint line, not full rows
     expect(text).toContain("more:");
-    expect(text).toContain("always (project)");
+    expect(text).toContain("always this session");
     // six vertical option rows are gone: labels must not appear padded in a column
     expect(text).not.toContain("Deny w/ feedback  ");
   });
@@ -84,8 +86,9 @@ describe("PermissionPrompt layout", () => {
       }),
     );
     expect(text).toContain("Allow once");
-    expect(text).not.toContain("Always allow");
-    expect(text).not.toContain("always (project)");
+    expect(text).not.toContain("Always (project)");
+    expect(text).not.toContain("Always (global)");
+    expect(text).not.toContain("Always this session");
     expect(text).toContain("Deny");
   });
   it.skipIf(!!process.env.CI)("names the rules the always grant will record", () => {
@@ -94,12 +97,12 @@ describe("PermissionPrompt layout", () => {
         toolName: "bash",
         input: { command: "npm test --watch" },
         reason: "",
-        alwaysProposal: { rules: ["bash(npm test *)"], triggers: ["npm test --watch"] },
+        alwaysProposal: { rules: ["bash(npm test --watch)"], exact: true, triggers: ["npm test --watch"] },
         onDecide: () => {},
       }),
     );
     // the hint for the always option names the exact coverage being granted
-    expect(text).toContain("npm test *");
+    expect(text).toContain("npm test --watch");
   });
   it.skipIf(!!process.env.CI)("shows the explain hint only when onExplain is provided", () => {
     const withExplain = renderText(

@@ -209,7 +209,23 @@ export function projectMessage<R, P>(
   // tool_call/tool_result events win because these inserts are idempotent.
   const inlineTools: ToolSkeleton[] = [];
   for (const use of toolUseBlocks(event.content)) {
-    if (findLastToolIndex(next, use.id, adapter) >= 0) continue;
+    const existingIndex = findLastToolIndex(next, use.id, adapter);
+    if (existingIndex >= 0) {
+      const existing = skeletonAt(next, existingIndex, adapter);
+      // A result-only row (history tail split, or a result that landed first)
+      // already occupies this id. The message still carries the call input;
+      // without this fill the expanded shell card renders the command as empty.
+      if (existing?.kind === "tool" && existing.tool.input === undefined && use.input !== undefined) {
+        const tool: ToolSkeleton = {
+          ...existing.tool,
+          name: existing.tool.name || use.name,
+          input: use.input,
+        };
+        next = writeSkeleton(next, existingIndex, { kind: "tool", tool }, adapter, context);
+        inlineTools.push(tool);
+      }
+      continue;
+    }
     const tool: ToolSkeleton = {
       id: use.id,
       name: use.name,

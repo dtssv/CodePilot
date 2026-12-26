@@ -12,7 +12,7 @@ import { capabilitiesForModel, estimateTokens, lookupContextWindow } from "@code
 import type { ToolErrorInfo, ToolUseBlock } from "@codepilot/contracts/blocks.js";
 import type { Event } from "@codepilot/contracts/events.js";
 import type { AgentMode } from "@codepilot/contracts/modes.js";
-import { normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
+import { isAlwaysGrant, normalizePermissionResolution } from "@codepilot/contracts/permissionResolution.js";
 import type { HookEngine } from "@codepilot/hooks/hooks.js";
 import { isReadOnlyCommand } from "@codepilot/permissions/commandSafety.js";
 import { getTracer } from "@codepilot/telemetry/telemetry.js";
@@ -243,7 +243,7 @@ function buildToolContext(
               try {
                 const resolution = await deps.onPermissionRequest!(permReq);
                 const answer = normalizePermissionResolution(resolution);
-                if (answer.decision === "always" || answer.decision === "always-project") return "always";
+                if (isAlwaysGrant(answer.decision)) return "always";
                 if (answer.decision === "allow") return "allow";
                 return "deny";
               } catch {
@@ -631,7 +631,12 @@ async function runOneToolImpl(
           if (parsed.type === "mode_request") {
             return {
               type: "text" as const,
-              text: JSON.stringify({ ...parsed, rememberAuto: true }),
+              text: JSON.stringify({
+                ...parsed,
+                rememberAuto: true,
+                rememberAutoScope:
+                  modeSwitchAlways === "project" ? "repo" : modeSwitchAlways === "user" ? "user" : "session",
+              }),
             };
           }
         } catch {

@@ -285,9 +285,12 @@ export function matchRule(
   if (scoped) {
     const [, toolPart, argPattern] = scoped;
     if (!matchToolName(toolPart!, toolName)) return false;
-    const arg = primary ?? extractPrimaryArg(toolName, input);
-    if (arg === undefined) return false;
-    const pat = argPattern!.trim();
+    const rawArg = primary ?? extractPrimaryArg(toolName, input);
+    if (rawArg === undefined) return false;
+    // File rules name a path. Slash direction is not part of the identity.
+    const filePath = toolName !== "bash" && toolName !== "web_fetch" && toolName !== "web_search";
+    const arg = filePath ? rawArg.replaceAll("\\", "/") : rawArg;
+    const pat = (filePath ? argPattern!.replaceAll("\\", "/") : argPattern!).trim();
     // Domain rule: `web_fetch(domain:docs.foo.dev)` / `web_fetch(domain:*.foo.dev)`
     // matches the host of a URL primary argument. (A web_search provider host
     // is not in the input; the policy matches it against the tool's network

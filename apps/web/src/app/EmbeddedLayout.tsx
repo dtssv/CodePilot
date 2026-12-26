@@ -27,7 +27,7 @@ import { sameCwd } from "../prefs.js";
 import { HostBridge } from "../protocol/bridge.js";
 import type { Codepilot } from "../state/useCodepilot.js";
 import { EmbeddedFiles } from "./EmbeddedFiles.js";
-import { fillComposer, scrollSignature, shortCwd } from "./helpers.js";
+import { fillComposer, rowHeadKey, scrollSignature, shortCwd } from "./helpers.js";
 import type { LayoutProps } from "./layoutTypes.js";
 import { ReconnectBanner } from "./ReconnectBanner.js";
 import { useComposer } from "./useComposer.js";
@@ -79,7 +79,7 @@ export function EmbeddedLayout({
   useEffect(() => setShowFind(false), [state.sessionId]);
   const { setRef: scrollRef, elRef: scrollElRef } = useStickyScroll(
     scrollSignature(state.rows) + (state.permission ? "p" : "") + (state.question ? "q" : ""),
-    { sessionKey: state.sessionId, onNearTop: () => void cp.loadOlderHistory() },
+    { sessionKey: state.sessionId, headKey: rowHeadKey(state.rows), onNearTop: () => void cp.loadOlderHistory() },
   );
   const composer = useComposer(cp, draft, setDraft, t("Ask CodePilot…"));
   const connected = state.connection === "connected";

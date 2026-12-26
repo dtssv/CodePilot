@@ -91,7 +91,7 @@ export async function cmdRepl(
       stderr_.write(
         `\n[permission] ${req.toolName} — ${req.reason}\n` +
           `  input: ${truncate(safeJson(req.input), 200)}\n` +
-          `  allow once (y), always this session (a), deny (n)? `,
+          `  allow once (y), always this session (a), always project (p), always global (g), deny (n)? `,
       );
       const prl = readline.createInterface({ input: process.stdin, output: process.stderr });
       let decision: PermissionDecision = "deny";
@@ -100,7 +100,9 @@ export async function cmdRepl(
           prl.question("", (answer) => resolve(answer));
         });
         const a = ans.trim().toLowerCase();
-        if (a.startsWith("a")) decision = "always";
+        if (a.startsWith("p")) decision = "always-project";
+        else if (a.startsWith("g")) decision = "always-user";
+        else if (a.startsWith("a")) decision = "always";
         else if (a.startsWith("y") || a === "") decision = "allow";
       } catch {
         decision = "deny";

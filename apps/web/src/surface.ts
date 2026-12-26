@@ -135,14 +135,33 @@ export function readThemePreference(): ThemePreference | null {
   return null;
 }
 
+type TitleBarTheme = Theme | { color: string; symbolColor: string };
+
+function syncTitleBarOverlay(): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const desktop = (
+    window as {
+      codepilotDesktop?: { setTitleBarTheme?: (theme: TitleBarTheme) => void };
+    }
+  ).codepilotDesktop;
+  if (!desktop?.setTitleBarTheme) return;
+  const styles = getComputedStyle(document.documentElement);
+  const color = styles.getPropertyValue("--color-bg").trim();
+  const symbolColor = styles.getPropertyValue("--color-ink").trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(color) && /^#[0-9a-fA-F]{6}$/.test(symbolColor)) {
+    desktop.setTitleBarTheme({ color, symbolColor });
+    return;
+  }
+  desktop.setTitleBarTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
+}
+
 /** Apply resolved light/dark to the DOM. Persistence is via {@link saveThemePreference}. */
 export function applyTheme(theme: Theme, _persist = false): void {
   document.documentElement.dataset.theme = theme;
   document.documentElement.classList.toggle("dark", theme === "dark");
   // The desktop's native window controls are an overlay whose colors follow
   // the app's own theme, not the OS — keep them in step at the chokepoint.
-  (window as { codepilotDesktop?: { setTitleBarTheme?: (mode: Theme) => void } })
-    .codepilotDesktop?.setTitleBarTheme?.(theme);
+  syncTitleBarOverlay();
 }
 
 /** The saved named palette, or "default" when none/unknown. Named palettes are
@@ -160,6 +179,7 @@ export function applyThemeName(name: ThemeName, persist = false): void {
   if (name === "default") delete document.documentElement.dataset.themeName;
   else document.documentElement.dataset.themeName = name;
   if (persist) writeStore(THEME_NAME_KEY, name);
+  syncTitleBarOverlay();
 }
 
 export function applyLayout(layout: Layout): void {

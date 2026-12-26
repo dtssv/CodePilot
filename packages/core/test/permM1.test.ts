@@ -78,20 +78,20 @@ describe("isReadOnlyCommand: argument-checked programs", () => {
   });
 });
 
-describe("bash concurrencySafe reuses the read-only classification", () => {
+describe("bash concurrencySafe allows commands in one response to overlap", () => {
   it.each([
-    ["git status", true],
-    ["git diff --stat", true],
-    ["cat a | wc -l", true],
-    ["echo x > src/a.ts", false],
-    ["git log | sh", false],
-    ["git branch -D foo", false],
-    ["git remote add x y", false],
-    ["git diff --output=f", false],
-    ["rm -rf /", false],
-    ["npm install", false],
-  ] as const)("%j → %s", (command, safe) => {
-    expect(bashTool.concurrencySafe?.({ command })).toBe(safe);
+    "git status",
+    "git diff --stat",
+    "cat a | wc -l",
+    "echo x > src/a.ts",
+    "git log | sh",
+    "git branch -D foo",
+    "git remote add x y",
+    "git diff --output=f",
+    "rm -rf /",
+    "npm install",
+  ] as const)("%j", (command) => {
+    expect(bashTool.concurrencySafe?.({ command })).toBe(true);
   });
 });
 
