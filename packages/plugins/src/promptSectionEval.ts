@@ -59,7 +59,13 @@ async function evaluateDynamicModule(
   const mod = (await import(url)) as Record<string, unknown>;
   const render = pickRenderExport(mod);
   if (!render) return null;
-  const out = await render({ cwd: ctx.cwd, toolNames: ctx.toolNames });
+  // The budget bounds the render invocation, not the module import: a cold
+  // first import of a fresh module can outlast the budget on a loaded runner
+  // and must not drop a section whose render itself is instant.
+  const out = await Promise.race([
+    Promise.resolve().then(() => render({ cwd: ctx.cwd, toolNames: ctx.toolNames })),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), PROMPT_SECTION_EVAL_BUDGET_MS)),
+  ]);
   return typeof out === "string" && out.length > 0 ? out : null;
 }
 
@@ -95,10 +101,7 @@ export async function evaluatePluginPromptSections(
     }
     const modulePath = join(pluginPath, c.dynamicModule);
     try {
-      const text = await Promise.race([
-        evaluateDynamicModule(modulePath, ctx),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), PROMPT_SECTION_EVAL_BUDGET_MS)),
-      ]);
+      const text = await evaluateDynamicModule(modulePath, ctx);
       if (text === null) {
         onWarn(
           `[promptSections] dynamic section "${c.name}" from plugin "${plugin}" produced nothing ` +
