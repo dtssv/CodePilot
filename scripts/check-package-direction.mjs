@@ -16,6 +16,7 @@ const ALLOWED = new Map([
   ["@codepilot/contracts", new Set()],
   ["@codepilot/paths", new Set()],
   ["@codepilot/jsonstream", new Set()],
+  ["@codepilot/filechange", new Set(["@codepilot/contracts", "@codepilot/paths"])],
   ["@codepilot/session-store", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/telemetry"])],
   ["@codepilot/trust", new Set(["@codepilot/contracts"])],
   ["@codepilot/sandbox", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/trust"])],
@@ -38,10 +39,10 @@ const ALLOWED = new Map([
   ["@codepilot/subagent", new Set(["@codepilot/agentloop", "@codepilot/context", "@codepilot/contracts", "@codepilot/gitops", "@codepilot/hooks", "@codepilot/memory", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/skills", "@codepilot/telemetry", "@codepilot/toolkernel", "@codepilot/tools", "@codepilot/trust", "@codepilot/workspace"])],
   ["@codepilot/tools", new Set(["@codepilot/agentkernel", "@codepilot/contracts", "@codepilot/hooks", "@codepilot/mcp", "@codepilot/memory", "@codepilot/paths", "@codepilot/permissions", "@codepilot/providers", "@codepilot/sandbox", "@codepilot/session-store", "@codepilot/skills", "@codepilot/toolkernel", "@codepilot/trust", "@codepilot/workspace"])],
   ["@codepilot/core", new Set(["@codepilot/contracts", "@codepilot/paths", "@codepilot/session-store", "@codepilot/trust", "@codepilot/sandbox", "@codepilot/permissions", "@codepilot/providers", "@codepilot/context", "@codepilot/telemetry", "@codepilot/hooks", "@codepilot/workspace", "@codepilot/mcp", "@codepilot/environment", "@codepilot/gitops", "@codepilot/memory", "@codepilot/skills", "@codepilot/system-prompt", "@codepilot/toolkernel", "@codepilot/agentkernel", "@codepilot/agentloop", "@codepilot/tools", "@codepilot/subagent", "@codepilot/plugins", "@codepilot/browser"])],
-  ["@codepilot/protocol", new Set(["@codepilot/contracts", "@codepilot/core", "@codepilot/telemetry"])],
+  ["@codepilot/protocol", new Set(["@codepilot/contracts", "@codepilot/core", "@codepilot/filechange", "@codepilot/telemetry"])],
   ["@codepilot/sdk", new Set(["@codepilot/core", "@codepilot/protocol"])],
   ["@codepilot/evals", new Set(["@codepilot/core"])],
-  ["@codepilot/ui-kit", new Set(["@codepilot/contracts", "@codepilot/jsonstream"])],
+  ["@codepilot/ui-kit", new Set(["@codepilot/contracts", "@codepilot/filechange", "@codepilot/jsonstream"])],
   // Controlled-browser leaf: tool shells need the kernel contract, snapshot
   // sanitization reuses the MCP untrusted-text pipe, config types live in
   // contracts. No upward edges — session/core compose it.
@@ -60,6 +61,7 @@ const CATEGORY = new Map([
   ["@codepilot/environment", { tier: 1, rank: 2 }],
   ["@codepilot/gitops", { tier: 1, rank: 3 }],
   ["@codepilot/jsonstream", { tier: 1, rank: 4 }],
+  ["@codepilot/filechange", { tier: 1, rank: 5 }],
 
   ["@codepilot/trust", { tier: 2, rank: 0 }],
   ["@codepilot/telemetry", { tier: 2, rank: 1 }],

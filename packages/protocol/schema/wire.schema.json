@@ -684,6 +684,49 @@
         },
         "historyBefore": {
           "type": "integer"
+        },
+        "usageTotal": {},
+        "filesTouched": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "written",
+                  "edited"
+                ]
+              },
+              "edits": {
+                "type": "integer"
+              },
+              "added": {
+                "type": "number"
+              },
+              "removed": {
+                "type": "number"
+              },
+              "lastAt": {
+                "type": "number"
+              },
+              "wholeFile": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "kind",
+              "edits",
+              "added",
+              "removed",
+              "lastAt"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

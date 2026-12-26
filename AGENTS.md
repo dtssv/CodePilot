@@ -29,6 +29,7 @@ over JSON-RPC.
 | `packages/agentloop` | Agent-loop implementation: run machinery, streaming, tool execution orchestration |
 | `packages/agentkernel` | Agent-loop kernel primitives: runtime contract, doom loop, tool-result replay |
 | `packages/context` | Compaction pipeline and context-window budget accounting |
+| `packages/filechange` | File-mutation change derivation: tool inputs to reviewable diffs, session touched-files ledger |
 | `packages/environment` | Process/environment detection primitives |
 | `packages/evals` | Evaluation harness, docker runners, CLI |
 | `packages/gitops` | Git machinery and worktree management |
