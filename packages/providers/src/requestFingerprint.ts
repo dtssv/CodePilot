@@ -54,6 +54,14 @@ export function normalizeValue(
         .replace(/^timezone: .+$/m, "timezone: <tz>"),
     );
     text = text.replace(/\n*<shell_environment>[\s\S]*?<\/shell_environment>\n*/g, "\n\n");
+    // The mode=off sandbox note names the shell swap on hosts whose bash runs
+    // through WSL — true, but a host fact no other platform emits. Fold it to
+    // the base note so the volatile runtime_context fingerprints the same way
+    // on every runner.
+    text = text.replace(
+      /Sandbox: mode=off \(no OS confinement\)\.[^\n]*/g,
+      "Sandbox: mode=off (no OS confinement).",
+    );
     // Tool results and paths keep the host separator. Goldens are written
     // with forward slashes; fold Windows separators so both runners hash
     // the same request.

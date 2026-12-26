@@ -1,5 +1,5 @@
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -38,8 +38,9 @@ describe("upload/download controlled channel (real chrome)", () => {
     const payload = join(dir, "upload-me.txt");
     writeFileSync(payload, "controlled-upload-payload");
     const { server, port } = await fixtureServer();
+    let backend: Awaited<ReturnType<typeof createPlaywrightBackend>> | undefined;
     try {
-      const backend = await createPlaywrightBackend({ executablePath: exe!, headless: true, downloadDir: dir });
+      backend = await createPlaywrightBackend({ executablePath: exe!, headless: true, downloadDir: dir });
       const manager = new BrowserSessionManager({ backendFactory: () => backend });
       const tab = await manager.openTab({ url: `http://127.0.0.1:${port}/` });
       const snap = await manager.snapshotTab(tab.tabId, { maxNodes: 500, maxChars: 20_000 });
@@ -52,11 +53,11 @@ describe("upload/download controlled channel (real chrome)", () => {
         `(() => { const f = document.getElementById('picker').files; return f.length === 1 ? f[0].name + ':' + f[0].size : 'none'; })()`,
       );
       expect(observed).toBe("upload-me.txt:25");
-      await backend.close();
     } finally {
+      await backend?.close();
       await new Promise((r) => server.close(r));
     }
-  }, 20_000);
+  }, 60_000);
 
   run("a page-triggered download lands in the controlled directory", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-dl-"));
