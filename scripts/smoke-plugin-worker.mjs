@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const binaryArg = process.argv[2];
@@ -67,8 +67,10 @@ function layout() {
 }
 
 async function seedTrust(home, pluginDir) {
+  // A bare absolute path is not a valid ESM specifier on Windows (drive letter
+  // parses as a URL scheme); import() takes a file:// URL on every platform.
   const { pluginContentHash, PluginTrustStore } = await import(
-    join(root, "packages", "plugins", "dist", "plugins-trust.js")
+    pathToFileURL(join(root, "packages", "plugins", "dist", "plugins-trust.js")).href
   );
   const manifest = JSON.parse(readFileSync(join(pluginDir, "plugin.json"), "utf-8"));
   const store = new PluginTrustStore(join(home, ".codepilot", "plugins", ".trust.json"));
@@ -101,17 +103,31 @@ function runBinary(home, proj) {
   }
 }
 
+/** Transcript files under the sessions root, in either layout: flat legacy
+ * files in the root plus date-tiered `YYYY/MM/DD/<id>.jsonl` files. */
+function sessionFiles(home) {
+  const out = [];
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".jsonl")) out.push(full);
+    }
+  };
+  walk(join(home, ".codepilot", "sessions"));
+  return out;
+}
+
 function auditRows(home) {
-  const sessionsDir = join(home, ".codepilot", "sessions");
-  let files;
-  try {
-    files = readdirSync(sessionsDir).filter((f) => f.endsWith(".jsonl"));
-  } catch {
-    return [];
-  }
   const rows = [];
-  for (const file of files) {
-    for (const line of readFileSync(join(sessionsDir, file), "utf-8").split("\n")) {
+  for (const file of sessionFiles(home)) {
+    for (const line of readFileSync(file, "utf-8").split("\n")) {
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line);
@@ -137,7 +153,7 @@ const failures = [];
       (r) => r.kind === "registration" && r.subject === "smokeprobe" && r.outcome === "ok",
     );
     if (!admission) {
-      const sessionExists = rows.length > 0 || (() => { try { return readdirSync(join(home, ".codepilot", "sessions")).some((f) => f.endsWith(".jsonl")); } catch { return false; } })();
+      const sessionExists = rows.length > 0 || sessionFiles(home).length > 0;
       failures.push(
         sessionExists
           ? `positive leg: session exists but no registration/ok audit row for smokeprobe — the packaged binary did not ` +

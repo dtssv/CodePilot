@@ -76,6 +76,7 @@
     },
     "linux": {
       "category": "Development",
+      "executableName": "codepilot-agent",
       "target": [
         {
           "target": "AppImage",
