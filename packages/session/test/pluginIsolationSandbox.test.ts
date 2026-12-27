@@ -15,7 +15,9 @@ import { ALWAYS_TRUSTING_GATE } from "@codepilot/plugins/pluginsTrust.js";
 let dir: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "cp-plug-jail-"));
+  // Keep the workspace outside the private-tmp overlay so a Linux bwrap jail
+  // does not remap the target path into its own writable /tmp.
+  dir = mkdtempSync(join(process.cwd(), ".cp-plugin-isolation-"));
   mkdirSync(join(dir, "runtime"), { recursive: true });
 });
 afterEach(() => {

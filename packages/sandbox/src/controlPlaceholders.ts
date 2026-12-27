@@ -1,16 +1,19 @@
 // Bind-mount and ACL backends can only carve a control path that already
 // exists. A missing `.mcp.json` or `.codepilot` would otherwise be creatable
-// inside the jail. Empty placeholders are created for the life of the process
-// so every later wrap sees the same objects; cleanup removes only the empty
-// objects this module created.
+// inside the jail. Valid-empty placeholders are created for the life of the
+// process so every later wrap sees the same objects; cleanup removes only the
+// unchanged objects this module created.
 
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
 interface CreatedPlaceholder {
   kind: "file" | "dir";
   ino: number;
+  size: number;
 }
+
+const FILE_PLACEHOLDER = "{}\n";
 
 const created = new Map<string, CreatedPlaceholder>();
 let exitHookInstalled = false;
@@ -40,11 +43,10 @@ export function ensureControlPlaceholders(paths: readonly string[]): void {
     if (kind === "dir") {
       mkdirSync(path);
     } else {
-      const fd = openSync(path, "wx", 0o444);
-      closeSync(fd);
+      writeFileSync(path, FILE_PLACEHOLDER, { flag: "wx", mode: 0o444 });
     }
     const st = lstatSync(path);
-    created.set(path, { kind, ino: st.ino });
+    created.set(path, { kind, ino: st.ino, size: st.size });
   }
 }
 
@@ -55,7 +57,7 @@ export function releaseControlPlaceholders(): void {
     try {
       const st = lstatSync(path);
       if (st.ino !== meta.ino) continue;
-      if (meta.kind === "file" && st.isFile() && st.size === 0) unlinkSync(path);
+      if (meta.kind === "file" && st.isFile() && st.size === meta.size) unlinkSync(path);
       else if (meta.kind === "dir" && st.isDirectory() && readdirSync(path).length === 0) rmdirSync(path);
     } catch {
       /* already gone or replaced */

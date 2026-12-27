@@ -165,7 +165,7 @@ jobs:
         run: pnpm --filter @codepilot/protocol check:client
 
       - name: "Gate: MCP conformance baseline"
-        run: pnpm --filter @codepilot/core exec vitest run test/mcpConformance.test.ts
+        run: pnpm --filter @codepilot/mcp exec vitest run test/mcpConformance.test.ts
 
       - name: "Gate: official MCP client conformance"
         run: |
@@ -174,7 +174,7 @@ jobs:
           MCP_CONFORMANCE_ROOT=/tmp/mcp-conformance node scripts/mcp-official-conformance.mjs
 
       - name: "Gate: provider cassette replay"
-        run: pnpm --filter @codepilot/core exec vitest run test/cassette.test.ts test/suite/cassetteSession.test.ts
+        run: pnpm --filter @codepilot/session exec vitest run test/cassette.test.ts test/cassetteSession.test.ts
 
   # ---------------------------------------------------------------------
   # Shard manifest: test shards balanced by test-file count. Non-core test
@@ -275,12 +275,12 @@ jobs:
             echo "clean-dist source-plane job started with build artifacts present"
             exit 1
           fi
-          # The isolated plugin worker runs in a real child Node process outside
-          # Vitest's source-condition resolver. Build only that package's
-          # dependency cone after the clean-tree check so the child has the
-          # JavaScript worker it must fork; the host-side tests still exercise
-          # the source plane through Vitest.
-          pnpm --filter "@codepilot/plugins..." build
+          # Subsprocess-based tests (plugin worker, daemon CLI, code_mode tool
+          # runtime, scheduled tasks) execute built JavaScript outside Vitest's
+          # source-condition resolver. Build after the clean-tree check so those
+          # child processes have real dist outputs; host-side Vitest still tests
+          # the source plane.
+          pnpm build
           # Run each shard's packages with their own cwd, plus the shard's
           # slice of core test files through the core package test runner.
           code=0
@@ -334,10 +334,6 @@ jobs:
       # tests accidentally. Compile-level gates are shard-independent: running
       # them on one shard per leg avoids paying the full build+typecheck cost
       # once per shard.
-      - name: Build
-        if: matrix.shard.id == 1
-        run: pnpm build
-
       - name: Typecheck
         if: matrix.shard.id == 1
         run: pnpm typecheck
@@ -622,8 +618,8 @@ jobs:
         id: setup-chrome
         uses: browser-actions/setup-chrome@v1
 
-      - name: Build web UI
-        run: pnpm --filter @codepilot/web build
+      - name: Build web UI (with workspace dependency cone)
+        run: pnpm --filter "@codepilot/web..." build
 
       - name: Web browser E2E
         env:

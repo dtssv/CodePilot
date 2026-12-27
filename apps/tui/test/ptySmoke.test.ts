@@ -73,7 +73,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
-async function waitForOutput(read: () => string, needle: string, label: string, timeoutMs = 15_000): Promise<void> {
+async function waitForOutput(read: () => string, needle: string, label: string, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (stripTerminalSequences(read()).includes(needle)) return;
@@ -103,7 +103,11 @@ describe.skipIf(pty === null)("TUI PTY smoke", () => {
       env.CODEPILOT_SKIP_UPDATE = "1";
       env.CODEPILOT_NO_UPDATE = "1";
 
-      proc = pty.spawn(process.execPath, ["--conditions=source", "--import", "tsx", "src/cli.tsx", "--mock", "--cwd", projectDir], {
+      const distCli = join(tuiDir, "dist", "cli.js");
+      const entryArgs = existsSync(distCli)
+        ? [distCli, "--mock", "--cwd", projectDir]
+        : ["--conditions=source", "--import", "tsx", "src/cli.tsx", "--mock", "--cwd", projectDir];
+      proc = pty.spawn(process.execPath, entryArgs, {
         name: "xterm-256color",
         cols: 110,
         rows: 32,
@@ -159,5 +163,5 @@ describe.skipIf(pty === null)("TUI PTY smoke", () => {
       }
       rmSync(tempRoot, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 });

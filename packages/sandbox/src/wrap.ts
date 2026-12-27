@@ -86,6 +86,8 @@ export function shellQuote(s: string): string {
  * filter cannot narrow AF_UNIX to a single path. */
 function writeLinuxSeccompFilter(policy: ResolvedSandbox, allowUnixSockets: boolean, tag: string): string {
   const filter = linuxSandboxSeccompFilter(process.arch === "arm64" ? "arm64" : "x64", { allowUnixSockets });
+  if (!policy.privateTmpDir) throw new Error("private temp dir unavailable for seccomp filter");
+  mkdirSync(policy.privateTmpDir, { recursive: true, mode: 0o700 });
   const hostPath = join(policy.privateTmpDir, `seccomp-${tag}-${process.pid}-${randomBytes(4).toString("hex")}.bpf`);
   writeFileSync(hostPath, filter, { mode: 0o600 });
   return hostPath;

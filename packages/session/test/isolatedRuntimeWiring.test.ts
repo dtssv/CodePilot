@@ -162,15 +162,16 @@ describe("plugin runtime disposal", () => {
     const out = (await rt.prompt({ text: "hi" }, { cwd: dir } as never)) as {
       pidEvidence?: number;
     };
-    const childPid = out.pidEvidence!;
-    expect(childPid).toBeTypeOf("number");
+    expect(out.pidEvidence).toBeTypeOf("number");
+    expect(out.pidEvidence).not.toBe(process.pid);
+    const hostPid = (rt as { hostPid?: number }).hostPid!;
+    expect(hostPid).toBeTypeOf("number");
 
-    const aliveBefore = pidAlive(childPid);
-    expect(aliveBefore).toBe(true);
+    expect(pidAlive(hostPid)).toBe(true);
     await (rt as { dispose?: () => void | Promise<void> }).dispose?.();
     // kill() is async signal delivery — the exit reaps within a moment.
-    await waitFor(() => !pidAlive(childPid), 5_000);
-    expect(pidAlive(childPid)).toBe(false);
+    await waitFor(() => !pidAlive(hostPid), 5_000);
+    expect(pidAlive(hostPid)).toBe(false);
   }, 30_000);
 
   it("dispose is idempotent — a second call is a no-op", async () => {

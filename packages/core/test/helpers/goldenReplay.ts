@@ -53,6 +53,15 @@ function normalizeArtifactRefs(value: unknown, refs: Map<string, string>): unkno
         out[k] = "<art>";
         continue;
       }
+      // Input-fit token estimates include the temporary workspace path length.
+      if (k === "inputTokensEstimate") {
+        out[k] = "<tokens>";
+        continue;
+      }
+      if (k === "availableOutputTokens") {
+        out[k] = "<available>";
+        continue;
+      }
       // Ephemeral local test servers bind a random port; keep scheme, host
       // and path so real endpoint changes still surface.
       if (k === "endpoint" && typeof ref === "string") {

@@ -28,7 +28,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 async function firstTurnDone(s: Session): Promise<void> {
-  await vi.waitFor(() => expect(s.turns.isBusy()).toBe(true));
+  await vi.waitFor(() => expect(s.events.some((e) => e.type === "message" && e.role === "assistant")).toBe(true));
   await s.lifecycle.waitUntilIdle();
 }
 

@@ -11,7 +11,13 @@ const outDir = join(root, "prebuilds", `win32-${process.arch}`);
 mkdirSync(outDir, { recursive: true });
 const out = join(outDir, "session_flock.node");
 const src = join(root, "native", "session_flock.c");
-const includeCandidates = [join(dirname(process.execPath), "..", "include", "node"), "/usr/include/node"];
+const includeCandidates = [
+  process.env.NODE_INCLUDE_DIR,
+  join(dirname(process.execPath), "include", "node"),
+  join(dirname(process.execPath), "..", "include", "node"),
+  process.env.npm_config_nodedir ? join(process.env.npm_config_nodedir, "include", "node") : undefined,
+  "/usr/include/node",
+].filter((candidate) => typeof candidate === "string" && candidate.length > 0);
 const include = includeCandidates.find((candidate) => existsSync(join(candidate, "node_api.h")));
 if (!include) {
   console.error(

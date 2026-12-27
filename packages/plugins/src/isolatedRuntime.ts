@@ -133,6 +133,11 @@ export class IsolatedPluginRuntime {
     void this.ready.catch(() => {});
   }
 
+  /** Host PID of the spawned worker supervisor (process namespace local). */
+  get hostPid(): number | undefined {
+    return this.child?.pid;
+  }
+
   private readonly userConfig: Record<string, string | number | boolean>;
 
   private readonly toolModulePaths: string[];

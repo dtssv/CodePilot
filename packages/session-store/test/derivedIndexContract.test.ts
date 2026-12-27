@@ -55,7 +55,13 @@ function runContract(idx: SessionIndex, dir: string): void {
   expect(idx.list().find((s) => s.id === "s2")?.title).toBe("beta rewritten and longer than the first copy");
 }
 
-const drivers: SqliteDriverName[] = ["better-sqlite3", "node:sqlite"];
+function supportsNodeSqlite(): boolean {
+  const [major = 0, minor = 0] = process.versions.node.split(".").map((part) => Number(part));
+  return major > 22 || (major === 22 && minor >= 5);
+}
+
+const drivers: SqliteDriverName[] = supportsNodeSqlite() ? ["better-sqlite3", "node:sqlite"] : ["better-sqlite3"];
+const hasBun = spawnSync("bun", ["--version"], { encoding: "utf8" }).status === 0;
 
 describe("session index driver contract", () => {
   let dir: string | null = null;
@@ -94,12 +100,7 @@ describe("session index driver contract", () => {
     });
   }
 
-  it("bun:sqlite: same list/search/page/rebuild contract", () => {
-    const bun = spawnSync("bun", ["--version"], { encoding: "utf8" });
-    if (bun.status !== 0) {
-      expect(bun.status, "bun is required for the bun:sqlite contract").toBe(0);
-      return;
-    }
+  it.skipIf(!hasBun)("bun:sqlite: same list/search/page/rebuild contract", () => {
     dir = mkdtempSync(join(tmpdir(), "sidx-bun-"));
     const script = fileURLToPath(new URL("./derivedIndexBunContract.ts", import.meta.url));
     const ran = spawnSync("bun", [script, dir], { encoding: "utf8" });

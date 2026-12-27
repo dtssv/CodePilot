@@ -144,6 +144,11 @@ static napi_value TryLock(napi_env env, napi_callback_info info) {
       free(lock);
       return throw_errno(env, "open lock file failed");
     }
+    if (fcntl(lock->fd, F_SETFD, FD_CLOEXEC) != 0) {
+      close(lock->fd);
+      free(lock);
+      return throw_errno(env, "fcntl(FD_CLOEXEC) failed");
+    }
     if (flock(lock->fd, LOCK_EX | LOCK_NB) != 0) {
       int busy = (errno == EWOULDBLOCK || errno == EAGAIN);
       close(lock->fd);

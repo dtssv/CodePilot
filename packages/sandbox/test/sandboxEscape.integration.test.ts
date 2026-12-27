@@ -196,7 +196,7 @@ describe.skipIf(!linuxBwrap)("sandbox escape containment (linux bwrap)", () => {
     timeout: 25_000,
   }, async () => {
     const cwd = mkdtempSync(join(tmpdir(), "escape-linux-"));
-    const outside = join(tmpdir(), `escape-linux-${process.pid}.txt`);
+    const outside = `/var/tmp/escape-linux-${process.pid}.txt`;
     writeFileSync(outside, "original");
     const policy = resolveSandbox({ mode: "workspace-write", network: "off" }, cwd);
     const wrappedWrite = wrapCommand(`echo escaped > ${outside}`, policy, {
@@ -225,7 +225,7 @@ describe.skipIf(!linuxBwrap)("sandbox escape containment (linux bwrap)", () => {
         timeout: 10_000,
       }).catch(() => undefined);
       expect(existsSync(join(cwd, ".mcp.json"))).toBe(true);
-      expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe("");
+      expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe("{}\n");
     } finally {
       rmSync(cwd, { recursive: true, force: true });
       rmSync(outside, { force: true });
@@ -257,7 +257,7 @@ describe.skipIf(!winAcl)("sandbox escape containment (win32-acl)", () => {
         timeout: 10_000,
       }).catch(() => undefined);
       expect(existsSync(join(cwd, ".mcp.json"))).toBe(true);
-      expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe("");
+      expect(readFileSync(join(cwd, ".mcp.json"), "utf8")).toBe("{}\n");
     } finally {
       rmSync(cwd, { recursive: true, force: true });
       rmSync(outside, { force: true });
