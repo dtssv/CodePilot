@@ -445,8 +445,11 @@ describe("schedulerTick (cron / weekly / lifecycle)", () => {
       });
       expect(second).toEqual([]);
     } finally {
-      child.kill("SIGKILL");
-      await new Promise((resolve) => child.on("exit", resolve));
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise((resolve) => child.once("exit", resolve));
+        child.kill("SIGKILL");
+        await exited;
+      }
     }
   });
 

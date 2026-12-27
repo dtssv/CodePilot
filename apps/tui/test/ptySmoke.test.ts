@@ -96,6 +96,11 @@ describe.skipIf(pty === null)("TUI PTY smoke", () => {
         if (typeof value === "string") env[key] = value;
       }
       delete env.CODEPILOT_SCREEN_READER;
+      // Ink treats CI env vars as non-interactive and suppresses live frames.
+      // The PTY is a real interactive terminal, so clear them for the child.
+      for (const key of Object.keys(env)) {
+        if (key === "CI" || key === "CONTINUOUS_INTEGRATION" || key.startsWith("CI_")) delete env[key];
+      }
       env.HOME = tempRoot;
       env.TERM = "xterm-256color";
       env.LANG = "zh_CN.UTF-8";

@@ -25,6 +25,9 @@ const out = join(outDir, "session_flock.node");
 const src = join(root, "native", "session_flock.c");
 const includeCandidates = [
   process.env.NODE_INCLUDE_DIR,
+  process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "node-gyp", "Cache", process.versions.node, "include", "node") : undefined,
+  process.env.USERPROFILE ? join(process.env.USERPROFILE, "AppData", "Local", "node-gyp", "Cache", process.versions.node, "include", "node") : undefined,
+  join(process.env.HOME ?? process.env.USERPROFILE ?? "", ".cache", "node-gyp", process.versions.node, "include", "node"),
   join(dirname(process.execPath), "include", "node"),
   join(dirname(process.execPath), "..", "include", "node"),
   process.env.npm_config_nodedir ? join(process.env.npm_config_nodedir, "include", "node") : undefined,

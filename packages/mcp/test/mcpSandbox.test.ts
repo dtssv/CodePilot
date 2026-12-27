@@ -85,8 +85,10 @@ describe("MCP stdio sandbox", () => {
       ctx,
     );
     // `~` must resolve to the home directory rather than reach the backend as-is.
+    // Seccomp filter temp names include a per-wrap random suffix.
+    const stable = (args: string[]): string[] => args.map((arg) => arg.replace(/seccomp-bwrap-\d+-[0-9a-f]+\.bpf/g, "seccomp.bpf"));
     expect(expanded.sandbox).not.toBeNull();
-    expect(expanded.args).toEqual(literal.args);
+    expect(stable(expanded.args)).toEqual(stable(literal.args));
     expect(expanded.args.join(" ")).not.toContain("~/cp-notes");
   });
 

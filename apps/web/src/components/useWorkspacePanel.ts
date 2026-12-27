@@ -67,10 +67,10 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load only on connection establish; load resets selection by design
   useEffect(() => {
     if (connected) void load();
-    // biome-ignore lint/correctness/useExhaustiveDependencies: hook reads the latest load closure on connect
-  }, [connected, load]);
+  }, [connected]);
   // Server-pushed disk changes: refresh the visible listing and re-check the
   // open file immediately (the 3s poll below remains as a fallback when the
   // watcher itself errors — `error` in the notification).
@@ -112,7 +112,7 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
       if (pending) return;
       pending = true;
       void client
-        .workspaceStat(selected.path)
+        .workspaceStat(selected.path, cwd)
         .then((s) => {
           if (active) setExternalChanged(changedExternally(selected, s));
         })

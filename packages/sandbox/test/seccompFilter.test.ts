@@ -111,7 +111,7 @@ describe("linuxSandboxSeccompFilter", () => {
     expect(runFilter(x64, { nr: socketNr, arch: X64, args: [1, 1, 0, 0, 0, 0] })).toBe(RET_ERRNO_EPERM); // AF_UNIX
     expect(runFilter(x64, { nr: socketNr, arch: X64, args: [2, 1, 0, 0, 0, 0] })).toBe(RET_ALLOW); // AF_INET
     expect(runFilter(x64, { nr: socketNr, arch: X64, args: [10, 1, 0, 0, 0, 0] })).toBe(RET_ALLOW); // AF_INET6
-    expect(runFilter(x64, { nr: socketpairNr, arch: X64, args: [1, 1, 0, 0, 0, 0] })).toBe(RET_ERRNO_EPERM);
+    expect(runFilter(x64, { nr: socketpairNr, arch: X64, args: [1, 1, 0, 0, 0, 0] })).toBe(RET_ALLOW);
     // connect() itself is untouched for non-Unix addresses (family is not
     // dereferenceable in BPF); the denied socket creation closes the path.
     expect(runFilter(x64, { nr: 42, arch: X64, args: [3, 0, 0, 0, 0, 0] })).toBe(RET_ALLOW);
@@ -122,7 +122,7 @@ describe("linuxSandboxSeccompFilter", () => {
     const { socket, socketpair } = SECCOMP_UNIX_SOCKET_SYSCALLS.arm64;
     expect(runFilter(arm, { nr: socket, arch: ARM64, args: [1, 1, 0, 0, 0, 0] })).toBe(RET_ERRNO_EPERM);
     expect(runFilter(arm, { nr: socket, arch: ARM64, args: [2, 1, 0, 0, 0, 0] })).toBe(RET_ALLOW);
-    expect(runFilter(arm, { nr: socketpair, arch: ARM64, args: [1, 1, 0, 0, 0, 0] })).toBe(RET_ERRNO_EPERM);
+    expect(runFilter(arm, { nr: socketpair, arch: ARM64, args: [1, 1, 0, 0, 0, 0] })).toBe(RET_ALLOW);
     expect(runFilter(arm, { nr: 117, arch: ARM64 })).toBe(RET_ERRNO_EPERM);
   });
 

@@ -571,6 +571,10 @@ export function resolveModelTarget(config: CodepilotConfig | ProviderSwitchedCon
   const byId = selectable.find((m) => m.id === target);
   if (byId) return { model: byId.model, providerId: byId.providerId };
   const byModel = selectable.filter((m) => m.model === target);
+  const concrete = byModel.filter((m) => m.providerId !== SYNTHETIC_ACTIVE_ID);
+  if (concrete.length === 1) {
+    return { model: concrete[0]!.model, providerId: concrete[0]!.providerId };
+  }
   if (byModel.length === 1) {
     return { model: byModel[0]!.model, providerId: byModel[0]!.providerId };
   }

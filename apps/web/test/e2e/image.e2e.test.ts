@@ -9,7 +9,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import type { WebSocketServerHandle } from "@codepilot/protocol/ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -78,12 +78,13 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
     process.env.CODEPILOT_HOME = home;
     const fake = await startFakeModel(requests);
     model = fake.server;
-    mkdirSync(join(root, ".codepilot"));
+    mkdirSync(join(home, ".codepilot"), { recursive: true });
     writeFileSync(
-      join(root, ".codepilot", "config.json"),
+      join(home, ".codepilot", "config.json"),
       JSON.stringify({
         sandbox: { mode: "off" },
         model: "fake-vision",
+        activeProvider: "fake",
         providers: {
           fake: {
             provider: "openai",
@@ -106,7 +107,7 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
     } as never);
     const httpUrl = server.url.replace(/^ws:/, "http:").replace(/\/rpc.*$/, "/");
     // Chrome itself needs the real HOME; config/session lookups keep the temp one.
-    process.env.HOME = prevHome;
+    process.env.HOME = userInfo().homedir;
     page = await launchChromePage(`${httpUrl}?lang=en`);
     process.env.HOME = home;
     process.env.USERPROFILE = home;
@@ -137,12 +138,22 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
       set(inputs.find(i => (i.placeholder || '').includes('cwd')) ?? inputs[inputs.length - 1], ${JSON.stringify(root)});
       Array.from(document.querySelectorAll('button')).find(b => /connect/i.test(b.textContent || '')).click();
     })()`);
-    await page.waitFor(`document.body.innerText.includes('connected') && !document.body.innerText.includes('disconnected')`, 15000);
+    await page.waitFor(`!document.querySelector('input[placeholder*="ws://"]') && !document.body.innerText.includes('Connect to CodePilot')`, 15000);
     // Stand in for the native folder dialog.
+    await page.waitFor(`document.body.innerText.includes('No workspace yet')`, 15000);
     await page.eval(`(() => {
       window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(root)}, openPath() {} };
       Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
     })()`);
+    try {
+      await page.waitFor(`!document.body.innerText.includes('No workspace yet')`, 5000);
+    } catch {
+      await page.eval(`Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click()`);
+      await page.waitFor(`!document.body.innerText.includes('No workspace yet')`, 15000);
+    }
+    await page.eval(`Array.from(document.querySelectorAll('button')).find(b => /new/i.test((b.textContent || '').trim()))?.click()`);
+    await page.waitFor(`!document.body.innerText.includes('Start a new session')`, 15000);
+    await page.eval(`Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Skip for now'))?.click()`);
     await page.waitFor(`!!document.querySelector('textarea[aria-label="Prompt"]:not([disabled])')`, 15000);
 
     // Paste a 40×30 red PNG drawn in the page.

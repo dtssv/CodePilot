@@ -452,10 +452,11 @@ describe("code_mode", () => {
         return ref;
       },
     };
-    // Produce ~20K chars of output (well over the 8K threshold).
+    // Produce ~20K chars of output (well over the 8K threshold) with few
+    // process frames so slow CI runners are not bound by IPC line count.
     const r = await codeModeTool.execute(
       {
-        code: ["for (let i = 0; i < 2000; i++) console.log(`row-${i}-xxxxx`);", 'return "DONE-TAIL-MARKER";'].join("\n"),
+        code: ["for (let i = 0; i < 400; i++) console.log(`row-${i}-${'x'.repeat(45)}`);", 'return "DONE-TAIL-MARKER";'].join("\n"),
       },
       ctx,
     );
@@ -466,13 +467,13 @@ describe("code_mode", () => {
     expect(r.content).toContain(r.artifactRef!);
     expect(r.content).toContain("chars omitted");
     // Head is preserved (first rows) and tail is preserved (the return value).
-    expect(r.content).toContain("row-0-xxxxx");
+    expect(r.content).toContain("row-0-xxxxxxxxx");
     expect(r.content).toContain("DONE-TAIL-MARKER");
     // Inline view is far smaller than the full body.
     const full = store.get(r.artifactRef!)!;
     expect(r.content.length).toBeLessThan(full.length);
     rmSync(dir, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   it("does not spill small output (no artifact written)", async () => {
     const dir = mkdtempSync(join(realTmpdir(), "cm-"));

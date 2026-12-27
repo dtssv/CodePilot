@@ -24,29 +24,29 @@ function assertPlainSource(fileName: string, source: string | Uint8Array): void 
  */
 function writePlainOutputs(): Plugin {
   let outDir = "";
-  const files = new Map<string, string | Uint8Array>();
   return {
     name: "write-plain-outputs",
     apply: "build",
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
-    generateBundle(_options, bundle) {
-      files.clear();
+    writeBundle(_options, bundle) {
+      // Rollup writes the final generated bundle before writeBundle; rewrite
+      // each file from the finalized in-memory bytes so a transparent-
+      // encryption disk cannot leave ciphertext behind, then read it back.
+      const files = new Map<string, string | Uint8Array>();
       for (const [fileName, item] of Object.entries(bundle)) {
         const source = item.type === "chunk" ? item.code : item.source;
         assertPlainSource(fileName, source);
         files.set(fileName, source);
       }
-    },
-    closeBundle() {
       for (const [fileName, source] of files) {
         const dest = resolve(outDir, fileName);
         mkdirSync(dirname(dest), { recursive: true });
         rmSync(dest, { force: true });
         writeFileSync(dest, source);
         const back = readFileSync(dest);
-        const expected = typeof source === "string" ? Buffer.from(source) : Buffer.from(source);
+        const expected = Buffer.from(source);
         if (!back.equals(expected)) {
           throw new Error(`${fileName} changed between write and read`);
         }

@@ -15,7 +15,7 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { startWebSocketServer, type WebSocketServerHandle } from "@codepilot/protocol/ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -29,6 +29,7 @@ const CHROME =
       ? "/usr/bin/chromium-browser"
       : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const hasChrome = existsSync(CHROME);
+const realHome = (): string => userInfo().homedir;
 const distIndex = resolve(import.meta.dirname, "../../dist/index.html");
 const hasBuild = existsSync(distIndex);
 const missingPrerequisites = [
@@ -72,14 +73,15 @@ async function connectThroughUI(page: ChromePage, server: WebSocketServerHandle,
     return 'clicked';
   })()`);
   expect(result).toBe("clicked");
-  // "disconnected" contains the substring "connected", so require the real
-  // connected state rather than matching the word alone.
-  await page.waitFor(`document.body.innerText.includes('connected') && !document.body.innerText.includes('disconnected')`, 15000);
+  // The connect screen disappears once the initialized client replaces it
+  // with the workspace UI.
+  await page.waitFor(`!document.querySelector('input[placeholder*="ws://"]') && !document.body.innerText.includes('Connect to CodePilot')`, 15000);
   // Sessions are bound to a workspace; stand in for the native folder dialog.
   await page.eval<void>(`(() => {
     window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(cwd)}, openPath() {} };
     Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
   })()`);
+  await page.waitFor(`!document.body.innerText.includes('No workspace yet')`, 15000);
 }
 
 describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
@@ -95,8 +97,12 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
 
     server = await startServerFor(root, 0, "e2e-reconnect-token");
     const httpUrl = server.url.replace(/^ws:/, "http:").replace(/\/rpc.*$/, "/");
-    // Pin the UI language: the assertions below match English labels.
+    // Chrome itself needs the real HOME; config/session lookups keep the temp one.
+    const prevHome = process.env.HOME;
+    process.env.HOME = realHome();
     page = await launchChromePage(`${httpUrl}?lang=en`);
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
     await page.waitFor("document.readyState === 'complete' || document.readyState === 'interactive'");
     await page.waitFor("!!document.querySelector('input')");
   }, 40000);
@@ -110,16 +116,16 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
   it("connects, creates a session, browses the workspace, edits and saves a file", async () => {
     // --- connect through the real UI -------------------------------------
     await connectThroughUI(page, server, root);
-    await page.waitFor(`document.body.innerText.includes('Workspace')`, 15000);
 
     // --- new session -------------------------------------------------------
     await page.eval<void>(`(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(b => /new/i.test((b.textContent || '').trim()));
       btn?.click();
     })()`);
-    await page.waitFor(`!document.body.innerText.includes('Start a') || document.body.innerText.includes('agent')`, 15000);
+    await page.waitFor(`!document.body.innerText.includes('Start a new session')`, 15000);
 
-    // --- workspace: file tree shows the temp project -----------------------
+    // --- workspace: open the Files panel and inspect the tree --------------
+    await page.eval<void>(`document.querySelector('button[title="Files"]')?.click()`);
     await page.waitFor(`document.body.innerText.includes('README.md')`, 15000);
     await page.waitFor(`document.body.innerText.includes('src')`, 15000);
 
@@ -136,7 +142,7 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
     })()`);
     expect(clickedFile).toBe("clicked");
     try {
-      await page.waitFor(`document.querySelector('textarea[aria-label="File editor"]')`, 15000);
+      await page.waitFor(`document.querySelector('[aria-label="File editor"] .cm-content')`, 15000);
     } catch (err) {
       const probe = await page.eval<string>(`(() => {
         const tas = Array.from(document.querySelectorAll('textarea')).map(t => ({ aria: t.getAttribute('aria-label'), len: t.value.length, readOnly: t.readOnly }));
@@ -146,14 +152,19 @@ describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
       })()`);
       throw new Error(`editor did not open; probe: ${probe}; page errors: ${page.pageErrors().join(" | ")} (${String(err)})`);
     }
-    const initialContent = await page.eval<string>(`document.querySelector('textarea[aria-label="File editor"]').value`);
+    const initialContent = await page.eval<string>(`document.querySelector('[aria-label="File editor"] .cm-content').textContent`);
     expect(initialContent).toContain("hello e2e");
 
     // Edit + save through the real editor.
     await page.eval<void>(`(() => {
-      const ta = document.querySelector('textarea[aria-label="File editor"]');
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(ta), 'value').set.call(ta, '# e2e project\\nhello edited\\n');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const el = document.querySelector('[aria-label="File editor"] .cm-content');
+      el.focus();
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('insertText', false, '# e2e project\\nhello edited\\n');
     })()`);
     await page.waitFor(`document.body.innerText.includes('modified')`, 8000);
     await page.eval<void>(`window.confirm = () => true`);

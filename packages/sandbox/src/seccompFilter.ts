@@ -7,7 +7,7 @@
  * in `seccomp_data` — it cannot dereference `connect(2)`'s `sockaddr *` to
  * inspect `sa_family`. A path allowlist for `connect(AF_UNIX)` is therefore
  * not expressible in BPF. Instead the filter denies the only way a process can
- * obtain an AF_UNIX socket: `socket(AF_UNIX, …)` and `socketpair(AF_UNIX, …)`.
+ * obtain a path-addressable AF_UNIX socket: `socket(AF_UNIX, …)`.
  * This closes pathname and abstract Unix sockets (docker.sock, host daemons,
  * etc.) without touching TCP/UDP sockets, so CodePilot's loopback HTTP proxy
  * and normal toolchains keep working.
@@ -180,13 +180,9 @@ export function linuxSandboxSeccompFilter(arch: NodeJS.Architecture = process.ar
     program.push(stmt(BPF_LD | BPF_W | BPF_ABS, ARG0_LOW_OFFSET));
     program.push(jump(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, "deny", "allow"));
     program.push(label("after-socket"));
-    // socketpair's first argument is also the family; denying AF_UNIX there
-    // closes the other way to create a Unix socket without touching TCP.
-    program.push(jump(BPF_JMP | BPF_JEQ | BPF_K, unix.socketpair, "check-socketpair-family", "after-socketpair"));
-    program.push(label("check-socketpair-family"));
-    program.push(stmt(BPF_LD | BPF_W | BPF_ABS, ARG0_LOW_OFFSET));
-    program.push(jump(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, "deny", "allow"));
-    program.push(label("after-socketpair"));
+    // Anonymous socketpair(AF_UNIX) is local IPC (Node child_process uses it)
+    // and cannot connect to a filesystem Unix socket; only path-addressable
+    // socket(AF_UNIX) creation is denied here.
   }
   for (const nr of denied) {
     program.push(jump(BPF_JMP | BPF_JEQ | BPF_K, nr, "deny", 0));

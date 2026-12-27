@@ -387,6 +387,15 @@ describe("resolveModelTarget", () => {
     expect(resolveModelTarget(cfg, "gpt-4o")).toEqual({ model: "gpt-4o" });
   });
 
+  it("attributes a model listed by a provider preset when flat provider fields are unset", () => {
+    const presetOnly = {
+      activeProvider: "local",
+      model: "vision-one",
+      providers: { local: { provider: "openai", baseURL: "http://127.0.0.1:1/v1", model: "vision-one", models: ["vision-one"] } },
+    } as ResolvedCodepilotConfig;
+    expect(resolveModelTarget(presetOnly, "vision-one")).toEqual({ model: "vision-one", providerId: "local" });
+  });
+
   it("resolves the flat config.model with alias and provider attribution", async () => {
     const { resolveDefaultModel } = await import("@codepilot/providers/providerCatalog.js");
     const flat = resolveDefaultModel({
