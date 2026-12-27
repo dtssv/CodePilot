@@ -59,6 +59,20 @@ function startFakeModel(requests: ChatRequest[]): Promise<{ server: Server; url:
   );
 }
 
+async function openWorkspaceThroughUI(page: ChromePage, root: string): Promise<void> {
+  await page.waitFor(`document.body.innerText.includes('No workspace yet')`, 15000);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (await page.eval<boolean>(`!document.body.innerText.includes('No workspace yet')`)) return;
+    await page.eval(`(() => {
+      window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(root)}, openPath() {} };
+      Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
+    })()`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error("workspace did not open through the UI");
+}
+
 describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
   const requests: ChatRequest[] = [];
   let home: string;
@@ -140,17 +154,7 @@ describe.skipIf(!runnable)("web UI image prompts (real browser)", () => {
     })()`);
     await page.waitFor(`!document.querySelector('input[placeholder*="ws://"]') && !document.body.innerText.includes('Connect to CodePilot')`, 15000);
     // Stand in for the native folder dialog.
-    await page.waitFor(`document.body.innerText.includes('No workspace yet')`, 15000);
-    await page.eval(`(() => {
-      window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(root)}, openPath() {} };
-      Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
-    })()`);
-    try {
-      await page.waitFor(`!document.body.innerText.includes('No workspace yet')`, 5000);
-    } catch {
-      await page.eval(`Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click()`);
-      await page.waitFor(`!document.body.innerText.includes('No workspace yet')`, 15000);
-    }
+    await openWorkspaceThroughUI(page, root);
     await page.eval(`Array.from(document.querySelectorAll('button')).find(b => /new/i.test((b.textContent || '').trim()))?.click()`);
     await page.waitFor(`!document.body.innerText.includes('Start a new session')`, 15000);
     await page.eval(`Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Skip for now'))?.click()`);

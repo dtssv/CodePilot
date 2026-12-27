@@ -30,7 +30,17 @@ if (!include) {
 }
 const arch = process.arch === "arm64" ? "arm64" : "x64";
 const cl = process.env.CC || "cl";
-const clArgs = ["/nologo", "/LD", "/O2", `/I${include}`, src, `/Fe:${out}`];
+const nodeLibCandidates = [
+  join(dirname(dirname(include)), arch, "node.lib"),
+  join(dirname(process.execPath), arch, "node.lib"),
+  join(dirname(process.execPath), "node.lib"),
+];
+const nodeLib = nodeLibCandidates.find((candidate) => existsSync(candidate));
+if (!nodeLib) {
+  console.error(`Windows prebuild failed: node.lib not found (looked in ${nodeLibCandidates.join(", ")})`);
+  process.exit(1);
+}
+const clArgs = ["/nologo", "/LD", "/O2", `/I${include}`, src, `/Fe:${out}`, "/link", nodeLib];
 const work = mkdtempSync(join(tmpdir(), "codepilot-flock-"));
 
 function shellQuote(arg) {
@@ -75,7 +85,11 @@ if (probe.status === 0) {
     });
   }
 }
-rmSync(work, { recursive: true, force: true });
+try {
+  rmSync(work, { recursive: true, force: true });
+} catch {
+  /* cl may still release its cwd on process exit; the temp dir is disposable */
+}
 
 if (!result) {
   console.error("Windows prebuild failed: cl.exe not on PATH and Visual Studio C++ build tools not found");

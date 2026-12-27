@@ -125,7 +125,7 @@ function useWorkspaceFiles(client: CodepilotClient, cwd: string, connected: bool
       active = false;
       window.clearInterval(timer);
     };
-  }, [client, connected, saving, selected?.path, selected?.originalHash, selected]);
+  }, [client, connected, saving, selected?.path, selected?.originalHash, selected, cwd]);
 
   const saveSelected = (): void => {
     if (!selected) return;

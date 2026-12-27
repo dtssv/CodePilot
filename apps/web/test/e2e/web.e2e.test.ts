@@ -56,6 +56,20 @@ function portOf(server: WebSocketServerHandle): number {
   return Number(new URL(server.url).port);
 }
 
+async function openWorkspaceThroughUI(page: ChromePage, root: string): Promise<void> {
+  await page.waitFor(`document.body.innerText.includes('No workspace yet')`, 15000);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (await page.eval<boolean>(`!document.body.innerText.includes('No workspace yet')`)) return;
+    await page.eval(`(() => {
+      window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(root)}, openPath() {} };
+      Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
+    })()`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error("workspace did not open through the UI");
+}
+
 async function connectThroughUI(page: ChromePage, server: WebSocketServerHandle, cwd: string): Promise<void> {
   const result = await page.eval<string>(`(() => {
     const set = (el, v) => {
@@ -77,11 +91,7 @@ async function connectThroughUI(page: ChromePage, server: WebSocketServerHandle,
   // with the workspace UI.
   await page.waitFor(`!document.querySelector('input[placeholder*="ws://"]') && !document.body.innerText.includes('Connect to CodePilot')`, 15000);
   // Sessions are bound to a workspace; stand in for the native folder dialog.
-  await page.eval<void>(`(() => {
-    window.codepilotDesktop = { pickFolder: async () => ${JSON.stringify(cwd)}, openPath() {} };
-    Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('Open workspace'))?.click();
-  })()`);
-  await page.waitFor(`!document.body.innerText.includes('No workspace yet')`, 15000);
+  await openWorkspaceThroughUI(page, cwd);
 }
 
 describe.skipIf(!hasChrome || !hasBuild)("web UI real-browser E2E", () => {
